@@ -21,6 +21,8 @@ checksum:
 
 brews:
   - name: coatcheck
+    # The tap is public; publish only once this repo is public too.
+    skip_upload: true
     repository:
       owner: campfireshuffle
       name: homebrew-tap
