@@ -224,7 +224,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if err := s.auth.Logout(proxy.Key(r.PathValue("profile"), r.PathValue("server"))); err != nil {
+	profile, name := r.PathValue("profile"), r.PathValue("server")
+	if s.config().Server(profile, name) == nil {
+		http.Error(w, "no such server", http.StatusNotFound)
+		return
+	}
+	if err := s.auth.Logout(proxy.Key(profile, name)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -235,6 +240,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func spa(ui fs.FS) http.Handler {
 	files := http.FileServerFS(ui)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if path != "" {
 			if _, err := fs.Stat(ui, path); err == nil {
