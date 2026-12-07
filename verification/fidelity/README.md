@@ -20,7 +20,7 @@ From the repository root:
 go test ./verification/fidelity -count=1 -v
 ```
 
-This is a measurement check, synchronized with product revision `76d571b`.
+This is a measurement check, synchronized with product revision `043052b`.
 **TestQueryFidelity** passes. The full suite still exits nonzero for
 **TestLiteralResponseHeaders**, an unresolved anchor-scope question rather than
 an application defect. A typical full run takes less than one second after
@@ -45,7 +45,7 @@ Reproduce a campaign seed by adding it to the fixed seed list in TestFidelity.
 The campaign measures the query-free end-to-end invariant. The two separate
 literal-anchor probes remain reproducible regardless of campaign seed.
 
-This check uses the root Go module (synced with `76d571b`), the pinned official
+This check uses the root Go module (synced with `043052b`), the pinned official
 Go SDK v1.9.0, and the existing keyring dependency.
 
 ## What is compared
@@ -128,10 +128,11 @@ go test ./verification/fidelity -run '^TestQueryFidelity$' -count=1 -v
 
 Direct and routed requests both retain
 `cursor=client%2Fvalue&extension=1` on initialize, subsequent requests and DELETE.
-The configured upstream query wins collisions by decoded key; harness-only
-pairs retain their encoding and order. `TestQueryMerge` in `internal/proxy`
-checks configured-only, client-only, duplicate and percent-encoded keys.
-Restoring the query-overwrite behavior makes these checks fail.
+Configured upstream URLs with non-empty queries are refused.
+`TestRawQueryPassthrough` in `internal/proxy` checks byte-identical harness queries,
+including semicolons, malformed escapes, invalid UTF-8, empty names and empty
+pairs. `TestUpstreamQueryRejected` in `internal/config` checks query refusal.
+Restoring query overwrite or removing query refusal fails the mutation doctor.
 
 **Question: does the literal fidelity anchor include hop-by-hop headers?**
 
@@ -152,7 +153,7 @@ for the committed differential check.
 
 This is a result for that pinned published release, not a claim about the current
 conformance repository HEAD or every protocol revision. Its passing result does
-not test query merging.
+not test configured-query refusal or malformed harness queries.
 
 ## Limits
 
@@ -161,5 +162,5 @@ It does not cover auth/refresh, resumable SSE/EventStore, network failures,
 reconnection, concurrent clients, oversized or chunked uploads, HTTP/2, gzip,
 trailers, latency budgets or arbitrary extension methods. The seeded generator
 varies order and payloads, not every protocol shape. A passing query-free
-campaign does not replace the separate query-merge tests or settle the hop-by-hop
+campaign does not replace the separate raw-query tests or settle the hop-by-hop
 question.

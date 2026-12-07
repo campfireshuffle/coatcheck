@@ -13,8 +13,8 @@ scratch = pathlib.Path(tempfile.mkdtemp(
 ))
 print("Mutation logs:", scratch, flush=True)
 mutants=[
-('query-pass','internal/proxy/proxy.go','pr.Out.URL.RawQuery += part','_ = part','./internal/proxy','TestQueryMerge'),
-('query-precedence','internal/proxy/proxy.go','exists || part == ""','exists && false || part == ""','./internal/proxy','TestQueryMerge'),
+('query-pass','internal/proxy/proxy.go','pr.Out.URL.RawQuery = pr.In.URL.RawQuery','pr.Out.URL.RawQuery = upstream.RawQuery','./internal/proxy','TestRawQueryPassthrough'),
+('upstream-query','internal/config/config.go','if u.RawQuery != "" {','if u.RawQuery != "" && false {','./internal/config','TestUpstreamQueryRejected'),
 ('all-token-fields','internal/auth/manager.go','if string(raw) != s.last {','if tok.AccessToken != s.account.session.Token.AccessToken {','./internal/auth','TestPersistEveryTokenField'),
 ('save-retry','internal/auth/manager.go','if err := vault.Save(s.key, session); err != nil {','s.last = string(raw)\n\t\tif err := vault.Save(s.key, session); err != nil {','./internal/auth','TestSaveFailureRetriesBeforeUse'),
 ('refresh-fence','internal/auth/manager.go','if m.accounts[s.key] != s.account {','if false {','authcheck','TestLogoutDuringRefresh'),

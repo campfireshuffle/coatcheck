@@ -15,7 +15,8 @@ bench/run.sh --scratch "$COATCHECK_BENCH_DIR" --port 17830
 
 The baseline takes about 40 seconds, plus build time. Synchronized product
 revision `76d571b` passes every anchor, including real-daemon `/api/status` with
-30 servers. A measured run had status maximum 0.71 ms (previously 456.67 ms).
+30 servers. Mock-Keychain microbenchmarks were rerun at `043052b`; the full runner
+was not rerun because it reads the real Keychain. A measured run had status maximum 0.71 ms (previously 456.67 ms).
 The limit remains 20 ms, including the first request; no limit was relaxed.
 
 Requirements: the Go version in `go.mod`, macOS `ps` and Keychain access, and the
@@ -75,7 +76,7 @@ RSS / status:
   requests/s. Clients complete their queued work before the run ends. Elapsed
   duration is printed so scheduling delays are visible. The `perf-load=1` query
   marker identifies load traffic for the error-injection doctor; the normal
-  router forwards it unless the configured upstream query overrides that key.
+  router forwards it unchanged. Configured upstream queries are refused.
 - SSE events contain monotonic elapsed timestamps from the shared test-process
   clock. Timing starts immediately before the upstream writes each event and ends
   when the client scans its data line. Each client receipt releases the next
