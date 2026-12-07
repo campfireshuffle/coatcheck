@@ -1,6 +1,9 @@
 package authcheck
 
-import "testing"
+import (
+	"net/http"
+	"testing"
+)
 
 func TestSameUpstreamProfileIsolation(t *testing.T) {
 	r := newRig(t, 2, false)
@@ -19,6 +22,9 @@ func TestSameUpstreamProfileIsolation(t *testing.T) {
 	r.a.mu.Lock()
 	r.a.loginAccount = ""
 	r.a.mu.Unlock()
+	if status, body := r.call(http.MethodPost, "/api/logout/work/typo"); status != http.StatusNotFound {
+		t.Fatalf("logout of mistyped target = %d %q, want 404", status, body)
+	}
 	for step := 0; step < 4; step++ {
 		assertClean(t, "shared upstream concurrent sessions", r.requests([]string{"work", "personal", "personal", "work", "work", "personal"}))
 		assertClean(t, "shared upstream persistence", r.check())

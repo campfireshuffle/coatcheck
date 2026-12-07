@@ -38,6 +38,8 @@ Expiry actions also explicitly invalidate previously issued resource tokens.
   login context, refreshes, and recreates the manager using the same mock store.
 - `TestSameUpstreamProfileIsolation`: two different browser identities use the
   *same* MCP URL and OAuth issuer, including concurrent calls and restarts.
+  Each run checks that logout for a mistyped target returns 404 and that both
+  configured sessions still serve requests.
 - `TestRefreshRotationWithUnchangedAccessToken`: an issuer reissues an unchanged
   access-token string but rotates its refresh token. The direct reference passes.
   The daemon fails P3, then reuses the stale refresh token after restart (P2) and
@@ -95,6 +97,10 @@ build directory and adds a mutex to **only its mock provider**. A temporary Go
 modfile points at that copy. Neither the module cache, the production Keychain
 provider, nor the repository's module files change. Running this package without
 the runner fails setup rather than silently exercising an unsafe mock.
+
+The logout target check covers `internal/server/server.go` (`Server.logout`),
+last synchronized at `d219f80`. Removing the target check makes
+`TestSameUpstreamProfileIsolation` fail on an unexpected 204.
 
 The fixture increases the test process's HTTP idle-connection pool so long runs
 do not exhaust loopback ephemeral ports. It does not serialize product requests
