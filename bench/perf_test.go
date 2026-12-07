@@ -448,7 +448,10 @@ func daemon(t *testing.T, f *fixture) {
 		}
 		var status struct {
 			Servers []struct {
-				Accounts []struct{ SignedIn bool; Unavailable string }
+				Accounts []struct {
+					SignedIn    bool
+					Unavailable string
+				}
 			}
 		}
 		if err := json.Unmarshal(body, &status); err != nil {
@@ -458,7 +461,10 @@ func daemon(t *testing.T, f *fixture) {
 		for _, profile := range status.Servers {
 			for _, srv := range profile.Accounts {
 				count++
-				if srv.Unavailable != "" { t.Fatal(srv.Unavailable) }; if srv.SignedIn {
+				if srv.Unavailable != "" {
+					t.Fatal(srv.Unavailable)
+				}
+				if srv.SignedIn {
 					t.Fatal("fixture key unexpectedly exists in real Keychain; choose a fresh profile")
 				}
 			}
