@@ -49,9 +49,9 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 
 func (s *Server) configureAuth(cfg *config.Config) {
 	targets := map[string]string{}
-	for profile, p := range cfg.Profiles {
-		for name, srv := range p.Servers {
-			targets[proxy.Key(profile, name)] = srv.URL
+	for name, srv := range cfg.Servers {
+		for _, account := range srv.Accounts {
+			targets[proxy.Key(name, account)] = srv.URL
 		}
 	}
 	s.auth.Configure(targets)
@@ -72,23 +72,26 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/activity", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.log.Recent()) })
 	api.HandleFunc("POST /api/reload", s.reload)
 	api.HandleFunc("POST /api/servers", s.addServer)
-	api.HandleFunc("DELETE /api/servers/{profile}/{server}", s.removeServer)
-	api.HandleFunc("POST /api/login/{profile}/{server}", s.login)
-	api.HandleFunc("POST /api/logout/{profile}/{server}", s.logout)
+	api.HandleFunc("DELETE /api/servers/{server}", s.removeServer)
+	api.HandleFunc("DELETE /api/servers/{server}/{account}", s.removeServer)
+	api.HandleFunc("POST /api/login/{server}", s.login)
+	api.HandleFunc("POST /api/login/{server}/{account}", s.login)
+	api.HandleFunc("POST /api/logout/{server}", s.logout)
+	api.HandleFunc("POST /api/logout/{server}/{account}", s.logout)
 	mux.Handle("/api/", requireHeader(api))
 
 	mux.Handle("/", root(&proxy.Proxy{Config: s.config, Auth: s.auth, Log: s.log}, spa(s.ui)))
 	return s.guard(mux)
 }
 
-// root sends /{profile}/{server}/mcp to the proxy and everything else to the UI.
+// root sends /{server}/{account}/mcp to the proxy and everything else to the UI.
 // It is matched by hand because the pattern would overlap /api/ in ServeMux.
 func root(mcp, ui http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		if len(parts) == 3 && parts[2] == "mcp" {
-			r.SetPathValue("profile", parts[0])
-			r.SetPathValue("server", parts[1])
+			r.SetPathValue("server", parts[0])
+			r.SetPathValue("account", parts[1])
 			mcp.ServeHTTP(w, r)
 			return
 		}
@@ -124,43 +127,39 @@ func requireHeader(next http.Handler) http.Handler {
 	})
 }
 
-type serverView struct {
-	Name     string `json:"name"`
-	URL      string `json:"url"`
-	Endpoint string `json:"endpoint"`
-	SignedIn bool   `json:"signedIn"`
+type accountView struct {
+	Name        string `json:"name"`
+	Endpoint    string `json:"endpoint"`
+	SignedIn    bool   `json:"signedIn"`
+	Unavailable string `json:"unavailable,omitempty"`
 }
-
-type profileView struct {
-	Name    string       `json:"name"`
-	Servers []serverView `json:"servers"`
+type serverView struct {
+	Name     string        `json:"name"`
+	URL      string        `json:"url"`
+	Accounts []accountView `json:"accounts"`
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
 	out := struct {
-		Listen   string        `json:"listen"`
-		Profiles []profileView `json:"profiles"`
-	}{Listen: cfg.Listen, Profiles: []profileView{}}
-	for pname, p := range cfg.Profiles {
-		pv := profileView{Name: pname, Servers: []serverView{}}
-		for sname, srv := range p.Servers {
-			signedIn, err := s.auth.State(proxy.Key(pname, sname))
+		Listen  string       `json:"listen"`
+		Servers []serverView `json:"servers"`
+	}{Listen: cfg.Listen, Servers: []serverView{}}
+	for name, srv := range cfg.Servers {
+		view := serverView{Name: name, URL: srv.URL, Accounts: []accountView{}}
+		for _, account := range srv.Accounts {
+			signedIn, err := s.auth.State(proxy.Key(name, account))
+			a := accountView{Name: account, Endpoint: cfg.Endpoint(name, account), SignedIn: signedIn}
 			if err != nil {
-				http.Error(w, "credential store unavailable: "+err.Error(), http.StatusServiceUnavailable)
-				return
+				a.SignedIn = false
+				a.Unavailable = "credential store unavailable: " + err.Error()
 			}
-			pv.Servers = append(pv.Servers, serverView{
-				Name:     sname,
-				URL:      srv.URL,
-				Endpoint: "http://" + cfg.Listen + "/" + pname + "/" + sname + "/mcp",
-				SignedIn: signedIn,
-			})
+			view.Accounts = append(view.Accounts, a)
 		}
-		sort.Slice(pv.Servers, func(i, j int) bool { return pv.Servers[i].Name < pv.Servers[j].Name })
-		out.Profiles = append(out.Profiles, pv)
+		sort.Slice(view.Accounts, func(i, j int) bool { return view.Accounts[i].Name < view.Accounts[j].Name })
+		out.Servers = append(out.Servers, view)
 	}
-	sort.Slice(out.Profiles, func(i, j int) bool { return out.Profiles[i].Name < out.Profiles[j].Name })
+	sort.Slice(out.Servers, func(i, j int) bool { return out.Servers[i].Name < out.Servers[j].Name })
 	writeJSON(w, out)
 }
 
@@ -179,25 +178,40 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) addServer(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Profile, Name, URL string }
+	var in struct{ Name, Account, URL string }
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.mutate(w, func(c *config.Config) error { return c.SetServer(in.Profile, in.Name, in.URL) })
+	if in.Account == "" {
+		in.Account = "default"
+	}
+	s.mutate(w, func(c *config.Config) error { return c.SetServer(in.Name, in.Account, in.URL) })
 }
 
 func (s *Server) removeServer(w http.ResponseWriter, r *http.Request) {
-	profile, name := r.PathValue("profile"), r.PathValue("server")
+	name, account := r.PathValue("server"), r.PathValue("account")
 	s.mutate(w, func(c *config.Config) error {
-		if c.Server(profile, name) == nil {
-			return errors.New("no such server")
+		srv := c.Servers[name]
+		if srv == nil || (account != "" && c.Server(name, account) == nil) {
+			return errors.New("no such server/account")
 		}
-		delete(c.Profiles[profile].Servers, name)
-		if len(c.Profiles[profile].Servers) == 0 {
-			delete(c.Profiles, profile)
+		remaining := []string{}
+		for _, a := range srv.Accounts {
+			if account == "" || a == account {
+				if err := s.auth.Logout(proxy.Key(name, a)); err != nil {
+					return err
+				}
+			} else {
+				remaining = append(remaining, a)
+			}
 		}
-		return s.auth.Logout(proxy.Key(profile, name))
+		if len(remaining) == 0 {
+			delete(c.Servers, name)
+		} else {
+			srv.Accounts = remaining
+		}
+		return nil
 	})
 }
 
@@ -222,16 +236,23 @@ func (s *Server) mutate(w http.ResponseWriter, change func(*config.Config) error
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func requestTarget(r *http.Request) string {
+	target := r.PathValue("server")
+	if a := r.PathValue("account"); a != "" {
+		target += "/" + a
+	}
+	return target
+}
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	profile, name := r.PathValue("profile"), r.PathValue("server")
-	srv := s.config().Server(profile, name)
-	if srv == nil {
-		http.Error(w, "no such server", http.StatusNotFound)
+	cfg := s.config()
+	name, account, err := cfg.Resolve(requestTarget(r))
+	if err != nil {
+		http.Error(w, "no such server/account", http.StatusNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	err := s.auth.Login(ctx, proxy.Key(profile, name), srv.URL)
+	err = s.auth.Login(ctx, proxy.Key(name, account), cfg.Server(name, account).URL)
 	switch {
 	case errors.Is(err, auth.ErrNoAuthNeeded):
 		writeJSON(w, map[string]string{"result": "no sign-in needed"})
@@ -241,14 +262,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"result": "signed in"})
 	}
 }
-
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	profile, name := r.PathValue("profile"), r.PathValue("server")
-	if s.config().Server(profile, name) == nil {
-		http.Error(w, "no such server", http.StatusNotFound)
+	name, account, err := s.config().Resolve(requestTarget(r))
+	if err != nil {
+		http.Error(w, "no such server/account", http.StatusNotFound)
 		return
 	}
-	if err := s.auth.Logout(proxy.Key(profile, name)); err != nil {
+	if err := s.auth.Logout(proxy.Key(name, account)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

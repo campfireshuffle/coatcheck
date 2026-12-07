@@ -1,5 +1,4 @@
-// Command coatcheck signs in to MCP servers once and serves each one, per
-// profile, at its own local URL for every agent harness on this Mac.
+// Command coatcheck serves MCP servers at a local URL per account.
 package main
 
 import (
@@ -25,16 +24,16 @@ var version = "dev"
 
 const usage = `coatcheck: sign in to MCP servers once, use them from every harness.
 
-Usage: coatcheck <command> [options]
-Example: coatcheck status
+Usage: coatcheck <command> [arguments] [options]
+Example: coatcheck add linear https://mcp.linear.app/mcp -a work
 
 Commands:
-  serve     Run the router (brew services runs this for you)
-  status    Show profiles, servers, endpoints and sign-in state
-  add       Add a server to a profile
-  remove    Remove a server from a profile
-  login     Sign in to a server for a profile (opens the browser)
-  logout    Forget the sign-in for a server
+  serve     Run the router
+  status    Show servers, accounts, endpoints and sign-in state
+  add       Add <server> <url> [-a account]
+  remove    Remove <server>[/<account>]
+  login     Sign in to <server>/<account> (opens the browser)
+  logout    Forget the sign-in for <server>/<account>
   ui        Open the web UI
   version   Print the version (-v, --version)
 
@@ -93,13 +92,11 @@ type commandFlags struct {
 	*flag.FlagSet
 	aliases  map[string]string
 	showHelp func()
+	operands int
 }
 
 func newFlags(name, purpose, example string) *commandFlags {
-	fs := &commandFlags{
-		FlagSet: flag.NewFlagSet(name, flag.ContinueOnError),
-		aliases: make(map[string]string),
-	}
+	fs := &commandFlags{FlagSet: flag.NewFlagSet(name, flag.ContinueOnError), aliases: map[string]string{}}
 	fs.SetOutput(io.Discard)
 	fs.showHelp = func() {
 		fmt.Printf("%s\nExample: coatcheck %s\n\n", purpose, example)
@@ -118,28 +115,50 @@ func newFlags(name, purpose, example string) *commandFlags {
 	}
 	return fs
 }
-
 func (fs *commandFlags) alias(name, short string) {
 	fs.Var(fs.Lookup(name).Value, short, "")
 	fs.aliases[name] = short
 }
-
 func (fs *commandFlags) parse(args []string) error {
 	help := fs.Bool("help", false, "Show help")
 	fs.alias("help", "h")
-	if err := fs.Parse(args); err != nil {
+	var flags, operands []string
+	// flag stops at the first operand; move options ahead of positional targets.
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			operands = append(operands, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			operands = append(operands, arg)
+			continue
+		}
+		flags = append(flags, arg)
+		// Account is the only option that consumes a separate value.
+		if arg == "-a" || arg == "--account" {
+			i++
+			if i == len(args) {
+				return fs.Parse(flags)
+			}
+			flags = append(flags, args[i])
+		}
+	}
+	if err := fs.Parse(append(append(flags, "--"), operands...)); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	if fs.NArg() > fs.operands {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(fs.operands))
 	}
 	if *help {
 		fs.showHelp()
 		return flag.ErrHelp
 	}
+	if fs.NArg() != fs.operands {
+		return fmt.Errorf("%s needs %d argument(s)", fs.Name(), fs.operands)
+	}
 	return nil
 }
-
 func loadConfig() (string, *config.Config, error) {
 	path, err := config.Path()
 	if err != nil {
@@ -148,7 +167,6 @@ func loadConfig() (string, *config.Config, error) {
 	cfg, err := config.Load(path)
 	return path, cfg, err
 }
-
 func serve(args []string) error {
 	fs := newFlags("serve", "Run the router.", "serve")
 	if err := fs.parse(args); err != nil {
@@ -163,29 +181,13 @@ func serve(args []string) error {
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	return hs.ListenAndServe()
 }
-
-func targetFlag(fs *commandFlags) *string {
-	t := fs.String("target", "", "`profile/server` to use")
-	fs.alias("target", "t")
-	return t
-}
-
 func dryRunFlag(fs *commandFlags) *bool {
 	dry := fs.Bool("dry-run", false, "Preview the change")
 	fs.alias("dry-run", "d")
 	return dry
 }
-
-func splitTarget(t string) (string, string, error) {
-	profile, srv, ok := strings.Cut(t, "/")
-	if !ok || profile == "" || srv == "" {
-		return "", "", fmt.Errorf("--target must look like profile/server, got %q", t)
-	}
-	return profile, srv, nil
-}
-
 func status(args []string) error {
-	fs := newFlags("status", "Show profiles, endpoints and sign-in state.", "status")
+	fs := newFlags("status", "Show servers, accounts, endpoints and sign-in state.", "status")
 	if err := fs.parse(args); err != nil {
 		return err
 	}
@@ -194,149 +196,149 @@ func status(args []string) error {
 		return err
 	}
 	var st struct {
-		Profiles []struct {
-			Name    string
-			Servers []struct {
-				Name, URL, Endpoint string
-				SignedIn            bool
+		Servers []struct {
+			Name     string
+			Accounts []struct {
+				Name, Endpoint, Unavailable string
+				SignedIn                    bool
 			}
 		}
 	}
 	if err := call(cfg, http.MethodGet, "/api/status", "", &st); err != nil {
 		return err
 	}
-	if len(st.Profiles) == 0 {
-		fmt.Println("No servers yet. Add one: coatcheck add -t work/linear --url https://mcp.linear.app/mcp")
+	if len(st.Servers) == 0 {
+		fmt.Println("no servers")
 		return nil
 	}
-	for _, p := range st.Profiles {
-		fmt.Println(p.Name)
-		for _, s := range p.Servers {
+	for _, s := range st.Servers {
+		fmt.Println(s.Name)
+		for _, a := range s.Accounts {
 			state := "not signed in"
-			if s.SignedIn {
+			if a.SignedIn {
 				state = "signed in"
 			}
-			fmt.Printf("  %-16s %-14s %s\n", s.Name, state, s.Endpoint)
+			if a.Unavailable != "" {
+				state = "unavailable"
+			}
+			fmt.Printf("  %-16s %-14s %s\n", a.Name, state, a.Endpoint)
 		}
 	}
 	return nil
 }
-
 func add(args []string) error {
-	fs := newFlags("add", "Add a server to a profile.", "add -t work/linear -u https://mcp.linear.app/mcp")
-	target := targetFlag(fs)
-	rawURL := fs.String("url", "", "Upstream MCP server `URL`")
-	fs.alias("url", "u")
+	fs := newFlags("add", "Add a server and account.", "add linear https://mcp.linear.app/mcp -a work")
+	fs.operands = 2
+	account := fs.String("account", "default", "`account` to add")
+	fs.alias("account", "a")
 	dry := dryRunFlag(fs)
 	if err := fs.parse(args); err != nil {
 		return err
 	}
-	profile, name, err := splitTarget(*target)
-	if err != nil {
-		return err
-	}
-	if *rawURL == "" {
-		return errors.New("--url is required")
+	name, rawURL := fs.Arg(0), fs.Arg(1)
+	if *account == "" {
+		return errors.New("account must not be empty")
 	}
 	path, cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	previous := cfg.Server(profile, name)
-	if err := cfg.SetServer(profile, name, *rawURL); err != nil {
+	previous := cfg.Servers[name]
+	if err := cfg.SetServer(name, *account, rawURL); err != nil {
 		return err
 	}
-	endpoint := "http://" + cfg.Listen + "/" + profile + "/" + name + "/mcp"
+	endpoint := cfg.Endpoint(name, *account)
 	if *dry {
-		fmt.Printf("would add %s/%s → %s (served at %s)\n", profile, name, *rawURL, endpoint)
+		fmt.Printf("would add %s/%s → %s (served at %s)\n", name, *account, rawURL, endpoint)
 		return nil
 	}
-	if previous != nil && vault.Origin(previous.URL) != vault.Origin(*rawURL) {
-		if err := vault.Delete(profile + "/" + name); err != nil {
-			return fmt.Errorf("forget previous sign-in: %w", err)
+	if previous != nil && vault.Origin(previous.URL) != vault.Origin(rawURL) {
+		for _, a := range previous.Accounts {
+			if err := vault.Delete(name + "/" + a); err != nil {
+				return fmt.Errorf("forget previous sign-in: %w", err)
+			}
 		}
 	}
 	if err := cfg.Save(path); err != nil {
 		return err
 	}
 	reload(cfg)
-	fmt.Printf("added %s/%s\n  endpoint: %s\n  next: coatcheck login -t %s/%s\n", profile, name, endpoint, profile, name)
+	fmt.Printf("added %s/%s\n  endpoint: %s\n  next: coatcheck login %s/%s\n", name, *account, endpoint, name, *account)
 	return nil
 }
-
 func remove(args []string) error {
-	fs := newFlags("remove", "Remove a server and its sign-in.", "remove -t work/linear")
-	target := targetFlag(fs)
+	fs := newFlags("remove", "Remove a server or account and its sign-in.", "remove linear/work")
+	fs.operands = 1
 	dry := dryRunFlag(fs)
 	if err := fs.parse(args); err != nil {
 		return err
 	}
-	profile, name, err := splitTarget(*target)
-	if err != nil {
-		return err
-	}
+	target := fs.Arg(0)
 	_, cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	if cfg.Server(profile, name) == nil {
-		return fmt.Errorf("no server %s/%s", profile, name)
+	if strings.Contains(target, "/") {
+		if _, _, err := cfg.Resolve(target); err != nil {
+			return err
+		}
+	} else if cfg.Servers[target] == nil {
+		return fmt.Errorf("no server %q", target)
 	}
 	if *dry {
-		fmt.Printf("would remove %s/%s and its sign-in\n", profile, name)
+		fmt.Printf("would remove %s and its sign-in\n", target)
 		return nil
 	}
-	if err := call(cfg, http.MethodDelete, "/api/servers/"+profile+"/"+name, "", nil); err != nil {
+	if err := call(cfg, http.MethodDelete, "/api/servers/"+target, "", nil); err != nil {
 		return err
 	}
-	fmt.Printf("removed %s/%s\n", profile, name)
+	fmt.Printf("removed %s\n", target)
 	return nil
 }
-
 func login(args []string) error {
-	fs := newFlags("login", "Sign in to a server in your browser.", "login -t work/linear")
-	target := targetFlag(fs)
+	fs := newFlags("login", "Sign in to a server in your browser.", "login linear/work")
+	fs.operands = 1
 	if err := fs.parse(args); err != nil {
-		return err
-	}
-	profile, name, err := splitTarget(*target)
-	if err != nil {
 		return err
 	}
 	_, cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Opening the browser to sign in to %s/%s…\n", profile, name)
+	name, account, err := cfg.Resolve(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	target := name + "/" + account
+	fmt.Fprintf(os.Stderr, "Opening the browser to sign in to %s…\n", target)
 	var out struct{ Result string }
-	if err := call(cfg, http.MethodPost, "/api/login/"+profile+"/"+name, "", &out); err != nil {
+	if err := call(cfg, http.MethodPost, "/api/login/"+target, "", &out); err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s: %s\n", profile, name, out.Result)
+	fmt.Printf("%s: %s\n", target, out.Result)
 	return nil
 }
-
 func logout(args []string) error {
-	fs := newFlags("logout", "Forget the sign-in for a server.", "logout -t work/linear")
-	target := targetFlag(fs)
+	fs := newFlags("logout", "Forget the sign-in for a server account.", "logout linear/work")
+	fs.operands = 1
 	if err := fs.parse(args); err != nil {
-		return err
-	}
-	profile, name, err := splitTarget(*target)
-	if err != nil {
 		return err
 	}
 	_, cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	if err := call(cfg, http.MethodPost, "/api/logout/"+profile+"/"+name, "", nil); err != nil {
+	name, account, err := cfg.Resolve(fs.Arg(0))
+	if err != nil {
 		return err
 	}
-	fmt.Printf("signed out of %s/%s\n", profile, name)
+	target := name + "/" + account
+	if err := call(cfg, http.MethodPost, "/api/logout/"+target, "", nil); err != nil {
+		return err
+	}
+	fmt.Printf("signed out of %s\n", target)
 	return nil
 }
-
 func openUI(args []string) error {
 	fs := newFlags("ui", "Open the web UI.", "ui")
 	if err := fs.parse(args); err != nil {
@@ -350,10 +352,7 @@ func openUI(args []string) error {
 }
 
 // reload asks a running daemon to pick up config changes; it is fine if none runs.
-func reload(cfg *config.Config) {
-	_ = call(cfg, http.MethodPost, "/api/reload", "", nil)
-}
-
+func reload(cfg *config.Config) { _ = call(cfg, http.MethodPost, "/api/reload", "", nil) }
 func call(cfg *config.Config, method, path, body string, out any) error {
 	req, err := http.NewRequest(method, "http://"+cfg.Listen+path, strings.NewReader(body))
 	if err != nil {
@@ -362,7 +361,7 @@ func call(cfg *config.Config, method, path, body string, out any) error {
 	req.Header.Set(server.APIHeader, "1")
 	resp, err := (&http.Client{Timeout: 6 * time.Minute}).Do(req)
 	if err != nil {
-		return fmt.Errorf("coatcheck is not running (start it: brew services start coatcheck, or coatcheck serve)")
+		return errors.New("coatcheck is not running (start it: brew services start coatcheck, or coatcheck serve)")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

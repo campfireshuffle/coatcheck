@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, Loader2Icon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { api, type Profile, type Server } from '@/api'
+import { api, type Server, type Account } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -40,8 +40,8 @@ export default function App() {
       )}
 
       <div className="space-y-6">
-        {status.data?.profiles.length === 0 && <EmptyState />}
-        {status.data?.profiles.map((p) => <ProfileCard key={p.name} profile={p} />)}
+        {status.data?.servers.length === 0 && <EmptyState />}
+        {status.data?.servers.map((p) => <ServerCard key={p.name} server={p} />)}
         <ActivityCard />
       </div>
     </div>
@@ -58,26 +58,26 @@ function EmptyState() {
   )
 }
 
-function ProfileCard({ profile }: { profile: Profile }) {
+function ServerCard({ server }: { server: Server }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="capitalize">{profile.name}</CardTitle>
-        <CardDescription>{profile.servers.length} servers</CardDescription>
+        <CardTitle className="capitalize">{server.name}</CardTitle>
+        <CardDescription>{server.accounts.length} accounts</CardDescription>
       </CardHeader>
       <CardContent>
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Server</TableHead>
+              <TableHead>Account</TableHead>
               <TableHead>Sign-in</TableHead>
               <TableHead>Endpoint</TableHead>
               <TableHead className="w-0" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {profile.servers.map((s) => (
-              <ServerRow key={s.name} profile={profile.name} server={s} />
+            {server.accounts.map((s) => (
+              <AccountRow key={s.name} server={server} account={s} />
             ))}
           </TableBody>
         </Table>
@@ -86,41 +86,41 @@ function ProfileCard({ profile }: { profile: Profile }) {
   )
 }
 
-function ServerRow({ profile, server }: { profile: string; server: Server }) {
+function AccountRow({ server, account }: { server: Server; account: Account }) {
   const qc = useQueryClient()
   const refresh = () => qc.invalidateQueries({ queryKey: ['status'] })
 
   const login = useMutation({
-    mutationFn: () => api.login(profile, server.name),
-    onSuccess: (r) => toast.success(`${profile}/${server.name}: ${r.result}`),
+    mutationFn: () => api.login(server.name, account.name),
+    onSuccess: (r) => toast.success(`${server.name}/${account.name}: ${r.result}`),
     onError: (e) => toast.error(String(e)),
     onSettled: refresh,
   })
   const logout = useMutation({
-    mutationFn: () => api.logout(profile, server.name),
+    mutationFn: () => api.logout(server.name, account.name),
     onSettled: refresh,
   })
   const remove = useMutation({
-    mutationFn: () => api.removeServer(profile, server.name),
+    mutationFn: () => api.removeServer(server.name, account.name),
     onError: (e) => toast.error(String(e)),
     onSettled: refresh,
   })
 
   const copy = async () => {
-    await navigator.clipboard.writeText(server.endpoint)
+    await navigator.clipboard.writeText(account.endpoint)
     toast.success('Endpoint copied')
   }
 
   return (
     <TableRow>
       <TableCell>
-        <div className="font-medium">{server.name}</div>
+        <div className="font-medium">{account.name}</div>
         <div className="text-muted-foreground text-xs">{new URL(server.url).host}</div>
       </TableCell>
       <TableCell>
         <span className="inline-flex items-center gap-2 text-sm">
-          <span className={`size-2 rounded-full ${server.signedIn ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-          {server.signedIn ? 'Signed in' : 'Not signed in'}
+          <span className={`size-2 rounded-full ${account.signedIn ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+          {account.unavailable ? 'Unavailable' : account.signedIn ? 'Signed in' : 'Not signed in'}
         </span>
       </TableCell>
       <TableCell>
@@ -128,18 +128,18 @@ function ServerRow({ profile, server }: { profile: string; server: Server }) {
           onClick={copy}
           className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 font-mono text-xs tabular-nums"
         >
-          {server.endpoint}
+          {account.endpoint}
           <CopyIcon className="size-3" />
         </button>
       </TableCell>
       <TableCell>
         <div className="flex justify-end gap-1">
-          {server.signedIn ? (
+          {account.signedIn ? (
             <Button variant="ghost" size="sm" onClick={() => logout.mutate()}>
               Sign out
             </Button>
           ) : (
-            <Button size="sm" onClick={() => login.mutate()} disabled={login.isPending}>
+            <Button size="sm" onClick={() => login.mutate()} disabled={login.isPending || !!account.unavailable}>
               {login.isPending && <Loader2Icon className="animate-spin" />}
               {login.isPending ? 'Waiting for browser' : 'Sign in'}
             </Button>
@@ -147,7 +147,7 @@ function ServerRow({ profile, server }: { profile: string; server: Server }) {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={`Remove ${server.name}`}
+            aria-label={`Remove ${account.name}`}
             onClick={() => remove.mutate()}
           >
             <Trash2Icon />
@@ -163,7 +163,7 @@ function AddServerDialog() {
   const [open, setOpen] = useState(false)
   const add = useMutation({
     mutationFn: (f: FormData) =>
-      api.addServer(String(f.get('profile')), String(f.get('name')), String(f.get('url'))),
+      api.addServer(String(f.get('account')), String(f.get('name')), String(f.get('url'))),
     onSuccess: () => {
       setOpen(false)
       qc.invalidateQueries({ queryKey: ['status'] })
@@ -188,10 +188,10 @@ function AddServerDialog() {
         >
           <DialogHeader>
             <DialogTitle>Add server</DialogTitle>
-            <DialogDescription>A remote MCP server, added to a profile.</DialogDescription>
+            <DialogDescription>A remote MCP server and account.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3">
-            <Field name="profile" label="Profile" placeholder="work" />
+            <Field name="account" label="Account" placeholder="work" />
             <Field name="name" label="Name" placeholder="linear" />
           </div>
           <Field name="url" label="URL" placeholder="https://mcp.linear.app/mcp" type="url" />
@@ -254,7 +254,7 @@ function ActivityCard() {
                     {new Date(e.time).toLocaleTimeString()}
                   </TableCell>
                   <TableCell>
-                    {e.profile}/{e.server}
+                    {e.server}/{e.account}
                   </TableCell>
                   <TableCell className="font-mono text-xs">
                     {e.tool ?? e.method ?? e.http}

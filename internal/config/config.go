@@ -1,4 +1,4 @@
-// Package config loads the profiles and servers that coatcheck routes to.
+// Package config loads the servers and accounts that coatcheck routes to.
 package config
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,16 +19,13 @@ import (
 const DefaultListen = "127.0.0.1:7777"
 
 type Config struct {
-	Listen   string              `toml:"listen"`
-	Profiles map[string]*Profile `toml:"profiles"`
-}
-
-type Profile struct {
+	Listen  string             `toml:"listen"`
 	Servers map[string]*Server `toml:"servers"`
 }
 
 type Server struct {
-	URL string `toml:"url"`
+	URL      string   `toml:"url"`
+	Accounts []string `toml:"accounts"`
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -35,8 +33,8 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // shortcut: accept ASCII DNS names with letter-led final labels; use IDNA if international hosts are needed.
 var hostPattern = regexp.MustCompile(`(?i)^([a-z0-9-]+\.)*[a-z][a-z0-9-]*\.?$`)
 
-// reserved profile names collide with the API, OAuth callback and UI assets.
-var reserved = map[string]bool{"api": true, "oauth": true, "assets": true}
+// Reserved server names collide with local routes.
+var reserved = map[string]bool{"api": true, "oauth": true, "assets": true, "skills": true}
 
 // Path returns the config file location, honouring COATCHECK_CONFIG.
 func Path() (string, error) {
@@ -52,9 +50,13 @@ func Path() (string, error) {
 
 // Load reads the config file. A missing file yields an empty config.
 func Load(path string) (*Config, error) {
-	cfg := &Config{Listen: DefaultListen, Profiles: map[string]*Profile{}}
-	if _, err := toml.DecodeFile(path, cfg); err != nil && !errors.Is(err, os.ErrNotExist) {
+	cfg := &Config{Listen: DefaultListen, Servers: map[string]*Server{}}
+	meta, err := toml.DecodeFile(path, cfg)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if meta.IsDefined("profiles") {
+		return nil, errors.New("use [servers.<name>] with url and accounts, not profiles")
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -85,30 +87,50 @@ func (c *Config) Save(path string) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// Server returns the server for profile/name, or nil.
-func (c *Config) Server(profile, name string) *Server {
-	p := c.Profiles[profile]
-	if p == nil {
-		return nil
+// Server returns the server only when its account exists.
+func (c *Config) Server(name, account string) *Server {
+	s := c.Servers[name]
+	if s != nil && slices.Contains(s.Accounts, account) {
+		return s
 	}
-	return p.Servers[name]
+	return nil
 }
 
-// SetServer adds or replaces a server in a profile, creating the profile.
-func (c *Config) SetServer(profile, name, rawURL string) error {
-	if c.Profiles == nil {
-		c.Profiles = map[string]*Profile{}
+// SetServer updates the shared URL and adds an account if needed.
+func (c *Config) SetServer(name, account, rawURL string) error {
+	if c.Servers == nil {
+		c.Servers = map[string]*Server{}
 	}
-	p := c.Profiles[profile]
-	if p == nil {
-		p = &Profile{Servers: map[string]*Server{}}
-		c.Profiles[profile] = p
+	s := &Server{URL: rawURL}
+	if old := c.Servers[name]; old != nil {
+		s.Accounts = append([]string{}, old.Accounts...)
 	}
-	if p.Servers == nil {
-		p.Servers = map[string]*Server{}
+	if !slices.Contains(s.Accounts, account) {
+		s.Accounts = append(s.Accounts, account)
 	}
-	p.Servers[name] = &Server{URL: rawURL}
+	c.Servers[name] = s
 	return c.validate()
+}
+
+// Resolve accepts a bare server only when it has one account.
+func (c *Config) Resolve(target string) (string, string, error) {
+	name, account, explicit := strings.Cut(target, "/")
+	s := c.Servers[name]
+	if s == nil {
+		return "", "", fmt.Errorf("no server %q", name)
+	}
+	if !explicit && len(s.Accounts) == 1 {
+		account = s.Accounts[0]
+	}
+	if c.Server(name, account) == nil {
+		return "", "", fmt.Errorf("use %s/<account>", name)
+	}
+	return name, account, nil
+}
+
+// Endpoint derives the one local route shape.
+func (c *Config) Endpoint(name, account string) string {
+	return "http://" + c.Listen + "/" + name + "/" + account + "/mcp"
 }
 
 func (c *Config) validate() error {
@@ -118,24 +140,35 @@ func (c *Config) validate() error {
 	if err := validateListen(c.Listen); err != nil {
 		return err
 	}
-	for pname, p := range c.Profiles {
-		if reserved[pname] {
-			return fmt.Errorf("profile %q is reserved", pname)
+	for name, s := range c.Servers {
+		if reserved[name] {
+			return fmt.Errorf("server %q is reserved", name)
 		}
-		if !namePattern.MatchString(pname) {
-			return fmt.Errorf("profile %q: use lowercase letters, digits and dashes", pname)
+		if !namePattern.MatchString(name) {
+			return fmt.Errorf("server %q: use lowercase letters, digits and dashes", name)
 		}
-		for sname, s := range p.Servers {
-			if !namePattern.MatchString(sname) {
-				return fmt.Errorf("server %q: use lowercase letters, digits and dashes", sname)
+		if s == nil {
+			return fmt.Errorf("server %q is empty", name)
+		}
+		if s.Accounts == nil {
+			s.Accounts = []string{"default"}
+		}
+		if len(s.Accounts) == 0 {
+			return fmt.Errorf("server %q needs at least one account", name)
+		}
+		seen := map[string]bool{}
+		for _, account := range s.Accounts {
+			if !namePattern.MatchString(account) || seen[account] {
+				return fmt.Errorf("server %s: invalid or duplicate account %q", name, account)
 			}
-			if err := validateUpstream(s.URL); err != nil {
-				return fmt.Errorf("server %s/%s: %w", pname, sname, err)
-			}
-			u, _ := url.Parse(s.URL)
-			if u.RawQuery != "" {
-				return fmt.Errorf("server %s/%s: url must not contain a query", pname, sname)
-			}
+			seen[account] = true
+		}
+		if err := validateUpstream(s.URL); err != nil {
+			return fmt.Errorf("server %s/%s: %w", name, strings.Join(s.Accounts, ","), err)
+		}
+		u, _ := url.Parse(s.URL)
+		if u.RawQuery != "" {
+			return fmt.Errorf("server %s: url must not contain a query", name)
 		}
 	}
 	return nil

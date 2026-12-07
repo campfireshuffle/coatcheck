@@ -23,12 +23,16 @@ func TestAddOriginCredentials(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
-			if err := keyring.Set("coatcheck", "work/x", "session"); err != nil {
-				t.Fatal(err)
+			for _, account := range []string{"x", "y"} {
+				if err := keyring.Set("coatcheck", "work/"+account, "session"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			cfg := &config.Config{}
-			if err := cfg.SetServer("work", "x", "https://example.com/mcp"); err != nil {
-				t.Fatal(err)
+			for _, account := range []string{"x", "y"} {
+				if err := cfg.SetServer("work", account, "https://example.com/mcp"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			path := filepath.Join(t.TempDir(), "config.toml")
 			if err := cfg.Save(path); err != nil {
@@ -45,13 +49,15 @@ func TestAddOriginCredentials(t *testing.T) {
 			if err := add(args); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := keyring.Get("coatcheck", "work/x")
-			if tc.keep {
-				if err != nil || raw != "session" {
-					t.Fatalf("session lost: %q %v", raw, err)
+			for _, account := range []string{"x", "y"} {
+				raw, err := keyring.Get("coatcheck", "work/"+account)
+				if tc.keep {
+					if err != nil || raw != "session" {
+						t.Fatalf("%s session lost: %q %v", account, raw, err)
+					}
+				} else if !errors.Is(err, keyring.ErrNotFound) {
+					t.Fatalf("%s old-origin session retained: %q %v", account, raw, err)
 				}
-			} else if !errors.Is(err, keyring.ErrNotFound) {
-				t.Fatalf("old-origin session retained: %q %v", raw, err)
 			}
 			got, err := config.Load(path)
 			if err != nil {

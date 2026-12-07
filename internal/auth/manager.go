@@ -1,4 +1,4 @@
-// Package auth signs in to upstream MCP servers once per profile and server,
+// Package auth signs in to upstream MCP servers once per server account,
 // and hands out refreshing token sources to the proxy.
 package auth
 

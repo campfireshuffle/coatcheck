@@ -22,7 +22,7 @@ func TestRejectUnexpectedOperand(t *testing.T) {
 		{"version", "unexpected"},
 		{"--version", "unexpected"},
 		{"-v", "unexpected"},
-		{"remove", "--help", "unexpected"},
+		{"remove", "--help", "test/victim", "unexpected"},
 		{"--help", "unexpected"},
 		{"help", "unexpected", "remove"},
 	} {

@@ -9,7 +9,7 @@ import (
 
 type Event struct {
 	Time     time.Time `json:"time"`
-	Profile  string    `json:"profile"`
+	Account  string    `json:"account"`
 	Server   string    `json:"server"`
 	HTTP     string    `json:"http"`
 	Method   string    `json:"method,omitempty"`

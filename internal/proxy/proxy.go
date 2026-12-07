@@ -1,4 +1,4 @@
-// Package proxy forwards /{profile}/{server}/mcp to the upstream server,
+// Package proxy forwards /{server}/{account}/mcp to the upstream server,
 // unchanged except for the Authorization header.
 package proxy
 
@@ -30,14 +30,14 @@ type Proxy struct {
 	Log    *activity.Log
 }
 
-// Key identifies a profile's account on a server.
-func Key(profile, server string) string { return profile + "/" + server }
+// Key identifies an account on a server.
+func Key(server, account string) string { return server + "/" + account }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	profile, name := r.PathValue("profile"), r.PathValue("server")
-	srv := p.Config().Server(profile, name)
+	serverName, account := r.PathValue("server"), r.PathValue("account")
+	srv := p.Config().Server(serverName, account)
 	if srv == nil {
-		http.Error(w, fmt.Sprintf("coatcheck: no server %s/%s", profile, name), http.StatusNotFound)
+		http.Error(w, fmt.Sprintf("coatcheck: no server %s/%s", serverName, account), http.StatusNotFound)
 		return
 	}
 	upstream, err := url.Parse(srv.URL)
@@ -55,9 +55,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	method, tool := activity.Peek(body)
-	key := Key(profile, name)
+	key := Key(serverName, account)
 	start := time.Now()
-	ev := activity.Event{Time: start, Profile: profile, Server: name, HTTP: r.Method, Method: method, Tool: tool}
+	ev := activity.Event{Time: start, Account: account, Server: serverName, HTTP: r.Method, Method: method, Tool: tool}
 
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,
@@ -89,7 +89,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Not 401: that would make the harness start its own OAuth flow.
 				ev.Status = http.StatusServiceUnavailable
 				ev.Error = "sign-in needed"
-				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck login -t %s", key), http.StatusServiceUnavailable)
+				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck login %s", key), http.StatusServiceUnavailable)
 				return
 			}
 			ev.Status = http.StatusBadGateway
