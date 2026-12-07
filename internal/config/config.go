@@ -132,6 +132,10 @@ func (c *Config) validate() error {
 			if err := validateUpstream(s.URL); err != nil {
 				return fmt.Errorf("server %s/%s: %w", pname, sname, err)
 			}
+			u, _ := url.Parse(s.URL)
+			if u.RawQuery != "" {
+				return fmt.Errorf("server %s/%s: url must not contain a query", pname, sname)
+			}
 		}
 	}
 	return nil

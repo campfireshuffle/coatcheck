@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -67,27 +66,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.Host = upstream.Host
 			pr.Out.URL.Path = upstream.Path
 			pr.Out.URL.RawPath = upstream.RawPath
-			pr.Out.URL.RawQuery = upstream.RawQuery
-			fixed := make(map[string]bool)
-			for _, part := range strings.Split(upstream.RawQuery, "&") {
-				if part == "" {
-					continue
-				}
-				name, _, _ := strings.Cut(part, "=")
-				name, _ = url.QueryUnescape(name)
-				fixed[name] = true
-			}
-			for _, part := range strings.Split(pr.In.URL.RawQuery, "&") {
-				name, _, _ := strings.Cut(part, "=")
-				name, _ = url.QueryUnescape(name)
-				if fixed[name] || part == "" {
-					continue
-				}
-				if pr.Out.URL.RawQuery != "" {
-					pr.Out.URL.RawQuery += "&"
-				}
-				pr.Out.URL.RawQuery += part
-			}
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = upstream.Host
 			// Never forward the harness's own credentials or browser context.
 			pr.Out.Header.Del("Authorization")

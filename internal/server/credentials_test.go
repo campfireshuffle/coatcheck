@@ -102,7 +102,7 @@ func TestRetargetOrigin(t *testing.T) {
 					}
 				}
 			}
-			replace(first.URL + "/different?fixed=1")
+			replace(first.URL + "/different")
 			if w := credentialRequest(h, "POST", "/work/x/mcp", ""); w.Code != 200 {
 				t.Fatal(w.Code, w.Body.String())
 			}

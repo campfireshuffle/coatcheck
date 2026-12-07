@@ -15,7 +15,7 @@ func TestAddOriginCredentials(t *testing.T) {
 		name, url string
 		dry, keep bool
 	}{
-		{"same origin", "https://example.com:443/new?query=1", false, true},
+		{"same origin", "https://example.com:443/new", false, true},
 		{"new origin", "https://other.example/mcp", false, false},
 		{"new scheme", "http://localhost/mcp", false, false},
 		{"new port", "https://example.com:444/mcp", false, false},

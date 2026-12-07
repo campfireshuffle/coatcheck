@@ -18,7 +18,7 @@ func TestAcceptedURLsParseInWHATWG(t *testing.T) {
 		for _, host := range hosts {
 			for _, port := range []string{"", ":", ":0", ":1", ":443", ":00443", ":65535", ":65536", ":99999"} {
 				for _, user := range []string{"", "user:pass@", "127.0.0.1@", "user%5c@"} {
-					corpus = append(corpus, scheme+"://"+user+host+port+"/mcp?q=1#fragment")
+					corpus = append(corpus, scheme+"://"+user+host+port+"/mcp#fragment")
 				}
 			}
 		}
