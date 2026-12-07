@@ -1,6 +1,6 @@
 # Shared UI regression check
 
-Sync commit: `e557313` (`fix(ui): enlarge shared targets and respect reduced motion`).
+Sync commit: `0faf94f` (server-first status; shared controls unchanged).
 
 ## Run
 
@@ -20,7 +20,7 @@ web dependencies with `pnpm install --frozen-lockfile` if absent. It removes its
 scratch files and stops only the daemon and isolated browser sessions it starts.
 It does not change product sources, embedded assets, or Go module files.
 
-The browser mocks `/api/status` with one signed-out example server before the
+The browser mocks `/api/status` with one server with a signed-out example account before the
 first application navigation. The daemon has no configured servers, so this
 check never reads or writes the real Keychain. It does not click Sign in,
 Remove, or submit the form, and does not contact the example upstream.
@@ -85,9 +85,10 @@ this check does not replace real-device touch testing or a visual design review.
 
 ## Doctor evidence
 
-The doctor archives `648d545` and `e557313` into scratch copies. It never checks
-out another revision or mutates the worktree. Each mutant starts independently
-from `e557313`. It rebuilds and reruns the same browser check for every case.
+The doctor archives HEAD into scratch copies. It never checks out another
+revision or mutates the worktree. The baseline restores only the three shared
+controls from `648d545`, keeping the current API and app. Each property mutant
+starts independently from HEAD. It rebuilds and reruns the browser check.
 An infrastructure error cannot count as a successful rejection: each negative
 case must exit `1` and print the expected property failure.
 
@@ -112,7 +113,7 @@ FAIL: 10 violated assertions
 normal: 8 controls; floor 40; overlaps=0; scale=['.95', '.95']; translation=['0', '0', '0', '0']
 reduced: 8 controls; floor 44; overlaps=0; scale=['1', '1']; translation=['0', '0', '0', '0']
 PASS: 0 violated assertions
-PASS doctor: baseline and three property mutants rejected; e557313 accepted (22s)
+PASS doctor: baseline and three property mutants rejected; current product accepted (23s)
 ```
 
 The hit-area mutant removes the coarse-pointer minimum dimensions from Button

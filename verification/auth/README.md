@@ -7,7 +7,7 @@ verification/auth/run.sh -v
 ```
 
 The fixed-seed suite takes a few seconds and passes on synchronized product
-revision `5b944ad`. No production files are changed. It binds only
+revision `0faf94f`. No production files are changed. It binds only
 loopback ports 17820–17822 and never opens a browser or the real Keychain.
 Requirements: Go, Python 3, and `/usr/bin/curl`.
 
@@ -29,7 +29,7 @@ Expiry actions also explicitly invalidate previously issued resource tokens.
 ## Checks
 
 - `TestSeededInterleavings`: four reproducible seeds, 48 operations each, 1–3
-  profiles, and waves of 1–8 concurrent harness requests. Operations include
+  accounts on one server, and waves of 1–8 concurrent harness requests. Operations include
   requests, explicit resource-token expiry, restart, login, and logout. Each
   completed step checks P1–P5. The reference performs its own registration,
   PKCE exchange, refresh, and direct protected-resource request without using
@@ -51,12 +51,12 @@ Expiry actions also explicitly invalidate previously issued resource tokens.
 - `TestOracleMutants`: test-only boundary mutations must be detected on the
   invariant, not a setup failure or timeout.
 
-P1 checks successful requests for signed-in profiles and no unexpected browser
+P1 checks successful requests for signed-in accounts and no unexpected browser
 approvals. P2 counts every presented refresh token. P3 compares the stored token
 with the authority's latest issued token after every operation. P4 scans response
 bodies, response headers, activity API records, and captured structured logs for
 all issued access tokens; the authority separately rejects leaked harness
-Authorization. P5 checks the token's account against the requested profile.
+Authorization. P5 checks the token's account against the requested account.
 
 ## Mutation doctor
 
@@ -69,7 +69,7 @@ These mutate observed protocol/state boundaries, not production source files:
 | Restore a stale saved session after refresh | P3 newest-token persistence |
 | Put an upstream access token in a harness response | P4 token leak |
 | Send the harness Authorization directly to upstream | P4 inbound credential leak |
-| Send personal's token to work's resource | P5 cross-profile token |
+| Send personal's token to work's resource | P5 cross-account token |
 
 ### Credential-source mutation doctor
 
@@ -112,7 +112,7 @@ rather than rapidly closing and rebinding fixed ports.
 ## Fixture safety and limits
 
 `keyring.MockInit()` is mandatory. go-keyring v0.2.8's mock itself uses an
-unsynchronized map. Unmodified, cross-profile refreshes can crash that mock with
+unsynchronized map. Unmodified, cross-account refreshes can crash that mock with
 `concurrent map writes`. The runner copies the pinned dependency into a temporary
 build directory and adds a mutex to **only its mock provider**. A temporary Go
 modfile points at that copy. Neither the module cache, the production Keychain
@@ -120,7 +120,7 @@ provider, nor the repository's module files change. Running this package without
 the runner fails setup rather than silently exercising an unsafe mock.
 
 This check covers the auth manager, vault persistence, authenticated proxy and
-server login/logout wiring, synchronized at `5b944ad`. Its direct-manager call
+server login/logout wiring, synchronized at `0faf94f`. Its direct-manager call
 supplies the resource URL, and reference sessions store the same resource-origin
 binding as real sign-ins. Removing the logout target check makes
 `TestSameUpstreamProfileIsolation` fail on an unexpected 204. Removing either

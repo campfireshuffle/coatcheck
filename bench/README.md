@@ -14,9 +14,9 @@ bench/run.sh --scratch "$COATCHECK_BENCH_DIR" --port 17830
 ```
 
 The baseline takes about 40 seconds, plus build time. Synchronized product
-revision `5b944ad` passes every anchor, including real-daemon `/api/status` with
-30 servers. Mock-Keychain microbenchmarks were rerun at `a3e1da8`; the full runner
-was not rerun because it reads the real Keychain. A measured run had status maximum 0.71 ms (previously 456.67 ms).
+revision `0faf94f` passes every anchor, including real-daemon `/api/status` with
+30 accounts on one server. The full runner measured a status maximum of 0.672 ms
+and idle RSS of 13.57 MB. All six source-overlay mutants failed their named gates.
 The limit remains 20 ms, including the first request; no limit was relaxed.
 
 Requirements: the Go version in `go.mod`, macOS `ps` and Keychain access, and the
@@ -63,7 +63,7 @@ RSS / status:
 | Load added p99 | <= 5 ms | 1,500 paired requests, 50 proxied arrivals/s over 30 seconds |
 | Idle RSS | <= 30 MB | Maximum of five `ps -o rss` samples of the actual built daemon |
 | Resource growth | Goroutine and TCP deltas <= 0 | Warmed in-process counts before/after 10,000 proxied requests |
-| Status | Each call <= 20 ms | Maximum of 10 calls to the real daemon with 30 configured servers |
+| Status | Each call <= 20 ms | Maximum of 10 calls to the real daemon with 30 configured accounts |
 
 - JSON uses a minimal no-auth MCP-shaped `tools/list` request and validates the
   entire fixed JSON response, not just HTTP success. Direct and proxy request
@@ -103,8 +103,8 @@ RSS / status:
 - **Real-daemon startup performs read-only macOS Keychain lookups for 30
   non-existent items in the `coatcheck` service.** Status calls read that cached
   state, including the first request. Fixture account names use a process-specific
-  profile. The real child process cannot inherit the mock Keychain from the
-  runner's memory. The check validates 30 returned servers and refuses signed-in
+  server. The real child process cannot inherit the mock Keychain from the
+  runner's memory. The check validates 30 returned accounts and refuses signed-in
   fixture items. It never calls login, logout, add, remove, or any Keychain write
   operation. With 10 samples, nearest-rank p99 equals max. Startup lookup latency
   is outside the status budget. Credential-store failures observed during startup

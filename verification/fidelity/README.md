@@ -20,7 +20,7 @@ From the repository root:
 go test ./verification/fidelity -count=1 -v
 ```
 
-This is a measurement check, synchronized with product revision `5b944ad`.
+This is a measurement check, synchronized with product revision `0faf94f`.
 **TestQueryFidelity** passes. The full suite still exits nonzero for
 **TestLiteralResponseHeaders**, an unresolved anchor-scope question rather than
 an application defect. A typical full run takes less than one second after
@@ -45,14 +45,14 @@ Reproduce a campaign seed by adding it to the fixed seed list in TestFidelity.
 The campaign measures the query-free end-to-end invariant. The two separate
 literal-anchor probes remain reproducible regardless of campaign seed.
 
-This check uses the root Go module (synced with `5b944ad`), the pinned official
+This check uses the root Go module (synced with `0faf94f`), the pinned official
 Go SDK v1.9.0, and the existing keyring dependency.
 
 ## What is compared
 
 Each run creates a fresh official Streamable HTTP server, SDK client, connection
 pool and session. The routed run builds `internal/server.Server` in-process with
-one unauthenticated profile/server. `keyring.MockInit` prevents real Keychain
+one unauthenticated server/account. `keyring.MockInit` prevents real Keychain
 access. All listeners use `httptest` loopback listeners and close before return.
 Ports 17810 and 17811 are reserved for this check. Run its commands serially.
 Using fixed, non-ephemeral listener ports avoids occasional loopback dial
