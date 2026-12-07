@@ -9,7 +9,7 @@ trap 'exit 1' HUP INT TERM
 start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition fixed; do
   mkdir "$scratch/$case_name"
-  revision=664ae86
+  revision=e557313
   [[ $case_name != baseline ]] || revision=648d545
   git -C "$root" archive "$revision" | tar -x -C "$scratch/$case_name"
   python3 - "$scratch/$case_name" "$case_name" <<'PY'
@@ -52,4 +52,4 @@ PY
     fi
   fi
 done
-printf 'PASS doctor: baseline and three property mutants rejected; 664ae86 accepted (%ss)\n' "$((SECONDS - start))"
+printf 'PASS doctor: baseline and three property mutants rejected; e557313 accepted (%ss)\n' "$((SECONDS - start))"

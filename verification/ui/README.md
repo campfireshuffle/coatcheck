@@ -1,6 +1,6 @@
 # Shared UI regression check
 
-Sync commit: `664ae86` (`fix(ui): enlarge shared targets and respect reduced motion`).
+Sync commit: `e557313` (`fix(ui): enlarge shared targets and respect reduced motion`).
 
 ## Run
 
@@ -85,9 +85,9 @@ this check does not replace real-device touch testing or a visual design review.
 
 ## Doctor evidence
 
-The doctor archives `648d545` and `664ae86` into scratch copies. It never checks
+The doctor archives `648d545` and `e557313` into scratch copies. It never checks
 out another revision or mutates the worktree. Each mutant starts independently
-from `664ae86`. It rebuilds and reruns the same browser check for every case.
+from `e557313`. It rebuilds and reruns the same browser check for every case.
 An infrastructure error cannot count as a successful rejection: each negative
 case must exit `1` and print the expected property failure.
 
@@ -112,7 +112,7 @@ FAIL: 10 violated assertions
 normal: 8 controls; floor 40; overlaps=0; scale=['.95', '.95']; translation=['0', '0', '0', '0']
 reduced: 8 controls; floor 44; overlaps=0; scale=['1', '1']; translation=['0', '0', '0', '0']
 PASS: 0 violated assertions
-PASS doctor: baseline and three property mutants rejected; 664ae86 accepted (22s)
+PASS doctor: baseline and three property mutants rejected; e557313 accepted (22s)
 ```
 
 The hit-area mutant removes the coarse-pointer minimum dimensions from Button
