@@ -20,10 +20,11 @@ From the repository root:
 go test ./verification/fidelity -count=1 -v
 ```
 
-This is a measurement check, not a fix. On audited revision `06a4988` it exits
-nonzero for **TestQueryFidelity** and **TestLiteralResponseHeaders**. The latter
-is an anchor-scope question, not an application defect. A typical full run takes
-less than one second after compilation. Fixed seeds are 1, 7, 42 and 20250326.
+This is a measurement check, synchronized with product revision `76d571b`.
+**TestQueryFidelity** passes. The full suite still exits nonzero for
+**TestLiteralResponseHeaders**, an unresolved anchor-scope question rather than
+an application defect. A typical full run takes less than one second after
+compilation. Fixed seeds are 1, 7, 42 and 20250326.
 
 Run the passing end-to-end checks, the direct reference and the mutant doctors:
 
@@ -44,7 +45,7 @@ Reproduce a campaign seed by adding it to the fixed seed list in TestFidelity.
 The campaign measures the query-free end-to-end invariant. The two separate
 literal-anchor probes remain reproducible regardless of campaign seed.
 
-This check uses the root Go module (synced with `93aab30`), the pinned official
+This check uses the root Go module (synced with `76d571b`), the pinned official
 Go SDK v1.9.0, and the existing keyring dependency.
 
 ## What is compared
@@ -117,7 +118,7 @@ The unmutated stream still requires the real client's acknowledgment.
 
 ## Finding and question
 
-**Finding: client URL query parameters are dropped.**
+**Resolved finding: client URL query parameters reach upstream.**
 
 Shortest reproduction:
 
@@ -125,11 +126,12 @@ Shortest reproduction:
 go test ./verification/fidelity -run '^TestQueryFidelity$' -count=1 -v
 ```
 
-The direct upstream sees `cursor=client%2Fvalue&extension=1`. Through coatcheck it
-sees an empty query on initialize, subsequent requests and DELETE. The proxy's
-Rewrite assigns `pr.Out.URL.RawQuery = upstream.RawQuery` in
-`internal/proxy/proxy.go`, discarding the incoming query. An upstream that uses
-client query extensions receives the wrong request. Product code is unchanged.
+Direct and routed requests both retain
+`cursor=client%2Fvalue&extension=1` on initialize, subsequent requests and DELETE.
+The configured upstream query wins collisions by decoded key; harness-only
+pairs retain their encoding and order. `TestQueryMerge` in `internal/proxy`
+checks configured-only, client-only, duplicate and percent-encoded keys.
+Restoring the query-overwrite behavior makes these checks fail.
 
 **Question: does the literal fidelity anchor include hop-by-hop headers?**
 
@@ -150,7 +152,7 @@ for the committed differential check.
 
 This is a result for that pinned published release, not a claim about the current
 conformance repository HEAD or every protocol revision. Its passing result does
-not test the query-loss finding.
+not test query merging.
 
 ## Limits
 
@@ -159,5 +161,5 @@ It does not cover auth/refresh, resumable SSE/EventStore, network failures,
 reconnection, concurrent clients, oversized or chunked uploads, HTTP/2, gzip,
 trailers, latency budgets or arbitrary extension methods. The seeded generator
 varies order and payloads, not every protocol shape. A passing query-free
-campaign does not erase the separate query-loss finding or settle the hop-by-hop
+campaign does not replace the separate query-merge tests or settle the hop-by-hop
 question.

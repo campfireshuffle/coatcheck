@@ -13,9 +13,10 @@ Set `COATCHECK_BENCH_DIR` to your allocated scratch directory, then run:
 bench/run.sh --scratch "$COATCHECK_BENCH_DIR" --port 17830
 ```
 
-The baseline takes about 40 seconds, plus build time. It currently exits 1 because
-the real-Keychain `/api/status` check exceeds 20 ms with 30 servers. The mock-
-Keychain status reference passes. No product workaround or relaxed limit is used.
+The baseline takes about 40 seconds, plus build time. Synchronized product
+revision `76d571b` passes every anchor, including real-daemon `/api/status` with
+30 servers. A measured run had status maximum 0.71 ms (previously 456.67 ms).
+The limit remains 20 ms, including the first request; no limit was relaxed.
 
 Requirements: the Go version in `go.mod`, macOS `ps` and Keychain access, and the
 existing embedded `web/dist` assets needed by the normal binary build. Python 3 is
@@ -45,9 +46,11 @@ JSON / SSE / load:
   harness client ──direct─────────────► JSON/SSE mock
                  └─► server.Server ──► same mock
 
+Startup:
+  built coatcheck serve ──► read-only Keychain lookup × 30 ──► cached state
+
 RSS / status:
-  runner ──ps / GET /api/status──► built coatcheck serve
-                                  └─► read-only Keychain lookup × 30
+  runner ──ps / GET /api/status──► built coatcheck serve ──► cached state
 ```
 
 | Property | Gate | Measurement |
@@ -71,8 +74,8 @@ RSS / status:
   50 **proxied** requests/s; paired direct controls add another 50 upstream
   requests/s. Clients complete their queued work before the run ends. Elapsed
   duration is printed so scheduling delays are visible. The `perf-load=1` query
-  marker identifies load traffic for the error-injection doctor only; the normal
-  router replaces the upstream query from configuration.
+  marker identifies load traffic for the error-injection doctor; the normal
+  router forwards it unless the configured upstream query overrides that key.
 - SSE events contain monotonic elapsed timestamps from the shared test-process
   clock. Timing starts immediately before the upstream writes each event and ends
   when the client scans its data line. Each client receipt releases the next
@@ -96,12 +99,16 @@ RSS / status:
 - RSS is sampled after TCP-listener readiness and before any API calls. `ps`
   reports KiB, converted to bytes; the 30 MB limit is decimal (30,000,000 bytes).
   This measures initial idle RSS, not long-running or peak RSS.
-- **Real `/api/status` calls perform read-only macOS Keychain lookups for 30
-  non-existent items in the `coatcheck` service.** Fixture account names use a
-  process-specific profile. The real child process cannot inherit the mock
-  Keychain from the runner's memory. The check validates 30 returned servers and
-  refuses signed-in fixture items. It never calls login, logout, add, remove,
-  or any Keychain write operation. With 10 samples, nearest-rank p99 equals max.
+- **Real-daemon startup performs read-only macOS Keychain lookups for 30
+  non-existent items in the `coatcheck` service.** Status calls read that cached
+  state, including the first request. Fixture account names use a process-specific
+  profile. The real child process cannot inherit the mock Keychain from the
+  runner's memory. The check validates 30 returned servers and refuses signed-in
+  fixture items. It never calls login, logout, add, remove, or any Keychain write
+  operation. With 10 samples, nearest-rank p99 equals max. Startup lookup latency
+  is outside the status budget. Credential-store failures observed during startup
+  or writes surface as unavailable; unobserved external store changes do not
+  trigger a per-status Keychain read.
 - Error counts and resource-growth deltas are structural results. All latency,
   throughput, allocation, and RSS measurements depend on the machine, OS,
   runtime, scheduling, and Keychain. A failing direct reference makes a timing
@@ -130,10 +137,9 @@ bench/run.sh --scratch "$COATCHECK_BENCH_DIR" --port 17830 --fault status
 | `rss` | Retain and touch 40 MiB in the daemon | Idle RSS |
 | `status` | Sleep 25 ms at status entry | Mock-Keychain status reference maximum |
 
-The baseline status failure remains present in mutant runs. Exit 1 alone is not
-proof: check the specific assertion in the table. The status mutant deliberately
-breaks the **mock reference** as well, so its detection does not rely on the
-already-failing real-Keychain check. The resource mutant intentionally retains
+Exit 1 alone is not proof: check the specific assertion in the table. The status
+mutant deliberately breaks the **mock reference** as well as the real-daemon
+status measurement, so both must detect the injected delay. The resource mutant intentionally retains
 state until its disposable measurement process exits. Run without mutant options
 to rebuild a clean daemon afterward.
 

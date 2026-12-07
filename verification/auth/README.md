@@ -6,8 +6,8 @@ Run from the repository root:
 verification/auth/run.sh -v
 ```
 
-The fixed-seed suite takes a few seconds. It intentionally exits nonzero on
-existing product defects. No production files are changed. It binds only
+The fixed-seed suite takes a few seconds and passes on synchronized product
+revision `76d571b`. No production files are changed. It binds only
 loopback ports 17820–17822 and never opens a browser or the real Keychain.
 Requirements: Go, Python 3, and `/usr/bin/curl`.
 
@@ -41,13 +41,13 @@ Expiry actions also explicitly invalidate previously issued resource tokens.
   Each run checks that logout for a mistyped target returns 404 and that both
   configured sessions still serve requests.
 - `TestRefreshRotationWithUnchangedAccessToken`: an issuer reissues an unchanged
-  access-token string but rotates its refresh token. The direct reference passes.
-  The daemon fails P3, then reuses the stale refresh token after restart (P2) and
-  returns sign-in-needed to an already signed-in harness (P1).
+  access-token string but rotates its refresh token. Both the direct reference
+  and daemon must persist the latest refresh token and survive restart.
 - `TestLogoutDuringRefresh`: a channel gate holds a refresh response until logout
-  has deleted the saved session. The completed refresh saves the session again;
-  restart then restores that session. This is labeled QUESTION because the
-  round's anchors do not explicitly define logout versus an in-flight refresh.
+  has deleted the saved session. The in-flight request may finish, but must not
+  restore the session, including after restart.
+- `TestLogoutDuringLogin`: a channel gate holds the authorization-code exchange
+  until logout completes. The cancelled login must fail without storing a session.
 - `TestOracleMutants`: test-only boundary mutations must be detected on the
   invariant, not a setup failure or timeout.
 
@@ -70,6 +70,26 @@ These mutate observed protocol/state boundaries, not production source files:
 | Put an upstream access token in a harness response | P4 token leak |
 | Send the harness Authorization directly to upstream | P4 inbound credential leak |
 | Send personal's token to work's resource | P5 cross-profile token |
+
+### Credential-source mutation doctor
+
+```sh
+python3 verification/auth/doctor.py
+```
+
+This first requires the product tests and auth suite to pass, then runs 20
+single-source mutations through temporary Go overlays. It never edits product
+files, opens a real browser, or uses the real Keychain. Each mutation must fail
+its named test, not compilation. Logs and overlay files remain in the printed
+temporary directory, under `COATCHECK_AUTH_SCRATCH` when set.
+
+The mutations cover query passthrough/precedence; full-field persistence and
+save retry; refresh/login logout fences; cached status and unavailable-store
+reporting/retry; request, persisted-session and reconfigured origin checks;
+invalid origins and malformed sessions; transient versus rejected refreshes;
+startup warming; CLI sign-out; and pending-write state surviving reload.
+All 20 were detected on the synchronized revision. The existing boundary-mutant
+oracle above remains unchanged.
 
 ## Extended campaign
 
@@ -98,9 +118,19 @@ modfile points at that copy. Neither the module cache, the production Keychain
 provider, nor the repository's module files change. Running this package without
 the runner fails setup rather than silently exercising an unsafe mock.
 
-The logout target check covers `internal/server/server.go` (`Server.logout`),
-last synchronized at `75e3ba9`. Removing the target check makes
-`TestSameUpstreamProfileIsolation` fail on an unexpected 204.
+This check covers the auth manager, vault persistence, authenticated proxy and
+server login/logout wiring, synchronized at `76d571b`. Its direct-manager call
+supplies the resource URL, and reference sessions store the same resource-origin
+binding as real sign-ins. Removing the logout target check makes
+`TestSameUpstreamProfileIsolation` fail on an unexpected 204. Removing either
+account-identity fence makes the corresponding gated logout test fail.
+
+Companion product tests in `internal/auth`, `internal/vault`, `internal/proxy`,
+`internal/server`, and `cmd/coatcheck` cover full-field persistence, failed-save
+retry, origin changes through API/reload/restart/CLI, raw query merge precedence,
+credential-store errors, and transient-versus-rejected refresh failures. Sessions
+without an origin binding require sign-in again. Status uses startup-loaded,
+last-known state; it does not probe external Keychain changes on every request.
 
 The fixture increases the test process's HTTP idle-connection pool so long runs
 do not exhaust loopback ephemeral ports. It does not serialize product requests

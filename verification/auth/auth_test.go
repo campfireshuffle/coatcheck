@@ -56,6 +56,7 @@ type authority struct {
 	stableAccess bool
 	loginAccount string
 	refreshGate  *refreshGate
+	loginGate    *refreshGate
 }
 
 type refreshGate struct{ entered, release chan struct{} }
@@ -128,6 +129,11 @@ func (a *authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		switch r.Form.Get("grant_type") {
 		case "authorization_code":
+			if gate := a.loginGate; gate != nil {
+				a.loginGate = nil
+				close(gate.entered)
+				<-gate.release
+			}
 			code := r.Form.Get("code")
 			g, ok := a.codes[code]
 			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
@@ -387,6 +393,7 @@ func (r *rig) loginReference(p string) {
 	}
 	cfg := &oauth2.Config{ClientID: client.ID, RedirectURL: redirect, Endpoint: oauth2.Endpoint{AuthURL: issuer + "/authorize", TokenURL: issuer + "/token"}}
 	s := vault.NewSession(cfg, &oauth2.Token{AccessToken: tok.Access, RefreshToken: tok.Refresh, TokenType: "Bearer"})
+	s.ResourceOrigin = vault.Origin(r.up.URL)
 	if err := vault.Save(p+"/x", s); err != nil {
 		r.t.Fatal(err)
 	}
@@ -603,7 +610,7 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 	}
 	cancel()
 	for step := 0; step < 3; step++ {
-		source, err := manager.TokenSource(context.Background(), "work/x")
+		source, err := manager.TokenSource(context.Background(), "work/x", r.up.URL+"/work/mcp")
 		if err != nil || source == nil {
 			t.Fatalf("P1 source: %v", err)
 		}
@@ -623,7 +630,7 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 }
 
 // OAuth permits reissuing the same access token while rotating the refresh token.
-// This probe intentionally fails on a daemon that only notices access-token changes.
+// Every persisted token field must survive restart, even with stable access tokens.
 func TestRefreshRotationWithUnchangedAccessToken(t *testing.T) {
 	for _, reference := range []bool{true, false} {
 		t.Run(fmt.Sprintf("reference=%t", reference), func(t *testing.T) {

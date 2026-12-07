@@ -9,6 +9,38 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
+// A token exchange already in flight must not recreate a logged-out session.
+func TestLogoutDuringLogin(t *testing.T) {
+	r := newRig(t, 1, false)
+	gate := &refreshGate{entered: make(chan struct{}), release: make(chan struct{})}
+	r.a.mu.Lock()
+	r.a.loginGate = gate
+	r.a.mu.Unlock()
+	var release sync.Once
+	unblock := func() { release.Do(func() { close(gate.release) }) }
+	defer unblock()
+	done := make(chan int, 1)
+	go func() { status, _ := r.call("POST", "/api/login/work/x"); done <- status }()
+	select {
+	case <-gate.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("setup: login did not reach token exchange gate")
+	}
+	r.logout("work")
+	unblock()
+	select {
+	case status := <-done:
+		if status != 502 {
+			t.Fatalf("cancelled login = %d, want 502", status)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("setup: login did not finish after release")
+	}
+	if stored, err := vault.Load("work/x"); err != nil || stored != nil {
+		t.Fatalf("login restored session after logout: %v %v", stored, err)
+	}
+}
+
 // The request acquired its token source before logout. The endpoint gate makes
 // the refresh response arrive only after logout has deleted the saved session.
 func TestLogoutDuringRefresh(t *testing.T) {
@@ -47,11 +79,11 @@ func TestLogoutDuringRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored != nil {
-		t.Errorf("QUESTION logout durability: in-flight refresh resurrected the deleted session")
+		t.Errorf("logout durability: in-flight refresh resurrected the deleted session")
 	}
 	r.restart()
 	issues := r.requests([]string{"work"})
 	if len(issues) > 0 {
-		t.Errorf("QUESTION logout durability after restart: %s", strings.Join(issues, "; "))
+		t.Errorf("logout durability after restart: %s", strings.Join(issues, "; "))
 	}
 }
