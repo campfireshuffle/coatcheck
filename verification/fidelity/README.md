@@ -20,7 +20,7 @@ From the repository root:
 go test ./verification/fidelity -count=1 -v
 ```
 
-This is a measurement check, synchronized with product revision `043052b`.
+This is a measurement check, synchronized with product revision `dce42b8`.
 **TestQueryFidelity** passes. The full suite still exits nonzero for
 **TestLiteralResponseHeaders**, an unresolved anchor-scope question rather than
 an application defect. A typical full run takes less than one second after
@@ -45,7 +45,7 @@ Reproduce a campaign seed by adding it to the fixed seed list in TestFidelity.
 The campaign measures the query-free end-to-end invariant. The two separate
 literal-anchor probes remain reproducible regardless of campaign seed.
 
-This check uses the root Go module (synced with `043052b`), the pinned official
+This check uses the root Go module (synced with `dce42b8`), the pinned official
 Go SDK v1.9.0, and the existing keyring dependency.
 
 ## What is compared
@@ -131,7 +131,9 @@ Direct and routed requests both retain
 Configured upstream URLs with non-empty queries are refused.
 `TestRawQueryPassthrough` in `internal/proxy` checks byte-identical harness queries,
 including semicolons, malformed escapes, invalid UTF-8, empty names and empty
-pairs. `TestUpstreamQueryRejected` in `internal/config` checks query refusal.
+pairs. `TestRawQueryDifferential` checks 3,265 queries through direct and routed
+HTTP listeners, including `x=#%` and `x=#%GG`. Token-origin binding uses only the
+configured upstream scheme and authority, never the harness query. `TestUpstreamQueryRejected` in `internal/config` checks query refusal.
 Restoring query overwrite or removing query refusal fails the mutation doctor.
 
 **Question: does the literal fidelity anchor include hop-by-hop headers?**

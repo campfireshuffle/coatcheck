@@ -7,7 +7,7 @@ verification/auth/run.sh -v
 ```
 
 The fixed-seed suite takes a few seconds and passes on synchronized product
-revision `043052b`. No production files are changed. It binds only
+revision `dce42b8`. No production files are changed. It binds only
 loopback ports 17820–17822 and never opens a browser or the real Keychain.
 Requirements: Go, Python 3, and `/usr/bin/curl`.
 
@@ -77,18 +77,19 @@ These mutate observed protocol/state boundaries, not production source files:
 python3 verification/auth/doctor.py
 ```
 
-This first requires the product tests and auth suite to pass, then runs 20
+This first requires the product tests and auth suite to pass, then runs 21
 single-source mutations through temporary Go overlays. It never edits product
 files, opens a real browser, or uses the real Keychain. Each mutation must fail
 its named test, not compilation. Logs and overlay files remain in the printed
 temporary directory, under `COATCHECK_AUTH_SCRATCH` when set.
 
-The mutations cover raw query passthrough and configured-query refusal; full-field persistence and
+The mutations cover raw query passthrough, query-independent token-origin binding,
+and configured-query refusal; full-field persistence and
 save retry; refresh/login logout fences; cached status and unavailable-store
 reporting/retry; request, persisted-session and reconfigured origin checks;
 invalid origins and malformed sessions; transient versus rejected refreshes;
 startup warming; CLI sign-out; and pending-write state surviving reload.
-All 20 were detected on the synchronized revision. The existing boundary-mutant
+All 21 were detected on the synchronized revision. The existing boundary-mutant
 oracle above remains unchanged.
 
 ## Extended campaign
@@ -119,7 +120,7 @@ provider, nor the repository's module files change. Running this package without
 the runner fails setup rather than silently exercising an unsafe mock.
 
 This check covers the auth manager, vault persistence, authenticated proxy and
-server login/logout wiring, synchronized at `043052b`. Its direct-manager call
+server login/logout wiring, synchronized at `dce42b8`. Its direct-manager call
 supplies the resource URL, and reference sessions store the same resource-origin
 binding as real sign-ins. Removing the logout target check makes
 `TestSameUpstreamProfileIsolation` fail on an unexpected 204. Removing either
@@ -128,7 +129,10 @@ account-identity fence makes the corresponding gated logout test fail.
 Companion product tests in `internal/auth`, `internal/vault`, `internal/proxy`,
 `internal/server`, and `cmd/coatcheck` cover full-field persistence, failed-save
 retry, origin changes through API/reload/restart/CLI, byte-identical raw queries,
-configured-query refusal,
+configured-query refusal, and 3,265 direct-versus-routed raw query cases including
+literal hash plus malformed escapes (`x=#%` and `x=#%GG`). The `query-origin`
+mutant restores passing the full outgoing URL to token lookup and must fail this
+differential on a false 503. The remaining tests cover
 credential-store errors, and transient-versus-rejected refresh failures. Sessions
 without an origin binding require sign-in again. Status uses startup-loaded,
 last-known state; it does not probe external Keychain changes on every request.

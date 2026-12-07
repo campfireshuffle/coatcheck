@@ -13,6 +13,7 @@ scratch = pathlib.Path(tempfile.mkdtemp(
 ))
 print("Mutation logs:", scratch, flush=True)
 mutants=[
+('query-origin','internal/proxy/proxy.go','TokenSource(req.Context(), t.key, t.origin)','TokenSource(req.Context(), t.key, req.URL.String())','./internal/proxy','TestRawQueryDifferential'),
 ('query-pass','internal/proxy/proxy.go','pr.Out.URL.RawQuery = pr.In.URL.RawQuery','pr.Out.URL.RawQuery = upstream.RawQuery','./internal/proxy','TestRawQueryPassthrough'),
 ('upstream-query','internal/config/config.go','if u.RawQuery != "" {','if u.RawQuery != "" && false {','./internal/config','TestUpstreamQueryRejected'),
 ('all-token-fields','internal/auth/manager.go','if string(raw) != s.last {','if tok.AccessToken != s.account.session.Token.AccessToken {','./internal/auth','TestPersistEveryTokenField'),
