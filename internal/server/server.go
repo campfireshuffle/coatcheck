@@ -36,13 +36,25 @@ type Server struct {
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
-	return &Server{
+	s := &Server{
 		configPath: configPath,
 		ui:         ui,
 		cfg:        cfg,
 		auth:       auth.NewManager("http://" + cfg.Listen + "/oauth/callback"),
 		log:        activity.NewLog(500),
 	}
+	s.configureAuth(cfg)
+	return s
+}
+
+func (s *Server) configureAuth(cfg *config.Config) {
+	targets := map[string]string{}
+	for profile, p := range cfg.Profiles {
+		for name, srv := range p.Servers {
+			targets[proxy.Key(profile, name)] = srv.URL
+		}
+	}
+	s.auth.Configure(targets)
 }
 
 func (s *Server) config() *config.Config {
@@ -133,11 +145,16 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	for pname, p := range cfg.Profiles {
 		pv := profileView{Name: pname, Servers: []serverView{}}
 		for sname, srv := range p.Servers {
+			signedIn, err := s.auth.State(proxy.Key(pname, sname))
+			if err != nil {
+				http.Error(w, "credential store unavailable: "+err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			pv.Servers = append(pv.Servers, serverView{
 				Name:     sname,
 				URL:      srv.URL,
 				Endpoint: "http://" + cfg.Listen + "/" + pname + "/" + sname + "/mcp",
-				SignedIn: s.auth.SignedIn(proxy.Key(pname, sname)),
+				SignedIn: signedIn,
 			})
 		}
 		sort.Slice(pv.Servers, func(i, j int) bool { return pv.Servers[i].Name < pv.Servers[j].Name })
@@ -155,6 +172,7 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	cfg.Listen = s.cfg.Listen // the listener cannot move while running
+	s.configureAuth(cfg)
 	s.cfg = cfg
 	s.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
@@ -199,6 +217,7 @@ func (s *Server) mutate(w http.ResponseWriter, change func(*config.Config) error
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.configureAuth(cfg)
 	s.cfg = cfg
 	w.WriteHeader(http.StatusNoContent)
 }

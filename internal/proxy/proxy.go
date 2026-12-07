@@ -11,7 +11,10 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"time"
+
+	"golang.org/x/oauth2"
 
 	"github.com/campfireshuffle/coatcheck/internal/activity"
 	"github.com/campfireshuffle/coatcheck/internal/auth"
@@ -65,6 +68,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.Path = upstream.Path
 			pr.Out.URL.RawPath = upstream.RawPath
 			pr.Out.URL.RawQuery = upstream.RawQuery
+			fixed := upstream.Query()
+			for _, part := range strings.Split(pr.In.URL.RawQuery, "&") {
+				name, _, _ := strings.Cut(part, "=")
+				name, _ = url.QueryUnescape(name)
+				if _, exists := fixed[name]; exists || part == "" {
+					continue
+				}
+				if pr.Out.URL.RawQuery != "" {
+					pr.Out.URL.RawQuery += "&"
+				}
+				pr.Out.URL.RawQuery += part
+			}
 			pr.Out.Host = upstream.Host
 			// Never forward the harness's own credentials or browser context.
 			pr.Out.Header.Del("Authorization")
@@ -108,14 +123,21 @@ type tokenTransport struct {
 }
 
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	src, err := t.proxy.Auth.TokenSource(req.Context(), t.key)
+	src, err := t.proxy.Auth.TokenSource(req.Context(), t.key, req.URL.String())
+	if errors.Is(err, auth.ErrSignedOut) {
+		return nil, errSignIn
+	}
 	if err != nil {
 		return nil, err
 	}
 	if src != nil {
 		tok, err := src.Token()
 		if err != nil {
-			return nil, errSignIn
+			var rejected *oauth2.RetrieveError
+			if errors.As(err, &rejected) && rejected.ErrorCode == "invalid_grant" {
+				return nil, errSignIn
+			}
+			return nil, fmt.Errorf("refresh upstream token: %w", err)
 		}
 		tok.SetAuthHeader(req)
 	}

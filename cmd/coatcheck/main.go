@@ -17,6 +17,7 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/campfireshuffle/coatcheck/web"
 )
 
@@ -241,6 +242,7 @@ func add(args []string) error {
 	if err != nil {
 		return err
 	}
+	previous := cfg.Server(profile, name)
 	if err := cfg.SetServer(profile, name, *rawURL); err != nil {
 		return err
 	}
@@ -248,6 +250,11 @@ func add(args []string) error {
 	if *dry {
 		fmt.Printf("would add %s/%s → %s (served at %s)\n", profile, name, *rawURL, endpoint)
 		return nil
+	}
+	if previous != nil && vault.Origin(previous.URL) != vault.Origin(*rawURL) {
+		if err := vault.Delete(profile + "/" + name); err != nil {
+			return fmt.Errorf("forget previous sign-in: %w", err)
+		}
 	}
 	if err := cfg.Save(path); err != nil {
 		return err
