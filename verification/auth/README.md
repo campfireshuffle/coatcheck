@@ -99,7 +99,7 @@ provider, nor the repository's module files change. Running this package without
 the runner fails setup rather than silently exercising an unsafe mock.
 
 The logout target check covers `internal/server/server.go` (`Server.logout`),
-last synchronized at `d219f80`. Removing the target check makes
+last synchronized at `75e3ba9`. Removing the target check makes
 `TestSameUpstreamProfileIsolation` fail on an unexpected 204.
 
 The fixture increases the test process's HTTP idle-connection pool so long runs
