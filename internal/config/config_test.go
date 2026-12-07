@@ -56,7 +56,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := got.Server("personal", "slack"); s == nil || s.URL != "https://mcp.slack.com/mcp" {
-		t.Fatalf("round trip lost the server: %+v", got.Profiles)
+		t.Fatalf("round trip lost the server: %+v", got.Servers)
 	}
 	if got.Listen != DefaultListen {
 		t.Fatalf("Listen = %q, want default", got.Listen)

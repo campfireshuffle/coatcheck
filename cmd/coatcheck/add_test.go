@@ -38,7 +38,7 @@ func TestAddOriginCredentials(t *testing.T) {
 			previous := http.DefaultTransport
 			http.DefaultTransport = daemonRecorder{}
 			t.Cleanup(func() { http.DefaultTransport = previous })
-			args := []string{"-t", "work/x", "-u", tc.url}
+			args := []string{"work", tc.url, "-a", "x"}
 			if tc.dry {
 				args = append(args, "--dry-run")
 			}

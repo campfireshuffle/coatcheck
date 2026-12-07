@@ -69,7 +69,7 @@ func TestLoadInvalidEntry(t *testing.T) {
 	for _, raw := range []string{"http://10.0.0.5/mcp", "https://example.com:65536/mcp", "https://example.0x/mcp"} {
 		t.Run(raw, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")
-			original := []byte(fmt.Sprintf("[profiles.work.servers.echo]\nurl = %q\n[profiles.work.servers.valid]\nurl = 'https://example.com/mcp'\n", raw))
+			original := []byte(fmt.Sprintf("[servers.work]\nurl = %q\naccounts = ['echo']\n[servers.valid]\nurl = 'https://example.com/mcp'\n", raw))
 			if err := os.WriteFile(path, original, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -96,7 +96,7 @@ func TestValidationNames(t *testing.T) {
 		profile, name string
 		ok            bool
 	}{
-		{"api", "echo", false}, {"oauth", "echo", false}, {"assets", "echo", false}, {"", "echo", false}, {"Work", "echo", false}, {"-work", "echo", false}, {"work_x", "echo", false},
+		{"api", "echo", false}, {"oauth", "echo", false}, {"assets", "echo", false}, {"skills", "echo", false}, {"", "echo", false}, {"Work", "echo", false}, {"-work", "echo", false}, {"work_x", "echo", false},
 		{"work", "", false}, {"work", "Echo", false}, {"work", "-echo", false}, {"work", "echo_x", false}, {"0-work", "1-echo", true},
 	} {
 		t.Run(tt.profile+"/"+tt.name, func(t *testing.T) {

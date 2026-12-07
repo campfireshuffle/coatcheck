@@ -11,14 +11,14 @@ import (
 )
 
 func TestRejectUnexpectedOperand(t *testing.T) {
-	const config = "[profiles.test.servers.victim]\nurl = 'https://example.com/mcp'\n"
+	const config = "[servers.test]\nurl = 'https://example.com/mcp'\naccounts = ['victim']\n"
 	for _, args := range [][]string{
-		{"remove", "-t", "test/victim", "unexpected", "--dry-run"},
-		{"add", "-t", "test/new", "-u", "https://example.com/mcp", "unexpected", "--dry-run"},
+		{"remove", "test/victim", "unexpected", "--dry-run"},
+		{"add", "test", "https://example.com/mcp", "-a", "new", "unexpected", "--dry-run"},
 		{"status", "unexpected"},
-		{"login", "-t", "test/victim", "--", "unexpected"},
-		{"logout", "-t", "test/victim", "unexpected"},
-		{"rm", "-t", "test/victim", "unexpected"},
+		{"login", "test/victim", "--", "unexpected"},
+		{"logout", "test/victim", "unexpected"},
+		{"rm", "test/victim", "unexpected"},
 		{"version", "unexpected"},
 		{"--version", "unexpected"},
 		{"-v", "unexpected"},
@@ -64,12 +64,12 @@ func TestCLIHelp(t *testing.T) {
 		flags   []string
 	}{
 		{"serve", "Run the router", nil},
-		{"status", "Show profiles", nil},
-		{"add", "Add a server", []string{"-t, --target profile/server", "-u, --url URL", "-d, --dry-run"}},
-		{"remove", "Remove a server", []string{"-t, --target profile/server", "-d, --dry-run"}},
-		{"rm", "Remove a server", []string{"-t, --target profile/server", "-d, --dry-run"}},
-		{"login", "Sign in to a server", []string{"-t, --target profile/server"}},
-		{"logout", "Forget the sign-in", []string{"-t, --target profile/server"}},
+		{"status", "Show servers", nil},
+		{"add", "Add a server", []string{"-a, --account account", "-d, --dry-run"}},
+		{"remove", "Remove a server", []string{"-d, --dry-run"}},
+		{"rm", "Remove a server", []string{"-d, --dry-run"}},
+		{"login", "Sign in to a server", nil},
+		{"logout", "Forget the sign-in", nil},
 		{"ui", "Open the web UI", nil},
 		{"version", "Print the version", nil},
 	} {
@@ -102,8 +102,8 @@ func TestCLIFlagOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new.toml")
 	t.Setenv("COATCHECK_CONFIG", path)
 	for _, args := range [][]string{
-		{"add", "--dry-run", "-u", "https://example.com/mcp", "--target=test/new"},
-		{"add", "-t", "test/new", "--url=https://example.com/mcp", "-d"},
+		{"add", "--dry-run", "test", "https://example.com/mcp", "--account=new"},
+		{"add", "test", "https://example.com/mcp", "-a", "new", "-d"},
 	} {
 		out, err := runCLI(args...)
 		if err != nil || !strings.HasPrefix(out, "would add test/new ") {

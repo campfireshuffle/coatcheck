@@ -84,7 +84,7 @@ func TestRetargetOrigin(t *testing.T) {
 			replace := func(rawURL string) {
 				t.Helper()
 				if route == "api" {
-					body, _ := json.Marshal(map[string]string{"Profile": "work", "Name": "x", "URL": rawURL})
+					body, _ := json.Marshal(map[string]string{"Name": "work", "Account": "x", "URL": rawURL})
 					if w := credentialRequest(h, "POST", "/api/servers", string(body)); w.Code != 204 {
 						t.Fatal(w.Code, w.Body.String())
 					}
@@ -129,7 +129,7 @@ func TestCredentialStoreUnavailable(t *testing.T) {
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
 	h := New(path, cfg, nil).Handler()
 	w := credentialRequest(h, "GET", "/api/status", "")
-	if w.Code != 503 || !strings.Contains(w.Body.String(), "unavailable") || !strings.Contains(w.Body.String(), "keychain locked") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "unavailable") || !strings.Contains(w.Body.String(), "keychain locked") {
 		t.Fatalf("status hid store failure: %d %s", w.Code, w.Body.String())
 	}
 	keyring.MockInit()
