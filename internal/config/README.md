@@ -1,6 +1,6 @@
 # Config validation checks
 
-Synchronized with product commit `dcd65d4`.
+Synchronized with product commit `5e29134`.
 
 ```sh
 go test ./internal/config -count=1 -v
