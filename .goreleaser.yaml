@@ -1,0 +1,38 @@
+version: 2
+project_name: coatcheck
+
+before:
+  hooks:
+    - make web
+
+builds:
+  - main: ./cmd/coatcheck
+    env: [CGO_ENABLED=0]
+    goos: [darwin]
+    goarch: [arm64, amd64]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+brews:
+  - name: coatcheck
+    repository:
+      owner: campfireshuffle
+      name: homebrew-tap
+    directory: Formula
+    homepage: https://github.com/campfireshuffle/coatcheck
+    description: Sign in to MCP servers once and use them from every agent harness
+    install: |
+      bin.install "coatcheck"
+    service: |
+      run [opt_bin/"coatcheck", "serve"]
+      keep_alive true
+      log_path var/"log/coatcheck.log"
+      error_log_path var/"log/coatcheck.log"
+    test: |
+      system "#{bin}/coatcheck", "version"
