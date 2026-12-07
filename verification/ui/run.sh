@@ -71,7 +71,7 @@ else:
     raise SystemExit('Daemon did not become ready')
 PY
 url=http://127.0.0.1:$port
-fixture="{\"profiles\":[{\"name\":\"demo\",\"servers\":[{\"name\":\"example\",\"url\":\"https://example.com/mcp\",\"endpoint\":\"$url/demo/example/mcp\",\"signedIn\":false}]}]}"
+fixture="{\"servers\":[{\"name\":\"demo\",\"url\":\"https://example.com/mcp\",\"accounts\":[{\"name\":\"example\",\"endpoint\":\"$url/demo/example/mcp\",\"signedIn\":false}]}]}"
 for mode in normal reduced; do
   session="coatcheck-ui-$$-$mode"
   ab() { agent-browser --session "$session" --executable-path "$chrome" --headed false "$@"; }

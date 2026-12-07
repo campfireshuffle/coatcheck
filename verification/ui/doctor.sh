@@ -9,14 +9,12 @@ trap 'exit 1' HUP INT TERM
 start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition fixed; do
   mkdir "$scratch/$case_name"
-  revision=e557313
-  [[ $case_name != baseline ]] || revision=648d545
-  git -C "$root" archive "$revision" | tar -x -C "$scratch/$case_name"
+  git -C "$root" archive HEAD | tar -x -C "$scratch/$case_name"
   python3 - "$scratch/$case_name" "$case_name" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1]) / 'web/src/components/ui'
 case = sys.argv[2]
-if case == 'hit-area':
+if case in ('baseline', 'hit-area'):
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
         text = path.read_text()
@@ -52,4 +50,4 @@ PY
     fi
   fi
 done
-printf 'PASS doctor: baseline and three property mutants rejected; e557313 accepted (%ss)\n' "$((SECONDS - start))"
+printf 'PASS doctor: baseline and three property mutants rejected; current product accepted (%ss)\n' "$((SECONDS - start))"
