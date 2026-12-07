@@ -265,7 +265,7 @@ func run(ctx context.Context, seed uint64, proxied bool, mutant string, query st
 		if err != nil {
 			return out, err
 		}
-		cfg := &config.Config{Listen: route.Listener.Addr().String(), Profiles: map[string]*config.Profile{"test": {Servers: map[string]*config.Server{"mock": {URL: upstream.URL + "/mcp"}}}}}
+		cfg := &config.Config{Listen: route.Listener.Addr().String(), Servers: map[string]*config.Server{"test": {URL: upstream.URL + "/mcp", Accounts: []string{"mock"}}}}
 		h := server.New("unused", cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler()
 		route.Config.Handler = mutate(h, mutant, unblock)
 		route.Start()
