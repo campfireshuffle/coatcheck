@@ -13,16 +13,23 @@ import (
 
 func TestUIRejectsFraming(t *testing.T) {
 	ui := fstest.MapFS{
-		"index.html":      {Data: []byte("<html>UI</html>")},
-		"help/index.html": {Data: []byte("<html>Help</html>")},
+		"index.html": {Data: []byte("<html>UI</html>")},
+		"page.html":  {Data: []byte("<html>Page</html>")},
 	}
 	h := New("", &config.Config{Listen: config.DefaultListen}, ui).Handler()
-	for name, path := range map[string]string{"home": "/", "fallback": "/settings", "embedded": "/help/"} {
+	for name, tt := range map[string]struct{ path, body string }{
+		"home":     {"/", "<html>UI</html>"},
+		"fallback": {"/settings", "<html>UI</html>"},
+		"embedded": {"/page.html", "<html>Page</html>"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+config.DefaultListen+path, nil))
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+config.DefaultListen+tt.path, nil))
 			if w.Code != http.StatusOK {
-				t.Fatalf("GET %s = %d, want 200", path, w.Code)
+				t.Fatalf("GET %s = %d, want 200", tt.path, w.Code)
+			}
+			if got := w.Body.String(); got != tt.body {
+				t.Errorf("GET %s body = %q, want %q", tt.path, got, tt.body)
 			}
 			if got := w.Result().Header.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
 				t.Errorf("Content-Security-Policy = %q, want frame-ancestors 'none'", got)
