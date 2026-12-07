@@ -1,6 +1,6 @@
 # Shared UI regression check
 
-Sync commit: `0faf94f` (server-first status; shared controls unchanged).
+Sync commit: `80464bc` (server-first status; shared controls unchanged).
 
 ## Run
 
@@ -87,7 +87,7 @@ this check does not replace real-device touch testing or a visual design review.
 
 The doctor archives HEAD into scratch copies. It never checks out another
 revision or mutates the worktree. The baseline restores only the three shared
-controls from `648d545`, keeping the current API and app. Each property mutant
+controls from `6567ea5`, keeping the current API and app. Each property mutant
 starts independently from HEAD. It rebuilds and reruns the browser check.
 An infrastructure error cannot count as a successful rejection: each negative
 case must exit `1` and print the expected property failure.

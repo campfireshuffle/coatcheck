@@ -14,7 +14,7 @@ bench/run.sh --scratch "$COATCHECK_BENCH_DIR" --port 17830
 ```
 
 The baseline takes about 40 seconds, plus build time. Synchronized product
-revision `0faf94f` passes every anchor, including real-daemon `/api/status` with
+revision `80464bc` passes every anchor, including real-daemon `/api/status` with
 30 accounts on one server. The full runner measured a status maximum of 0.672 ms
 and idle RSS of 13.57 MB. All six source-overlay mutants failed their named gates.
 The limit remains 20 ms, including the first request; no limit was relaxed.
