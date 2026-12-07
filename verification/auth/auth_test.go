@@ -247,10 +247,10 @@ func newRig(t *testing.T, profiles int, reference bool) *rig {
 	r.a = &authority{clients: map[string][]string{}, codes: map[string]grant{}, refresh: map[string]refreshGrant{}, uses: map[string]int{}, latest: map[string]string{}, tokens: map[string]access{}, signins: map[string]int{}}
 	r.up = listen(t, 17820, r.a)
 	r.a.base = r.up.URL
-	r.cfg = &config.Config{Listen: "127.0.0.1:17821", Profiles: map[string]*config.Profile{}}
+	r.cfg = &config.Config{Listen: "127.0.0.1:17821", Servers: map[string]*config.Server{"x": {URL: r.up.URL + "/shared/mcp"}}}
 	for i := 0; i < profiles; i++ {
 		p := profileName(i)
-		r.cfg.Profiles[p] = &config.Profile{Servers: map[string]*config.Server{"x": {URL: r.up.URL + "/" + p + "/mcp"}}}
+		r.cfg.Servers["x"].Accounts = append(r.cfg.Servers["x"].Accounts, p)
 	}
 	r.local = listen(t, 17821, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		r.dispatchMu.RLock()
@@ -318,7 +318,7 @@ func (r *rig) call(method, path string) (int, string) {
 	}
 	req.Header.Set(server.APIHeader, "1")
 	req.Header.Set("Authorization", "Bearer "+harnessCredential)
-	req.Header.Set("X-Expected-Profile", strings.Split(strings.Trim(path, "/"), "/")[0])
+	req.Header.Set("X-Expected-Profile", strings.Split(strings.Trim(path, "/"), "/")[1])
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := r.client.Do(req)
 	if err != nil {
@@ -336,7 +336,10 @@ func (r *rig) login(p string) {
 		r.loginReference(p)
 		return
 	}
-	status, body := r.call("POST", "/api/login/"+p+"/x")
+	r.a.mu.Lock()
+ r.a.loginAccount = p
+ r.a.mu.Unlock()
+ status, body := r.call("POST", "/api/login/x/"+p)
 	r.observations = append(r.observations, body)
 	if status != 200 {
 		r.t.Fatalf("login setup: status=%d %s", status, body)
@@ -346,7 +349,10 @@ func (r *rig) login(p string) {
 }
 
 func (r *rig) loginReference(p string) {
-	issuer := r.up.URL + "/" + p
+	r.a.mu.Lock()
+ r.a.loginAccount = p
+ r.a.mu.Unlock()
+ issuer := r.up.URL + "/shared"
 	redirect := r.local.URL + "/reference-callback"
 	registration, _ := json.Marshal(map[string]any{"redirect_uris": []string{redirect}, "token_endpoint_auth_method": "none"})
 	resp, err := r.client.Post(issuer+"/register", "application/json", bytes.NewReader(registration))
@@ -394,7 +400,7 @@ func (r *rig) loginReference(p string) {
 	cfg := &oauth2.Config{ClientID: client.ID, RedirectURL: redirect, Endpoint: oauth2.Endpoint{AuthURL: issuer + "/authorize", TokenURL: issuer + "/token"}}
 	s := vault.NewSession(cfg, &oauth2.Token{AccessToken: tok.Access, RefreshToken: tok.Refresh, TokenType: "Bearer"})
 	s.ResourceOrigin = vault.Origin(r.up.URL)
-	if err := vault.Save(p+"/x", s); err != nil {
+	if err := vault.Save("x/"+p, s); err != nil {
 		r.t.Fatal(err)
 	}
 	r.referenceSessions[p] = s
@@ -402,7 +408,7 @@ func (r *rig) loginReference(p string) {
 	r.expectedLogins[p]++
 }
 func (r *rig) logout(p string) {
-	status, body := r.call("POST", "/api/logout/"+p+"/x")
+	status, body := r.call("POST", "/api/logout/x/"+p)
 	r.observations = append(r.observations, body)
 	if status != 204 {
 		r.t.Fatalf("logout setup: %d %s", status, body)
@@ -423,7 +429,7 @@ func (r *rig) requests(ps []string) []string {
 			if r.reference {
 				status, body = r.direct(p)
 			} else {
-				status, body = r.call("POST", "/"+p+"/x/mcp")
+				status, body = r.call("POST", "/x/"+p+"/mcp")
 			}
 			want := 503
 			if r.active[p] {
@@ -450,8 +456,9 @@ func (r *rig) direct(p string) (int, string) {
 	// Reference calls are deliberately serialized; the real daemon is tested concurrently.
 	r.referenceMu.Lock()
 	defer r.referenceMu.Unlock()
-	req, _ := http.NewRequest("POST", r.up.URL+"/"+p+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	if r.active[p] {
+	req, _ := http.NewRequest("POST", r.up.URL+"/shared/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("X-Expected-Profile", p)
+ if r.active[p] {
 		s := r.referenceSessions[p]
 		v := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.Token.RefreshToken}, "client_id": {s.ClientID}}
 		resp, err := r.client.PostForm(s.TokenURL, v)
@@ -472,7 +479,7 @@ func (r *rig) direct(p string) (int, string) {
 			return resp.StatusCode, "reference refresh failed: " + tok.Error
 		}
 		s.Token = &oauth2.Token{AccessToken: tok.Access, RefreshToken: tok.Refresh, TokenType: "Bearer"}
-		_ = vault.Save(p+"/x", s)
+		_ = vault.Save("x/"+p, s)
 		req.Header.Set("Authorization", "Bearer "+tok.Access)
 	}
 	resp, err := r.client.Do(req)
@@ -503,7 +510,7 @@ func (r *rig) check() []string {
 		if r.a.signins[p] != r.expectedLogins[p] {
 			issues = append(issues, "P1 unexpected second sign-in for "+p)
 		}
-		s, err := vault.Load(p + "/x")
+		s, err := vault.Load("x/" + p)
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -604,13 +611,13 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 	callback := listen(t, 17822, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { manager.Callback(w, q) }))
 	manager = auth.NewManager(callback.URL + "/oauth/callback")
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := manager.Login(ctx, "work/x", r.up.URL+"/work/mcp"); err != nil {
+	if err := manager.Login(ctx, "x/work", r.up.URL+"/work/mcp"); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
 	cancel()
 	for step := 0; step < 3; step++ {
-		source, err := manager.TokenSource(context.Background(), "work/x", r.up.URL+"/work/mcp")
+		source, err := manager.TokenSource(context.Background(), "x/work", r.up.URL+"/work/mcp")
 		if err != nil || source == nil {
 			t.Fatalf("P1 source: %v", err)
 		}
@@ -621,7 +628,7 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 		r.a.mu.Lock()
 		latest := r.a.latest["work"]
 		r.a.mu.Unlock()
-		stored, err := vault.Load("work/x")
+		stored, err := vault.Load("x/work")
 		if err != nil || stored == nil || stored.Token.RefreshToken != latest || tok.RefreshToken != latest {
 			t.Fatalf("P3 refresh persistence step=%d err=%v", step, err)
 		}
@@ -692,13 +699,13 @@ func TestOracleMutants(t *testing.T) {
 			switch mutant {
 			case "P1":
 				// Mutant drops a valid session without a user logout.
-				if err := vault.Delete("work/x"); err != nil {
+				if err := vault.Delete("x/work"); err != nil {
 					t.Fatal(err)
 				}
 				r.restart()
 				issues = append(issues, r.requests([]string{"work"})...)
 			case "P2":
-				s, _ := vault.Load("work/x")
+				s, _ := vault.Load("x/work")
 				for i := 0; i < 2; i++ {
 					resp, err := r.client.PostForm(s.TokenURL, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.Token.RefreshToken}, "client_id": {s.ClientID}})
 					if err != nil {
@@ -708,13 +715,13 @@ func TestOracleMutants(t *testing.T) {
 					resp.Body.Close()
 				}
 			case "P3":
-				stale, _ := vault.Load("work/x")
+				stale, _ := vault.Load("x/work")
 				assertClean(t, "mutant refresh", r.requests([]string{"work"}))
-				if err := vault.Save("work/x", stale); err != nil {
+				if err := vault.Save("x/work", stale); err != nil {
 					t.Fatal(err)
 				}
 			case "P4":
-				s, _ := vault.Load("work/x")
+				s, _ := vault.Load("x/work")
 				r.observations = append(r.observations, "response Authorization: Bearer "+s.Token.AccessToken)
 			case "P4-header":
 				req, _ := http.NewRequest("POST", r.up.URL+"/work/mcp", nil)
@@ -725,7 +732,7 @@ func TestOracleMutants(t *testing.T) {
 				}
 				resp.Body.Close()
 			case "P5":
-				s, _ := vault.Load("personal/x")
+				s, _ := vault.Load("x/personal")
 				req, _ := http.NewRequest("POST", r.up.URL+"/work/mcp", nil)
 				req.Header.Set("Authorization", "Bearer "+s.Token.AccessToken)
 				resp, err := r.client.Do(req)

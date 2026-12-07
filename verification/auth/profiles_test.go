@@ -9,9 +9,7 @@ func TestSameUpstreamProfileIsolation(t *testing.T) {
 	r := newRig(t, 2, false)
 	// Both accounts really use the same MCP URL and OAuth issuer. The mock user's
 	// selected browser identity, not a different server URL, distinguishes them.
-	for _, p := range []string{"work", "personal"} {
-		r.cfg.Profiles[p].Servers["x"].URL = r.up.URL + "/shared/mcp"
-	}
+	r.cfg.Servers["x"].URL = r.up.URL + "/shared/mcp"
 	r.restart()
 	for _, p := range []string{"work", "personal"} {
 		r.a.mu.Lock()
@@ -22,7 +20,7 @@ func TestSameUpstreamProfileIsolation(t *testing.T) {
 	r.a.mu.Lock()
 	r.a.loginAccount = ""
 	r.a.mu.Unlock()
-	if status, body := r.call(http.MethodPost, "/api/logout/work/typo"); status != http.StatusNotFound {
+	if status, body := r.call(http.MethodPost, "/api/logout/x/typo"); status != http.StatusNotFound {
 		t.Fatalf("logout of mistyped target = %d %q, want 404", status, body)
 	}
 	for step := 0; step < 4; step++ {

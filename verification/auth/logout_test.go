@@ -20,7 +20,7 @@ func TestLogoutDuringLogin(t *testing.T) {
 	unblock := func() { release.Do(func() { close(gate.release) }) }
 	defer unblock()
 	done := make(chan int, 1)
-	go func() { status, _ := r.call("POST", "/api/login/work/x"); done <- status }()
+	go func() { status, _ := r.call("POST", "/api/login/x/work"); done <- status }()
 	select {
 	case <-gate.entered:
 	case <-time.After(10 * time.Second):
@@ -36,7 +36,7 @@ func TestLogoutDuringLogin(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("setup: login did not finish after release")
 	}
-	if stored, err := vault.Load("work/x"); err != nil || stored != nil {
+	if stored, err := vault.Load("x/work"); err != nil || stored != nil {
 		t.Fatalf("login restored session after logout: %v %v", stored, err)
 	}
 }
@@ -54,14 +54,14 @@ func TestLogoutDuringRefresh(t *testing.T) {
 	unblock := func() { release.Do(func() { close(gate.release) }) }
 	defer unblock()
 	done := make(chan int, 1)
-	go func() { status, _ := r.call("POST", "/work/x/mcp"); done <- status }()
+	go func() { status, _ := r.call("POST", "/x/work/mcp"); done <- status }()
 	select {
 	case <-gate.entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("setup: request did not reach refresh gate")
 	}
 	r.logout("work")
-	stored, err := vault.Load("work/x")
+	stored, err := vault.Load("x/work")
 	if err != nil || stored != nil {
 		t.Fatalf("setup: logout failed to delete session: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestLogoutDuringRefresh(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("setup: refresh did not finish after release")
 	}
-	stored, err = vault.Load("work/x")
+	stored, err = vault.Load("x/work")
 	if err != nil {
 		t.Fatal(err)
 	}
