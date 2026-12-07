@@ -31,7 +31,7 @@ mutants=[
 ('rejected-grant','internal/proxy/proxy.go','rejected.ErrorCode == "invalid_grant"','false && rejected.ErrorCode == "invalid_grant"','./internal/server','TestRefreshFailureCause/rejected'),
 ('startup-preload','internal/server/server.go','s.configureAuth(cfg)\n\treturn s','return s','./internal/server','TestStatusUsesLoadedState'),
 ('unavailable-retry','internal/auth/manager.go','a.err != nil && a.handler == nil','false && a.err != nil && a.handler == nil','./internal/server','TestCredentialStoreUnavailable'),
-('cli-origin','cmd/coatcheck/main.go','if previous != nil && vault.Origin(previous.URL) != vault.Origin(*rawURL) {','if false && previous != nil && vault.Origin(previous.URL) != vault.Origin(*rawURL) {','./cmd/coatcheck','TestAddOriginCredentials'),
+('cli-origin','cmd/coatcheck/main.go','if previous != nil && vault.Origin(previous.URL) != vault.Origin(rawURL) {','if false && previous != nil && vault.Origin(previous.URL) != vault.Origin(rawURL) {','./cmd/coatcheck','TestAddOriginCredentials'),
 ('save-status','internal/auth/manager.go','s.account.err = err','s.account.err = nil','./internal/auth','TestSaveFailureRetriesBeforeUse'),
 ('pending-refresh-lifetime','internal/auth/manager.go','a.err != nil && a.handler == nil','a.err != nil','./internal/auth','TestSaveFailureRetriesBeforeUse'),
 ]

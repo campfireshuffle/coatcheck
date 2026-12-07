@@ -337,9 +337,9 @@ func (r *rig) login(p string) {
 		return
 	}
 	r.a.mu.Lock()
- r.a.loginAccount = p
- r.a.mu.Unlock()
- status, body := r.call("POST", "/api/login/x/"+p)
+	r.a.loginAccount = p
+	r.a.mu.Unlock()
+	status, body := r.call("POST", "/api/login/x/"+p)
 	r.observations = append(r.observations, body)
 	if status != 200 {
 		r.t.Fatalf("login setup: status=%d %s", status, body)
@@ -350,9 +350,9 @@ func (r *rig) login(p string) {
 
 func (r *rig) loginReference(p string) {
 	r.a.mu.Lock()
- r.a.loginAccount = p
- r.a.mu.Unlock()
- issuer := r.up.URL + "/shared"
+	r.a.loginAccount = p
+	r.a.mu.Unlock()
+	issuer := r.up.URL + "/shared"
 	redirect := r.local.URL + "/reference-callback"
 	registration, _ := json.Marshal(map[string]any{"redirect_uris": []string{redirect}, "token_endpoint_auth_method": "none"})
 	resp, err := r.client.Post(issuer+"/register", "application/json", bytes.NewReader(registration))
@@ -458,7 +458,7 @@ func (r *rig) direct(p string) (int, string) {
 	defer r.referenceMu.Unlock()
 	req, _ := http.NewRequest("POST", r.up.URL+"/shared/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	req.Header.Set("X-Expected-Profile", p)
- if r.active[p] {
+	if r.active[p] {
 		s := r.referenceSessions[p]
 		v := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.Token.RefreshToken}, "client_id": {s.ClientID}}
 		resp, err := r.client.PostForm(s.TokenURL, v)
