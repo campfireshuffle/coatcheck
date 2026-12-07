@@ -24,8 +24,8 @@ var version = "dev"
 
 const usage = `coatcheck: sign in to MCP servers once, use them from every harness.
 
-Usage:
-  coatcheck <command> [options]
+Usage: coatcheck <command> [options]
+Example: coatcheck status
 
 Commands:
   serve     Run the router (brew services runs this for you)
@@ -35,9 +35,10 @@ Commands:
   login     Sign in to a server for a profile (opens the browser)
   logout    Forget the sign-in for a server
   ui        Open the web UI
-  version   Print the version
+  version   Print the version (-v, --version)
 
-Run "coatcheck <command> --help" for a command's options.
+  -h, --help  Show help (or run coatcheck help <command>)
+
 Config: ~/.config/coatcheck/config.toml (override with COATCHECK_CONFIG).
 `
 
@@ -47,6 +48,9 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	if cmd == "help" && len(args) == 1 && !strings.HasPrefix(args[0], "-") {
+		cmd, args = args[0], []string{"--help"}
+	}
 	var err error
 	switch cmd {
 	case "serve":
@@ -64,19 +68,75 @@ func main() {
 	case "ui":
 		err = openUI(args)
 	case "version", "--version", "-v":
-		fmt.Println(version)
+		fs := newFlags("version", "Print the version.", "version")
+		if err = fs.parse(args); err == nil {
+			fmt.Println(version)
+		}
 	case "help", "--help", "-h":
-		fmt.Print(usage)
+		fs := newFlags("help", "", "")
+		fs.showHelp = func() { fmt.Print(usage) }
+		if err = fs.parse(args); err == nil {
+			fs.showHelp()
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "coatcheck: unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
-	if err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(os.Stderr, "coatcheck:", err)
-		}
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, "coatcheck:", err)
 		os.Exit(1)
 	}
+}
+
+type commandFlags struct {
+	*flag.FlagSet
+	aliases  map[string]string
+	showHelp func()
+}
+
+func newFlags(name, purpose, example string) *commandFlags {
+	fs := &commandFlags{
+		FlagSet: flag.NewFlagSet(name, flag.ContinueOnError),
+		aliases: make(map[string]string),
+	}
+	fs.SetOutput(io.Discard)
+	fs.showHelp = func() {
+		fmt.Printf("%s\nExample: coatcheck %s\n\n", purpose, example)
+		fs.VisitAll(func(f *flag.Flag) {
+			short, ok := fs.aliases[f.Name]
+			if !ok {
+				return
+			}
+			label := "-" + short + ", --" + f.Name
+			value, description := flag.UnquoteUsage(f)
+			if value != "" {
+				label += " " + value
+			}
+			fmt.Printf("  %-27s  %s\n", label, description)
+		})
+	}
+	return fs
+}
+
+func (fs *commandFlags) alias(name, short string) {
+	fs.Var(fs.Lookup(name).Value, short, "")
+	fs.aliases[name] = short
+}
+
+func (fs *commandFlags) parse(args []string) error {
+	help := fs.Bool("help", false, "Show help")
+	fs.alias("help", "h")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if *help {
+		fs.showHelp()
+		return flag.ErrHelp
+	}
+	return nil
 }
 
 func loadConfig() (string, *config.Config, error) {
@@ -89,8 +149,8 @@ func loadConfig() (string, *config.Config, error) {
 }
 
 func serve(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlags("serve", "Run the router.", "serve")
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	path, cfg, err := loadConfig()
@@ -103,11 +163,16 @@ func serve(args []string) error {
 	return hs.ListenAndServe()
 }
 
-// targetFlag registers --target/-t, a profile/server pair.
-func targetFlag(fs *flag.FlagSet) *string {
-	t := fs.String("target", "", "profile/server, e.g. work/linear")
-	fs.StringVar(t, "t", "", "shorthand for --target")
+func targetFlag(fs *commandFlags) *string {
+	t := fs.String("target", "", "`profile/server` to use")
+	fs.alias("target", "t")
 	return t
+}
+
+func dryRunFlag(fs *commandFlags) *bool {
+	dry := fs.Bool("dry-run", false, "Preview the change")
+	fs.alias("dry-run", "d")
+	return dry
 }
 
 func splitTarget(t string) (string, string, error) {
@@ -119,8 +184,8 @@ func splitTarget(t string) (string, string, error) {
 }
 
 func status(args []string) error {
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlags("status", "Show profiles, endpoints and sign-in state.", "status")
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	_, cfg, err := loadConfig()
@@ -157,12 +222,12 @@ func status(args []string) error {
 }
 
 func add(args []string) error {
-	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+	fs := newFlags("add", "Add a server to a profile.", "add -t work/linear -u https://mcp.linear.app/mcp")
 	target := targetFlag(fs)
-	rawURL := fs.String("url", "", "upstream MCP server URL")
-	fs.StringVar(rawURL, "u", "", "shorthand for --url")
-	dry := fs.Bool("dry-run", false, "print the change without saving it")
-	if err := fs.Parse(args); err != nil {
+	rawURL := fs.String("url", "", "Upstream MCP server `URL`")
+	fs.alias("url", "u")
+	dry := dryRunFlag(fs)
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	profile, name, err := splitTarget(*target)
@@ -193,10 +258,10 @@ func add(args []string) error {
 }
 
 func remove(args []string) error {
-	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
+	fs := newFlags("remove", "Remove a server and its sign-in.", "remove -t work/linear")
 	target := targetFlag(fs)
-	dry := fs.Bool("dry-run", false, "print the change without saving it")
-	if err := fs.Parse(args); err != nil {
+	dry := dryRunFlag(fs)
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	profile, name, err := splitTarget(*target)
@@ -222,9 +287,9 @@ func remove(args []string) error {
 }
 
 func login(args []string) error {
-	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	fs := newFlags("login", "Sign in to a server in your browser.", "login -t work/linear")
 	target := targetFlag(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	profile, name, err := splitTarget(*target)
@@ -245,9 +310,9 @@ func login(args []string) error {
 }
 
 func logout(args []string) error {
-	fs := flag.NewFlagSet("logout", flag.ContinueOnError)
+	fs := newFlags("logout", "Forget the sign-in for a server.", "logout -t work/linear")
 	target := targetFlag(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	profile, name, err := splitTarget(*target)
@@ -266,8 +331,8 @@ func logout(args []string) error {
 }
 
 func openUI(args []string) error {
-	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlags("ui", "Open the web UI.", "ui")
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	_, cfg, err := loadConfig()
