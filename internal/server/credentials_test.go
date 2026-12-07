@@ -136,7 +136,7 @@ func TestCredentialStoreUnavailable(t *testing.T) {
 	if w := credentialRequest(h, "POST", "/api/reload", ""); w.Code != 204 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := credentialRequest(h, "GET", "/api/status", ""); w.Code != 200 {
+	if w := credentialRequest(h, "GET", "/api/status", ""); w.Code != 200 || strings.Contains(w.Body.String(), "unavailable") {
 		t.Fatalf("reload did not retry unavailable store: %d %s", w.Code, w.Body.String())
 	}
 }
