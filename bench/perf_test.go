@@ -109,7 +109,7 @@ func newFixture(tb testing.TB) *fixture {
 		io.WriteString(w, responseBody)
 	}), state)
 	f.direct = upstream + "/mcp"
-	f.cfg = &config.Config{Listen: fmt.Sprintf("127.0.0.1:%d", port(tb)+2), Profiles: map[string]*config.Profile{}}
+	f.cfg = &config.Config{Listen: fmt.Sprintf("127.0.0.1:%d", port(tb)+2), Servers: map[string]*config.Server{}}
 	profile := fmt.Sprintf("perf-check-%d", os.Getpid())
 	for i := 0; i < 30; i++ {
 		if err := f.cfg.SetServer(profile, fmt.Sprintf("server-%02d", i), f.direct); err != nil {
@@ -375,7 +375,7 @@ func daemon(t *testing.T, f *fixture) {
 	if scratch == "" {
 		t.Fatal("COATCHECK_BENCH_DIR is required")
 	}
-	cfg := &config.Config{Listen: fmt.Sprintf("127.0.0.1:%d", port(t)), Profiles: f.cfg.Profiles}
+	cfg := &config.Config{Listen: fmt.Sprintf("127.0.0.1:%d", port(t)), Servers: f.cfg.Servers}
 	path := filepath.Join(scratch, "config.toml")
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
@@ -447,18 +447,18 @@ func daemon(t *testing.T, f *fixture) {
 			t.Fatalf("status failed: %d %v", resp.StatusCode, err)
 		}
 		var status struct {
-			Profiles []struct {
-				Servers []struct{ SignedIn bool }
+			Servers []struct {
+				Accounts []struct{ SignedIn bool; Unavailable string }
 			}
 		}
 		if err := json.Unmarshal(body, &status); err != nil {
 			t.Fatal(err)
 		}
 		count := 0
-		for _, profile := range status.Profiles {
-			for _, srv := range profile.Servers {
+		for _, profile := range status.Servers {
+			for _, srv := range profile.Accounts {
 				count++
-				if srv.SignedIn {
+				if srv.Unavailable != "" { t.Fatal(srv.Unavailable) }; if srv.SignedIn {
 					t.Fatal("fixture key unexpectedly exists in real Keychain; choose a fresh profile")
 				}
 			}
