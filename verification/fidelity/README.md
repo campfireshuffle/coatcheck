@@ -17,7 +17,7 @@ official go-sdk client ── server.Server ──────┘
 From the repository root:
 
 ```sh
-go test -modfile=verification/fidelity/check.mod ./verification/fidelity -count=1 -v
+go test ./verification/fidelity -count=1 -v
 ```
 
 This is a measurement check, not a fix. On audited revision `06a4988` it exits
@@ -28,13 +28,13 @@ less than one second after compilation. Fixed seeds are 1, 7, 42 and 20250326.
 Run the passing end-to-end checks, the direct reference and the mutant doctors:
 
 ```sh
-go test -modfile=verification/fidelity/check.mod ./verification/fidelity -run 'TestFidelity|TestReference|TestDoctors' -count=1 -v
+go test ./verification/fidelity -run 'TestFidelity|TestReference|TestDoctors' -count=1 -v
 ```
 
 Run a fresh-seed campaign:
 
 ```sh
-go test -modfile=verification/fidelity/check.mod ./verification/fidelity -run '^TestFreshSeeds$' -fidelity-soak=10m -timeout=12m -v
+go test ./verification/fidelity -run '^TestFreshSeeds$' -fidelity-soak=10m -timeout=12m -v
 ```
 
 The log prints the initial seed, every subsequent seed and the final count.
@@ -44,10 +44,8 @@ Reproduce a campaign seed by adding it to the fixed seed list in TestFidelity.
 The campaign measures the query-free end-to-end invariant. The two separate
 literal-anchor probes remain reproducible regardless of campaign seed.
 
-`check.mod` and `check.sum` are alternate module files for this check. Importing
-the SDK's `mcp` package needs three indirect modules absent from the product's
-module file. No product dependency files need changing. Everything uses stdlib,
-the pinned official go-sdk v1.9.0 and the existing keyring dependency.
+This check uses the root Go module (synced with `93aab30`), the pinned official
+Go SDK v1.9.0, and the existing keyring dependency.
 
 ## What is compared
 
@@ -124,7 +122,7 @@ The unmutated stream still requires the real client's acknowledgment.
 Shortest reproduction:
 
 ```sh
-go test -modfile=verification/fidelity/check.mod ./verification/fidelity -run '^TestQueryFidelity$' -count=1 -v
+go test ./verification/fidelity -run '^TestQueryFidelity$' -count=1 -v
 ```
 
 The direct upstream sees `cursor=client%2Fvalue&extension=1`. Through coatcheck it
