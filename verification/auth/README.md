@@ -7,7 +7,7 @@ verification/auth/run.sh -v
 ```
 
 The fixed-seed suite takes a few seconds and passes on synchronized product
-revision `dce42b8`. No production files are changed. It binds only
+revision `5b944ad`. No production files are changed. It binds only
 loopback ports 17820–17822 and never opens a browser or the real Keychain.
 Requirements: Go, Python 3, and `/usr/bin/curl`.
 
@@ -120,7 +120,7 @@ provider, nor the repository's module files change. Running this package without
 the runner fails setup rather than silently exercising an unsafe mock.
 
 This check covers the auth manager, vault persistence, authenticated proxy and
-server login/logout wiring, synchronized at `dce42b8`. Its direct-manager call
+server login/logout wiring, synchronized at `5b944ad`. Its direct-manager call
 supplies the resource URL, and reference sessions store the same resource-origin
 binding as real sign-ins. Removing the logout target check makes
 `TestSameUpstreamProfileIsolation` fail on an unexpected 204. Removing either

@@ -20,7 +20,7 @@ From the repository root:
 go test ./verification/fidelity -count=1 -v
 ```
 
-This is a measurement check, synchronized with product revision `dce42b8`.
+This is a measurement check, synchronized with product revision `5b944ad`.
 **TestQueryFidelity** passes. The full suite still exits nonzero for
 **TestLiteralResponseHeaders**, an unresolved anchor-scope question rather than
 an application defect. A typical full run takes less than one second after
@@ -45,7 +45,7 @@ Reproduce a campaign seed by adding it to the fixed seed list in TestFidelity.
 The campaign measures the query-free end-to-end invariant. The two separate
 literal-anchor probes remain reproducible regardless of campaign seed.
 
-This check uses the root Go module (synced with `dce42b8`), the pinned official
+This check uses the root Go module (synced with `5b944ad`), the pinned official
 Go SDK v1.9.0, and the existing keyring dependency.
 
 ## What is compared

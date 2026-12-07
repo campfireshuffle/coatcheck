@@ -14,8 +14,8 @@ bench/run.sh --scratch "$COATCHECK_BENCH_DIR" --port 17830
 ```
 
 The baseline takes about 40 seconds, plus build time. Synchronized product
-revision `76d571b` passes every anchor, including real-daemon `/api/status` with
-30 servers. Mock-Keychain microbenchmarks were rerun at `043052b`; the full runner
+revision `5b944ad` passes every anchor, including real-daemon `/api/status` with
+30 servers. Mock-Keychain microbenchmarks were rerun at `a3e1da8`; the full runner
 was not rerun because it reads the real Keychain. A measured run had status maximum 0.71 ms (previously 456.67 ms).
 The limit remains 20 ms, including the first request; no limit was relaxed.
 
