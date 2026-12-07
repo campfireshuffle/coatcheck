@@ -10,11 +10,16 @@ start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition fixed; do
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD | tar -x -C "$scratch/$case_name"
+  if [[ $case_name == baseline ]]; then
+    for component in button input dialog; do
+      git -C "$root" show "648d545:web/src/components/ui/$component.tsx" > "$scratch/$case_name/web/src/components/ui/$component.tsx"
+    done
+  fi
   python3 - "$scratch/$case_name" "$case_name" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1]) / 'web/src/components/ui'
 case = sys.argv[2]
-if case in ('baseline', 'hit-area'):
+if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
         text = path.read_text()
