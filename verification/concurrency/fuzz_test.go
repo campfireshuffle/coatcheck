@@ -675,11 +675,11 @@ type statusView struct {
 }
 
 type statusServer struct {
-	ID          string `json:"id"`
-	URL         string `json:"url"`
+	ID          string   `json:"id"`
+	URL         string   `json:"url"`
 	Profiles    []string `json:"profiles"`
-	SignedIn    bool   `json:"signedIn"`
-	Unavailable string `json:"unavailable"`
+	SignedIn    bool     `json:"signedIn"`
+	Unavailable string   `json:"unavailable"`
 }
 
 func (h *harness) status() statusView {
