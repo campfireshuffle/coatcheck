@@ -1,4 +1,8 @@
-// Package vault keeps OAuth sessions in the macOS Keychain.
+// Package vault keeps OAuth sessions safe at rest.
+//
+// By default each session is a macOS Keychain item. After UseFiles, the
+// Keychain holds one random key and each session is a file encrypted with it,
+// so sessions of any size fit and the Keychain gains a single item.
 //
 // go-keyring drives /usr/bin/security, so Keychain access rules point at
 // Apple's binary and survive CoatCheck upgrades without new prompts.
@@ -62,7 +66,7 @@ func NewSession(cfg *oauth2.Config, tok *oauth2.Token) *Session {
 
 // Load returns the stored session for key, or nil if there is none.
 func Load(key string) (*Session, error) {
-	raw, err := keyring.Get(service, key)
+	raw, err := get(key)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil, nil
 	}
@@ -109,11 +113,11 @@ func Save(key string, s *Session) error {
 	if err != nil {
 		return err
 	}
-	return keyring.Set(service, key, string(raw))
+	return set(key, string(raw))
 }
 
 func Delete(key string) error {
-	err := keyring.Delete(service, key)
+	err := remove(key)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}

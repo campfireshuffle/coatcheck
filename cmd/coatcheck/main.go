@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/campfireshuffle/coatcheck/web"
 )
 
@@ -192,6 +194,11 @@ func serve(args []string) error {
 	}
 	path, cfg, err := loadServeConfig()
 	if err != nil {
+		return err
+	}
+	// Sessions live next to the config, so a throwaway COATCHECK_CONFIG never
+	// touches the real ones.
+	if err := vault.UseFiles(filepath.Join(filepath.Dir(path), "sessions")); err != nil {
 		return err
 	}
 	srv := server.New(path, cfg, web.Dist())

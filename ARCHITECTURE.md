@@ -99,9 +99,16 @@ Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
 issuer discovery, dynamic client registration and PKCE. The browser redirect
 comes back to `/v1/oauth/callback`.
 
-- Sessions live in the macOS Keychain under the service `coatcheck`, each under
-  a new random id. Saving the config with that id in the membership's
-  `credential` is what signs it in. Renames never touch the Keychain.
+- Each session is saved under a new random id. Saving the config with that id
+  in the membership's `credential` is what signs it in. Renames never touch
+  the session.
+- The daemon keeps sessions as files in `sessions/` next to the config (`0700`,
+  each file `0600`), encrypted with AES-256-GCM under one random key. That key
+  is the only Keychain item, under the service `coatcheck`. Each file is bound
+  to its id, so a file renamed to another id does not decrypt. Files have no
+  size limit, which the Keychain's `security` command has (about 4 KB). A
+  session from an older version, still a Keychain item, moves to a file the
+  first time it is read.
 - Sign-out, removal and a change of origin drop the reference from the config,
   which signs out. Once the config is saved, coatcheck deletes exactly the
   sessions that change dropped. A delete the Keychain refuses is logged; it

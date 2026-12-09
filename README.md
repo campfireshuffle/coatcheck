@@ -24,8 +24,8 @@ coatcheck login linear
 coatcheck status
 ```
 
-`login` opens your browser. CoatCheck keeps the tokens in the Keychain and
-refreshes them. `status` prints each server's profiles, sign-in state and
+`login` opens your browser. CoatCheck keeps the tokens encrypted, with the key
+in the Keychain, and refreshes them. `status` prints each server's profiles, sign-in state and
 endpoints. Before `login`, it looks like this:
 
 ```
