@@ -25,7 +25,7 @@ func call(t *testing.T, h http.HandlerFunc, header http.Header) (*httptest.Respo
 	if err := cfg.SetServer("work", "x", upstream.URL+"/mcp"); err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", cfg.Endpoint(cfg.Member("work", "x")), nil)
+	r := httptest.NewRequest("POST", cfg.Endpoint(cfg.Server("work")), nil)
 	for k, v := range header {
 		r.Header[k] = v
 	}

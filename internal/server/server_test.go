@@ -57,15 +57,15 @@ func TestLogoutTargets(t *testing.T) {
 		return w
 	}
 
-	remove := request(http.MethodDelete, "/v1/servers/work?profile=nope")
+	remove := request(http.MethodDelete, "/v1/servers/nope")
 	if remove.Code != http.StatusBadRequest {
 		t.Fatalf("remove unknown target = %d, want 400", remove.Code)
 	}
-	logout := request(http.MethodPost, "/v1/sign-out/nope/work")
+	logout := request(http.MethodPost, "/v1/sign-out/nope")
 	if logout.Code != http.StatusNotFound || logout.Body.String() != remove.Body.String() {
 		t.Errorf("logout unknown target = %d %q, want 404 %q", logout.Code, logout.Body.String(), remove.Body.String())
 	}
-	if w := request(http.MethodPost, "/v1/sign-out/echo/work"); w.Code != http.StatusNoContent {
+	if w := request(http.MethodPost, "/v1/sign-out/work"); w.Code != http.StatusNoContent {
 		t.Errorf("logout configured target = %d %q, want 204", w.Code, w.Body.String())
 	}
 }

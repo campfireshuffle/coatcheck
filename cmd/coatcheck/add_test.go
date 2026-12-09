@@ -29,16 +29,16 @@ func TestAddOriginCredentials(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
 			cfg := &config.Config{}
-			keys := map[string]string{}
-			for _, profile := range []string{"x", "y"} {
-				if err := cfg.SetServer("work", profile, "https://example.com/mcp"); err != nil {
-					t.Fatal(err)
-				}
-				keys[profile] = vault.NewID()
-				cfg.Server("work").Membership(cfg.Profile(profile).ID).Credential = keys[profile]
-				if err := keyring.Set("coatcheck", keys[profile], "session"); err != nil {
-					t.Fatal(err)
-				}
+			if err := cfg.SetServer("work", "x", "https://example.com/mcp"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cfg.SetProfile("y", config.Profile{}); err != nil {
+				t.Fatal(err)
+			}
+			key := vault.NewID()
+			cfg.Server("work").Credential = key
+			if err := keyring.Set("coatcheck", key, "session"); err != nil {
+				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "config.toml")
 			if err := cfg.Save(path); err != nil {
@@ -49,45 +49,42 @@ func TestAddOriginCredentials(t *testing.T) {
 			h := server.New(path, cfg, nil).Handler()
 			http.DefaultTransport = served(h)
 			t.Cleanup(func() { http.DefaultTransport = previous })
-			args := []string{"work", tc.url, "-p", "x"}
+			// -p moves the server; the sign-in moves along unless the origin changes.
+			args := []string{"work", tc.url, "-p", "y"}
 			if tc.dry {
 				args = append(args, "--dry-run")
 			}
 			if err := add(args); err != nil {
 				t.Fatal(err)
 			}
-			for _, profile := range []string{"x", "y"} {
-				raw, err := keyring.Get("coatcheck", keys[profile])
-				if tc.keep {
-					if err != nil || raw != "session" {
-						t.Fatalf("%s session lost: %q %v", profile, raw, err)
-					}
-				} else if !errors.Is(err, keyring.ErrNotFound) {
-					t.Fatalf("%s old-origin session retained: %q %v", profile, raw, err)
+			raw, err := keyring.Get("coatcheck", key)
+			if tc.keep {
+				if err != nil || raw != "session" {
+					t.Fatalf("session lost: %q %v", raw, err)
 				}
+			} else if !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatalf("old-origin session retained: %q %v", raw, err)
 			}
 			got, err := config.Load(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := tc.url
+			want, profile := tc.url, "y"
 			if tc.dry {
-				want = "https://example.com/mcp"
+				want, profile = "https://example.com/mcp", "x"
 			}
-			if got.Server("work").URL != want {
-				t.Fatalf("saved URL = %q, want %q", got.Server("work").URL, want)
+			if got.Server("work").URL != want || got.Server("work").Profile != got.Profile(profile).ID {
+				t.Fatalf("saved %+v, want %q in %s", got.Server("work"), want, profile)
 			}
 		})
 	}
 }
 
-func TestAddPrintsRetainedMemberships(t *testing.T) {
+// add without -p keeps the server where it is.
+func TestAddKeepsTheProfile(t *testing.T) {
 	keyring.MockInit()
 	cfg := &config.Config{}
-	if err := cfg.SetServer("linear", "work", "https://example.com/mcp"); err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.SetServer("linear", "home", "https://example.com/mcp"); err != nil {
+	if err := cfg.SetServer("alpha", "work", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -99,15 +96,14 @@ func TestAddPrintsRetainedMemberships(t *testing.T) {
 	h := server.New(path, cfg, nil).Handler()
 	http.DefaultTransport = served(h)
 	t.Cleanup(func() { http.DefaultTransport = previous })
-	out := captureStdout(t, func() error { return add([]string{"linear", "https://example.com/new"}) })
-	for _, profile := range []string{"work", "home"} {
-		want := "  " + profile + ": " + cfg.Endpoint(cfg.Server("linear"), cfg.Profile(profile)) + "\n    next: coatcheck login linear/" + profile + "\n"
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %s membership:\n%s", profile, out)
-		}
+	out := captureStdout(t, func() error { return add([]string{"alpha", "https://example.com/new"}) })
+	want := "  work: " + cfg.Endpoint(cfg.Server("alpha")) + "\n    next: coatcheck login alpha\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("output lacks the work endpoint:\n%s", out)
 	}
-	if strings.Contains(out, "default") {
-		t.Errorf("output names a profile linear is not in:\n%s", out)
+	got, _ := config.Load(path)
+	if got.Server("alpha").Profile != got.Profile("work").ID {
+		t.Fatalf("add without -p moved the server: %+v", got.Server("alpha"))
 	}
 }
 
@@ -125,7 +121,7 @@ func TestAddWithoutProfile(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	captureStdout(t, func() error { return add([]string{"linear", "https://example.com/mcp"}) })
 	got, err := config.Load(path)
-	if err != nil || len(got.Profiles) != 1 || got.Server("linear") == nil || got.Server("linear").Profiles[0].ID != got.Profiles[0].ID {
+	if err != nil || len(got.Profiles) != 1 || got.Server("linear") == nil || got.Server("linear").Profile != got.Profiles[0].ID {
 		t.Fatalf("add without -p must have no profile: %+v %v", got, err)
 	}
 	if err := profileCommand([]string{"add", "work"}); err != nil {
@@ -133,7 +129,7 @@ func TestAddWithoutProfile(t *testing.T) {
 	}
 	out := captureStdout(t, func() error { return add([]string{"notion", "https://example.com/mcp"}) })
 	got, err = config.Load(path)
-	if err != nil || got.Server("notion").Profiles[0].ID != got.Profile(config.Fallback).ID {
+	if err != nil || got.Server("notion").Profile != got.Profile(config.Fallback).ID {
 		t.Fatalf("add without -p among two profiles: %+v %v", got, err)
 	}
 	if !strings.Contains(out, "  (no profile): http://") || !strings.Contains(out, "next: coatcheck login notion\n") || strings.Contains(out, "default:") {
@@ -193,7 +189,7 @@ func TestAddSelfURL(t *testing.T) {
 	previous := http.DefaultTransport
 	http.DefaultTransport = served(server.New(path, cfg, nil).Handler())
 	t.Cleanup(func() { http.DefaultTransport = previous })
-	endpoint := cfg.Endpoint(cfg.Server("linear"), cfg.Profile("work"))
+	endpoint := cfg.Endpoint(cfg.Server("linear"))
 	for _, name := range []string{"loop", "linear"} {
 		if err := add([]string{name, endpoint, "-p", "work"}); !errors.Is(err, config.ErrSelf) {
 			t.Fatalf("add %s: %v", name, err)

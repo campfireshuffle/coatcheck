@@ -23,7 +23,7 @@ func TestVersionedProfileRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New("", cfg, fstest.MapFS{"index.html": {Data: []byte("UI")}}).Handler()
-	endpoint := endpointPath(cfg, "linear", "work")
+	endpoint := endpointPath(cfg, "linear")
 	for path, want := range map[string]int{
 		endpoint:              200,
 		"/v1/mcp/work/linear": 404,
@@ -57,7 +57,7 @@ func TestProfileJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "http://"+cfg.Listen+"/v1/profiles/work", nil))
 	work, alpha, zulu := cfg.Profile("work"), cfg.Server("alpha"), cfg.Server("zulu")
-	want := `{"id":"` + work.ID + `","name":"work","icon":"•","servers":[{"id":"` + alpha.ID + `","name":"alpha","endpoint":"` + cfg.Endpoint(alpha, work) + `"},{"id":"` + zulu.ID + `","name":"zulu","endpoint":"` + cfg.Endpoint(zulu, work) + `"}]}`
+	want := `{"id":"` + work.ID + `","name":"work","icon":"•","servers":[{"id":"` + alpha.ID + `","name":"alpha","endpoint":"` + cfg.Endpoint(alpha) + `"},{"id":"` + zulu.ID + `","name":"zulu","endpoint":"` + cfg.Endpoint(zulu) + `"}]}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("profile JSON = %d %s; want %s", w.Code, w.Body.String(), want)
 	}
@@ -85,7 +85,7 @@ func TestProfileJSON(t *testing.T) {
 	}
 	for _, raw := range status["servers"].([]any) {
 		srv := raw.(map[string]any)
-		if _, old := srv["accounts"]; old || srv["profiles"] == nil {
+		if _, old := srv["profiles"]; old || srv["profile"] == nil {
 			t.Fatalf("status uses old shape: %s", w.Body.String())
 		}
 	}

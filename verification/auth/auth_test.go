@@ -250,7 +250,7 @@ func newRig(t *testing.T, profiles int, reference bool) *rig {
 	r.a.base = r.up.URL
 	r.cfg = &config.Config{Listen: "127.0.0.1:18102"}
 	for i := 0; i < profiles; i++ {
-		if err := r.cfg.SetServer("x", profileName(i), r.up.URL+"/shared/mcp"); err != nil {
+		if err := r.cfg.SetServer(serverName(profileName(i)), profileName(i), r.up.URL+"/shared/mcp"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,20 +291,21 @@ func newRig(t *testing.T, profiles int, reference bool) *rig {
 }
 func profileName(i int) string { return []string{"work", "personal", "third"}[i] }
 
-// key names the Keychain item the saved config refers to for profile p on server x.
+// serverName names profile p's server; every one points at the same upstream.
+func serverName(p string) string { return "x-" + p }
+
+// key names the Keychain item the saved config refers to for profile p's server.
 func (r *rig) key(p string) string {
 	cfg, err := config.Load(r.path)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	s, profile := cfg.Member("x", p)
-	return s.Membership(profile.ID).Credential
+	return cfg.Server(serverName(p)).Credential
 }
 
-// endpoint addresses profile p on server x by ID, as the daemon does.
+// endpoint addresses profile p's server by ID, as the daemon does.
 func (r *rig) endpoint(p string) string {
-	s, profile := r.cfg.Member("x", p)
-	return strings.TrimPrefix(r.cfg.Endpoint(s, profile), "http://"+r.cfg.Listen)
+	return strings.TrimPrefix(r.cfg.Endpoint(r.cfg.Server(serverName(p))), "http://"+r.cfg.Listen)
 }
 func (r *rig) reset() {
 	keyring.MockInit()
@@ -369,7 +370,7 @@ func (r *rig) login(p string) {
 	r.a.mu.Lock()
 	r.a.loginProfile = p
 	r.a.mu.Unlock()
-	status, body := r.call("POST", "/v1/sign-in/"+p+"/x")
+	status, body := r.call("POST", "/v1/sign-in/"+serverName(p))
 	r.observations = append(r.observations, body)
 	if status != 200 {
 		r.t.Fatalf("login setup: status=%d %s", status, body)
@@ -436,7 +437,7 @@ func (r *rig) loginReference(p string) {
 	r.expectedLogins[p]++
 }
 
-// commit stores s under a new credential and refers p's membership to it, as sign-in does.
+// commit stores s under a new credential and refers p's server to it, as sign-in does.
 func (r *rig) commit(p string, s *vault.Session) {
 	id := vault.NewID()
 	if err := vault.Save(id, s); err != nil {
@@ -446,8 +447,7 @@ func (r *rig) commit(p string, s *vault.Session) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	srv, profile := cfg.Member("x", p)
-	srv.Membership(profile.ID).Credential = id
+	cfg.Server(serverName(p)).Credential = id
 	if err := cfg.Save(r.path); err != nil {
 		r.t.Fatal(err)
 	}
@@ -456,7 +456,7 @@ func (r *rig) commit(p string, s *vault.Session) {
 	}
 }
 func (r *rig) logout(p string) {
-	status, body := r.call("POST", "/v1/sign-out/"+p+"/x")
+	status, body := r.call("POST", "/v1/sign-out/"+serverName(p))
 	r.observations = append(r.observations, body)
 	if status != 204 {
 		r.t.Fatalf("logout setup: %d %s", status, body)

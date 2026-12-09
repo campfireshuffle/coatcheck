@@ -16,7 +16,7 @@ func TestDirServers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 
 	team := "[[servers]]\nid = '" + serverID + "'\nname = 'team'\n"
-	os.WriteFile(path, []byte(fixture(team+"dir = \"~/skills\"\nprofiles = [{ id = \""+workID+"\" }]\n")), 0o600)
+	os.WriteFile(path, []byte(fixture(team+"dir = \"~/skills\"\nprofile = \""+workID+"\"\n")), 0o600)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestDirServers(t *testing.T) {
 		"~/missing": "folder ~/missing not found",
 		"~/empty":   "no valid skill in ~/empty",
 	} {
-		os.WriteFile(path, []byte(fixture(team+"dir = \""+dir+"\"\nprofiles = [{ id = \""+workID+"\" }]\n")), 0o600)
+		os.WriteFile(path, []byte(fixture(team+"dir = \""+dir+"\"\nprofile = \""+workID+"\"\n")), 0o600)
 		cfg, err := Load(path)
 		if err != nil {
 			t.Fatal(err)
@@ -56,11 +56,11 @@ func TestDirServers(t *testing.T) {
 
 	for body, want := range map[string]string{
 		"dir = \"~/skills\"\nurl = \"https://example.com/mcp\"": "server team: set exactly one of url or dir",
-		"":                                  "server team: set exactly one of url or dir",
-		"dir = \"~/skills\"\nprofiles = []": "server team: join at least one profile",
+		"": "server team: set exactly one of url or dir",
+		"dir = \"~/skills\"\nprofile = \"" + homeID + "x\"": "server team: unknown profile id \"" + homeID + "x\"",
 	} {
-		if !strings.Contains(body, "profiles") {
-			body += "\nprofiles = [{ id = \"" + workID + "\" }]"
+		if !strings.Contains(body, "profile") {
+			body += "\nprofile = \"" + workID + "\""
 		}
 		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
 		_, err := Load(path)

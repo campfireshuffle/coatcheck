@@ -12,14 +12,14 @@ The config file (`~/.config/coatcheck/config.toml`) holds two lists.
 - A **profile** has an `id`, a `name` and an `icon` (a short text label,
   usually one emoji). The profile named `default` always exists, cannot be
   removed or renamed, and reads as "No profile". Deleting another profile
-  never deletes a server: one in no other profile moves to `default` with its
-  sign-in.
+  never deletes a server: its servers move to `default` with their sign-ins.
 - A **server** has an `id`, a `name`, an `icon`, exactly one of `url` (an
-  upstream MCP server) or `dir` (a folder of skills), and the ids of the
-  profiles it belongs to. Every server is in at least one profile.
+  upstream MCP server) or `dir` (a folder of skills), one `profile` and at
+  most one `credential`. A server without a profile is in `default`.
 
 Ids are UUIDv7, assigned by CoatCheck. Names are lowercase letters, digits and
-dashes.
+dashes, unique across all servers. Two accounts on one upstream are two
+servers with the same `url`.
 
 ```toml
 [[profiles]]
@@ -32,11 +32,12 @@ id = "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"
 name = "linear"
 url = "https://mcp.linear.app/mcp"
 icon = "auto"
-profiles = [{ id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b", credential = "5f0c7e2a9b8d4c6e1f3a5b7c9d0e2f41" }]
+profile = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
+credential = "5f0c7e2a9b8d4c6e1f3a5b7c9d0e2f41"
 ```
 
-A membership's `credential` names its sign-in in the Keychain. Sign-in sets it;
-without one, the membership is signed out.
+A server's `credential` names its sign-in. Sign-in sets it; without one, the
+server is signed out. Moving a server to another profile keeps it.
 
 Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or moved, coatcheck sends it an `initialize` without
@@ -44,16 +45,27 @@ credentials: an MCP answer means Ready, an OAuth challenge means it needs a
 sign-in, and anything else marks it unavailable with the reason. Reading the
 status checks unavailable servers again.
 
-Each profile/server pair is an endpoint:
+Each server has one endpoint:
 
 ```
 /v1/mcp/<profile>-<pid12>/<server>-<sid12>
 ```
 
-`pid12` and `sid12` are the last 12 hex digits of the ids. Only the suffixes
-route. The names are there for people and are ignored, so a rename changes the
-URL that `status` shows while URLs already pasted keep working. Suffixes are
+`pid12` and `sid12` are the last 12 hex digits of the ids. Both suffixes
+route; the names are there for people, so a rename keeps pasted URLs working.
+A move records the old pair in the server's `aliases`, so its old URL keeps
+reaching it. Each pair reaches at most one server, and an alias never changes
+hands: a move onto another server's alias gives the moving server a fresh id,
+keeping its sign-in. Any other pair is not found. Suffixes are
 unique; a clash when creating an id rolls a new one.
+
+A config from before one profile per server lists a server's profiles as
+`profiles = [{ id, credential }]`. Reading it splits each such server into one
+server per profile, each with its own sign-in. The first keeps the id and
+name; the others are named `<server>-<profile>` and get an id derived from
+both ids, so every read agrees until the next save writes the new shape. The
+others keep their old pair as an alias, so a split-off profile's old endpoint
+still reaches its own copy and sign-in, even after that profile is deleted.
 
 Configs in older shapes (`[servers.<name>]` tables, profiles-first files,
 profiles with `color` or `description`, servers listing bare profile ids) are refused with one line that names
@@ -67,10 +79,10 @@ responses beyond reading the JSON-RPC method for the activity log.
 ```mermaid
 flowchart LR
   H[Harness] -->|"POST /v1/mcp/work-…/linear-…"| G[Host/Origin guard]
-  G --> R[Route by id suffix]
+  G --> R[Route by id suffixes]
   R -->|dir server| S[Skills snapshot]
   R -->|url server| P[Reverse proxy]
-  P -->|"token for the membership's credential"| K[(Keychain)]
+  P -->|"token for the server's credential"| K[(Keychain)]
   P -->|"Authorization: Bearer …"| U[Upstream MCP server]
 ```
 
@@ -79,7 +91,7 @@ For a URL server the proxy:
 1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers.
 2. Rewrites scheme, host and path to the upstream URL. The harness's query
    string passes through byte for byte. Upstream URLs with a query are refused.
-3. Adds the profile's access token, refreshing it first if needed.
+3. Adds the server's access token, refreshing it first if needed.
 4. Streams the response back unbuffered, SSE included. It never asks for
    compression the harness did not, so encoding and `Content-Length` pass through.
 5. Makes `Location` absolute and relays it only if it stays on the upstream's
@@ -87,7 +99,7 @@ For a URL server the proxy:
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
 
-A missing or rejected sign-in returns 503 with `coatcheck login <server>/<profile>`.
+A missing or rejected sign-in returns 503 with `coatcheck login <server>`.
 It never returns 401, which would make the harness start its own OAuth flow.
 
 Each call is recorded in a bounded in-memory activity log. On `initialize`
@@ -96,18 +108,20 @@ it also records `clientInfo.name`, which `status` shows as recent clients.
 ## Sign-in and the Keychain
 
 Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
-issuer discovery, dynamic client registration and PKCE. The browser redirect
-comes back to `/v1/oauth/callback`. That page waits, up to 45 seconds, for the
-code exchange and the saved session, then says "Signed in" or why not.
+issuer discovery, dynamic client registration and PKCE. Registration names
+CoatCheck (`client_uri`, `logo_uri`, `software_id` and `software_version`).
+The browser redirect comes back to `/v1/oauth/callback`. That page waits, up
+to 45 seconds, for the code exchange and the saved session, then says
+"Signed in" or why not.
 
 - A failed sign-in returns 502 with `{cause, detail}`: one plain line and the
   failed request, never a body, query, token or the credential store's own
-  error. The membership's `signInError` in `/v1/status` keeps it until the next
+  error. The server's `signInError` in `/v1/status` keeps it until the next
   sign-in, a sign-out, or a change to the server's URL.
 
 - Each session is saved under a new random id. Saving the config with that id
-  in the membership's `credential` is what signs it in. Renames never touch
-  the session.
+  in the server's `credential` is what signs it in. Renames and moves never
+  touch the session.
 - The daemon keeps sessions as files in `sessions/` next to the config (`0700`,
   each file `0600`), encrypted with AES-256-GCM under one random key. That key
   is the only Keychain item, under the service `coatcheck`. Each file is bound
@@ -157,9 +171,9 @@ cross-origin without a CORS preflight that CoatCheck never grants.
 | `/v1/status` | GET | Servers, profiles, endpoints and sign-in state |
 | `/v1/profiles` | GET | Profiles and their endpoints |
 | `/v1/profiles/<ref>` | GET, PUT, DELETE | One profile; PUT takes `{name?, icon}` |
-| `/v1/servers/<ref>` | PUT, DELETE | PUT takes `{url or dir, profiles, icon?, name?}`; `?profile=` removes one membership |
-| `/v1/sign-in/<profile>/<server>` | POST | Start sign-in |
-| `/v1/sign-out/<profile>/<server>` | POST | Forget a sign-in |
+| `/v1/servers/<ref>` | PUT, DELETE | PUT takes `{url or dir, profile?, icon?, name?}`; a new profile moves it |
+| `/v1/sign-in/<server>` | POST | Start sign-in |
+| `/v1/sign-out/<server>` | POST | Forget a sign-in |
 | `/v1/oauth/callback` | GET | OAuth redirect |
 | `/v1/activity` | GET | Recent calls |
 | `/v1/reload` | POST | Reload the config and skills folders |
@@ -177,9 +191,11 @@ stored token. Set `admin = false` to turn it off.
 ## Web UI
 
 The UI is a React app in `web/`, built by Vite and embedded with `go:embed`.
-It uses only the public `/v1` API. It shows servers grouped by profile or by
-server, with copy, sign-in and edit actions per row. Removing a signed-in
-membership is undoable for a few seconds before the request is sent.
+It uses only the public `/v1` API. It shows one row per server, grouped by
+profile or not at all. A row moves to another group by drag (`@dnd-kit/react`)
+or by Move to in its menu, which is the keyboard path; it moves at once and
+the request follows. Removing a server, signing out and deleting a profile are
+undoable for a few seconds before the request is sent.
 
 ## Not done on purpose
 

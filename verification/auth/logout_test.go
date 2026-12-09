@@ -20,7 +20,7 @@ func TestLogoutDuringLogin(t *testing.T) {
 	unblock := func() { release.Do(func() { close(gate.release) }) }
 	defer unblock()
 	done := make(chan int, 1)
-	go func() { status, _ := r.call("POST", "/v1/sign-in/work/x"); done <- status }()
+	go func() { status, _ := r.call("POST", "/v1/sign-in/"+serverName("work")); done <- status }()
 	select {
 	case <-gate.entered:
 	case <-time.After(10 * time.Second):

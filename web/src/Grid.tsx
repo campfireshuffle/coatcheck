@@ -1,5 +1,7 @@
 import { createContext, startTransition, use, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { motion } from 'motion/react'
+import { DragDropProvider, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/react'
+import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 import {
   columnGroupingFeature,
   createColumnHelper,
@@ -15,37 +17,46 @@ import {
 } from '@tanstack/react-table'
 import {
   ArrowDownIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
+  CopyPlusIcon,
   FolderIcon,
   GlobeIcon,
+  ListTreeIcon,
   LogOutIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
+  SmileIcon,
   Trash2Icon,
 } from 'lucide-react'
 
-import { isFallback, type Membership, type Profile, type Server, type Status } from '@/api'
+import { isFallback, type Profile, type Server, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { profileDialog, serverDialog } from '@/dialogs'
-import { copyText, CopyButton, label, ProfileIcon, profileName, shownOf, source, StatusCell, useCopyAll, useShown } from '@/shared'
-import { defer, isHidden, usePending } from '@/store'
+import { copyText, CopyButton, ProfileIcon, profileName, shownOf, source, StatusCell, useCopyAll, useShown } from '@/shared'
+import { defer, duplicate, isDeleting, isRemoving, move, usePending } from '@/store'
 
-/** A row is one membership: a server in a profile. */
-type Row = { server: Server; membership: Membership }
-export type Grouping = 'profile' | 'server' | 'none'
+type Row = Server
+export type Grouping = 'profile' | 'none'
+const GROUPINGS: Record<Grouping, string> = { profile: 'Profile', none: 'None' }
 
 export const PAGE_SIZE = 20
 
@@ -78,30 +89,26 @@ const helper = createColumnHelper<typeof features, Row>()
 /** Needs action first, then what cannot be used, then what is ready. */
 const statusRank = { signedOut: 0, unavailable: 1, signedIn: 2, available: 2 }
 
-/**
- * The same three columns in every grouping, so no cell moves sideways when the grouping
- * changes. By server, the name column names the profile; otherwise the server.
- */
-const columnsFor = (grouping: Grouping) =>
+/** The same three columns in either grouping, so no cell moves sideways when it changes. */
+const columnsFor = (grouping: Grouping, profiles: Profile[]) =>
   helper.columns([
-    helper.accessor((r) => r.server.id, { id: 'server' }),
-    helper.accessor((r) => r.membership.id, { id: 'profile' }),
-    helper.accessor((r) => (grouping === 'server' ? profileName(r.membership) : r.server.name), {
+    helper.accessor((r) => r.id, { id: 'server' }),
+    helper.accessor((r) => r.profile, { id: 'profile' }),
+    helper.accessor((r) => r.name, {
       id: 'name',
       header: 'Name',
       sortFn: 'alphanumeric',
-      cell: ({ row: { original: r } }) => <NameCell row={r} grouping={grouping} />,
+      cell: ({ row: { original: r } }) => <NameCell server={r} profile={grouping === 'none' ? profiles.find((p) => p.id === r.profile) : undefined} />,
     }),
-    helper.accessor((r) => statusRank[shownOf(r.membership)], {
+    helper.accessor((r) => statusRank[shownOf(r)], {
       id: 'status',
       header: 'Status',
       sortFn: 'basic',
-      cell: ({ row: { original: r } }) => <StatusCell server={r.server} membership={r.membership} />,
+      cell: ({ row: { original: r } }) => <StatusCell server={r} />,
     }),
     helper.display({
       id: 'actions',
-      header: () => <span className="sr-only">Actions</span>,
-      cell: ({ row }) => <RowActions row={row.original} />,
+      cell: ({ row }) => <RowActions server={row.original} profiles={profiles} />,
     }),
   ])
 
@@ -109,29 +116,31 @@ const SHOWN = ['name', 'status', 'actions']
 const cellClass: Record<string, string> = {
   name: 'min-w-0',
   status: 'w-28 sm:w-36',
-  // A phone shows the menu alone; wider screens add the copy button.
-  actions: 'w-14 text-right sm:w-24',
+  // Room for the grouping and table menus; on a phone a row shows its menu alone.
+  actions: 'w-24 text-right sm:w-40',
 }
 
-export function Grid({ status, grouping }: { status: Status; grouping: Grouping }) {
+export function Grid({ status, grouping, setGrouping }: { status: Status; grouping: Grouping; setGrouping: (g: Grouping) => void }) {
   const pending = usePending()
-  const profiles = status.profiles.filter((p) => !isHidden(pending, p.id))
+  const profiles = useMemo(() => status.profiles.filter((p) => !isDeleting(pending, p.id)), [status, pending])
+  const fallback = profiles.find(isFallback)
   const data = useMemo(
     () =>
-      status.servers.flatMap((server) =>
-        server.profiles.filter((m) => !isHidden(pending, m.id, server.id)).map((membership) => ({ server, membership })),
-      ),
-    [status, pending],
+      status.servers
+        .filter((s) => !isRemoving(pending, s.id))
+        // A server whose profile waits to be deleted shows where it will land.
+        .map((s) => (isDeleting(pending, s.profile) && fallback ? { ...s, profile: fallback.id } : s)),
+    [status, pending, fallback],
   )
   const [sorting, setSortingState] = useState<SortingState>([{ id: 'name', desc: false }])
   // Each group pages on its own; a new sort starts every group on its first page.
   const [pages, setPages] = useState<Record<string, number>>({})
-  const columns = useMemo(() => columnsFor(grouping), [grouping])
+  const columns = useMemo(() => columnsFor(grouping, profiles), [grouping, profiles])
   const table = useTable({
     features,
     columns,
     data,
-    getRowId: (r) => `${r.server.id}/${r.membership.id}`,
+    getRowId: (r) => r.id,
     state: { grouping: grouping === 'none' ? [] : [grouping], sorting },
     onSortingChange: (next) => {
       setSortingState(next)
@@ -142,7 +151,7 @@ export function Grid({ status, grouping }: { status: Status; grouping: Grouping 
   })
   const rows = table.getRowModel().rows
   const span = SHOWN.length
-  const leaf = (row: TableRowModel<typeof features, Row>) => <Leaf key={row.id} row={row} Flex={table.FlexRender} />
+  const leaf = (row: TableRowModel<typeof features, Row>) => <Leaf key={row.id} row={row} Flex={table.FlexRender} draggable={grouping === 'profile'} />
 
   /** One group's rows, a page at a time; the group keeps its height while it pages. */
   const paged = (key: string, name: string, members: TableRowModel<typeof features, Row>[]) => {
@@ -170,21 +179,29 @@ export function Grid({ status, grouping }: { status: Status; grouping: Grouping 
             ...(members.length ? paged(profile.id, profile.name, members) : [<EmptyProfile key={`e:${profile.id}`} profile={profile} span={span} />]),
           ]
         })
-      : grouping === 'server'
-        ? // Server groups keep the servers' own order, whatever the sort.
-          status.servers.flatMap((server) => {
-            const group = rows.find((r) => r.groupingValue === server.id)
-            if (!group) return []
-            return [<ServerHeader key={`s:${server.id}`} server={server} span={span} />, ...paged(server.id, server.name, group.subRows)]
-          })
-        : paged('all', 'all', rows)
+      : paged('all', 'all', rows)
 
+  const [drag, setDrag] = useState<Drag>(idle)
   return (
+    <DragDropProvider
+      // Pointer only, and rows stay rows: the keyboard and screen-reader path is Move to in the row's menu.
+      sensors={[PointerSensor]}
+      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}
+      onDragStart={({ operation }) => setDrag({ server: operation.source?.data.server as Server })}
+      onDragOver={({ operation }) => setDrag((d) => ({ ...d, over: operation.target?.data.profile as string | undefined }))}
+      onDragEnd={({ operation, canceled }) => {
+        setDrag(idle)
+        const server = operation.source?.data.server as Server | undefined
+        const to = profiles.find((p) => p.id === operation.target?.data.profile)
+        if (!canceled && server && to && to.id !== server.profile) move(server, to)
+      }}
+    >
+    <Dragging value={drag}>
     <div className="overflow-hidden rounded-xl border [--row-height:3.5rem]" data-grouping={grouping}>
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
       <Table className="table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
+          <HeadRow profile={fallback?.id}>
             {table
               .getHeaderGroups()[0]!
               .headers.filter((h) => SHOWN.includes(h.column.id))
@@ -197,7 +214,10 @@ export function Grid({ status, grouping }: { status: Status; grouping: Grouping 
                     aria-sort={h.column.getCanSort() ? (sorted === 'desc' ? 'descending' : sorted ? 'ascending' : 'none') : undefined}
                   >
                     {h.column.id === 'actions' ? (
-                      <table.FlexRender header={h} />
+                      <div className="flex items-center justify-end">
+                        <GroupMenu grouping={grouping} setGrouping={setGrouping} />
+                        <TableMenu />
+                      </div>
                     ) : (
                       <Button variant="ghost" size="sm" className="-ml-1 text-muted-foreground" onClick={h.column.getToggleSortingHandler()}>
                         <table.FlexRender header={h} />
@@ -207,7 +227,7 @@ export function Grid({ status, grouping }: { status: Status; grouping: Grouping 
                   </TableHead>
                 )
               })}
-          </TableRow>
+          </HeadRow>
         </TableHeader>
         <TableBody>
           <Arrivals>{body}</Arrivals>
@@ -221,15 +241,99 @@ export function Grid({ status, grouping }: { status: Status; grouping: Grouping 
         </TableBody>
       </Table>
     </div>
+    </Dragging>
+    <DragOverlay dropAnimation={null}>{(source) => <Lifted server={source.data.server as Server} />}</DragOverlay>
+    </DragDropProvider>
+  )
+}
+
+/** The row as it follows the pointer: the server's name on a raised card. */
+function Lifted({ server }: { server: Server }) {
+  const Icon = server.dir ? FolderIcon : GlobeIcon
+  return (
+    <div data-lifted className="bg-popover text-popover-foreground flex h-11 w-60 items-center gap-2 rounded-lg border px-3 shadow-lg">
+      <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+      <span className="font-name truncate font-medium">{server.name}</span>
+    </div>
+  )
+}
+
+/** The server being dragged and the profile it is over; one state for the grid, not a subscription per row. */
+type Drag = { server?: Server; over?: string }
+const idle: Drag = {}
+const Dragging = createContext<Drag>(idle)
+
+/** Whether a drag is over this profile from another, so the whole group lights up as one target. */
+function useDropOver(profile: string | undefined) {
+  const { server, over } = use(Dragging)
+  return profile !== undefined && server !== undefined && over === profile && server.profile !== profile
+}
+
+function GroupMenu({ grouping, setGrouping }: { grouping: Grouping; setGrouping: (g: Grouping) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Group by ${GROUPINGS[grouping]}`}>
+          <ListTreeIcon aria-hidden />
+          {/* As wide as the longest choice, so nothing in the header moves when it changes. */}
+          <span className="w-11 text-left max-sm:hidden">{GROUPINGS[grouping]}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-36">
+        {/* A regroup can rebuild most rows; it renders in slices so no frame waits on it. */}
+        <DropdownMenuRadioGroup value={grouping} onValueChange={(v) => startTransition(() => setGrouping(v as Grouping))}>
+          {Object.entries(GROUPINGS).map(([value, name]) => (
+            <DropdownMenuRadioItem key={value} value={value}>
+              {name}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function TableMenu() {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label="More">
+          <MoreHorizontalIcon aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuItem onSelect={() => profileDialog.open({})}>
+          <PlusIcon aria-hidden /> New profile
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
 type Flex = ReturnType<typeof useTable<typeof features, Row>>['FlexRender']
 
-/** A membership row: one height whatever it shows, so a changing status never moves a neighbour. */
-function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Row>; Flex: Flex }) {
+/**
+ * A server row: one height whatever it shows, so a changing status never moves a neighbour.
+ * Grouped by profile it can be dragged onto another group, and is a target in its own.
+ */
+function Leaf({ row, Flex, draggable }: { row: TableRowModel<typeof features, Row>; Flex: Flex; draggable: boolean }) {
+  const server = row.original
+  const drag = useDraggable({ id: server.id, data: { server }, disabled: !draggable })
+  const drop = useDroppable({ id: `row:${server.id}`, data: { profile: server.profile }, disabled: !draggable })
+  const over = useDropOver(server.profile)
+  const lifted = use(Dragging).server?.id === server.id
   return (
-    <MotionRow {...useRowMotion()} data-row={row.id} className="h-(--row-height)">
+    <MotionRow
+      {...useRowMotion()}
+      ref={(el: HTMLTableRowElement | null) => {
+        drag.ref(el)
+        drop.ref(el)
+      }}
+      data-row={row.id}
+      data-dragging={lifted || undefined}
+      data-over={over || undefined}
+      className="h-(--row-height) data-dragging:opacity-40 data-over:bg-accent"
+    >
       {row
         .getAllCells()
         .filter((cell) => SHOWN.includes(cell.column.id))
@@ -242,11 +346,7 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Row>; Flex: F
   )
 }
 
-function NameCell({ row: { server, membership }, grouping }: { row: Row; grouping: Grouping }) {
-  if (grouping === 'server')
-    return (
-      <div className="font-name truncate font-medium">{profileName(membership)}</div>
-    )
+function NameCell({ server, profile }: { server: Server; profile?: Profile }) {
   const Icon = server.dir ? FolderIcon : GlobeIcon
   return (
     <div className="min-w-0">
@@ -254,7 +354,7 @@ function NameCell({ row: { server, membership }, grouping }: { row: Row; groupin
       <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
         <Icon aria-label={server.dir ? 'Skills folder' : 'Remote'} className="size-3 shrink-0" />
         <span className="truncate">
-          {grouping === 'none' && !isFallback(membership) && `${membership.name} · `}
+          {profile && !isFallback(profile) && `${profile.name} · `}
           {source(server)}
         </span>
       </div>
@@ -298,14 +398,16 @@ function Pager({ name, span, page, last, total, go }: { name: string; span: numb
 }
 
 function EmptyProfile({ profile, span }: { profile: Profile; span: number }) {
+  const drop = useDroppable({ id: `empty:${profile.id}`, data: { profile: profile.id } })
+  const over = useDropOver(profile.id)
   return (
-    <MotionRow {...useRowMotion()} className="hover:bg-transparent" data-empty={profile.name}>
+    <MotionRow {...useRowMotion()} ref={drop.ref} className="hover:bg-transparent data-over:bg-accent" data-empty={profile.name} data-over={over || undefined}>
       <TableCell colSpan={span} className="text-muted-foreground pl-4">
         No servers ·
         <Button
           variant="link"
           className="px-1.5"
-          onClick={() => serverDialog.open({ profiles: [profile.id] })}
+          onClick={() => serverDialog.open({ profile: profile.id })}
           aria-label={`Add server to ${profile.name}`}
         >
           Add server
@@ -315,9 +417,28 @@ function EmptyProfile({ profile, span }: { profile: Profile; span: number }) {
   )
 }
 
-function GroupRow({ span, children, name }: { span: number; children: React.ReactNode; name: string }) {
+/** The header row doubles as the target for No profile, whose servers sit right under it with no header of their own. */
+function HeadRow({ profile, children }: { profile?: string; children: ReactNode }) {
+  const drop = useDroppable({ id: 'head', data: { profile }, disabled: !profile })
+  const over = useDropOver(profile)
   return (
-    <MotionRow {...useRowMotion()} className="bg-muted/40 hover:bg-muted/40 h-14" data-group={name}>
+    <TableRow ref={drop.ref} className="hover:bg-transparent data-over:bg-accent" data-over={over || undefined} data-empty="none">
+      {children}
+    </TableRow>
+  )
+}
+
+function GroupRow({ span, children, name, profile }: { span: number; children: React.ReactNode; name: string; profile: string }) {
+  const drop = useDroppable({ id: `group:${profile}`, data: { profile } })
+  const over = useDropOver(profile)
+  return (
+    <MotionRow
+      {...useRowMotion()}
+      ref={drop.ref}
+      className="bg-muted/40 hover:bg-muted/40 data-over:bg-accent h-14"
+      data-group={name}
+      data-over={over || undefined}
+    >
       <TableCell colSpan={span} className="py-1.5">
         <div className="flex min-w-0 items-center gap-3">{children}</div>
       </TableCell>
@@ -328,36 +449,29 @@ function GroupRow({ span, children, name }: { span: number; children: React.Reac
 function ProfileHeader({ profile, empty, span }: { profile: Profile; empty: boolean; span: number }) {
   const copy = useCopyAll(profile)
   return (
-    <GroupRow span={span} name={profile.name}>
+    <GroupRow span={span} name={profile.name} profile={profile.id}>
       <ProfileIcon profile={profile} />
       <div className="font-name min-w-0 flex-1 truncate font-medium">{profile.name}</div>
-      {!empty && (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Copy all ${profile.name} endpoints`}
-          onClick={() => copy.mutate()}
-          disabled={copy.isPending}
-        >
-          {copy.isPending ? <Spinner /> : <CopyIcon aria-hidden />}
-          <span className="hidden sm:inline">Copy all</span>
-        </Button>
-      )}
+      {copy.isPending && <Spinner />}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" aria-label={`Actions for ${profile.name}`}>
             <MoreHorizontalIcon aria-hidden />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem onSelect={() => serverDialog.open({ profiles: [profile.id] })}>
-            <PlusIcon aria-hidden /> Add server
+        {/* A dialog opened from the menu keeps focus; the trigger sits behind it. */}
+        <DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>
+          <DropdownMenuItem onSelect={() => copy.mutate()} disabled={empty || copy.isPending}>
+            <CopyIcon aria-hidden /> Copy all
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => profileDialog.open({ profile: profile.id })}>
-            <PencilIcon aria-hidden /> Edit
+            <PencilIcon aria-hidden /> Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => profileDialog.open({ profile: profile.id, icon: true })}>
+            <SmileIcon aria-hidden /> Icon
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => defer('deleteProfile', { profile: profile.id, label: profile.name })}>
+          <DropdownMenuItem variant="destructive" onSelect={() => defer('deleteProfile', profile.id, profile.name)}>
             <Trash2Icon aria-hidden /> Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -366,62 +480,60 @@ function ProfileHeader({ profile, empty, span }: { profile: Profile; empty: bool
   )
 }
 
-function ServerHeader({ server, span }: { server: Server; span: number }) {
-  const Icon = server.dir ? FolderIcon : GlobeIcon
-  return (
-    <GroupRow span={span} name={server.name}>
-      <span className="bg-muted text-muted-foreground grid size-8 shrink-0 place-items-center rounded-lg">
-        <Icon aria-label={server.dir ? 'Skills folder' : 'Remote'} className="size-4" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="font-name truncate font-medium">{server.name}</div>
-        <div className="text-muted-foreground truncate text-xs">{source(server)}</div>
-      </div>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={`Edit ${server.name}`}
-        onClick={() => serverDialog.open({ server: server.id, profiles: server.profiles.map((p) => p.id) })}
-      >
-        <PencilIcon aria-hidden />
-      </Button>
-    </GroupRow>
-  )
-}
-
-function RowActions({ row: { server, membership } }: { row: Row }) {
-  const shown = useShown(server, membership)
-  const name = label(server, membership)
-  const target = { profile: membership.id, server: server.id, label: name }
+function RowActions({ server, profiles }: { server: Server; profiles: Profile[] }) {
+  const shown = useShown(server)
   return (
     <div className="flex items-center justify-end">
       <span className="hidden sm:contents">
-        <CopyButton text={membership.endpoint} what={`${name} endpoint`} />
+        <CopyButton text={server.endpoint} what={`${server.name} endpoint`} />
       </span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={`Actions for ${name}`}>
+          <Button variant="ghost" size="icon" aria-label={`Actions for ${server.name}`}>
             <MoreHorizontalIcon aria-hidden />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">
           <DropdownMenuItem
             className="sm:hidden"
-            onSelect={() => void copyText(membership.endpoint, `${name} endpoint`)}
-            disabled={!membership.endpoint}
+            onSelect={() => void copyText(server.endpoint, `${server.name} endpoint`)}
+            disabled={!server.endpoint}
           >
             <CopyIcon aria-hidden /> Copy endpoint
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => serverDialog.open({ server: server.id, profiles: server.profiles.map((p) => p.id) })}>
+          <DropdownMenuItem onSelect={() => serverDialog.open({ server: server.id, profile: server.profile })}>
             <PencilIcon aria-hidden /> Edit
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => duplicate(server)}>
+            <CopyPlusIcon aria-hidden /> Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <ArrowRightIcon aria-hidden /> Move to
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-40">
+              <DropdownMenuRadioGroup
+                value={server.profile}
+                onValueChange={(id) => {
+                  const to = profiles.find((p) => p.id === id)
+                  if (to && id !== server.profile) move(server, to)
+                }}
+              >
+                {profiles.map((p) => (
+                  <DropdownMenuRadioItem key={p.id} value={p.id} className={isFallback(p) ? 'text-muted-foreground' : undefined}>
+                    {profileName(p)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
           {shown === 'signedIn' && (
-            <DropdownMenuItem onSelect={() => defer('signOut', target)}>
+            <DropdownMenuItem onSelect={() => defer('signOut', server.id, server.name)}>
               <LogOutIcon aria-hidden /> Sign out
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => defer('leave', target)}>
+          <DropdownMenuItem variant="destructive" onSelect={() => defer('remove', server.id, server.name)}>
             <Trash2Icon aria-hidden /> Remove
           </DropdownMenuItem>
         </DropdownMenuContent>

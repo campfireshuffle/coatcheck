@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -36,9 +35,9 @@ Commands:
   serve     Run the router
   status    Show servers, profiles, endpoints and sign-in state
   add       Add <server> <url> [-p profile]
-  remove    Remove <server>[/<profile>]
-  login     Sign in to <server>/<profile> (opens the browser)
-  logout    Forget the sign-in for <server>/<profile>
+  remove    Remove <server> and its sign-in
+  login     Sign in to <server> (opens the browser)
+  logout    Forget the sign-in for <server>
   profile   Manage profiles: add, rename, remove, list
   ui        Open the web UI
   version   Print the version (-v, --version)
@@ -202,6 +201,7 @@ func serve(args []string) error {
 	if err := vault.UseFiles(filepath.Join(filepath.Dir(path), "sessions")); err != nil {
 		return err
 	}
+	auth.Version = version
 	srv := server.New(path, cfg, web.Dist())
 	srv.CheckUpstreams()
 	slog.Info("coatcheck listening", "addr", "http://"+cfg.Listen, "version", version)
@@ -222,8 +222,8 @@ func status(args []string) error {
 	if err != nil {
 		return err
 	}
-	var st statusOutput
-	if err := call(cfg, http.MethodGet, "/v1/status", "", &st); err != nil {
+	st, err := readStatus(cfg)
+	if err != nil {
 		return err
 	}
 	if len(st.Servers) == 0 {
@@ -231,38 +231,60 @@ func status(args []string) error {
 		return nil
 	}
 	for _, s := range st.Servers {
-		fmt.Println(s.Name)
-		for _, a := range s.Profiles {
-			state := "not signed in"
-			if a.SignedIn {
-				state = "signed in"
-			}
-			if a.Available {
-				state = "ready"
-			}
-			if a.Unavailable != "" {
-				state = a.Unavailable
-			}
-			fmt.Printf("  %-16s %-14s %s\n", shown(a.Name), state, a.Endpoint)
-		}
+		fmt.Printf("%-16s %-16s %-14s %s\n", s.Name, shown(st.profileName(s.Profile)), s.state(), s.Endpoint)
 	}
 	return nil
 }
 
 type statusOutput struct {
-	Servers []struct {
-		Name     string
-		Profiles []struct {
-			Name, Endpoint, Unavailable string
-			SignedIn, Available         bool
+	Profiles []struct{ ID, Name string }
+	Servers  []serverOutput
+}
+
+type serverOutput struct {
+	Name, Profile, Endpoint, Unavailable string
+	SignedIn, Available                  bool
+}
+
+func readStatus(cfg *config.Config) (*statusOutput, error) {
+	var st statusOutput
+	return &st, call(cfg, http.MethodGet, "/v1/status", "", &st)
+}
+
+func (st *statusOutput) profileName(id string) string {
+	for _, p := range st.Profiles {
+		if p.ID == id {
+			return p.Name
 		}
 	}
+	return id
+}
+
+func (st *statusOutput) server(name string) *serverOutput {
+	for i := range st.Servers {
+		if st.Servers[i].Name == name {
+			return &st.Servers[i]
+		}
+	}
+	return nil
+}
+
+func (s serverOutput) state() string {
+	switch {
+	case s.Unavailable != "":
+		return s.Unavailable
+	case s.Available:
+		return "ready"
+	case s.SignedIn:
+		return "signed in"
+	}
+	return "not signed in"
 }
 
 func add(args []string) error {
-	fs := newFlags("add", "Add a server and profile.", "add linear https://mcp.linear.app/mcp -p work")
+	fs := newFlags("add", "Add a server, or move it to a profile.", "add linear https://mcp.linear.app/mcp -p work")
 	fs.operands = 2
-	profile := fs.String("profile", "", "`profile` to add (default: none)")
+	profile := fs.String("profile", "", "`profile` to put it in (default: none, or its current one)")
 	fs.alias("profile", "p")
 	dry := dryRunFlag(fs)
 	if err := fs.parse(args); err != nil {
@@ -273,27 +295,16 @@ func add(args []string) error {
 	if err != nil {
 		return err
 	}
-	// The daemon assigns IDs, so send existing memberships by ID and the new profile by name.
-	var profiles []string
-	if old := cfg.Server(name); old != nil {
-		profiles = old.ProfileIDs()
-	}
 	known := cfg.Profile(*profile)
-	if *profile != "" && (known == nil || !slices.Contains(profiles, known.ID)) {
-		profiles = append(profiles, *profile)
+	icon := ""
+	if old := cfg.Server(name); old != nil {
+		icon = old.Icon
 	}
 	if err := cfg.SetServer(name, *profile, rawURL); err != nil {
 		return err
 	}
-	if len(profiles) == 0 {
-		profiles = []string{config.Fallback}
-	}
-	target := name
-	if *profile != "" {
-		target += "/" + *profile
-	}
 	if *dry {
-		fmt.Printf("would add %s → %s\n", target, rawURL)
+		fmt.Printf("would add %s → %s\n", name, rawURL)
 		return nil
 	}
 	if *profile != "" && known == nil {
@@ -301,126 +312,102 @@ func add(args []string) error {
 			return err
 		}
 	}
-	body, err := json.Marshal(map[string]any{"url": rawURL, "profiles": profiles})
+	body, err := json.Marshal(map[string]any{"url": rawURL, "profile": *profile, "icon": icon})
 	if err != nil {
 		return err
 	}
 	if err := call(cfg, http.MethodPut, "/v1/servers/"+name, string(body), nil); err != nil {
 		return err
 	}
-	var st statusOutput
-	if err := call(cfg, http.MethodGet, "/v1/status", "", &st); err != nil {
+	st, err := readStatus(cfg)
+	if err != nil {
 		return err
 	}
 	fmt.Printf("added %s\n", name)
-	for _, s := range st.Servers {
-		if s.Name != name {
-			continue
-		}
-		for _, p := range s.Profiles {
-			target := name + "/" + p.Name
-			if len(s.Profiles) == 1 {
-				target = name
-			}
-			fmt.Printf("  %s: %s\n", shown(p.Name), p.Endpoint)
-			switch {
-			case p.Unavailable != "":
-				fmt.Printf("    %s\n", p.Unavailable)
-			case !p.Available && !p.SignedIn:
-				fmt.Printf("    next: coatcheck login %s\n", target)
-			}
+	if s := st.server(name); s != nil {
+		fmt.Printf("  %s: %s\n", shown(st.profileName(s.Profile)), s.Endpoint)
+		switch {
+		case s.Unavailable != "":
+			fmt.Printf("    %s\n", s.Unavailable)
+		case !s.Available && !s.SignedIn:
+			fmt.Printf("    next: coatcheck login %s\n", name)
 		}
 	}
 	return nil
 }
 
 func remove(args []string) error {
-	fs := newFlags("remove", "Remove a server or profile and its sign-in.", "remove linear/work")
+	fs := newFlags("remove", "Remove a server and its sign-in.", "remove linear")
 	fs.operands = 1
 	dry := dryRunFlag(fs)
 	if err := fs.parse(args); err != nil {
 		return err
 	}
-	target := fs.Arg(0)
+	name := fs.Arg(0)
 	_, cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	if strings.Contains(target, "/") {
-		if _, _, err := cfg.Resolve(target); err != nil {
-			return err
-		}
-	} else if cfg.Server(target) == nil {
-		return fmt.Errorf("no server %q", target)
+	if cfg.Server(name) == nil {
+		return fmt.Errorf("no server %q", name)
 	}
 	if *dry {
-		fmt.Printf("would remove %s and its sign-in\n", target)
+		fmt.Printf("would remove %s and its sign-in\n", name)
 		return nil
 	}
-	if err := call(cfg, http.MethodDelete, "/v1/servers/"+strings.Replace(target, "/", "?profile=", 1), "", nil); err != nil {
+	if err := call(cfg, http.MethodDelete, "/v1/servers/"+name, "", nil); err != nil {
 		return err
 	}
-	fmt.Printf("removed %s\n", target)
+	fmt.Printf("removed %s\n", name)
 	return nil
 }
-func login(args []string) error {
-	fs := newFlags("login", "Sign in to a server in your browser.", "login linear/work")
+
+// target finds the server named by a command's one argument.
+func target(fs *commandFlags, args []string) (*config.Config, *config.Server, error) {
 	fs.operands = 1
 	if err := fs.parse(args); err != nil {
-		return err
+		return nil, nil, err
 	}
 	_, cfg, err := loadConfig()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	srv, profile, err := cfg.Resolve(fs.Arg(0))
+	srv := cfg.Server(fs.Arg(0))
+	if srv == nil {
+		return nil, nil, fmt.Errorf("no server %q", fs.Arg(0))
+	}
+	return cfg, srv, nil
+}
+
+func login(args []string) error {
+	cfg, srv, err := target(newFlags("login", "Sign in to a server in your browser.", "login linear"), args)
 	if err != nil {
 		return err
 	}
-	target := srv.Name + "/" + profile.Name
-	var st statusOutput
-	if err := call(cfg, http.MethodGet, "/v1/status", "", &st); err != nil {
+	st, err := readStatus(cfg)
+	if err != nil {
 		return err
 	}
-	if needsSignIn(st, srv.Name, profile.Name) {
-		fmt.Fprintf(os.Stderr, "Opening the browser to sign in to %s…\n", target)
+	if s := st.server(srv.Name); s != nil && !s.Available && s.Unavailable == "" {
+		fmt.Fprintf(os.Stderr, "Opening the browser to sign in to %s…\n", srv.Name)
 	}
 	var out struct{ Result string }
-	if err := call(cfg, http.MethodPost, "/v1/sign-in/"+profile.Name+"/"+srv.Name, "", &out); err != nil {
+	if err := call(cfg, http.MethodPost, "/v1/sign-in/"+srv.Name, "", &out); err != nil {
 		return err
 	}
-	fmt.Printf("%s: %s\n", target, out.Result)
+	fmt.Printf("%s: %s\n", srv.Name, out.Result)
 	return nil
-}
-func needsSignIn(st statusOutput, server, profile string) bool {
-	for _, s := range st.Servers {
-		for _, p := range s.Profiles {
-			if s.Name == server && p.Name == profile {
-				return !p.Available && p.Unavailable == ""
-			}
-		}
-	}
-	return false
 }
 
 func logout(args []string) error {
-	fs := newFlags("logout", "Forget the sign-in for a server profile.", "logout linear/work")
-	fs.operands = 1
-	if err := fs.parse(args); err != nil {
-		return err
-	}
-	_, cfg, err := loadConfig()
+	cfg, srv, err := target(newFlags("logout", "Forget the sign-in for a server.", "logout linear"), args)
 	if err != nil {
 		return err
 	}
-	srv, profile, err := cfg.Resolve(fs.Arg(0))
-	if err != nil {
+	if err := call(cfg, http.MethodPost, "/v1/sign-out/"+srv.Name, "", nil); err != nil {
 		return err
 	}
-	if err := call(cfg, http.MethodPost, "/v1/sign-out/"+profile.Name+"/"+srv.Name, "", nil); err != nil {
-		return err
-	}
-	fmt.Printf("signed out of %s/%s\n", srv.Name, profile.Name)
+	fmt.Printf("signed out of %s\n", srv.Name)
 	return nil
 }
 func profileCommand(args []string) error {

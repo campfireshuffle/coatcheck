@@ -25,8 +25,8 @@ func TestOtherConfigKeepsSignIns(t *testing.T) {
 	h := server.New(other, cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler()
 	for _, change := range []struct{ method, path, body string }{
 		{"PUT", "/v1/profiles/default", `{}`},
-		{"PUT", "/v1/servers/work", `{"profiles":["default"],"url":"https://example.com/mcp"}`},
-		{"POST", "/v1/sign-out/default/work", ""},
+		{"PUT", "/v1/servers/work", `{"url":"https://example.com/mcp"}`},
+		{"POST", "/v1/sign-out/work", ""},
 		{"DELETE", "/v1/servers/work", ""},
 	} {
 		req := httptest.NewRequest(change.method, "http://"+cfg.Listen+change.path, strings.NewReader(change.body))

@@ -11,7 +11,8 @@ scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-concurrency-mutants-",
 print("Mutation logs:", scratch, flush=True)
 manager, server, operations, config = "internal/auth/manager.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
 mutants = [
-    ("keep-reference-on-sign-out", [(operations, '\t\t\tnow.Membership(profile.ID).Credential = ""\n', '\t\t\t_ = now\n')]),
+    ("keep-reference-on-sign-out", [(operations, '\t\t\tnow.Credential = ""\n', '\t\t\t_ = now\n')]),
+    ("move-signs-out", [(config, "vault.Origin(definition.URL) != vault.Origin(s.URL) {", "vault.Origin(definition.URL) != vault.Origin(s.URL) || true {")]),
     ("block-on-delete-failure", [
         (manager, "func (m *Manager) Forget(ids []string) {", "func (m *Manager) Forget(ids []string) error {"),
         (manager, "\t\tif err != nil {\n\t\t\tslog.Warn(\"could not delete an unused sign-in\", \"item\", id, \"error\", err)\n\t\t}\n\t}\n}", "\t\tif err != nil {\n\t\t\tslog.Warn(\"could not delete an unused sign-in\", \"item\", id, \"error\", err)\n\t\t\treturn err\n\t\t}\n\t}\n\treturn nil\n}"),
@@ -23,7 +24,7 @@ mutants = [
     ]),
     ("delete-kept", [(manager, "\t\tif kept {\n\t\t\tcontinue\n\t\t}\n", "\t\tif false && kept {\n\t\t\tcontinue\n\t\t}\n")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
-        "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(left, s) && s.Membership(c.Profile(Fallback).ID) != nil })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
+        "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return s.Profile == fallback.ID })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
     ("no-key-lock", [(manager, "\t\tl.Lock()\n\t\terr := vault.Delete(id)\n\t\tl.Unlock()\n", "\t\terr := vault.Delete(id)\n\t\t_ = l\n")]),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -39,64 +40,52 @@ type Config struct {
 	Servers  []*Server  `toml:"servers"`
 }
 
-// Profile groups server sign-ins. Every server joins at least one profile.
-// The profile named Fallback always exists and holds servers with no other profile.
+// Profile groups servers. The profile named Fallback always exists and holds
+// servers given no other profile.
 type Profile struct {
 	ID   string `toml:"id" json:"id"`
 	Name string `toml:"name" json:"name"`
 	Icon string `toml:"icon" json:"icon"` // short text, usually one emoji
 }
 
-// Server is an upstream (URL) or a local skills folder (Dir), never both.
+// Server is an upstream (URL) or a local skills folder (Dir), never both, in
+// one profile. Credential names the stored sign-in; none means signed out.
 type Server struct {
-	ID       string       `toml:"id"`
-	Name     string       `toml:"name"`
-	URL      string       `toml:"url,omitempty"`
-	Dir      string       `toml:"dir,omitempty"`
-	Icon     string       `toml:"icon"`
-	Profiles []Membership `toml:"profiles"`
+	ID         string `toml:"id"`
+	Name       string `toml:"name"`
+	URL        string `toml:"url,omitempty"`
+	Dir        string `toml:"dir,omitempty"`
+	Icon       string `toml:"icon"`
+	Profile    string `toml:"profile"`
+	Credential string `toml:"credential,omitempty"`
+
+	// Aliases are earlier (profile, server) ID pairs whose endpoints still reach this server.
+	Aliases []Alias `toml:"aliases,omitempty"`
+
+	// Memberships is the older shape, one sign-in per profile; Read splits it into servers.
+	Memberships []membership `toml:"profiles,omitempty"`
 
 	// Skills is the folder snapshot taken by Load; edits show after a reload.
 	Skills      *skills.Set `toml:"-"`
 	SkillsError string      `toml:"-"`
 }
 
-// Membership puts a server in a profile. Credential names the Keychain item
-// holding its sign-in; none means signed out.
-type Membership struct {
+// Alias is a profile and server ID pair that an endpoint once named.
+type Alias struct {
+	Profile string `toml:"profile"`
+	Server  string `toml:"server"`
+}
+
+func (a Alias) matches(pid, sid string) bool {
+	return Suffix(a.Profile) == pid && Suffix(a.Server) == sid
+}
+
+type membership struct {
 	ID         string `toml:"id"`
 	Credential string `toml:"credential,omitempty"`
 }
 
-// MarshalTOML writes an inline table, so a server's profiles stay on one line.
-func (m Membership) MarshalTOML() ([]byte, error) {
-	out := "{ id = " + strconv.Quote(m.ID)
-	if m.Credential != "" {
-		out += ", credential = " + strconv.Quote(m.Credential)
-	}
-	return []byte(out + " }"), nil
-}
-
-// Membership returns s's membership in the profile with this ID, or nil.
-func (s *Server) Membership(profileID string) *Membership {
-	for i := range s.Profiles {
-		if s.Profiles[i].ID == profileID {
-			return &s.Profiles[i]
-		}
-	}
-	return nil
-}
-
-// ProfileIDs lists the IDs of the profiles s is in.
-func (s *Server) ProfileIDs() []string {
-	ids := make([]string, len(s.Profiles))
-	for i, m := range s.Profiles {
-		ids[i] = m.ID
-	}
-	return ids
-}
-
-const shapeError = "use [[profiles]] (id, name, icon = short text such as an emoji) and [[servers]] (id, name, url or dir, profiles = [{ id = profile id }])"
+const shapeError = "use [[profiles]] (id, name, icon = short text such as an emoji) and [[servers]] (id, name, url or dir, profile = profile id)"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -165,8 +154,8 @@ func Read(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown key %s; %s", path, keys[0], shapeError)
 	}
 	cfg.ensureFallback()
-	for _, s := range cfg.Servers {
-		cfg.settle(s)
+	if err := cfg.split(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -234,33 +223,46 @@ func find[T any](entities []*T, ref string, key func(*T) (id, name string)) *T {
 	return nil
 }
 
-// Member returns the server and profile only when the server is in the profile.
-func (c *Config) Member(serverRef, profileRef string) (*Server, *Profile) {
-	s, p := c.Server(serverRef), c.Profile(profileRef)
-	if s == nil || p == nil || s.Membership(p.ID) == nil {
-		return nil, nil
-	}
-	return s, p
-}
-
-// Route resolves endpoint path segments by their 12-hex ID suffixes alone.
+// Route resolves endpoint path segments to the server whose profile and
+// server ID suffixes match, or that holds the pair as an alias.
 func (c *Config) Route(profileSegment, serverSegment string) (*Server, *Profile) {
 	pid, sid := segmentSuffix(profileSegment), segmentSuffix(serverSegment)
 	if pid == "" || sid == "" {
 		return nil, nil
 	}
-	var p *Profile
-	for _, candidate := range c.Profiles {
-		if Suffix(candidate.ID) == pid {
-			p = candidate
+	for _, s := range c.Servers {
+		if (Alias{s.Profile, s.ID}).matches(pid, sid) {
+			return s, c.Profile(s.Profile)
 		}
 	}
 	for _, s := range c.Servers {
-		if p != nil && Suffix(s.ID) == sid && s.Membership(p.ID) != nil {
-			return s, p
+		if slices.ContainsFunc(s.Aliases, func(a Alias) bool { return a.matches(pid, sid) }) {
+			return s, c.Profile(s.Profile)
 		}
 	}
 	return nil, nil
+}
+
+// move puts s in profileID and keeps its previous endpoint as an alias. An
+// alias never changes hands: if another server holds the new pair, s takes a
+// fresh id, so a pasted endpoint never reaches another sign-in.
+func (c *Config) move(s *Server, profileID string) {
+	if s.Profile == profileID {
+		return
+	}
+	old := Alias{s.Profile, s.ID}
+	if c.aliased(s, profileID) {
+		s.ID = c.newID()
+	}
+	s.Profile = profileID
+	s.Aliases = slices.DeleteFunc(append(s.Aliases, old), func(a Alias) bool { return a.matches(Suffix(profileID), Suffix(s.ID)) })
+}
+
+// aliased reports whether a server other than s holds (profileID, s.ID) as an alias.
+func (c *Config) aliased(s *Server, profileID string) bool {
+	return slices.ContainsFunc(c.Servers, func(other *Server) bool {
+		return other != s && slices.ContainsFunc(other.Aliases, func(a Alias) bool { return a.matches(Suffix(profileID), Suffix(s.ID)) })
+	})
 }
 
 // segmentSuffix accepts "<suffix>" or "<anything>-<suffix>".
@@ -273,7 +275,8 @@ func segmentSuffix(segment string) string {
 }
 
 // Endpoint derives the canonical local route.
-func (c *Config) Endpoint(s *Server, p *Profile) string {
+func (c *Config) Endpoint(s *Server) string {
+	p := c.Profile(s.Profile)
 	return "http://" + c.Listen + "/v1/mcp/" + p.Name + "-" + Suffix(p.ID) + "/" + s.Name + "-" + Suffix(s.ID)
 }
 
@@ -294,132 +297,128 @@ func (c *Config) SetProfile(ref string, definition Profile) (*Profile, error) {
 	return p, c.validate()
 }
 
-// RemoveProfile deletes a profile, returning the servers that left it. A server
-// in no other profile moves to the fallback with its sign-in; the others lose theirs.
-func (c *Config) RemoveProfile(ref string) (*Profile, []*Server, error) {
+// RemoveProfile deletes a profile; its servers move to the fallback with their sign-ins.
+func (c *Config) RemoveProfile(ref string) (*Profile, error) {
 	c.ensureFallback()
 	p := c.Profile(ref)
 	if p == nil {
-		return nil, nil, fmt.Errorf("no profile %q", ref)
+		return nil, fmt.Errorf("no profile %q", ref)
 	}
-	if p == c.Profile(Fallback) {
-		return nil, nil, errors.New("this profile cannot be removed")
+	fallback := c.Profile(Fallback)
+	if p == fallback {
+		return nil, errors.New("this profile cannot be removed")
 	}
-	var left []*Server
 	for _, s := range c.Servers {
-		if m := s.Membership(p.ID); m != nil {
-			c.leave(s, p.ID, m.Credential)
-			left = append(left, s)
+		if s.Profile == p.ID {
+			c.move(s, fallback.ID)
 		}
 	}
 	c.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })
-	return p, left, c.validate()
+	return p, c.validate()
 }
 
-// leave drops one membership; a server left in no profile joins the fallback with credential.
-func (c *Config) leave(s *Server, profileID, credential string) {
-	s.Profiles = slices.DeleteFunc(s.Profiles, func(m Membership) bool { return m.ID == profileID })
-	if len(s.Profiles) == 0 {
-		s.Profiles = []Membership{{ID: c.Profile(Fallback).ID, Credential: credential}}
-	}
-}
-
-// settle keeps the fallback exclusive: a server joining another profile leaves
-// it, and the fallback's sign-in moves to the first profile without one.
-func (c *Config) settle(s *Server) {
-	fallback := c.Profile(Fallback)
-	i := slices.IndexFunc(s.Profiles, func(m Membership) bool { return m.ID == fallback.ID })
-	if i < 0 || len(s.Profiles) == 1 {
-		return
-	}
-	credential := s.Profiles[i].Credential
-	s.Profiles = slices.Delete(s.Profiles, i, i+1)
-	if s.Profiles[0].Credential == "" {
-		s.Profiles[0].Credential = credential
-	}
-}
-
-// ReplaceServer sets the whole definition of the server found by ref, in the
-// profiles named by name or ID; definition.Name renames an existing server.
-// A membership keeps its sign-in only while the server's origin stays the same.
-func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string) (*Server, error) {
+// ReplaceServer sets the whole definition of the server found by ref;
+// definition.Name renames it and definition.Profile, a profile name or ID,
+// moves it. An empty profile keeps the server's own, or picks the fallback.
+// The sign-in moves with the server and stays while its origin stays the same.
+func (c *Config) ReplaceServer(ref string, definition *Server) (*Server, error) {
 	if definition.Dir == "" && c.Self(definition.URL) {
 		return nil, ErrSelf
 	}
 	c.ensureFallback()
 	s := c.Server(ref)
 	if s == nil {
-		s = &Server{ID: c.newID(), Name: ref}
+		s = &Server{ID: c.newID(), Name: ref, Profile: c.Profile(Fallback).ID}
 		c.Servers = append(c.Servers, s)
 	}
-	fallback := c.Profile(Fallback)
-	if len(s.Profiles) == 1 && s.Profiles[0].ID == fallback.ID && len(profiles) > 0 &&
-		!slices.ContainsFunc(profiles, func(ref string) bool { return c.Profile(ref) == fallback }) {
-		// A server in no profile that joins one takes its sign-in along.
-		profiles = append(slices.Clone(profiles), fallback.ID)
-	}
-	members := []Membership{}
-	for _, profile := range profiles {
-		p := c.Profile(profile)
+	if definition.Profile != "" {
+		p := c.Profile(definition.Profile)
 		if p == nil {
-			return nil, fmt.Errorf("no profile %q", profile)
+			return nil, fmt.Errorf("no profile %q", definition.Profile)
 		}
-		m := Membership{ID: p.ID}
-		if old := s.Membership(p.ID); old != nil && definition.Dir == "" && vault.Origin(definition.URL) == vault.Origin(s.URL) {
-			m.Credential = old.Credential
-		}
-		members = append(members, m)
+		c.move(s, p.ID)
+	}
+	if definition.Dir != "" || vault.Origin(definition.URL) != vault.Origin(s.URL) {
+		s.Credential = ""
 	}
 	if definition.Name != "" {
 		s.Name = definition.Name
 	}
-	s.URL, s.Dir, s.Icon, s.Profiles = definition.URL, definition.Dir, definition.Icon, members
-	c.settle(s)
+	s.URL, s.Dir, s.Icon = definition.URL, definition.Dir, definition.Icon
 	s.Skills, s.SkillsError = definition.Skills, definition.SkillsError
 	return s, c.validate()
 }
 
-// SetServer points name at rawURL and adds it to profile, creating either if
-// needed. An empty profile keeps an existing server's profiles or picks the fallback.
+// SetServer points name at rawURL in profile, creating either if needed. An
+// empty profile keeps an existing server's profile or picks the fallback.
 func (c *Config) SetServer(name, profile, rawURL string) error {
-	c.ensureFallback()
-	var profiles []string
+	if profile != "" && c.Profile(profile) == nil {
+		if _, err := c.SetProfile(profile, Profile{}); err != nil {
+			return err
+		}
+	}
+	icon := ""
 	if old := c.Server(name); old != nil {
-		profiles = old.ProfileIDs()
+		icon = old.Icon
 	}
-	if profile == "" && profiles == nil {
-		profile = Fallback
-	}
-	if profile != "" {
-		p := c.Profile(profile)
-		if p == nil {
-			var err error
-			if p, err = c.SetProfile(profile, Profile{}); err != nil {
-				return err
-			}
-		}
-		if !slices.Contains(profiles, p.ID) {
-			profiles = append(profiles, p.ID)
-		}
-	}
-	_, err := c.ReplaceServer(name, &Server{URL: rawURL}, profiles)
+	_, err := c.ReplaceServer(name, &Server{URL: rawURL, Icon: icon, Profile: profile})
 	return err
 }
 
-// Resolve accepts "server/profile", or a bare server when it has one profile.
-func (c *Config) Resolve(target string) (*Server, *Profile, error) {
-	name, profile, explicit := strings.Cut(target, "/")
-	s := c.Server(name)
-	if s == nil {
-		return nil, nil, fmt.Errorf("no server %q", name)
+// split turns each server listing several profiles into one server per
+// profile, each with its own sign-in. The first keeps the server's ID and
+// name; the others get an ID derived from both IDs, so every read agrees,
+// and keep the old endpoint as an alias.
+func (c *Config) split() error {
+	var out []*Server
+	for _, s := range c.Servers {
+		if s == nil || len(s.Memberships) == 0 {
+			if s != nil && s.Profile == "" {
+				s.Profile = c.Profile(Fallback).ID
+			}
+			out = append(out, s)
+			continue
+		}
+		if s.Profile != "" || s.Credential != "" {
+			return fmt.Errorf("server %s: use profile and credential, not profiles", s.Name)
+		}
+		for i, m := range s.Memberships {
+			one := *s
+			one.Memberships, one.Profile, one.Credential = nil, m.ID, m.Credential
+			if i > 0 {
+				one.ID = splitID(s.ID, m.ID)
+				one.Name = c.freeName(s.Name + "-" + c.profileName(m.ID))
+				one.Aliases = []Alias{{m.ID, s.ID}}
+			}
+			out = append(out, &one)
+			c.Servers = append(c.Servers, &one) // later names see this one as taken
+		}
 	}
-	if !explicit && len(s.Profiles) == 1 {
-		profile = s.Profiles[0].ID
+	c.Servers = out
+	return nil
+}
+
+func (c *Config) profileName(id string) string {
+	if p := c.Profile(id); p != nil && p.ID == id {
+		return p.Name
 	}
-	if s, p := c.Member(name, profile); s != nil {
-		return s, p, nil
+	return "copy"
+}
+
+// freeName returns name, or name-2, name-3 and so on, whichever no server uses.
+func (c *Config) freeName(name string) string {
+	for n := 2; c.Server(name) != nil; n++ {
+		name = strings.TrimSuffix(name, "-"+strconv.Itoa(n-1)) + "-" + strconv.Itoa(n)
 	}
-	return nil, nil, fmt.Errorf("use %s/<profile>", name)
+	return name
+}
+
+// splitID derives a UUIDv7-shaped ID from a server and a profile ID.
+func splitID(serverID, profileID string) string {
+	sum := sha256.Sum256([]byte(serverID + "/" + profileID))
+	sum[6] = 0x70 | sum[6]&0x0f
+	sum[8] = 0x80 | sum[8]&0x3f
+	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
 // newID returns a UUIDv7 whose suffix no profile or server already uses.
@@ -477,11 +476,26 @@ func (c *Config) validate() error {
 		if s.Icon == "" {
 			s.Icon = "auto"
 		}
-		if len(s.Profiles) == 0 {
-			return fmt.Errorf("server %s: join at least one profile", s.Name)
-		}
 		if err := c.validateServer(s, credentials); err != nil {
 			return err
+		}
+	}
+	return c.validateAliases()
+}
+
+// validateAliases keeps every endpoint pair on at most one server.
+func (c *Config) validateAliases() error {
+	pairs := map[string]bool{}
+	for _, s := range c.Servers {
+		pairs[Suffix(s.Profile)+"/"+Suffix(s.ID)] = true
+	}
+	for _, s := range c.Servers {
+		for _, a := range s.Aliases {
+			key := Suffix(a.Profile) + "/" + Suffix(a.Server)
+			if !suffixPattern.MatchString(Suffix(a.Profile)) || !suffixPattern.MatchString(Suffix(a.Server)) || pairs[key] {
+				return fmt.Errorf("server %s: each alias must be a profile and server id no other endpoint uses", s.Name)
+			}
+			pairs[key] = true
 		}
 	}
 	return nil
@@ -524,20 +538,14 @@ func checkID(ids map[string]bool, kind, name, id string) error {
 }
 
 func (c *Config) validateServer(s *Server, credentials map[string]bool) error {
-	seen := map[string]bool{}
-	for _, m := range s.Profiles {
-		p := c.Profile(m.ID)
-		if p == nil || p.ID != m.ID || seen[m.ID] {
-			return fmt.Errorf("server %s: unknown or duplicate profile id %q", s.Name, m.ID)
-		}
-		seen[m.ID] = true
-		if m.Credential == "" {
-			continue
-		}
-		if !credentialPattern.MatchString(m.Credential) || credentials[m.Credential] || s.Dir != "" {
+	if p := c.Profile(s.Profile); p == nil || p.ID != s.Profile {
+		return fmt.Errorf("server %s: unknown profile id %q", s.Name, s.Profile)
+	}
+	if s.Credential != "" {
+		if !credentialPattern.MatchString(s.Credential) || credentials[s.Credential] || s.Dir != "" {
 			return fmt.Errorf("server %s: credential must be a unique id from sign-in, and only on url servers", s.Name)
 		}
-		credentials[m.Credential] = true
+		credentials[s.Credential] = true
 	}
 	if (s.URL == "") == (s.Dir == "") {
 		return fmt.Errorf("server %s: set exactly one of url or dir", s.Name)

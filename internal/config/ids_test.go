@@ -31,7 +31,7 @@ func TestNamesCannotShadowIDs(t *testing.T) {
 		if _, err := c.SetProfile(name, Profile{}); err == nil {
 			t.Errorf("profile created with ID-shaped %q", name)
 		}
-		if _, err := c.ReplaceServer(one.ID, &Server{Name: name, URL: "https://example.com/mcp"}, []string{first.ID}); err == nil {
+		if _, err := c.ReplaceServer(one.ID, &Server{Name: name, URL: "https://example.com/mcp", Profile: first.ID}); err == nil {
 			t.Errorf("server renamed to ID-shaped %q", name)
 		}
 	}
@@ -39,11 +39,11 @@ func TestNamesCannotShadowIDs(t *testing.T) {
 	if c.Profile(second.ID) != second || c.Server(two.ID) != two {
 		t.Fatal("lookup by ID returned another entity")
 	}
-	s, err := c.ReplaceServer(two.ID, &Server{URL: "https://example.com/mcp"}, []string{second.ID})
-	if err != nil || s != two || len(s.Profiles) != 1 || s.Profiles[0].ID != second.ID {
-		t.Fatalf("membership assignment by ID went elsewhere: %v %v", s, err)
+	s, err := c.ReplaceServer(two.ID, &Server{URL: "https://example.com/mcp", Profile: second.ID})
+	if err != nil || s != two || s.Profile != second.ID {
+		t.Fatalf("move by ID went elsewhere: %v %v", s, err)
 	}
-	if p, _, err := c.RemoveProfile(second.ID); err != nil || p != second || c.Profile("first") != first {
+	if p, err := c.RemoveProfile(second.ID); err != nil || p != second || c.Profile("first") != first {
 		t.Fatalf("delete by ID removed %v, %v", p, err)
 	}
 }

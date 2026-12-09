@@ -21,9 +21,11 @@ const (
 	defaultID  = "01900000-0000-7000-8000-00000000a000"
 	alphaID    = "01900000-0000-7000-8000-00000000b001"
 	betaID     = "01900000-0000-7000-8000-00000000b002"
+	gammaID    = "01900000-0000-7000-8000-00000000b003"
 )
 
-// entityFixture writes a profiles-as-entities config. Both servers point at upstream.
+// entityFixture writes alpha and beta in work and gamma in personal, all
+// pointing at upstream and each referring to its own sign-in.
 func entityFixture(t *testing.T, upstream string) (http.Handler, string) {
 	t.Helper()
 	keyring.MockInit()
@@ -42,12 +44,20 @@ name = "personal"
 id = "` + alphaID + `"
 name = "alpha"
 url = "` + upstream + `/mcp"
-profiles = [{ id = "` + workID + `", credential = "` + item(workID+"/"+alphaID) + `" }, { id = "` + personalID + `", credential = "` + item(personalID+"/"+alphaID) + `" }]
+profile = "` + workID + `"
+credential = "` + item(alphaID) + `"
 [[servers]]
 id = "` + betaID + `"
 name = "beta"
 url = "` + upstream + `/mcp"
-profiles = [{ id = "` + workID + `", credential = "` + item(workID+"/"+betaID) + `" }]
+profile = "` + workID + `"
+credential = "` + item(betaID) + `"
+[[servers]]
+id = "` + gammaID + `"
+name = "gamma"
+url = "` + upstream + `/mcp"
+profile = "` + personalID + `"
+credential = "` + item(gammaID) + `"
 `
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -99,7 +109,7 @@ func TestRenamesKeepPastedEndpointsAndSignIns(t *testing.T) {
 	upstream := signedInUpstream(t)
 	h, _ := entityFixture(t, upstream.URL)
 	// Sign-ins are keyed by IDs before the handler loads them.
-	storeSession(t, workID+"/"+alphaID, upstream.URL)
+	storeSession(t, alphaID, upstream.URL)
 	h, _ = reload(t, h)
 	pasted := "/v1/mcp/work-00000000a001/alpha-00000000b001"
 	if code := mcpCall(h, pasted); code != 200 {
@@ -108,19 +118,19 @@ func TestRenamesKeepPastedEndpointsAndSignIns(t *testing.T) {
 	if w := credentialRequest(h, "PUT", "/v1/profiles/work", `{"name":"office","icon":"💼"}`); w.Code != 204 {
 		t.Fatalf("rename profile: %d %s", w.Code, w.Body)
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/"+alphaID, `{"name":"linear","url":"`+upstream.URL+`/mcp","profiles":["office","personal"]}`); w.Code != 204 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/"+alphaID, `{"name":"linear","url":"`+upstream.URL+`/mcp","profile":"personal"}`); w.Code != 204 {
 		t.Fatalf("rename server: %d %s", w.Code, w.Body)
 	}
 	if code := mcpCall(h, pasted); code != 200 {
 		t.Fatalf("pasted endpoint after renames: %d", code)
 	}
-	if raw, err := keyring.Get("coatcheck", item(workID+"/"+alphaID)); err != nil || raw == "" {
-		t.Fatalf("rename touched the sign-in: %v", err)
+	if raw, err := keyring.Get("coatcheck", item(alphaID)); err != nil || raw == "" {
+		t.Fatalf("rename or move touched the sign-in: %v", err)
 	}
 	var status statusView
 	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
-	want := "http://" + config.DefaultListen + "/v1/mcp/office-00000000a001/linear-00000000b001"
-	if status.Servers[1].Name != "linear" || status.Servers[1].Profiles[0].Endpoint != want || !status.Servers[1].Profiles[0].SignedIn {
+	want := "http://" + config.DefaultListen + "/v1/mcp/personal-00000000a002/linear-00000000b001"
+	if status.Servers[2].Name != "linear" || status.Servers[2].Endpoint != want || !status.Servers[2].SignedIn {
 		t.Fatalf("status after rename: %+v", status.Servers)
 	}
 	saved, _ := os.ReadFile(strings.TrimSpace(status.Config))
@@ -141,24 +151,26 @@ func reload(t *testing.T, h http.Handler) (http.Handler, string) {
 	return New(status.Config, cfg, nil).Handler(), status.Config
 }
 
-func TestEndpointsResolveBySuffixOnly(t *testing.T) {
+// Endpoints resolve by both suffixes; the names are only for people.
+func TestEndpointsResolveBySuffixes(t *testing.T) {
 	upstream := signedInUpstream(t)
 	h, _ := entityFixture(t, upstream.URL)
-	storeSession(t, workID+"/"+alphaID, upstream.URL)
+	storeSession(t, alphaID, upstream.URL)
 	h, _ = reload(t, h)
 	for path, want := range map[string]int{
 		"/v1/mcp/work-00000000a001/alpha-00000000b001":        200,
 		"/v1/mcp/garbage-00000000a001/x-y-z-00000000b001":     200,
 		"/v1/mcp/00000000a001/00000000b001":                   200,
 		"/v1/mcp/work/alpha":                                  404,
-		"/v1/mcp/work-00000000a009/alpha-00000000b001":        404,
+		"/v1/mcp/work-00000000a009/alpha-00000000b001":        404, // a profile alpha was never in
 		"/v1/mcp/work00000000a001/alpha-00000000b001":         404,
 		"/v1/mcp/work-00000000A001/alpha-00000000b001":        404,
-		"/v1/mcp/personal-00000000a002/beta-00000000b002":     404, // not a member
+		"/v1/mcp/personal-00000000a002/beta-00000000b002":     404, // not by the server alone
+		"/v1/mcp/work-00000000a001/alpha-00000000b009":        404,
 		"/v1/mcp/" + workID + "/" + alphaID:                   200, // a full ID ends in -<suffix>
 		"/v1/mcp/work-00000000a001/alpha-00000000b001-extra":  404,
 		"/v1/mcp/default-00000000a000/alpha-00000000b001":     404,
-		"/v1/mcp/personal-00000000a002/alpha-00000000b001":    503, // member, not signed in
+		"/v1/mcp/personal-00000000a002/gamma-00000000b003":    503, // not signed in
 		"/v1/mcp/work-00000000a001/beta-00000000b002":         503,
 		"/v1/mcp/office-00000000a001/linear-00000000b001?x=1": 200,
 	} {
@@ -170,7 +182,7 @@ func TestEndpointsResolveBySuffixOnly(t *testing.T) {
 
 func TestProfileCRUD(t *testing.T) {
 	h, path := entityFixture(t, "https://example.com")
-	for _, key := range []string{workID + "/" + alphaID, personalID + "/" + alphaID, workID + "/" + betaID} {
+	for _, key := range []string{alphaID, betaID, gammaID} {
 		seed(key, "session")
 	}
 	var profiles []profileEntityView
@@ -195,13 +207,13 @@ func TestProfileCRUD(t *testing.T) {
 	if w := credentialRequest(h, "PUT", "/v1/profiles/default", `{"name":"home"}`); w.Code != 400 {
 		t.Fatalf("renamed the fallback: %d %s", w.Code, w.Body)
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profiles":["nobody"]}`); w.Code != 400 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profile":"nobody"}`); w.Code != 400 {
 		t.Errorf("unknown profile accepted: %d", w.Code)
 	}
 	if w := credentialRequest(h, "DELETE", "/v1/profiles/work", ""); w.Code != 204 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body)
 	}
-	for key, kept := range map[string]bool{workID + "/" + alphaID: false, workID + "/" + betaID: true, personalID + "/" + alphaID: true} {
+	for key, kept := range map[string]bool{alphaID: true, betaID: true, gammaID: true} {
 		_, err := keyring.Get("coatcheck", item(key))
 		if kept != (err == nil) || (!kept && !errors.Is(err, keyring.ErrNotFound)) {
 			t.Errorf("%s: kept=%t, err=%v", key, kept, err)
@@ -211,10 +223,10 @@ func TestProfileCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// beta was only in work, so it moved to the fallback with its sign-in.
-	beta := cfg.Server("beta")
-	if cfg.Profile("work") != nil || len(cfg.Server("alpha").Profiles) != 1 || beta == nil ||
-		len(beta.Profiles) != 1 || beta.Profiles[0] != (config.Membership{ID: defaultID, Credential: item(workID + "/" + betaID)}) {
+	// Work's servers moved to the fallback with their sign-ins.
+	alpha, beta := cfg.Server("alpha"), cfg.Server("beta")
+	if cfg.Profile("work") != nil || alpha.Profile != defaultID || beta.Profile != defaultID || beta.Credential != item(betaID) ||
+		cfg.Server("gamma").Profile != personalID {
 		t.Fatalf("servers after delete: %+v", cfg.Servers)
 	}
 	for _, ref := range []string{"personal", "team"} {
@@ -229,13 +241,16 @@ func TestProfileCRUD(t *testing.T) {
 	}
 }
 
-func member(cfg *config.Config, server, profile string) *config.Server {
-	s, _ := cfg.Member(server, profile)
-	return s
+// endpointPath is the canonical MCP path for a server.
+func endpointPath(cfg *config.Config, server string) string {
+	return strings.TrimPrefix(cfg.Endpoint(cfg.Server(server)), "http://"+cfg.Listen)
 }
 
-// endpointPath is the canonical MCP path for a membership.
-func endpointPath(cfg *config.Config, server, profile string) string {
-	s, p := cfg.Member(server, profile)
-	return strings.TrimPrefix(cfg.Endpoint(s, p), "http://"+cfg.Listen)
+// member returns the server only when it is in the profile.
+func member(cfg *config.Config, server, profile string) *config.Server {
+	s, p := cfg.Server(server), cfg.Profile(profile)
+	if s == nil || p == nil || s.Profile != p.ID {
+		return nil
+	}
+	return s
 }

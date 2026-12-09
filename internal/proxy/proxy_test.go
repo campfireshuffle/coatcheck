@@ -28,7 +28,7 @@ func TestRawQueryPassthrough(t *testing.T) {
 			if err := cfg.SetServer("work", "x", upstream.URL+"/mcp"); err != nil {
 				t.Fatal(err)
 			}
-			r := httptest.NewRequest("POST", cfg.Endpoint(cfg.Member("work", "x"))+"?"+tc.query, nil)
+			r := httptest.NewRequest("POST", cfg.Endpoint(cfg.Server("work"))+"?"+tc.query, nil)
 			w := httptest.NewRecorder()
 			server.New("", cfg, nil).Handler().ServeHTTP(w, r)
 			if w.Code != 200 {

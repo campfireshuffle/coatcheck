@@ -137,7 +137,7 @@ func TestSelfURLRefused(t *testing.T) {
 			if err := edited.SetServer("work", "x", "https://example.com/mcp"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := edited.ReplaceServer("work", &Server{URL: tc.url}, []string{"x"}); errors.Is(err, ErrSelf) != tc.self {
+			if _, err := edited.ReplaceServer("work", &Server{URL: tc.url, Profile: "x"}); errors.Is(err, ErrSelf) != tc.self {
 				t.Fatalf("edit: %v, want refused=%v", err, tc.self)
 			}
 			if tc.self && edited.Server("work").URL != "https://example.com/mcp" {

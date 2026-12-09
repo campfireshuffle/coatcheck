@@ -73,7 +73,7 @@ func TestRawQueryDifferential(t *testing.T) {
 		if direct := fetch(upstream.URL+"/mcp", query); direct != query {
 			t.Fatalf("direct query = %q, want %q", direct, query)
 		}
-		if got := fetch(routed.URL+strings.TrimPrefix(cfg.Endpoint(cfg.Member("work", "x")), "http://"+cfg.Listen), query); got != query {
+		if got := fetch(routed.URL+strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), query); got != query {
 			t.Fatalf("routed query = %q, want %q", got, query)
 		}
 	}

@@ -21,8 +21,8 @@ def read(name):
     return json.loads(value) if isinstance(value, str) else value
 
 
-INTERACTIONS = ['regroup server', 'regroup none', 'regroup profile', 'sort', 'sort back', 'page', 'page back',
-                'dialog open', 'filter', 'dialog close', 'add row', 'remove and undo', 'sign-in state']
+INTERACTIONS = ['regroup none', 'regroup profile', 'sort', 'sort back', 'page', 'page back',
+                'dialog open', 'dialog close', 'add row', 'remove and undo', 'sign-in state', 'move']
 # Movement, enter, exit and scale use only these.
 MOTION = {'transform', 'translate', 'scale', 'rotate', 'opacity'}
 # Hover and press states may also change paint-only colour, briefly.
@@ -52,6 +52,11 @@ for name in INTERACTIONS:
     check(not bad, f"property {name}: animates {bad}")
     slow = {p: r['durations'].get(p) for p in moved if p in PAINT and r['durations'].get(p, 0) > PAINT_MS}
     check(not slow, f"colour-duration {name}: {slow} ms, over {PAINT_MS} ms")
+    # A status change reorders nothing: no row glides, which a layout animation would hide from the shift check.
+    if name == 'sign-in state':
+        glides = sorted({el for found in (r['properties'], r['declared']) for p in ('transform', 'translate')
+                         for el in found.get(p, []) if el.startswith('tr[')})
+        check(not glides, f"row-motion {name}: rows moved {glides}")
     # A row that only regroups, sorts or pages stays the same row; a removed one may come back new.
     if name.startswith(('regroup', 'sort', 'page')):
         check(not r['replaced'], f"rows-replaced {name}: {r['replaced']} rows rebuilt instead of moved")

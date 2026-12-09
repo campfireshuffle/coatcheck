@@ -1,5 +1,5 @@
-// Edit demo, drop its signed-in work and save, twice: once letting the Remove's undo window
-// end, once pressing Undo. Mutations are recorded and answered 204, so nothing reaches the daemon.
+// Remove relay twice: once letting the undo window end, once pressing Undo. The row hides at
+// once either way. Mutations are recorded and answered 204, so nothing reaches the daemon.
 (async () => {
   const sent = []
   const fetch = window.fetch
@@ -17,49 +17,32 @@
     }
     poll()
   })
-  const settle = async () => {
-    await new Promise(requestAnimationFrame)
-    await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
-    await new Promise(resolve => setTimeout(resolve))
-  }
-  // The item's text without its aria-hidden profile icon label.
-  const shown = el => { const copy = el.cloneNode(true); copy.querySelectorAll('[aria-hidden]').forEach(n => n.remove()); return copy.textContent.trim() }
   const undoMs = 5000
-  const dropWork = async () => {
-    const trigger = await until(() => document.querySelector('[aria-label="Actions for demo (work)"]'))
+  const row = () => document.querySelector('[aria-label="Actions for relay"]')
+  const remove = async () => {
+    const trigger = await until(row)
     trigger.focus()
     trigger.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))
     const menu = await until(() => document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
-    ;[...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Edit').click()
-    const dialog = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
-    // Let the menu hand focus back and the dialog finish opening, or the picker sees a focus outside.
-    await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
-    await settle()
-    const picker = dialog.querySelector('[data-picker="profiles"]')
-    picker.focus()
-    picker.click()
-    const list = await until(() => document.querySelector('[data-slot="popover-content"][data-state="open"]:has([data-slot="command-item"])'))
-    await settle()
-    ;[...list.querySelectorAll('[data-slot="command-item"]')].find(el => shown(el) === 'work').click()
-    list.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))
-    await until(() => !document.querySelector('[data-slot="popover-content"]'))
-    const start = sent.length
-    dialog.querySelector('button[type="submit"]').click()
-    const toast = await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Removed demo')))
-    return {start, toast}
+    ;[...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Remove').click()
+    const toast = await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Removed relay')))
+    const hidden = Boolean(await until(() => !row()))
+    return {start: sent.length, toast, hidden}
   }
-
-  // 1. No Undo: the PUT keeps work, and the deferred Remove follows once the window ends.
-  const first = await dropWork()
-  await until(() => sent.slice(first.start).some(call => call.startsWith('DELETE')), undoMs + 3000)
-  const waited = sent.slice(first.start)
-  await until(() => !document.querySelector('[data-sonner-toast]'), 3000)
-
-  // 2. Undo: after the window, nothing beyond the PUT was sent.
-  const second = await dropWork()
-  const undo = second.toast && [...second.toast.querySelectorAll('button')].find(b => b.textContent.trim() === 'Undo')
-  undo?.click()
-  await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
-  window.fetch = fetch
-  return JSON.stringify({waited, toast: Boolean(first.toast), undo: Boolean(undo), undone: sent.slice(second.start)})
+  try {
+    // 1. No Undo: the DELETE follows once the window ends.
+    const first = await remove()
+    await until(() => sent.length > first.start, undoMs + 3000)
+    const waited = sent.slice(first.start)
+    await until(() => !document.querySelector('[data-sonner-toast]'), 3000)
+    // 2. Undo: the row comes back and nothing is sent.
+    const second = await remove()
+    const undo = second.toast && [...second.toast.querySelectorAll('button')].find(b => b.textContent.trim() === 'Undo')
+    undo?.click()
+    const back = Boolean(await until(row))
+    await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
+    return JSON.stringify({waited, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
+  } finally {
+    window.fetch = fetch
+  }
 })()

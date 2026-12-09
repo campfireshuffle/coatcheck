@@ -62,10 +62,10 @@ func TestVersionedManagementRoutes(t *testing.T) {
 			t.Fatalf("profile: %d %s", w.Code, w.Body)
 		}
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/new", `{"url":"https://example.com/mcp","profiles":["work","home"]}`); w.Code != 204 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/new", `{"url":"https://example.com/mcp","profile":"home"}`); w.Code != 204 {
 		t.Fatalf("set: %d %s", w.Code, w.Body)
 	}
-	if w := credentialRequest(h, "POST", "/v1/sign-out/home/new", ""); w.Code != 204 {
+	if w := credentialRequest(h, "POST", "/v1/sign-out/new", ""); w.Code != 204 {
 		t.Fatalf("sign-out: %d %s", w.Code, w.Body)
 	}
 	if w := credentialRequest(h, "DELETE", "/v1/servers/new", ""); w.Code != 204 {

@@ -40,13 +40,10 @@ type Proxy struct {
 	Now    func() time.Time
 }
 
-// Key identifies a sign-in by IDs, so renames never touch stored credentials.
-func Key(profileID, serverID string) string { return profileID + "/" + serverID }
-
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	srv, profile := p.Config().Route(r.PathValue("profile"), r.PathValue("server"))
 	if srv == nil {
-		http.Error(w, "coatcheck: no such server/profile", http.StatusNotFound)
+		http.Error(w, "coatcheck: no such server", http.StatusNotFound)
 		return
 	}
 	upstream, err := url.Parse(srv.URL)
@@ -64,7 +61,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	method, tool, client := activity.Peek(body)
-	target := srv.Name + "/" + profile.Name
 	start := time.Now()
 	// The UI shares this origin, so upstream HTML must never run as a page here.
 	w.Header().Set("Content-Security-Policy", "sandbox")
@@ -87,7 +83,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Body = io.NopCloser(bytes.NewReader(body))
 			pr.Out.ContentLength = int64(len(body))
 		},
-		Transport: &tokenTransport{proxy: p, credential: srv.Membership(profile.ID).Credential, origin: upstream.Scheme + "://" + upstream.Host},
+		Transport: &tokenTransport{proxy: p, credential: srv.Credential, origin: upstream.Scheme + "://" + upstream.Host},
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode == http.StatusUnauthorized {
 				resp.Body.Close()
@@ -106,7 +102,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Not 401: that would make the harness start its own OAuth flow.
 				ev.Status = http.StatusServiceUnavailable
 				ev.Error = "sign-in needed"
-				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck login %s", target), http.StatusServiceUnavailable)
+				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck login %s", srv.Name), http.StatusServiceUnavailable)
 				return
 			}
 			ev.Status = http.StatusBadGateway
@@ -118,7 +114,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ev.Duration = time.Since(start).Milliseconds()
 	p.Log.Add(ev)
-	slog.Info("call", "target", target, "http", r.Method, "method", method, "tool", tool, "status", ev.Status, "ms", ev.Duration)
+	slog.Info("call", "server", srv.Name, "http", r.Method, "method", method, "tool", tool, "status", ev.Status, "ms", ev.Duration)
 }
 
 // rebase makes Location absolute. A relative one would resolve against

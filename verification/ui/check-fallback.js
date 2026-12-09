@@ -1,5 +1,6 @@
 // Servers with no profile lead the grid without a header and never read as "default".
-// Deleting work, then Undo, sends nothing and brings it back; without Undo the DELETE follows.
+// Deleting work moves its servers there at once; Undo sends nothing and brings work back;
+// without Undo the DELETE follows.
 // Mutations are recorded and answered 204, so nothing reaches the daemon.
 (async () => {
   const sent = []
@@ -35,6 +36,7 @@
     // 1. Undo: work and its row come back, and nothing was sent.
     const toast = await deleteWork()
     const hidden = Boolean(await until(() => !document.querySelector('[data-group="work"]')))
+    const moved = rows()
     ;[...(toast?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Undo')?.click()
     await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
     const restored = rows()
@@ -42,7 +44,7 @@
     // 2. No Undo: the DELETE follows once the window ends.
     await deleteWork()
     await until(() => sent.length > undone.length, undoMs + 3000)
-    return JSON.stringify({layout, fallbackLabel, saysDefault, hidden, restored, undone, waited: sent.slice(undone.length)})
+    return JSON.stringify({layout, fallbackLabel, saysDefault, hidden, moved, restored, undone, waited: sent.slice(undone.length)})
   } finally {
     window.fetch = fetch
   }

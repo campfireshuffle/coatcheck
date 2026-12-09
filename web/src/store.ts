@@ -2,22 +2,52 @@ import { useSyncExternalStore } from 'react'
 import { QueryClient } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
-import { api, describe } from '@/api'
+import { api, describe, freeName, isFallback, specOf, type Profile, type Server, type Status } from '@/api'
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
 
 export const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ['status'] })
 
 /**
- * A destructive change waits here, undoable, until its toast times out. Targets are IDs;
- * `label` is the name shown when the change was asked for. An entry lives until it is
- * undone or its request settles.
+ * Moves the server, and its sign-in, to another profile. The row goes there at once; a failed
+ * move puts it back.
+ */
+export async function move(server: Server, to: Profile) {
+  await queryClient.cancelQueries({ queryKey: ['status'] })
+  queryClient.setQueryData<Status>(['status'], (status) =>
+    status && { ...status, servers: status.servers.map((s) => (s.id === server.id ? { ...s, profile: to.id } : s)) },
+  )
+  try {
+    await api.setServer(server.id, specOf(server, to.id))
+    toast.success(isFallback(to) ? `Moved ${server.name} out of its profile` : `Moved ${server.name} to ${to.name}`)
+  } catch (e) {
+    toast.error(describe(e, `move ${server.name}`))
+  }
+  await refreshStatus()
+}
+
+/** Adds a copy of the server in the same profile, signed out, under the next free name. */
+export async function duplicate(server: Server) {
+  const status = queryClient.getQueryData<Status>(['status'])
+  const name = status ? freeName(status, server.name) : `${server.name}-2`
+  try {
+    await api.setServer(name, specOf(server))
+    toast.success(`Added ${name}`)
+  } catch (e) {
+    toast.error(describe(e, `duplicate ${server.name}`))
+  }
+  await refreshStatus()
+}
+
+/**
+ * A destructive change waits here, undoable, until its toast times out. `target` is a server
+ * ID, or a profile ID for deleteProfile; `label` is the name shown when the change was asked
+ * for. An entry lives until it is undone or its request settles.
  */
 type Pending = {
   id: number
-  kind: 'leave' | 'signOut' | 'deleteProfile'
-  profile: string
-  server: string
+  kind: 'remove' | 'signOut' | 'deleteProfile'
+  target: string
   label: string
   timer?: number
 }
@@ -42,25 +72,26 @@ function subscribe(listener: () => void) {
 
 export const usePending = () => useSyncExternalStore(subscribe, () => pending)
 
-const has = (list: Pending[], kind: Pending['kind'], profile: string, server = '') =>
-  list.some((p) => p.kind === kind && p.profile === profile && p.server === server)
+const has = (list: Pending[], kind: Pending['kind'], target: string) => list.some((p) => p.kind === kind && p.target === target)
 
-/** Hidden while its profile or its own removal waits to be sent. */
-export const isHidden = (list: Pending[], profile: string, server = '') =>
-  has(list, 'deleteProfile', profile) || (server !== '' && has(list, 'leave', profile, server))
+/** A profile hidden while its deletion waits to be sent. */
+export const isDeleting = (list: Pending[], profile: string) => has(list, 'deleteProfile', profile)
 
-export const isSigningOut = (list: Pending[], profile: string, server: string) => has(list, 'signOut', profile, server)
+/** A server hidden while its removal waits to be sent. */
+export const isRemoving = (list: Pending[], server: string) => has(list, 'remove', server)
+
+export const isSigningOut = (list: Pending[], server: string) => has(list, 'signOut', server)
 
 const words: Record<Pending['kind'], [done: string, failed: string]> = {
-  leave: ['Removed', 'remove'],
+  remove: ['Removed', 'remove'],
   signOut: ['Signed out of', 'sign out of'],
   deleteProfile: ['Deleted', 'delete'],
 }
 
 function run(p: Pending, keepalive = false) {
-  if (p.kind === 'signOut') return api.signOut(p.profile, p.server, keepalive)
-  if (p.kind === 'leave') return api.leaveProfile(p.server, p.profile, keepalive)
-  return api.removeProfile(p.profile, keepalive)
+  if (p.kind === 'signOut') return api.signOut(p.target, keepalive)
+  if (p.kind === 'remove') return api.removeServer(p.target, keepalive)
+  return api.removeProfile(p.target, keepalive)
 }
 
 function start(p: Pending) {
@@ -83,10 +114,9 @@ async function commit(p: Pending) {
 }
 
 /** Hides the change's target at once and sends the request only after the undo window. */
-export function defer(kind: Pending['kind'], target: { profile: string; server?: string; label: string }) {
-  const server = target.server ?? ''
-  if (has(pending, kind, target.profile, server)) return
-  const p: Pending = { id: nextId++, kind, profile: target.profile, server, label: target.label }
+export function defer(kind: Pending['kind'], target: string, label: string) {
+  if (has(pending, kind, target)) return
+  const p: Pending = { id: nextId++, kind, target, label }
   pending.push(p)
   toast(`${words[kind][0]} ${p.label}`, {
     id: toastId(p),

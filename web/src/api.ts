@@ -1,10 +1,15 @@
 // Client for the CoatCheck /v1 API.
 // No path aliases here: verification/ui/check-api.mjs imports this file directly.
 
-/** A server's membership in one profile. */
-export type Membership = {
+/** A server: one profile, one endpoint, one sign-in. */
+export type Server = {
   id: string
   name: string
+  url: string
+  dir: string
+  icon: string
+  /** The ID of its profile. */
+  profile: string
   endpoint: string
   signedIn: boolean
   /** Usable without sign-in (a skills folder). */
@@ -18,8 +23,6 @@ export type Membership = {
 
 /** Why a sign-in failed, in the daemon's words: one plain line and an optional detail. */
 export type SignInError = { cause: string; detail: string }
-
-export type Server = { id: string; name: string; url: string; dir: string; icon: string; profiles: Membership[] }
 
 export type Profile = {
   id: string
@@ -97,23 +100,23 @@ export function parseStatus(raw: unknown): Status {
     const id = text(s.id)
     const name = text(s.name)
     if (!id || !name) return []
-    const profiles = objects(s.profiles).flatMap((p): Membership[] => {
-      if (!text(p.id) || !text(p.name)) return []
-      const unavailable = text(p.unavailable)
-      return [
-        {
-          id: text(p.id),
-          name: text(p.name),
-          endpoint: text(p.endpoint),
-          signedIn: p.signedIn === true && !unavailable,
-          available: p.available === true,
-          unavailable,
-          signInError: signInError(p.signInError),
-          clients: strings(p.clients),
-        },
-      ]
-    })
-    return [{ id, name, url: text(s.url), dir: text(s.dir), icon: text(s.icon), profiles }]
+    const unavailable = text(s.unavailable)
+    return [
+      {
+        id,
+        name,
+        url: text(s.url),
+        dir: text(s.dir),
+        icon: text(s.icon),
+        profile: text(s.profile),
+        endpoint: text(s.endpoint),
+        signedIn: s.signedIn === true && !unavailable,
+        available: s.available === true,
+        unavailable,
+        signInError: signInError(s.signInError),
+        clients: strings(s.clients),
+      },
+    ]
   })
   const profiles = objects(raw.profiles).flatMap((p): Profile[] =>
     text(p.id) && text(p.name)
@@ -132,7 +135,7 @@ export function parseStatus(raw: unknown): Status {
   return { listen: text(raw.listen), config: text(raw.config), profiles, servers }
 }
 
-export type ServerSpec = { name?: string; url?: string; dir?: string; icon?: string; profiles: string[] }
+export type ServerSpec = { name?: string; url?: string; dir?: string; icon?: string; profile: string }
 export type ProfileSpec = { name?: string; icon: string }
 
 const seg = encodeURIComponent
@@ -146,33 +149,30 @@ export const api = {
     if (!isObject(raw) || !Array.isArray(raw.servers)) throw new ApiError('shape')
     return JSON.stringify(raw, null, 2)
   },
-  /** Creates or replaces a server: exactly one of url / dir, its icon, and its profile IDs. */
+  /** Creates or replaces a server: exactly one of url / dir, its icon and its profile. A new profile moves it, with its sign-in. */
   setServer: (server: string, spec: ServerSpec) => request('PUT', `/v1/servers/${seg(server)}`, spec),
-  /** Takes the server out of one profile; out of its last, it is removed. */
-  leaveProfile: (server: string, profile: string, keepalive = false) =>
-    request('DELETE', `/v1/servers/${seg(server)}?profile=${seg(profile)}`, undefined, keepalive),
+  removeServer: (server: string, keepalive = false) => request('DELETE', `/v1/servers/${seg(server)}`, undefined, keepalive),
   /** Creates or replaces a profile; `name` renames it. */
   setProfile: (profile: string, spec: ProfileSpec) => request('PUT', `/v1/profiles/${seg(profile)}`, spec),
   removeProfile: (profile: string, keepalive = false) =>
     request('DELETE', `/v1/profiles/${seg(profile)}`, undefined, keepalive),
-  signIn: async (profile: string, server: string) => {
+  signIn: async (server: string) => {
     try {
-      const r = await request('POST', `/v1/sign-in/${seg(profile)}/${seg(server)}`)
+      const r = await request('POST', `/v1/sign-in/${seg(server)}`)
       return isObject(r) ? text(r.result) : ''
     } catch (e) {
       const why = e instanceof ApiError && e.status === 502 ? signInError(parseJSON(e.message)) : null
       throw why ? new SignInFailed(why) : e
     }
   },
-  signOut: (profile: string, server: string, keepalive = false) =>
-    request('POST', `/v1/sign-out/${seg(profile)}/${seg(server)}`, undefined, keepalive),
+  signOut: (server: string, keepalive = false) => request('POST', `/v1/sign-out/${seg(server)}`, undefined, keepalive),
 }
 
 /** Lowercase letters, digits and dashes, and not something that reads as an ID. */
 export const validName = (name: string) =>
   /^[a-z0-9][a-z0-9-]*$/.test(name) && !/^[0-9a-f]{12}$/.test(name)
 
-/** scheme://host:port; sign-ins belong to it, so changing it clears them. */
+/** scheme://host:port; a sign-in belongs to it, so changing it clears the sign-in. */
 export function origin(url: string) {
   try {
     return new URL(url).origin
@@ -181,14 +181,27 @@ export function origin(url: string) {
   }
 }
 
-/** Whether saving this spec over the server clears sign-ins it holds. */
-export const clearsSignIns = (server: Server, spec: ServerSpec) =>
-  !server.dir && server.profiles.some((p) => p.signedIn) && origin(server.url) !== origin(spec.url ?? '')
+/** Whether saving this spec over the server clears its sign-in. */
+export const clearsSignIn = (server: Server, spec: ServerSpec) =>
+  !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
+
+/** The spec that recreates the server as it is, in `profile`. */
+export const specOf = (server: Server, profile = server.profile): ServerSpec => ({
+  ...(server.dir ? { dir: server.dir } : { url: server.url }),
+  icon: server.icon,
+  profile,
+})
+
+/** name-2, name-3 and so on: the first name no server has. */
+export function freeName(status: Status, name: string) {
+  const base = name.replace(/-\d+$/, '')
+  for (let n = 2; ; n++) if (!status.servers.some((s) => s.name === `${base}-${n}`)) return `${base}-${n}`
+}
 
 export type Plan =
   | { kind: 'save'; target: string; spec: ServerSpec }
   | { kind: 'exists'; server: Server }
-  | { kind: 'invalid'; field: 'name' | 'address' | 'profiles'; message: string }
+  | { kind: 'invalid'; field: 'name' | 'address'; message: string }
 
 /**
  * What saving the server form does. Adding or renaming never touches another server:
@@ -197,7 +210,7 @@ export type Plan =
 export function planServer(
   status: Status,
   editing: Server | undefined,
-  form: { name: string; kind: 'url' | 'dir'; address: string; profiles: string[] },
+  form: { name: string; kind: 'url' | 'dir'; address: string; profile: string },
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
@@ -213,12 +226,11 @@ export function planServer(
     } catch {}
     if (!ok) return { kind: 'invalid', field: 'address', message: 'Enter a URL starting with https://.' }
   } else if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a folder path.' }
-  if (form.profiles.length === 0) return { kind: 'invalid', field: 'profiles', message: 'Pick a profile.' }
   const source = form.kind === 'url' ? { url: form.address } : { dir: form.address }
   return {
     kind: 'save',
     target: editing?.id ?? form.name,
-    spec: { ...(renamed ? { name: form.name } : {}), ...source, ...(editing ? { icon: editing.icon } : {}), profiles: [...new Set(form.profiles)] },
+    spec: { ...(renamed ? { name: form.name } : {}), ...source, ...(editing ? { icon: editing.icon } : {}), profile: form.profile },
   }
 }
 

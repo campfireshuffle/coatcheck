@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serve a built web/dist and an in-memory /v1 API on 127.0.0.1, for motion checks.
 
-POST /mock/sign-in/<profile>/<server> flips a membership to signed in without a browser,
+POST /mock/sign-in/<server> flips a server to signed in without a browser,
 so the next status poll changes a row the way a finished sign-in does.
 """
 import json
@@ -22,10 +22,10 @@ PROFILES = [(uid(0xa001), 'example', ''), (uid(0xa002), 'work', '💼'), (uid(0x
 servers = []
 for i in range(43):
     servers.append({'id': uid(0xb000 + i), 'name': f'svc-{i:02d}', 'url': f'https://mcp{i}.example.com/mcp',
-                    'members': {PROFILES[1][0]: i % 3 == 0}})
+                    'profile': PROFILES[1][0], 'signedIn': i % 3 == 0})
 for i, name in enumerate(['alpha', 'demo', 'notes']):
     servers.append({'id': uid(0xc000 + i), 'name': name, 'url': f'https://{name}.example.com/mcp',
-                    'members': {PROFILES[0][0]: False}})
+                    'profile': PROFILES[0][0], 'signedIn': False})
 profiles = [{'id': pid, 'name': name, 'icon': icon} for pid, name, icon in PROFILES]
 
 
@@ -35,13 +35,10 @@ def endpoint(server, profile):
 
 def status():
     by_id = {p['id']: p for p in profiles}
-    out_servers = []
-    for s in servers:
-        members = [{'id': pid, 'name': by_id[pid]['name'], 'endpoint': endpoint(s, by_id[pid]), 'signedIn': signed}
-                   for pid, signed in s['members'].items() if pid in by_id]
-        out_servers.append({'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profiles': members})
+    out_servers = [{'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profile': s['profile'],
+                    'endpoint': endpoint(s, by_id[s['profile']]), 'signedIn': s['signedIn']} for s in servers]
     out_profiles = [{**p, 'servers': [{'id': s['id'], 'name': s['name'], 'endpoint': endpoint(s, p)}
-                                      for s in servers if p['id'] in s['members']]} for p in profiles]
+                                      for s in servers if s['profile'] == p['id']]} for p in profiles]
     return {'listen': f'127.0.0.1:{port}', 'config': '', 'profiles': out_profiles, 'servers': out_servers}
 
 
@@ -84,11 +81,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path[:2] == ['v1', 'servers']:
             server = next((s for s in servers if s['id'] == path[2]), None)
             if server is None:
-                server = {'id': uid(0xd000 + len(servers)), 'name': path[2], 'members': {}}
+                server = {'id': uid(0xd000 + len(servers)), 'name': path[2], 'profile': PROFILES[0][0], 'signedIn': False}
                 servers.append(server)
             server['name'] = spec.get('name', server['name'])
             server['url'] = spec.get('url', '')
-            server['members'] = {pid: server['members'].get(pid, False) for pid in spec['profiles']}
+            server['profile'] = spec.get('profile') or server['profile']
         elif path[:2] == ['v1', 'profiles']:
             profile = next((p for p in profiles if p['id'] == path[2]), None)
             if profile is None:
@@ -98,19 +95,16 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(204)
 
     def do_DELETE(self):
-        path, query = self.parts()
+        path, _ = self.parts()
         if path[:2] == ['v1', 'servers']:
-            server = next(s for s in servers if s['id'] == path[2])
-            server['members'].pop(query['profile'][0], None)
-            if not server['members']:
-                servers.remove(server)
+            servers.remove(next(s for s in servers if s['id'] == path[2]))
         return self.reply(204)
 
     def do_POST(self):
         path, _ = self.parts()
         if path[:2] in (['mock', 'sign-in'], ['v1', 'sign-out']):
-            server = next(s for s in servers if s['id'] == path[3])
-            server['members'][path[2]] = path[0] == 'mock'
+            server = next(s for s in servers if s['id'] == path[2])
+            server['signedIn'] = path[0] == 'mock'
             return self.reply(204)
         return self.reply(404)
 

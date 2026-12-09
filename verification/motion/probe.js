@@ -173,12 +173,12 @@
   const idle = async () => { await watch()() }
 
   const regroup = async to => {
-    const menu = await openMenu(document.querySelector('header [aria-label^="Group by"]'))
+    const menu = await openMenu(document.querySelector('thead [aria-label^="Group by"]'))
     menuItem(menu, to).click()
     await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
   }
   await idle()
-  for (const to of ['Server', 'None', 'Profile']) await measure(`regroup ${to.toLowerCase()}`, () => regroup(to))
+  for (const to of ['None', 'Profile']) await measure(`regroup ${to.toLowerCase()}`, () => regroup(to))
 
   const sortButton = () => [...document.querySelectorAll('thead button')].find(b => b.textContent.trim() === 'Name')
   await measure('sort', async () => {
@@ -210,17 +210,7 @@
     document.querySelector('header [aria-label="Add server"]').click()
     await until(dialog)
   })
-  await measure('filter', async () => {
-    const picker = dialog().querySelector('[data-picker="profiles"]')
-    picker.focus()
-    picker.click()
-    const input = await until(() => document.querySelector('[data-slot="popover-content"] [cmdk-input]'))
-    type(input, 'wo')
-    await until(() => document.querySelectorAll('[data-slot="popover-content"] [data-slot="command-item"]').length === 1)
-  })
   await idle()
-  press(document.querySelector('[data-slot="popover-content"]'), 'Escape')
-  await gone(() => document.querySelector('[data-slot="popover-content"]'))
   await measure('dialog close', closeDialog)
 
   const research = await until(() => document.querySelector('[aria-label="Add server to research"]'))
@@ -234,7 +224,7 @@
     await until(() => [...document.querySelectorAll('[data-row]')].find(tr => tr.textContent.includes('zeta')))
   })
 
-  const alpha = '01900000-0000-7000-8000-00000000c000/01900000-0000-7000-8000-00000000a001'
+  const alpha = '01900000-0000-7000-8000-00000000c000'
   await measure('remove and undo', async () => {
     const menu = await openMenu(row(alpha).querySelector('[aria-label^="Actions for alpha"]'))
     menuItem(menu, 'Remove').click()
@@ -245,8 +235,26 @@
   })
 
   await measure('sign-in state', async () => {
-    await fetch('/mock/sign-in/01900000-0000-7000-8000-00000000a001/01900000-0000-7000-8000-00000000c000', {method: 'POST'})
+    await fetch('/mock/sign-in/01900000-0000-7000-8000-00000000c000', {method: 'POST'})
     await until(() => row(alpha)?.querySelector('[data-status="signedIn"]'), 8000)
+  })
+
+  // Move to research: the row glides from example into the research group.
+  await measure('move', async () => {
+    const menu = await openMenu(row(alpha).querySelector('[aria-label="Actions for alpha"]'))
+    const sub = menu.querySelector('[data-slot="dropdown-menu-sub-trigger"]')
+    sub.focus()
+    press(sub, 'ArrowRight')
+    const moveMenu = await until(() => document.querySelector('[data-slot="dropdown-menu-sub-content"][data-state="open"]'))
+    const research = [...moveMenu.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === 'research')
+    research.focus()
+    press(research, 'Enter')
+    await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
+    await until(() => {
+      let tr = row(alpha)
+      while (tr && !tr.dataset.group) tr = tr.previousElementSibling
+      return tr?.dataset.group === 'research'
+    })
   })
   return results
 })()

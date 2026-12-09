@@ -21,7 +21,7 @@ func TestSelfURLRefused(t *testing.T) {
 	h := New(path, cfg, nil).Handler()
 	self := "http://localhost:7777" + xWorkPath
 	for _, server := range []string{"loop", "work"} {
-		w := credentialRequest(h, "PUT", "/v1/servers/"+server, `{"url":"`+self+`","profiles":["x"]}`)
+		w := credentialRequest(h, "PUT", "/v1/servers/"+server, `{"url":"`+self+`","profile":"x"}`)
 		if w.Code != 400 || strings.TrimSpace(w.Body.String()) != config.ErrSelf.Error() {
 			t.Fatalf("%s: %d %s", server, w.Code, w.Body.String())
 		}
@@ -46,7 +46,7 @@ func TestHandEditedSelfURL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "listen = '" + own.Listener.Addr().String() + "'\n" +
 		"[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" +
-		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = 'http://localhost:" + port + "/mcp'\nprofiles = [{ id = '" + xID + "' }]\n"
+		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = 'http://localhost:" + port + "/mcp'\nprofile = '" + xID + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -56,8 +56,8 @@ func TestHandEditedSelfURL(t *testing.T) {
 	}
 	s := New(path, cfg, nil)
 	for range 2 { // before and after the startup check
-		if got := membershipOf(t, s); got.Unavailable != config.ErrSelf.Error() || got.Available || got.SignedIn {
-			t.Fatalf("membership = %+v", got)
+		if got := workServer(t, s); got.Unavailable != config.ErrSelf.Error() || got.Available || got.SignedIn {
+			t.Fatalf("server = %+v", got)
 		}
 		s.CheckUpstreams()
 		settle(s)

@@ -41,6 +41,7 @@ function slot<T>() {
       set({ ...next, seq: ++seq })
     },
     close: () => set(null),
+    isOpen: () => value !== null,
     use: () => useSyncExternalStore(subscribe, () => value),
     /** Props for the dialog's content: touch-aware focus on open, back to the opener on close. */
     focus: {
@@ -56,10 +57,10 @@ function slot<T>() {
   }
 }
 
-/** Add a server (with profile IDs preselected), or edit one by ID. */
-export type ServerRequest = { server?: string; profiles: string[] }
+/** Add a server to a profile, or edit one by ID. */
+export type ServerRequest = { server?: string; profile: string }
 export const serverDialog = slot<ServerRequest>()
 
-/** Create a profile, or edit one by ID. */
-export type ProfileRequest = { profile?: string }
+/** Create a profile, or edit one by ID; `icon` opens straight onto its icon. */
+export type ProfileRequest = { profile?: string; icon?: boolean }
 export const profileDialog = slot<ProfileRequest>()

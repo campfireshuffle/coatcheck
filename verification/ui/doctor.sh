@@ -10,12 +10,15 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/coatcheck-ui-doctor.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 start=$SECONDS
-for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit picker-hit \
+for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit sub-hit \
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
-    grid-grouping header-menu multiselect keyboard icon-clip drop-warning undo-keep undo-defer \
-    focus-return radio touch-dialog touch-edit touch-picker regroup-motion regroup-pop regroup-reduced \
-    phone-header phone-group profile-order profile-empty icon-label picker-name search-name \
-    nested-interactive folder-status pager-focus autofill no-profile fixed; do
+    grid-grouping header-menu row-menu one-profile icon-clip undo-cancel undo-hide \
+    move-keyboard move-optimistic drag drag-a11y duplicate icon-field icon-open icon-stays-open \
+    focus-return radio touch-dialog touch-edit regroup-motion regroup-pop regroup-reduced \
+    phone-header profile-order profile-empty icon-label \
+    nested-interactive folder-status pager-focus autofill fixed; do
+  # UI_DOCTOR_CASES="a b" runs only those cases.
+  [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD | tar -x -C "$scratch/$case_name"
@@ -39,45 +42,65 @@ def mutate(name, old, new):
 if case == 'existing-name':
     # Saving over the existing server instead of stopping.
     mutate('ServerDialog.tsx', "else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)",
-           "else if (plan.kind === 'exists') save.mutate({ target: plan.server.id, spec: { url: address, profiles: chosen } })\n"
+           "else if (plan.kind === 'exists') save.mutate({ target: plan.server.id, spec: { url: address, profile } })\n"
            "        else setProblem(plan)")
 elif case == 'existing-name-api':
     mutate('api.ts', 'status.servers.find((s) => s.name === form.name &&', 'status.servers.find((s) => s.id === form.name &&')
 elif case == 'origin-warning':
-    mutate('ServerDialog.tsx', '&& clearsSignIns(editing, spec)', '&& clearsSignIns(editing, spec) && false')
+    mutate('ServerDialog.tsx', '&& clearsSignIn(editing, spec)', '&& clearsSignIn(editing, spec) && false')
 elif case == 'origin-warning-api':
     mutate('api.ts', "origin(server.url) !== origin(spec.url ?? '')", "server.url !== spec.url")
 elif case == 'profile-hit':
-    mutate('ProfileDialog.tsx', 'className="w-14 text-center"', 'className="w-6 min-w-6 text-center"')
+    mutate('ProfileDialog.tsx', 'className="size-10 p-0"', 'className="size-6 min-w-6 p-0"')
 elif case == 'grid-grouping':
     # The grid stays grouped by profile whatever the Group menu says.
-    mutate('Grid.tsx', "state: { grouping: grouping === 'none' ? [] : [grouping], sorting }", "state: { grouping: grouping === 'none' ? [] : ['profile'], sorting }")
+    mutate('Grid.tsx', "    grouping === 'profile'\n      ? // Profile groups", "    true\n      ? // Profile groups")
 elif case == 'header-menu':
     # A profile's menu has no Delete.
-    mutate('Grid.tsx', "          <DropdownMenuSeparator />\n          <DropdownMenuItem variant=\"destructive\" onSelect={() => defer('deleteProfile', { profile: profile.id, label: profile.name })}>\n"
+    mutate('Grid.tsx', "          <DropdownMenuSeparator />\n          <DropdownMenuItem variant=\"destructive\" onSelect={() => defer('deleteProfile', profile.id, profile.name)}>\n"
            "            <Trash2Icon aria-hidden /> Delete\n          </DropdownMenuItem>\n", '')
-elif case == 'no-profile':
-    # Picking a profile keeps No profile alongside it.
-    mutate('ServerDialog.tsx', "const next = id === fallback ? [] : chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen.filter((c) => c !== fallback), id]",
-           "const next = chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]")
-elif case == 'multiselect':
-    mutate('ServerDialog.tsx', 'onSelect={() => toggle(p.id)}', "onSelect={() => toggle('')}")
-elif case == 'keyboard':
-    # The search only for long lists: with three profiles focus lands on the bare list.
-    mutate('ServerDialog.tsx', '<CommandInput placeholder="Find a profile" value={search} onValueChange={setSearch} {...noAutofill} />',
-           '{profiles.length > 6 && <CommandInput placeholder="Find a profile" value={search} onValueChange={setSearch} {...noAutofill} />}')
+elif case == 'row-menu':
+    # A row's menu has no Duplicate.
+    mutate('Grid.tsx', "          <DropdownMenuItem onSelect={() => duplicate(server)}>\n            <CopyPlusIcon aria-hidden /> Duplicate\n          </DropdownMenuItem>\n", '')
+    mutate('Grid.tsx', '  CopyPlusIcon,\n', '')
+    mutate('Grid.tsx', 'import { defer, duplicate, isDeleting', 'import { defer, isDeleting')
+elif case == 'one-profile':
+    # The dialog's profile ignores the pick.
+    mutate('ServerDialog.tsx', '<DropdownMenuRadioGroup value={value} onValueChange={onChange}>', '<DropdownMenuRadioGroup value={value} onValueChange={() => onChange(value)}>')
 elif case == 'icon-clip':
     # The label is drawn unclipped, so a long one spills over the profile's name.
     mutate('shared.tsx', 'place-items-center overflow-hidden rounded-lg', 'place-items-center rounded-lg')
-elif case == 'drop-warning':
-    mutate('ServerDialog.tsx', 'filter((m) => m.signedIn && !chosen.includes(m.id) && !isFallback(m))', 'filter(() => false)')
-elif case == 'undo-keep':
-    # The PUT drops the signed-in profile at once, so Undo has nothing to restore.
-    mutate('ServerDialog.tsx', "save.mutate({ ...plan, spec: { ...plan.spec, profiles: [...plan.spec.profiles, ...deferred.map((m) => m.id)] } })",
-           'save.mutate(plan)')
-elif case == 'undo-defer':
-    # The dropped profile silently stays: no deferred Remove follows the undo window.
-    mutate('ServerDialog.tsx', "for (const m of deferred) defer(", "for (const m of deferred.filter(() => false)) defer(")
+elif case == 'undo-cancel':
+    # Undo hides the toast but the Remove is still sent.
+    mutate('store.ts', "        window.clearTimeout(p.timer)\n        pending = pending.filter((q) => q !== p)", "        pending = pending.filter((q) => q !== p)")
+elif case == 'undo-hide':
+    # The row stays on screen while its Remove waits.
+    mutate('Grid.tsx', '.filter((s) => !isRemoving(pending, s.id))', '.filter(() => isRemoving !== undefined)')
+elif case == 'move-keyboard':
+    # Move to closes without moving.
+    mutate('Grid.tsx', 'if (to && id !== server.profile) move(server, to)', 'if (to && id === "") move(server, to)')
+elif case == 'move-optimistic':
+    # The row waits for the daemon before it moves.
+    mutate('store.ts', '(s.id === server.id ? { ...s, profile: to.id } : s)', '(s)')
+elif case == 'drag':
+    # A drop onto another group does nothing.
+    mutate('Grid.tsx', 'if (!canceled && server && to && to.id !== server.profile) move(server, to)', 'if (!canceled && server && to && to.id === "") move(server, to)')
+elif case == 'drag-a11y':
+    # dnd-kit's own accessibility makes every row a focusable button around its controls.
+    mutate('Grid.tsx', '      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}\n', '')
+    mutate('Grid.tsx', 'import { Accessibility, PointerSensor }', 'import { PointerSensor }')
+elif case == 'duplicate':
+    # Duplicate reuses the name, which replaces the server instead of copying it.
+    mutate('store.ts', 'const name = status ? freeName(status, server.name) : `${server.name}-2`', 'const name = status ? server.name : freeName(status!, server.name)')
+elif case == 'icon-field':
+    # A second icon control: the text field beside the tile is back.
+    mutate('ProfileDialog.tsx', '            <IconPicker\n', '            <Input id="icon-text" aria-label="Icon text" value={icon} onChange={(e) => setIcon(e.target.value)} placeholder="🙂" {...noAutofill} className="w-14" />\n            <IconPicker\n')
+elif case == 'icon-open':
+    # A group's Icon opens the dialog but not the picker.
+    mutate('ProfileDialog.tsx', 'last?.icon ? openPicker(e)', 'false ? openPicker(e)')
+elif case == 'icon-stays-open':
+    # The group menu hands focus back to its trigger behind the dialog, which closes the picker.
+    mutate('Grid.tsx', ' onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}', '')
 elif case == 'folder-status':
     # A folder that cannot load shows the sign-in text and no reason.
     mutate('shared.tsx', "(server.dir ? 'Folder unavailable' : 'Unavailable')", "'Unavailable'")
@@ -98,8 +121,6 @@ elif case == 'touch-dialog':
     mutate('dialogs.ts', 'if (!touch()) return', 'if (touch() || !touch()) return')
 elif case == 'touch-edit':
     mutate('ServerDialog.tsx', 'autoFocus={editing !== undefined && !touch()}', 'autoFocus={editing !== undefined}')
-elif case == 'touch-picker':
-    mutate('ServerDialog.tsx', 'if (!touch()) return', 'if (touch() || !touch()) return')
 elif case == 'regroup-motion':
     mutate('App.tsx', '{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }', "{ type: 'spring', duration: 0.5, bounce: 0 }")
 elif case == 'regroup-pop':
@@ -110,10 +131,7 @@ elif case == 'regroup-pop':
 elif case == 'regroup-reduced':
     mutate('App.tsx', 'transition={reduced ? { duration: 0 } :', 'transition={reduced ? { duration: 0.2 } :')
 elif case == 'phone-header':
-    mutate('App.tsx', '      {label}\n', '      <span className="max-sm:sr-only">{label}</span>\n')
-elif case == 'phone-group':
-    mutate('App.tsx', '<ListTreeIcon aria-hidden className="text-muted-foreground sm:hidden" />', '')
-    mutate('App.tsx', ' ListTreeIcon,', '')
+    mutate('App.tsx', '              Server\n', '              <span className="max-sm:sr-only">Server</span>\n')
 elif case == 'profile-order':
     # The icon field comes first again, under the Name label.
     path = src / 'ProfileDialog.tsx'
@@ -126,14 +144,10 @@ elif case == 'profile-empty':
     mutate('ProfileDialog.tsx', "if (!next) setProblem({ field: 'name', message: 'Enter a name.' })\n        else if", 'if')
 elif case == 'icon-label':
     mutate('ProfileDialog.tsx', '<FieldLabel htmlFor="profile-icon">', '<FieldLabel htmlFor="profile-icon" className="sr-only">')
-elif case == 'picker-name':
-    mutate('ServerDialog.tsx', 'aria-labelledby="profiles-label"\n        onOpenAutoFocus', 'onOpenAutoFocus')
-elif case == 'search-name':
-    mutate('ServerDialog.tsx', 'label="Profiles"\n', '')
 elif case == 'nested-interactive':
-    # A real control inside each option, as a hidden checkbox button was.
-    mutate('ServerDialog.tsx', '<ProfileIcon profile={p} className="size-5 rounded-md text-xs" />}',
-           '<>\n                    <button type="button" tabIndex={-1} aria-hidden />\n                    <ProfileIcon profile={p} className="size-5 rounded-md text-xs" />\n                  </>}')
+    # A real control inside each profile option.
+    mutate('ServerDialog.tsx', '              {profileName(p)}\n            </DropdownMenuRadioItem>',
+           '              <button type="button" tabIndex={-1}>x</button>\n              {profileName(p)}\n            </DropdownMenuRadioItem>')
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -152,12 +166,12 @@ elif case == 'menu-hit':
     old = 'group/dropdown-menu-item relative flex min-h-10 pointer-coarse:min-h-11 '
     assert text.count(old) == 1
     path.write_text(text.replace(old, 'group/dropdown-menu-item relative flex '))
-elif case == 'picker-hit':
-    path = root / 'command.tsx'
+elif case == 'sub-hit':
+    path = root / 'dropdown-menu.tsx'
     text = path.read_text()
-    old = 'min-h-10 pointer-coarse:min-h-11 '
+    old = '"flex min-h-10 pointer-coarse:min-h-11 cursor-default'
     assert text.count(old) == 1
-    path.write_text(text.replace(old, ''))
+    path.write_text(text.replace(old, '"flex cursor-default'))
 elif case == 'toggle-hit':
     path = root / 'toggle.tsx'
     text = path.read_text()
@@ -200,31 +214,35 @@ for case_name in "${cases[@]}"; do
     # Each control mutant must fail on its own control, not on a neighbour.
     [[ $case_name != menu-hit ]] || property='hit-area [a-z]*/menu/'
     [[ $case_name != toggle-hit ]] || property='hit-area [a-z]*/dialog/Remote:'
-    [[ $case_name != picker-hit ]] || property='hit-area [a-z]*/picker/'
+    [[ $case_name != sub-hit ]] || property='hit-area [a-z]*/menu/Move to:'
     [[ $case_name != existing-name* ]] || property=existing-name
     [[ $case_name != origin-warning* ]] || property=origin-warning
-    [[ $case_name != profile-hit ]] || property='hit-area [a-z]*/profile/profile-icon:'
+    [[ $case_name != profile-hit ]] || property='hit-area [a-z]*/profile/Choose icon:'
     [[ $case_name != focus-return ]] || property=focus-return
     [[ $case_name != pager-focus ]] || property=pager-focus
     [[ $case_name != autofill ]] || property='autofill autofill-profile'
     [[ $case_name != radio ]] || property=radio
     [[ $case_name != touch-* ]] || property='autofocus reduced'
-    [[ $case_name != regroup-motion && $case_name != regroup-pop ]] || property='regroup-motion normal'
+    [[ $case_name != regroup-motion ]] || property='regroup-motion normal'
+    # Group headers that fade out in place are still there once the grid has regrouped.
+    [[ $case_name != regroup-pop ]] || property=grid-grouping
     [[ $case_name != regroup-reduced ]] || property='regroup-motion reduced'
-    [[ $case_name != phone-* ]] || property='header reduced'
+    [[ $case_name != phone-header ]] || property='header reduced'
     [[ $case_name != profile-order ]] || property='autofocus normal'
     [[ $case_name != profile-empty && $case_name != icon-label ]] || property=profile-fields
-    [[ $case_name != picker-name && $case_name != nested-interactive ]] || property='axe [a-z]*/picker'
-    [[ $case_name != search-name ]] || property=search-name
+    [[ $case_name != nested-interactive ]] || property='axe [a-z]*/picker'
     [[ $case_name != grid-grouping ]] || property=grid-grouping
     [[ $case_name != header-menu ]] || property=header-menu
-    [[ $case_name != multiselect ]] || property=multiselect
-    [[ $case_name != no-profile ]] || property='no-profile picker'
+    [[ $case_name != row-menu ]] || property=row-menu
+    [[ $case_name != one-profile ]] || property=one-profile
     [[ $case_name != folder-status ]] || property=status
-    [[ $case_name != keyboard ]] || property=keyboard
     [[ $case_name != icon-clip ]] || property='icon-clip [a-z]*/'
-    [[ $case_name != drop-warning ]] || property=drop-warning
-    [[ $case_name != undo-* ]] || property=undo-drop
+    [[ $case_name != undo-* ]] || property=undo-remove
+    [[ $case_name != move-* ]] || property=move-keyboard
+    [[ $case_name != drag ]] || property=drag
+    [[ $case_name != drag-a11y ]] || property=drag-a11y
+    [[ $case_name != duplicate ]] || property=duplicate
+    [[ $case_name != icon-field && $case_name != icon-open && $case_name != icon-stays-open ]] || property=icon-control
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
       cat "$scratch/$case_name.log"
       echo "Doctor expected a $property assertion failure, not an infrastructure failure" >&2
@@ -232,4 +250,4 @@ for case_name in "${cases[@]}"; do
     fi
   fi
 done
-printf 'PASS doctor: baseline and %s property mutants rejected; current product accepted (%ss)\n' "$((${#cases[@]} - 2))" "$((SECONDS - start))"
+printf 'PASS doctor: %s cases (fixed is the product) passed as expected (%ss)\n' "${#cases[@]}" "$((SECONDS - start))"

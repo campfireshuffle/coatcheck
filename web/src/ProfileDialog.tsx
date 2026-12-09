@@ -27,8 +27,6 @@ const EmojiPicker = lazy(() => import('@/components/ui/emoji-picker').then((m) =
 
 type Problem = { message: string; field?: 'icon' | 'name'; profile?: Profile } | null
 
-const characters = (text: string) => [...new Intl.Segmenter().segment(text)].length
-
 /** Creates and edits profiles; it can open on top of the server dialog. */
 export function ProfileDialog({ status }: { status: Status }) {
   const request = profileDialog.use()
@@ -36,9 +34,19 @@ export function ProfileDialog({ status }: { status: Status }) {
   if (request && request !== last) setLast(request)
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && profileDialog.close()}>
-      <DialogContent {...profileDialog.focus}>{last && <ProfileForm key={last.seq} status={status} request={last} />}</DialogContent>
+      <DialogContent {...profileDialog.focus} onOpenAutoFocus={(e) => (last?.icon ? openPicker(e) : profileDialog.focus.onOpenAutoFocus(e))}>
+        {last && <ProfileForm key={last.seq} status={status} request={last} />}
+      </DialogContent>
     </Dialog>
   )
+}
+
+/** Opened onto its icon, the dialog opens the picker as a click on the icon tile would. */
+function openPicker(e: Event) {
+  e.preventDefault()
+  const tile = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('#profile-icon')
+  tile?.focus()
+  tile?.click()
 }
 
 /** After a rename every endpoint of the profile changes; offer them once, never stored. */
@@ -94,7 +102,6 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
         if (!next) setProblem({ field: 'name', message: 'Enter a name.' })
         else if (!validName(next)) setProblem({ field: 'name', message: 'Use lowercase letters, digits and dashes.' })
         else if (taken) setProblem({ field: 'name', message: `${next} already exists.`, profile: taken })
-        else if (characters(icon) > 8) setProblem({ field: 'icon', message: 'Use up to 8 characters for the icon.' })
         else save.mutate(next)
       }}
     >
@@ -119,19 +126,14 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
           </Field>
           <Field data-invalid={problem?.field === 'icon' || undefined}>
             <FieldLabel htmlFor="profile-icon">Icon</FieldLabel>
-            <div className="flex gap-1">
-              <IconPicker icon={icon} onPick={(next) => { setIcon(next); setProblem(null) }} />
-              {/* Typing or pasting takes any label, emoji or not. */}
-              <Input
-                id="profile-icon"
-                value={icon}
-                onChange={(e) => setIcon(e.target.value)}
-                placeholder="🙂"
-                {...noAutofill}
-                className="w-14 text-center"
-                aria-invalid={problem?.field === 'icon' || characters(icon) > 8 || undefined}
-              />
-            </div>
+            <IconPicker
+              icon={icon}
+              invalid={problem?.field === 'icon'}
+              onPick={(next) => {
+                setIcon(next)
+                setProblem(null)
+              }}
+            />
           </Field>
         </div>
         {problem && (
@@ -166,13 +168,21 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
   )
 }
 
-/** The icon tile: it opens an emoji picker that grows from the tile. */
-function IconPicker({ icon, onPick }: { icon: string; onPick: (emoji: string) => void }) {
+/** The one icon control: a tile showing the icon that opens an emoji picker grown from it. */
+function IconPicker({ icon, invalid, onPick }: { icon: string; invalid: boolean; onPick: (emoji: string) => void }) {
   const [open, setOpen] = useState(false)
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="icon" aria-label="Choose emoji" className="size-10 p-0">
+        <Button
+          id="profile-icon"
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={icon ? `Icon ${icon}` : 'Choose icon'}
+          aria-invalid={invalid || undefined}
+          className="size-10 p-0"
+        >
           {icon ? <ProfileIcon profile={{ icon }} className="size-8 bg-transparent" /> : <SmileIcon aria-hidden className="text-muted-foreground" />}
         </Button>
       </PopoverTrigger>

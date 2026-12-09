@@ -112,13 +112,12 @@ func newFixture(tb testing.TB) *fixture {
 	f.cfg = &config.Config{Listen: fmt.Sprintf("127.0.0.1:%d", port(tb)+2)}
 	profile := fmt.Sprintf("perf-check-%d", os.Getpid())
 	for i := 0; i < 30; i++ {
-		if err := f.cfg.SetServer(profile, fmt.Sprintf("server-%02d", i), f.direct); err != nil {
+		if err := f.cfg.SetServer(fmt.Sprintf("server-%02d", i), profile, f.direct); err != nil {
 			tb.Fatal(err)
 		}
 	}
 	f.router = startHTTP(tb, port(tb)+2, server.New("", f.cfg, fstest.MapFS{}).Handler(), state)
-	srv, first := f.cfg.Member(profile, "server-00")
-	f.proxy = f.cfg.Endpoint(srv, first)
+	f.proxy = f.cfg.Endpoint(f.cfg.Server("server-00"))
 	f.client = newClient(tb)
 	return f
 }
@@ -449,29 +448,23 @@ func daemon(t *testing.T, f *fixture) {
 		}
 		var status struct {
 			Servers []struct {
-				Profiles []struct {
-					SignedIn    bool
-					Unavailable string
-				}
+				SignedIn    bool
+				Unavailable string
 			}
 		}
 		if err := json.Unmarshal(body, &status); err != nil {
 			t.Fatal(err)
 		}
-		count := 0
-		for _, profile := range status.Servers {
-			for _, srv := range profile.Profiles {
-				count++
-				if srv.Unavailable != "" {
-					t.Fatal(srv.Unavailable)
-				}
-				if srv.SignedIn {
-					t.Fatal("fixture key unexpectedly exists in real Keychain; choose a fresh profile")
-				}
+		for _, srv := range status.Servers {
+			if srv.Unavailable != "" {
+				t.Fatal(srv.Unavailable)
+			}
+			if srv.SignedIn {
+				t.Fatal("fixture key unexpectedly exists in real Keychain; choose a fresh profile")
 			}
 		}
-		if count != 30 {
-			t.Fatalf("status returned %d profiles, want 30", count)
+		if count := len(status.Servers); count != 30 {
+			t.Fatalf("status returned %d servers, want 30", count)
 		}
 	}
 	t.Logf("real /v1/status: 30 profiles, 10 calls; no Keychain access; p50=%.6f ms p99=%.6f ms", float64(percentile(samples, .5))/1e6, float64(percentile(samples, .99))/1e6)

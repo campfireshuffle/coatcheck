@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, isFallback, SignInFailed, type Membership, type Profile, type Server } from '@/api'
+import { api, describe, isFallback, SignInFailed, type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -21,9 +21,10 @@ export function source(server: Server) {
 }
 
 /** The profile's label, clipped to its tile: no string can widen or wrap the row. A grid isolates its bidi text. */
-export function ProfileIcon({ profile, className = '' }: { profile: Pick<Profile, 'icon'>; className?: string }) {
+export function ProfileIcon({ profile, className = '', ...rest }: { profile: Pick<Profile, 'icon'>; className?: string; 'data-icon'?: boolean }) {
   return (
     <span
+      {...rest}
       aria-hidden
       className={cn(
         'grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted text-base leading-none whitespace-pre',
@@ -87,23 +88,19 @@ export const noAutofill = {
   'data-form-type': 'other',
 } as const
 
-export const label = (server: Server, membership: Membership) =>
-  isFallback(membership) ? server.name : `${server.name} (${membership.name})`
-
 /** A profile's name as people read it. */
 export const profileName = (p: { name: string }) => (isFallback(p) ? 'No profile' : p.name)
 
 /** Starts a browser sign-in; the request resolves once the user finishes in the browser. */
-export function useSignIn(server: Server, membership: Membership) {
-  const key = ['signIn', server.id, membership.id]
+export function useSignIn(server: Server) {
+  const key = ['signIn', server.id]
   const waiting = useIsMutating({ mutationKey: key }) > 0
   const mutation = useMutation({
     mutationKey: key,
-    mutationFn: () => api.signIn(membership.id, server.id),
-    onSuccess: (result) =>
-      toast.success(result === 'no sign-in needed' ? `${server.name} needs no sign-in` : `Signed in to ${label(server, membership)}`),
+    mutationFn: () => api.signIn(server.id),
+    onSuccess: (result) => toast.success(result === 'no sign-in needed' ? `${server.name} needs no sign-in` : `Signed in to ${server.name}`),
     onError: (e) =>
-      toast.error(describe(e, `sign in to ${label(server, membership)}`), {
+      toast.error(describe(e, `sign in to ${server.name}`), {
         description: e instanceof SignInFailed ? e.why.detail || undefined : undefined,
       }),
     onSettled: refreshStatus,
@@ -114,17 +111,17 @@ export function useSignIn(server: Server, membership: Membership) {
 export type Shown = 'available' | 'signedIn' | 'signedOut' | 'unavailable'
 
 /** What the daemon reports for the row. */
-export function shownOf(membership: Membership): Shown {
-  if (membership.available) return 'available'
-  if (membership.unavailable) return 'unavailable'
-  return membership.signedIn ? 'signedIn' : 'signedOut'
+export function shownOf(server: Server): Shown {
+  if (server.available) return 'available'
+  if (server.unavailable) return 'unavailable'
+  return server.signedIn ? 'signedIn' : 'signedOut'
 }
 
 /** What the row shows, counting a sign-out that is still inside its undo window. */
-export function useShown(server: Server, membership: Membership): Shown {
+export function useShown(server: Server): Shown {
   const pending = usePending()
-  const shown = shownOf(membership)
-  return shown === 'signedIn' && isSigningOut(pending, membership.id, server.id) ? 'signedOut' : shown
+  const shown = shownOf(server)
+  return shown === 'signedIn' && isSigningOut(pending, server.id) ? 'signedOut' : shown
 }
 
 /**
@@ -132,9 +129,9 @@ export function useShown(server: Server, membership: Membership): Shown {
  * amber dot and the reason when the last try failed; a ready row shows a green dot; one that
  * cannot be used, an amber dot and a short reason.
  */
-export function StatusCell({ server, membership }: { server: Server; membership: Membership }) {
-  const shown = useShown(server, membership)
-  const signIn = useSignIn(server, membership)
+export function StatusCell({ server }: { server: Server }) {
+  const shown = useShown(server)
+  const signIn = useSignIn(server)
   if (signIn.waiting)
     return (
       <span className="text-muted-foreground inline-flex h-10 items-center gap-2 text-sm" role="status">
@@ -143,14 +140,14 @@ export function StatusCell({ server, membership }: { server: Server; membership:
       </span>
     )
   if (shown === 'signedOut') {
-    const failed = membership.signInError
+    const failed = server.signInError
     const why = failed && (failed.detail ? `${failed.cause}: ${failed.detail}` : failed.cause)
     const button = (
       <Button
         size="sm"
         variant="outline"
         onClick={signIn.start}
-        aria-label={`Sign in to ${label(server, membership)}`}
+        aria-label={`Sign in to ${server.name}`}
         aria-description={why ? `Last try failed: ${why}` : undefined}
       >
         {why && <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber-500" />}
@@ -165,7 +162,7 @@ export function StatusCell({ server, membership }: { server: Server; membership:
       </Tooltip>
     )
   }
-  const reason = shown === 'unavailable' ? membership.unavailable : ''
+  const reason = shown === 'unavailable' ? server.unavailable : ''
   const name = shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : shown === 'available' ? 'Ready' : 'Signed in'
   return (
     <Tooltip>

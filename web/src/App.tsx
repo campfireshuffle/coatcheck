@@ -1,20 +1,13 @@
-import { Component, startTransition, useDeferredValue, useState, type ReactNode } from 'react'
+import { Component, useDeferredValue, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDownIcon, ListTreeIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
+import { PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { MotionConfig, useReducedMotion } from 'motion/react'
 
 import { api, ApiError, isFallback } from '@/api'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { profileDialog, serverDialog } from '@/dialogs'
+import { serverDialog } from '@/dialogs'
 import { Grid, type Grouping } from '@/Grid'
 import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
@@ -26,8 +19,6 @@ const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
  * when the frame paints. Holding moves for one frame paints the first frame exactly where rows were.
  */
 const transition = { ...ease, layout: { ...ease, delay: 1 / 60 } }
-
-const GROUPINGS: Record<Grouping, string> = { profile: 'Profile', server: 'Server', none: 'None' }
 
 export default function App() {
   // The grouping lives for the page session; Profile is the default view.
@@ -48,14 +39,10 @@ export default function App() {
             <span className="max-sm:sr-only">CoatCheck</span>
           </h1>
           {data && (
-            <>
-              <GroupMenu grouping={grouping} setGrouping={setGrouping} />
-              <HeaderButton label="Profile" onClick={() => profileDialog.open({})} variant="ghost" />
-              <HeaderButton
-                label="Server"
-                onClick={() => serverDialog.open({ profiles: data.profiles.filter(isFallback).map((p) => p.id) })}
-              />
-            </>
+            <Button aria-label="Add server" onClick={() => serverDialog.open({ profile: data.profiles.find(isFallback)?.id ?? '' })}>
+              <PlusIcon aria-hidden />
+              Server
+            </Button>
           )}
         </header>
         <main className="min-w-0 flex-1 px-3 pb-6 md:px-6">
@@ -65,7 +52,7 @@ export default function App() {
             <Loading />
           ) : (
             <GridBoundary>
-              <Grid status={rows} grouping={grouping} />
+              <Grid status={rows} grouping={grouping} setGrouping={setGrouping} />
             </GridBoundary>
           )}
         </main>
@@ -73,42 +60,6 @@ export default function App() {
       {data && <ServerDialog status={data} />}
       {data && <ProfileDialog status={data} />}
     </MotionConfig>
-  )
-}
-
-function GroupMenu({ grouping, setGrouping }: { grouping: Grouping; setGrouping: (g: Grouping) => void }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" aria-label={`Group by ${GROUPINGS[grouping]}`}>
-          {/* A phone has no room for the word, so an icon says the menu groups the list. */}
-          <ListTreeIcon aria-hidden className="text-muted-foreground sm:hidden" />
-          <span className="text-muted-foreground max-sm:hidden">Group:</span>
-          {/* As wide as the longest choice, so nothing in the header moves when it changes. */}
-          <span className="w-12 text-left">{GROUPINGS[grouping]}</span>
-          <ChevronDownIcon aria-hidden className="text-muted-foreground" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-36">
-        {/* A regroup can rebuild most rows; it renders in slices so no frame waits on it. */}
-        <DropdownMenuRadioGroup value={grouping} onValueChange={(v) => startTransition(() => setGrouping(v as Grouping))}>
-          {Object.entries(GROUPINGS).map(([value, name]) => (
-            <DropdownMenuRadioItem key={value} value={value}>
-              {name}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function HeaderButton({ label, onClick, variant }: { label: string; onClick: () => void; variant?: 'ghost' }) {
-  return (
-    <Button aria-label={`Add ${label.toLowerCase()}`} onClick={onClick} variant={variant}>
-      <PlusIcon aria-hidden />
-      {label}
-    </Button>
   )
 }
 

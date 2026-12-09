@@ -11,19 +11,19 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
-	"github.com/campfireshuffle/coatcheck/internal/proxy"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
-// Server and Profile name a target by name or ID; Name renames it.
+// Server and Profile name a target by name or ID; Name renames it and
+// Profile moves it, with its sign-in.
 type setServerInput struct {
-	Server   string   `json:"server"`
-	Name     string   `json:"name,omitempty"`
-	URL      string   `json:"url,omitempty"`
-	Dir      string   `json:"dir,omitempty"`
-	Icon     string   `json:"icon,omitempty"`
-	Profiles []string `json:"profiles,omitempty"`
+	Server  string `json:"server"`
+	Name    string `json:"name,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+	Icon    string `json:"icon,omitempty"`
+	Profile string `json:"profile,omitempty"`
 }
 
 type setProfileInput struct {
@@ -37,8 +37,7 @@ type profileInput struct {
 }
 
 type targetInput struct {
-	Server  string `json:"server"`
-	Profile string `json:"profile,omitempty"`
+	Server string `json:"server"`
 }
 
 type signInResult struct {
@@ -68,7 +67,7 @@ type signInError struct{ why *auth.Error }
 
 func (e signInError) Error() string { return "sign-in failed: " + e.why.Cause }
 
-// failedSignIn is why a membership's last sign-in to url failed.
+// failedSignIn is why a server's last sign-in to url failed.
 type failedSignIn struct {
 	url string
 	err *auth.Error
@@ -99,7 +98,7 @@ func respond(w http.ResponseWriter, out any, err error) {
 }
 
 func (s *Server) setServer(in setServerInput) error {
-	definition := &config.Server{Name: in.Name, URL: in.URL, Dir: in.Dir, Icon: in.Icon}
+	definition := &config.Server{Name: in.Name, URL: in.URL, Dir: in.Dir, Icon: in.Icon, Profile: in.Profile}
 	err := s.mutate(func(c *config.Config) error {
 		previous := c.Server(in.Server)
 		if in.Dir != "" {
@@ -113,7 +112,7 @@ func (s *Server) setServer(in setServerInput) error {
 				}
 			}
 		}
-		_, err := c.ReplaceServer(in.Server, definition, in.Profiles)
+		_, err := c.ReplaceServer(in.Server, definition)
 		return err
 	})
 	if err != nil || in.URL == "" {
@@ -132,24 +131,10 @@ func (s *Server) setServer(in setServerInput) error {
 func (s *Server) deleteServer(in targetInput) error {
 	return s.mutate(func(c *config.Config) error {
 		srv := c.Server(in.Server)
-		var only *config.Profile
-		if in.Profile != "" {
-			srv, only = c.Member(in.Server, in.Profile)
-		}
 		if srv == nil {
-			return errors.New("no such server/profile")
+			return errors.New("no such server")
 		}
-		remaining := []config.Membership{}
-		for _, m := range srv.Profiles {
-			if only != nil && m.ID != only.ID {
-				remaining = append(remaining, m)
-			}
-		}
-		if len(remaining) == 0 {
-			c.Servers = slices.DeleteFunc(c.Servers, func(other *config.Server) bool { return other == srv })
-		} else {
-			srv.Profiles = remaining
-		}
+		c.Servers = slices.DeleteFunc(c.Servers, func(other *config.Server) bool { return other == srv })
 		return nil
 	})
 }
@@ -161,37 +146,36 @@ func (s *Server) setProfile(in setProfileInput) error {
 	})
 }
 
-// removeProfile deletes a profile; servers in no other profile move to the fallback with their sign-ins.
+// removeProfile deletes a profile; its servers move to the fallback with their sign-ins.
 func (s *Server) removeProfile(in profileInput) error {
 	return s.mutate(func(c *config.Config) error {
-		_, _, err := c.RemoveProfile(in.Profile)
+		_, err := c.RemoveProfile(in.Profile)
 		return err
 	})
 }
 
 func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, error) {
-	srv, profile := s.config().Member(in.Server, in.Profile)
+	srv := s.config().Server(in.Server)
 	if srv == nil {
-		return nil, &operationError{http.StatusNotFound, "no such server/profile"}
+		return nil, &operationError{http.StatusNotFound, "no such server"}
 	}
 	if srv.Dir != "" {
 		return &signInResult{"no sign-in needed"}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	key := proxy.Key(profile.ID, srv.ID)
-	defer s.signingIn(key, cancel)()
-	s.fail(key, srv.URL, nil)
+	defer s.signingIn(srv.ID, cancel)()
+	s.fail(srv.ID, srv.URL, nil)
 	err := s.auth.Login(ctx, srv.URL, func(id string) error {
 		return s.mutate(func(c *config.Config) error {
 			if ctx.Err() != nil {
 				return errors.New("sign-in canceled")
 			}
-			now, _ := c.Member(srv.ID, profile.ID)
+			now := c.Server(srv.ID)
 			if now == nil || now.Dir != "" || vault.Origin(now.URL) != vault.Origin(srv.URL) {
 				return errors.New("server changed during sign-in")
 			}
-			now.Membership(profile.ID).Credential = id
+			now.Credential = id
 			return nil
 		})
 	})
@@ -206,9 +190,9 @@ func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, err
 	if err != nil {
 		failed := &auth.Error{Cause: err.Error()}
 		errors.As(err, &failed)
-		slog.Warn("sign-in failed", "server", srv.Name, "profile", profile.Name, "cause", failed.Cause, "detail", failed.Detail)
+		slog.Warn("sign-in failed", "server", srv.Name, "cause", failed.Cause, "detail", failed.Detail)
 		if ctx.Err() == nil {
-			s.fail(key, srv.URL, failed) // a canceled sign-in is no failure to show
+			s.fail(srv.ID, srv.URL, failed) // a canceled sign-in is no failure to show
 		}
 		return nil, signInError{failed}
 	}
@@ -246,23 +230,22 @@ func (s *Server) signingIn(key string, cancel context.CancelFunc) func() {
 }
 
 func (s *Server) signOut(in targetInput) error {
-	srv, profile := s.config().Member(in.Server, in.Profile)
+	srv := s.config().Server(in.Server)
 	if srv == nil {
-		return &operationError{http.StatusNotFound, "no such server/profile"}
+		return &operationError{http.StatusNotFound, "no such server"}
 	}
 	if srv.Dir != "" {
 		return nil
 	}
-	key := proxy.Key(profile.ID, srv.ID)
-	s.fail(key, srv.URL, nil)
+	s.fail(srv.ID, srv.URL, nil)
 	s.signInsMu.Lock()
-	if cancel := s.signIns[key]; cancel != nil {
+	if cancel := s.signIns[srv.ID]; cancel != nil {
 		(*cancel)()
 	}
 	s.signInsMu.Unlock()
 	return s.mutate(func(c *config.Config) error {
-		if now, _ := c.Member(srv.ID, profile.ID); now != nil {
-			now.Membership(profile.ID).Credential = ""
+		if now := c.Server(srv.ID); now != nil {
+			now.Credential = ""
 		}
 		return nil
 	})

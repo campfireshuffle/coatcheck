@@ -11,7 +11,8 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
-// fixture has server work in profiles x, y and z, and server other in x, all signed in.
+// fixture has servers work-x, work-y and work-z on one upstream in profiles
+// x, y and z, and server other in x, all signed in.
 func fixture(t *testing.T) *harness {
 	h := newHarness(t, 1)
 	cfg := h.load()
@@ -19,10 +20,12 @@ func fixture(t *testing.T) *harness {
 	for _, name := range []string{"x", "y", "z"} {
 		cfg.SetProfile(name, config.Profile{})
 	}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: h.upstreams[0]}, []string{"x", "y", "z"}); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"x", "y", "z"} {
+		if _, err := cfg.ReplaceServer("work-"+name, &config.Server{URL: h.upstreams[0], Profile: name}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := cfg.ReplaceServer("other", &config.Server{URL: h.upstreams[1]}, []string{"x"}); err != nil {
+	if _, err := cfg.ReplaceServer("other", &config.Server{URL: h.upstreams[1], Profile: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Save(h.path); err != nil {
@@ -33,16 +36,14 @@ func fixture(t *testing.T) *harness {
 	return h
 }
 
-func (h *harness) endpoint(server, profile string) string {
+func (h *harness) endpoint(server string) string {
 	cfg := h.load()
-	srv, p := cfg.Member(server, profile)
-	return endpoint(cfg, srv, p.ID)
+	return endpoint(cfg, cfg.Server(server))
 }
 
-// credential returns the credential the saved config names for a membership.
-func (h *harness) credential(server, profile string) string {
-	srv, p := h.load().Member(server, profile)
-	return srv.Membership(p.ID).Credential
+// credential returns the credential the saved config names for a server.
+func (h *harness) credential(server string) string {
+	return h.load().Server(server).Credential
 }
 
 func (h *harness) refuse(id string) {
@@ -64,13 +65,13 @@ func TestRetargetBackStaysSignedOut(t *testing.T) {
 	for _, between := range []string{"nothing", "refused sign-out", "restart", "restart that cannot read"} {
 		t.Run(between, func(t *testing.T) {
 			h := fixture(t)
-			y := h.credential("work", "y")
+			y := h.credential("work-y")
 			h.refuse(y)
-			body := func(url string) string { return fmt.Sprintf(`{"url":%q,"profiles":["x","y","z"]}`, url) }
-			h.expect(204, "PUT", "/v1/servers/work", body(h.upstreams[1]))
+			body := func(url string) string { return fmt.Sprintf(`{"url":%q}`, url) }
+			h.expect(204, "PUT", "/v1/servers/work-y", body(h.upstreams[1]))
 			switch between {
 			case "refused sign-out":
-				h.expect(204, "POST", "/v1/sign-out/y/work", "")
+				h.expect(204, "POST", "/v1/sign-out/work-y", "")
 			case "restart":
 				h.reopen()
 			case "restart that cannot read":
@@ -78,14 +79,14 @@ func TestRetargetBackStaysSignedOut(t *testing.T) {
 				h.reopen()
 				h.keychain.arm("", 0, "", 0)
 			}
-			h.expect(204, "PUT", "/v1/servers/work", body(h.upstreams[0]))
+			h.expect(204, "PUT", "/v1/servers/work-y", body(h.upstreams[0]))
 			h.check()
 			h.reopen()
 			h.check()
-			if h.credential("work", "y") != "" || h.keychain.snapshot()[y] == "" {
+			if h.credential("work-y") != "" || h.keychain.snapshot()[y] == "" {
 				t.Fatalf("setup: the refused sign-in must stay in the Keychain, unreferenced")
 			}
-			if code := h.ping(h.endpoint("work", "y")); code == 200 {
+			if code := h.ping(h.endpoint("work-y")); code == 200 {
 				t.Fatal("the sign-in the first change signed out answers again")
 			}
 		})
@@ -100,9 +101,9 @@ func TestUndeletableSignIn(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	h := fixture(t)
-	y := h.credential("work", "y")
+	y := h.credential("work-y")
 	h.refuse(y)
-	h.expect(204, "DELETE", "/v1/servers/work?profile=y", "")
+	h.expect(204, "DELETE", "/v1/servers/work-y", "")
 	h.expect(204, "PUT", "/v1/profiles/q", "{}")
 	h.expect(204, "DELETE", "/v1/servers/other", "")
 	h.expect(204, "POST", "/v1/reload", "")
@@ -121,8 +122,8 @@ func TestUndeletableSignIn(t *testing.T) {
 // the newest one and nothing is left behind.
 func TestRefreshDuringSignOut(t *testing.T) {
 	h := fixture(t)
-	x := h.endpoint("work", "x")
-	id := h.credential("work", "x")
+	x := h.endpoint("work-x")
+	id := h.credential("work-x")
 	h.keychain.arm("Set", 0, "", 1) // the refresh's save
 	pinged := make(chan int, 1)
 	go func() { pinged <- h.ping(x) }()
@@ -132,7 +133,7 @@ func TestRefreshDuringSignOut(t *testing.T) {
 		t.Fatalf("the request (%d) never reached the Keychain", code)
 	}
 	done := make(chan int, 1)
-	go func() { done <- h.request("POST", "/v1/sign-out/x/work", "").Code }()
+	go func() { done <- h.request("POST", "/v1/sign-out/work-x", "").Code }()
 	// A sign-out waiting on the lock never finishes; this bounded wait only
 	// decides when to release the held save, never what to assert.
 	select {
@@ -152,21 +153,20 @@ func TestRefreshDuringSignOut(t *testing.T) {
 	}
 }
 
-// A change waiting on the Keychain never delays a request to another membership.
+// A change waiting on the Keychain never delays a request to another server.
 func TestUnrelatedRequestNeverWaits(t *testing.T) {
 	for _, c := range [][3]string{
-		{"DELETE", "/v1/servers/work", ""},
-		{"PUT", "/v1/servers/work", `{"url":"UP","profiles":["y"]}`},
-		{"DELETE", "/v1/profiles/y", ""},
-		{"POST", "/v1/sign-out/y/work", ""},
+		{"DELETE", "/v1/servers/work-y", ""},
+		{"PUT", "/v1/servers/work-y", `{"url":"UP"}`},
+		{"POST", "/v1/sign-out/work-y", ""},
 		{"POST", "/v1/reload", ""},
 	} {
 		t.Run(c[0]+c[1], func(t *testing.T) {
 			h := fixture(t)
-			other := h.endpoint("other", "x")
+			other := h.endpoint("other")
 			if c[0] == "POST" && c[1] == "/v1/reload" {
 				cfg := h.load()
-				cfg.Server("work").URL = h.upstreams[1] // reload reads work's sign-ins again
+				cfg.Server("work-y").URL = h.upstreams[1] // reload reads its sign-in again
 				cfg.Save(h.path)
 			}
 			h.ping(other) // warm the connection
@@ -175,7 +175,7 @@ func TestUnrelatedRequestNeverWaits(t *testing.T) {
 			go func() {
 				body := c[2]
 				if body != "" {
-					body = fmt.Sprintf(`{"url":%q,"profiles":["y"]}`, h.upstreams[0])
+					body = fmt.Sprintf(`{"url":%q}`, h.upstreams[1])
 				}
 				done <- h.request(c[0], c[1], body).Code
 			}()

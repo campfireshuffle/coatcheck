@@ -31,7 +31,7 @@ func TestInitializeClientObservation(t *testing.T) {
 	h := s.Handler()
 	for _, method := range []string{"initialize", "tools/list"} {
 		body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"clientInfo":{"name":"harness","version":"secret-version"}}}`
-		r := httptest.NewRequest("POST", "http://"+cfg.Listen+endpointPath(cfg, "linear", "work"), strings.NewReader(body))
+		r := httptest.NewRequest("POST", "http://"+cfg.Listen+endpointPath(cfg, "linear"), strings.NewReader(body))
 		r.Header.Set("Mcp-Session-Id", "same-session")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -67,7 +67,7 @@ func TestInitializeClientObservation(t *testing.T) {
 func TestRecentClientsFromActivity(t *testing.T) {
 	keyring.MockInit()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	for _, target := range [][2]string{{"linear", "work"}, {"linear", "personal"}, {"other", "work"}} {
+	for _, target := range [][2]string{{"alpha", "work"}, {"alpha-home", "home"}, {"beta", "work"}} {
 		if err := cfg.SetServer(target[0], target[1], "https://example.com/mcp"); err != nil {
 			t.Fatal(err)
 		}
@@ -76,57 +76,51 @@ func TestRecentClientsFromActivity(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
 	for _, tc := range []struct {
-		server, profile, client, method string
-		age                             time.Duration
-		status                          int
+		server, client, method string
+		age                    time.Duration
+		status                 int
 	}{
-		{"linear", "work", "zeta", "initialize", 0, 200},
-		{"linear", "work", "alpha", "initialize", 10 * time.Minute, 200},
-		{"linear", "work", "zeta", "initialize", time.Minute, 200},
-		{"linear", "personal", "personal-client", "initialize", 0, 200},
-		{"other", "work", "other-client", "initialize", 0, 200},
-		{"linear", "work", "expired", "initialize", 10*time.Minute + time.Nanosecond, 200},
-		{"linear", "work", "future", "initialize", -time.Nanosecond, 200},
-		{"linear", "work", "failed", "initialize", 0, 503},
-		{"linear", "work", "not-success", "initialize", 0, 100},
-		{"linear", "work", "redirect", "initialize", 0, 302},
-		{"linear", "work", "not-initialize", "tools/list", 0, 200},
-		{"linear", "work", "", "initialize", 0, 200},
+		{"alpha", "zeta", "initialize", 0, 200},
+		{"alpha", "alpha", "initialize", 10 * time.Minute, 200},
+		{"alpha", "zeta", "initialize", time.Minute, 200},
+		{"alpha-home", "home-client", "initialize", 0, 200},
+		{"beta", "beta-client", "initialize", 0, 200},
+		{"alpha", "expired", "initialize", 10*time.Minute + time.Nanosecond, 200},
+		{"alpha", "future", "initialize", -time.Nanosecond, 200},
+		{"alpha", "failed", "initialize", 0, 503},
+		{"alpha", "not-success", "initialize", 0, 100},
+		{"alpha", "redirect", "initialize", 0, 302},
+		{"alpha", "not-initialize", "tools/list", 0, 200},
+		{"alpha", "", "initialize", 0, 200},
 	} {
-		srv, profile := cfg.Member(tc.server, tc.profile)
-		s.log.Add(activity.Event{Time: now.Add(-tc.age), ServerID: srv.ID, ProfileID: profile.ID, Client: tc.client, Method: tc.method, Status: tc.status})
+		srv := cfg.Server(tc.server)
+		s.log.Add(activity.Event{Time: now.Add(-tc.age), ServerID: srv.ID, ProfileID: srv.Profile, Client: tc.client, Method: tc.method, Status: tc.status})
 	}
 	w := credentialRequest(s.Handler(), "GET", "/v1/status", "")
 	var status struct {
 		Servers []struct {
-			Name     string
-			Profiles []struct {
-				Name    string
-				Clients []string
-			}
+			Name    string
+			Clients []string
 		}
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"linear/work": "alpha,zeta", "linear/personal": "personal-client", "other/work": "other-client"}
+	want := map[string]string{"alpha": "alpha,zeta", "alpha-home": "home-client", "beta": "beta-client"}
 	for _, srv := range status.Servers {
-		for _, p := range srv.Profiles {
-			key := srv.Name + "/" + p.Name
-			if got := strings.Join(p.Clients, ","); got != want[key] {
-				t.Errorf("%s clients = %q; want %q", key, got, want[key])
-			}
-			delete(want, key)
+		if got := strings.Join(srv.Clients, ","); got != want[srv.Name] {
+			t.Errorf("%s clients = %q; want %q", srv.Name, got, want[srv.Name])
 		}
+		delete(want, srv.Name)
 	}
 	if len(want) != 0 {
 		t.Fatal("missing targets", want)
 	}
 	// The log is the only source of client observation, including after eviction.
 	s.log = activity.NewLog(1)
-	srv, profile := cfg.Member("linear", "work")
-	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, ProfileID: profile.ID, Client: "evicted", Method: "initialize", Status: 200})
-	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, ProfileID: profile.ID, Method: "tools/list", Status: 200})
+	srv := cfg.Server("alpha")
+	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, ProfileID: srv.Profile, Client: "evicted", Method: "initialize", Status: 200})
+	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, ProfileID: srv.Profile, Method: "tools/list", Status: 200})
 	w = credentialRequest(s.Handler(), "GET", "/v1/status", "")
 	if strings.Contains(w.Body.String(), `"clients"`) {
 		t.Fatalf("client observation outlived activity: %s", w.Body.String())

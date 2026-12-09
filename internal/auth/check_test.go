@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -157,6 +158,40 @@ func TestLoginFailure(t *testing.T) {
 				t.Fatalf("Login = %#v, want %q %q", err, tc.cause, tc.detail)
 			}
 		})
+	}
+}
+
+// Registration names CoatCheck: where it lives, its logo, and which software and version asked.
+func TestRegistrationMetadata(t *testing.T) {
+	keyring.MockInit()
+	registered := make(chan map[string]any, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/register" {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			registered <- body
+			http.Error(w, "", 400)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(401)
+	}))
+	defer upstream.Close()
+	previous := Version
+	Version = "1.2.3"
+	t.Cleanup(func() { Version = previous })
+	NewManager("http://127.0.0.1/cb").Login(context.Background(), upstream.URL+"/mcp", func(string) error { return nil })
+	got := <-registered
+	for key, want := range map[string]string{
+		"client_name":      "CoatCheck",
+		"client_uri":       "https://github.com/campfireshuffle/coatcheck",
+		"logo_uri":         "https://raw.githubusercontent.com/campfireshuffle/coatcheck/main/web/public/apple-touch-icon.png",
+		"software_id":      "coatcheck",
+		"software_version": "1.2.3",
+	} {
+		if got[key] != want {
+			t.Errorf("%s = %v, want %q", key, got[key], want)
+		}
 	}
 }
 

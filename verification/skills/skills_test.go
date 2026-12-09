@@ -38,7 +38,7 @@ func start(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	const work = "01900000-0000-7000-8000-00000000a001"
 	os.WriteFile(path, []byte(fmt.Sprintf("listen = %q\n[[profiles]]\nid = %q\nname = \"work\"\n"+
-		"[[servers]]\nid = \"01900000-0000-7000-8000-00000000b001\"\nname = \"team\"\ndir = %q\nprofiles = [{ id = %q }]\n", listen, work, fixture, work)), 0o600)
+		"[[servers]]\nid = \"01900000-0000-7000-8000-00000000b001\"\nname = \"team\"\ndir = %q\nprofile = %q\n", listen, work, fixture, work)), 0o600)
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)

@@ -34,8 +34,9 @@ func TestProfileConfigContract(t *testing.T) {
 		if err := cfg.SetServer(name, name, "https://example.com/mcp"); err != nil {
 			t.Errorf("valid name %q: %v", name, err)
 		}
-		s, p := cfg.Member(name, name)
-		if endpoint := cfg.Endpoint(s, p); endpoint != "http://127.0.0.1:7777/v1/mcp/"+name+"-"+Suffix(p.ID)+"/"+name+"-"+Suffix(s.ID) {
+		s := cfg.Server(name)
+		p := cfg.Profile(s.Profile)
+		if endpoint := cfg.Endpoint(s); endpoint != "http://127.0.0.1:7777/v1/mcp/"+name+"-"+Suffix(p.ID)+"/"+name+"-"+Suffix(s.ID) {
 			t.Errorf("endpoint = %s", endpoint)
 		}
 	}
@@ -43,18 +44,15 @@ func TestProfileConfigContract(t *testing.T) {
 
 func TestEntityValidation(t *testing.T) {
 	linear := "[[servers]]\nid = '" + serverID + "'\nname = 'linear'\nurl = 'https://example.com/mcp'\n"
-	joined := linear + "profiles = [{ id = '" + defaultID + "' }]\n"
+	joined := linear + "profile = '" + defaultID + "'\n"
 	for body, want := range map[string]string{
-		linear:          "join at least one profile",
-		fixture(linear): "join at least one profile",
-		fixture("[[profiles]]\nid = '01900000-0000-7000-8000-00000000c000'\nname = 'work'\n"):   "unique",
-		fixture("[[profiles]]\nid = '01900000-0000-7000-9000-00000000a001'\nname = 'x'\n"):      "unique 12-hex suffix",
-		fixture("[[profiles]]\nid = '01900000-0000-4000-8000-00000000c000'\nname = 'x'\n"):      "UUIDv7",
-		fixture("[[profiles]]\nid = '01900000-0000-7000-8000-00000000C000'\nname = 'x'\n"):      "UUIDv7",
-		fixture("[[profiles]]\nname = 'x'\n"):                                                   "UUIDv7",
-		fixture(linear + "profiles = [{ id = 'work' }]\n"):                                      "unknown or duplicate profile id",
-		fixture(linear + "profiles = [{ id = '" + workID + "' }, { id = '" + workID + "' }]\n"): "unknown or duplicate profile id",
-		fixture(joined + joined): "name already used",
+		fixture("[[profiles]]\nid = '01900000-0000-7000-8000-00000000c000'\nname = 'work'\n"):              "unique",
+		fixture("[[profiles]]\nid = '01900000-0000-7000-9000-00000000a001'\nname = 'x'\n"):                 "unique 12-hex suffix",
+		fixture("[[profiles]]\nid = '01900000-0000-4000-8000-00000000c000'\nname = 'x'\n"):                 "UUIDv7",
+		fixture("[[profiles]]\nid = '01900000-0000-7000-8000-00000000C000'\nname = 'x'\n"):                 "UUIDv7",
+		fixture("[[profiles]]\nname = 'x'\n"):                                                              "UUIDv7",
+		fixture(linear + "profile = 'work'\n"):                                                             "unknown profile id",
+		fixture(joined + joined):                                                                           "name already used",
 		fixture(joined + strings.Replace(joined, "'linear'", "'other'", 1)):                                "unique 12-hex suffix",
 		fixture(joined + "[[servers]]\nid = '" + otherID + "'\nname = 'Bad'\nurl = 'https://x.example'\n"): "lowercase",
 	} {
@@ -65,7 +63,7 @@ func TestEntityValidation(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(fixture(linear+"profiles = [{ id = '"+defaultID+"' }]\n")), 0o600)
+	os.WriteFile(path, []byte(fixture(linear)), 0o600) // no profile joins the fallback
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -114,37 +112,34 @@ func TestProfileEntities(t *testing.T) {
 	}
 	work := cfg.Profile("work")
 	server := cfg.Server("linear")
-	server.Profiles[0].Credential = strings.Repeat("a", 32)
+	server.Credential = strings.Repeat("a", 32)
 	if _, err := cfg.SetProfile("work", Profile{Name: "office", Icon: "🏢"}); err != nil {
 		t.Fatal(err)
 	}
-	if work.ID != cfg.Profile("office").ID || cfg.Profile("work") != nil || !strings.Contains(cfg.Endpoint(server, work), "/v1/mcp/office-"+Suffix(work.ID)+"/linear-") {
+	if work.ID != cfg.Profile("office").ID || cfg.Profile("work") != nil || !strings.Contains(cfg.Endpoint(server), "/v1/mcp/office-"+Suffix(work.ID)+"/linear-") {
 		t.Fatalf("rename changed identity: %+v", cfg.Profiles)
 	}
-	if err := cfg.SetServer("github", "office", "https://api.githubcopilot.com/mcp"); err != nil {
+	if err := cfg.SetServer("beta", "home", "https://example.org/mcp"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.SetServer("github", "home", "https://api.githubcopilot.com/mcp"); err != nil {
-		t.Fatal(err)
+	beta := cfg.Server("beta")
+	removed, err := cfg.RemoveProfile("office")
+	if err != nil || removed.ID != work.ID {
+		t.Fatalf("remove: %v", err)
 	}
-	github := cfg.Server("github")
-	removed, left, err := cfg.RemoveProfile("office")
-	if err != nil || removed.ID != work.ID || len(left) != 2 || left[0] != server || left[1] != github {
-		t.Fatalf("remove: %v %v", err, left)
-	}
-	// Deleting a profile never deletes a server: one only in office keeps its sign-in in the fallback.
+	// Deleting a profile never deletes a server: its servers keep their sign-ins in the fallback.
 	fallback := cfg.Profile(Fallback)
-	if cfg.Server("linear") != server || len(server.Profiles) != 1 || server.Profiles[0] != (Membership{ID: fallback.ID, Credential: strings.Repeat("a", 32)}) {
-		t.Fatalf("linear after remove: %+v", server.Profiles)
+	if cfg.Server("linear") != server || server.Profile != fallback.ID || server.Credential != strings.Repeat("a", 32) {
+		t.Fatalf("linear after remove: %+v", server)
 	}
-	if len(github.Profiles) != 1 || github.Profiles[0].ID != cfg.Profile("home").ID {
-		t.Fatalf("github after remove: %+v", github.Profiles)
+	if beta.Profile != cfg.Profile("home").ID {
+		t.Fatalf("beta after remove: %+v", beta)
 	}
-	if _, _, err := cfg.RemoveProfile("office"); err == nil {
+	if _, err := cfg.RemoveProfile("office"); err == nil {
 		t.Fatal("removed a missing profile")
 	}
 	for _, ref := range []string{Fallback, fallback.ID} {
-		if _, _, err := cfg.RemoveProfile(ref); err == nil || cfg.Profile(Fallback) != fallback {
+		if _, err := cfg.RemoveProfile(ref); err == nil || cfg.Profile(Fallback) != fallback {
 			t.Fatalf("removed the fallback via %s: %v", ref, err)
 		}
 	}

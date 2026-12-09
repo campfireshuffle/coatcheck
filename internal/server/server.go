@@ -39,12 +39,12 @@ type Server struct {
 	// auth.Manager.Check returns it, and the checks still running.
 	upstreams map[string]error
 	checking  map[string]chan struct{}
-	// By membership: why its last sign-in to a URL failed, until it signs in
-	// or out, or the membership or its URL changes.
+	// By server ID: why its last sign-in to a URL failed, until it signs in
+	// or out, or the server or its URL changes.
 	failed map[string]failedSignIn
 
 	signInsMu sync.Mutex
-	signIns   map[string]*context.CancelFunc // by membership
+	signIns   map[string]*context.CancelFunc // by server ID
 
 	auth       *auth.Manager
 	log        *activity.Log
@@ -79,10 +79,8 @@ func (s *Server) configureAuth(cfg *config.Config) {
 func credentials(cfg *config.Config) map[string]string {
 	targets := map[string]string{}
 	for _, srv := range cfg.Servers {
-		for _, m := range srv.Profiles {
-			if m.Credential != "" && srv.Dir == "" {
-				targets[m.Credential] = srv.URL
-			}
+		if srv.Credential != "" && srv.Dir == "" {
+			targets[srv.Credential] = srv.URL
 		}
 	}
 	return targets
@@ -102,8 +100,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/reload", requireHeader(http.HandlerFunc(s.reload)))
 	mux.Handle("PUT /v1/servers/{server}", requireHeader(http.HandlerFunc(s.addServer)))
 	mux.Handle("DELETE /v1/servers/{server}", requireHeader(http.HandlerFunc(s.removeServer)))
-	mux.Handle("POST /v1/sign-in/{profile}/{server}", requireHeader(http.HandlerFunc(s.login)))
-	mux.Handle("POST /v1/sign-out/{profile}/{server}", requireHeader(http.HandlerFunc(s.logout)))
+	mux.Handle("POST /v1/sign-in/{server}", requireHeader(http.HandlerFunc(s.login)))
+	mux.Handle("POST /v1/sign-out/{server}", requireHeader(http.HandlerFunc(s.logout)))
 	admin := s.adminMCP()
 	mux.Handle("/v1/admin/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if enabled := s.config().Admin; enabled != nil && !*enabled {
@@ -206,10 +204,13 @@ func requireHeader(next http.Handler) http.Handler {
 	})
 }
 
-// profileView is one server's membership in a profile.
-type profileView struct {
+type serverView struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
+	URL         string `json:"url,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	Icon        string `json:"icon"`
+	Profile     string `json:"profile"` // profile ID
 	Endpoint    string `json:"endpoint"`
 	SignedIn    bool   `json:"signedIn"`
 	Available   bool   `json:"available,omitempty"` // usable without sign-in
@@ -217,14 +218,6 @@ type profileView struct {
 	// Why the last sign-in failed.
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	Clients     []string    `json:"clients,omitempty"`
-}
-type serverView struct {
-	ID       string        `json:"id"`
-	Name     string        `json:"name"`
-	URL      string        `json:"url,omitempty"`
-	Dir      string        `json:"dir,omitempty"`
-	Icon     string        `json:"icon"`
-	Profiles []profileView `json:"profiles"`
 }
 
 type endpointView struct {
@@ -253,9 +246,8 @@ func (s *Server) statusData() statusView {
 		if ev.Method != "initialize" || ev.Client == "" || ev.Status < 200 || ev.Status >= 300 || age < 0 || age > 10*time.Minute {
 			continue
 		}
-		key := proxy.Key(ev.ProfileID, ev.ServerID)
-		if !slices.Contains(clients[key], ev.Client) {
-			clients[key] = append(clients[key], ev.Client)
+		if !slices.Contains(clients[ev.ServerID], ev.Client) {
+			clients[ev.ServerID] = append(clients[ev.ServerID], ev.Client)
 		}
 	}
 	var recheck []string // upstreams that were unavailable
@@ -263,8 +255,8 @@ func (s *Server) statusData() statusView {
 	for _, profile := range cfg.Profiles {
 		view := profileEntityView{Profile: *profile, Servers: []endpointView{}}
 		for _, srv := range cfg.Servers {
-			if srv.Membership(profile.ID) != nil {
-				view.Servers = append(view.Servers, endpointView{ID: srv.ID, Name: srv.Name, Endpoint: cfg.Endpoint(srv, profile)})
+			if srv.Profile == profile.ID {
+				view.Servers = append(view.Servers, endpointView{ID: srv.ID, Name: srv.Name, Endpoint: cfg.Endpoint(srv)})
 			}
 		}
 		sort.Slice(view.Servers, func(i, j int) bool { return view.Servers[i].Name < view.Servers[j].Name })
@@ -276,39 +268,32 @@ func (s *Server) statusData() statusView {
 		return b != config.Fallback && (a == config.Fallback || a < b)
 	})
 	for _, srv := range cfg.Servers {
-		view := serverView{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: []profileView{}}
-		for _, m := range srv.Profiles {
-			profile := cfg.Profile(m.ID)
-			key := proxy.Key(profile.ID, srv.ID)
-			names := clients[key]
-			sort.Strings(names)
-			membership := profileView{ID: profile.ID, Name: profile.Name, Endpoint: cfg.Endpoint(srv, profile), Clients: names}
-			s.mu.RLock()
-			upstream, checked := s.upstreams[srv.URL]
-			if failed, ok := s.failed[key]; ok && failed.url == srv.URL {
-				membership.SignInError = failed.err
-			}
-			s.mu.RUnlock()
-			signedIn, err := s.auth.State(m.Credential)
-			switch {
-			case srv.Dir != "":
-				membership.Available = srv.Skills != nil
-				membership.Unavailable = srv.SkillsError
-			case cfg.Self(srv.URL):
-				membership.Unavailable = config.ErrSelf.Error()
-			case err != nil:
-				membership.Unavailable = "credential store unavailable"
-			case signedIn:
-				membership.SignedIn = true
-			case checked && upstream == nil:
-				membership.Available = true
-			case checked && !errors.Is(upstream, auth.ErrSignedOut):
-				membership.Unavailable = upstream.Error()
-				recheck = append(recheck, srv.URL)
-			}
-			view.Profiles = append(view.Profiles, membership)
+		names := clients[srv.ID]
+		sort.Strings(names)
+		view := serverView{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profile: srv.Profile, Endpoint: cfg.Endpoint(srv), Clients: names}
+		s.mu.RLock()
+		upstream, checked := s.upstreams[srv.URL]
+		if failed, ok := s.failed[srv.ID]; ok && failed.url == srv.URL {
+			view.SignInError = failed.err
 		}
-		sort.Slice(view.Profiles, func(i, j int) bool { return view.Profiles[i].Name < view.Profiles[j].Name })
+		s.mu.RUnlock()
+		signedIn, err := s.auth.State(srv.Credential)
+		switch {
+		case srv.Dir != "":
+			view.Available = srv.Skills != nil
+			view.Unavailable = srv.SkillsError
+		case cfg.Self(srv.URL):
+			view.Unavailable = config.ErrSelf.Error()
+		case err != nil:
+			view.Unavailable = "credential store unavailable"
+		case signedIn:
+			view.SignedIn = true
+		case checked && upstream == nil:
+			view.Available = true
+		case checked && !errors.Is(upstream, auth.ErrSignedOut):
+			view.Unavailable = upstream.Error()
+			recheck = append(recheck, srv.URL)
+		}
 		out.Servers = append(out.Servers, view)
 	}
 	sort.Slice(out.Servers, func(i, j int) bool { return out.Servers[i].Name < out.Servers[j].Name })
@@ -412,19 +397,10 @@ func (s *Server) swap(cfg *config.Config) {
 	}
 }
 
-// signsIn reports whether cfg still has the membership key on rawURL.
-func signsIn(cfg *config.Config, key, rawURL string) bool {
-	for _, srv := range cfg.Servers {
-		if srv.URL != rawURL || srv.Dir != "" {
-			continue
-		}
-		for _, m := range srv.Profiles {
-			if proxy.Key(m.ID, srv.ID) == key {
-				return true
-			}
-		}
-	}
-	return false
+// signsIn reports whether cfg still has the server with this ID on rawURL.
+func signsIn(cfg *config.Config, id, rawURL string) bool {
+	srv := cfg.Server(id)
+	return srv != nil && srv.Dir == "" && srv.URL == rawURL
 }
 
 // check asks rawURL to initialize without credentials, unless that is
@@ -465,7 +441,7 @@ func (s *Server) addServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) removeServer(w http.ResponseWriter, r *http.Request) {
-	respond(w, nil, s.operations.removeServer(targetInput{Server: r.PathValue("server"), Profile: r.URL.Query().Get("profile")}))
+	respond(w, nil, s.operations.removeServer(targetInput{Server: r.PathValue("server")}))
 }
 
 // mutate applies change to a copy of the on-disk config and saves it, which
@@ -510,11 +486,11 @@ func keepSkills(cfg, current *config.Config) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	out, err := s.operations.signIn(r.Context(), targetInput{Server: r.PathValue("server"), Profile: r.PathValue("profile")})
+	out, err := s.operations.signIn(r.Context(), targetInput{Server: r.PathValue("server")})
 	respond(w, out, err)
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	respond(w, nil, s.operations.signOut(targetInput{Server: r.PathValue("server"), Profile: r.PathValue("profile")}))
+	respond(w, nil, s.operations.signOut(targetInput{Server: r.PathValue("server")}))
 }
 
 // spa serves the embedded UI, falling back to index.html for client routes.

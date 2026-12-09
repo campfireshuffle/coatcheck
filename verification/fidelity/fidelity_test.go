@@ -294,11 +294,10 @@ func run(ctx context.Context, seed uint64, proxied bool, mutant string, query st
 		if err := cfg.SetServer("test", "mock", upstream.URL+"/mcp"); err != nil {
 			return out, err
 		}
-		srv, profile := cfg.Member("test", "mock")
 		h := server.New("unused", cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler()
 		route.Config.Handler = mutate(h, mutant, unblock)
 		route.Start()
-		endpoint = cfg.Endpoint(srv, profile) + query
+		endpoint = cfg.Endpoint(cfg.Server("test")) + query
 	}
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	// A client that sends no Accept-Encoding must reach the upstream that way.
@@ -720,7 +719,7 @@ func TestRedirectFidelity(t *testing.T) {
 		return fmt.Sprintf("%d %s", resp.StatusCode, b)
 	}
 	direct := follow(upstream.URL + "/mcp")
-	routed := follow(route.URL + strings.TrimPrefix(cfg.Endpoint(cfg.Member("test", "mock")), "http://"+cfg.Listen))
+	routed := follow(route.URL + strings.TrimPrefix(cfg.Endpoint(cfg.Server("test")), "http://"+cfg.Listen))
 	if direct != `200 POST /moved {"jsonrpc":"2.0"}` || routed != direct {
 		t.Fatalf("direct %q, routed %q", direct, routed)
 	}

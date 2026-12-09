@@ -39,7 +39,7 @@ func TestMutationDoesNotLoadExternallyChangedFolder(t *testing.T) {
 	if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
 		t.Fatalf("reload = %d %s", w.Code, w.Body)
 	}
-	w := credentialRequest(h, "POST", endpointPath(s.config(), "team", "work"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
+	w := credentialRequest(h, "POST", endpointPath(s.config(), "team"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "New.") {
 		t.Fatalf("reloaded folder = %d %s", w.Code, w.Body)
 	}

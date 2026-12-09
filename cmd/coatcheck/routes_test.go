@@ -50,9 +50,8 @@ func TestCLIVersionedRoutes(t *testing.T) {
 		then               []string // follow-up requests
 	}{
 		{"status", "GET", "/v1/status", func() error { return status(nil) }, nil},
-		{"login", "GET", "/v1/status", func() error { return login([]string{"linear/work"}) }, []string{"POST /v1/sign-in/work/linear"}},
-		{"logout", "POST", "/v1/sign-out/work/linear", func() error { return logout([]string{"linear/work"}) }, nil},
-		{"remove profile", "DELETE", "/v1/servers/linear?profile=work", func() error { return remove([]string{"linear/work"}) }, nil},
+		{"login", "GET", "/v1/status", func() error { return login([]string{"linear"}) }, []string{"POST /v1/sign-in/linear"}},
+		{"logout", "POST", "/v1/sign-out/linear", func() error { return logout([]string{"linear"}) }, nil},
 		{"remove server", "DELETE", "/v1/servers/linear", func() error { return remove([]string{"linear"}) }, nil},
 		{"add", "PUT", "/v1/servers/linear", func() error { return add([]string{"linear", "https://example.com/mcp", "-p", "work"}) }, []string{"GET /v1/status"}},
 		{"add new profile", "PUT", "/v1/profiles/home", func() error { return add([]string{"linear", "https://example.com/mcp", "-p", "home"}) }, []string{"PUT /v1/servers/linear", "GET /v1/status"}},

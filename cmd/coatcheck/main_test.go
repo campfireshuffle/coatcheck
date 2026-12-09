@@ -127,7 +127,7 @@ func TestCLIFlagOrder(t *testing.T) {
 		{"add", "test", "https://example.com/mcp", "-p", "new", "-d"},
 	} {
 		out, err := runCLI(args...)
-		if err != nil || !strings.HasPrefix(out, "would add test/new ") {
+		if err != nil || !strings.HasPrefix(out, "would add test → ") {
 			t.Errorf("want dry-run success for %v; got %v, %q", args, err, out)
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

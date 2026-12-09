@@ -75,18 +75,20 @@ PY
 url=http://127.0.0.1:$port
 pid=01900000-0000-7000-8000-00000000a001
 wid=01900000-0000-7000-8000-00000000a002
-sid=01900000-0000-7000-8000-00000000b001
-ex="$url/v1/mcp/example-00000000a001/demo-00000000b001"
-wk="$url/v1/mcp/work-00000000a002/demo-00000000b001"
 rid=01900000-0000-7000-8000-00000000a003
-did=01900000-0000-7000-8000-00000000b002
-dk="$url/v1/mcp/work-00000000a002/docs-00000000b002"
-fixture="{\"listen\":\"127.0.0.1:$port\",\"profiles\":[{\"id\":\"$pid\",\"name\":\"example\",\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"endpoint\":\"$ex\"}]},{\"id\":\"$rid\",\"name\":\"research\",\"icon\":\"🧪\",\"servers\":[]},{\"id\":\"$wid\",\"name\":\"work\",\"icon\":\"💼\",\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"endpoint\":\"$wk\"},{\"id\":\"$did\",\"name\":\"docs\",\"endpoint\":\"$dk\"}]}],\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profiles\":[{\"id\":\"$pid\",\"name\":\"example\",\"endpoint\":\"$ex\",\"signedIn\":false},{\"id\":\"$wid\",\"name\":\"work\",\"endpoint\":\"$wk\",\"signedIn\":true}]},{\"id\":\"$did\",\"name\":\"docs\",\"dir\":\"~/docs\",\"icon\":\"auto\",\"profiles\":[{\"id\":\"$wid\",\"name\":\"work\",\"endpoint\":\"$dk\",\"unavailable\":\"folder ~/docs not found\"}]}]}"
-# solo has no profile; demo is in work.
 fid=00000000-0000-7000-8000-000000000000
+sid=01900000-0000-7000-8000-00000000b001
+did=01900000-0000-7000-8000-00000000b002
+lid=01900000-0000-7000-8000-00000000b004
+ex="$url/v1/mcp/example-00000000a001/demo-00000000b001"
+dk="$url/v1/mcp/work-00000000a002/docs-00000000b002"
+rk="$url/v1/mcp/work-00000000a002/relay-00000000b004"
+# demo is signed out in example; relay is signed in and docs is a missing folder, both in work; research is empty.
+fixture="{\"listen\":\"127.0.0.1:$port\",\"profiles\":[{\"id\":\"$fid\",\"name\":\"default\",\"icon\":\"•\",\"servers\":[]},{\"id\":\"$pid\",\"name\":\"example\",\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"endpoint\":\"$ex\"}]},{\"id\":\"$rid\",\"name\":\"research\",\"icon\":\"🧪\",\"servers\":[]},{\"id\":\"$wid\",\"name\":\"work\",\"icon\":\"💼\",\"servers\":[{\"id\":\"$did\",\"name\":\"docs\",\"endpoint\":\"$dk\"},{\"id\":\"$lid\",\"name\":\"relay\",\"endpoint\":\"$rk\"}]}],\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profile\":\"$pid\",\"endpoint\":\"$ex\",\"signedIn\":false},{\"id\":\"$did\",\"name\":\"docs\",\"dir\":\"~/docs\",\"icon\":\"auto\",\"profile\":\"$wid\",\"endpoint\":\"$dk\",\"unavailable\":\"folder ~/docs not found\"},{\"id\":\"$lid\",\"name\":\"relay\",\"url\":\"https://example.com/relay\",\"icon\":\"auto\",\"profile\":\"$wid\",\"endpoint\":\"$rk\",\"signedIn\":true}]}"
+# solo has no profile; relay is in work.
 oid=01900000-0000-7000-8000-00000000b003
 so="$url/v1/mcp/default-000000000000/solo-00000000b003"
-fallback="{\"listen\":\"127.0.0.1:$port\",\"profiles\":[{\"id\":\"$fid\",\"name\":\"default\",\"icon\":\"•\",\"servers\":[{\"id\":\"$oid\",\"name\":\"solo\",\"endpoint\":\"$so\"}]},{\"id\":\"$wid\",\"name\":\"work\",\"icon\":\"💼\",\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"endpoint\":\"$wk\"}]}],\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profiles\":[{\"id\":\"$wid\",\"name\":\"work\",\"endpoint\":\"$wk\",\"signedIn\":true}]},{\"id\":\"$oid\",\"name\":\"solo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profiles\":[{\"id\":\"$fid\",\"name\":\"default\",\"endpoint\":\"$so\",\"signedIn\":true}]}]}"
+fallback="{\"listen\":\"127.0.0.1:$port\",\"profiles\":[{\"id\":\"$fid\",\"name\":\"default\",\"icon\":\"•\",\"servers\":[{\"id\":\"$oid\",\"name\":\"solo\",\"endpoint\":\"$so\"}]},{\"id\":\"$wid\",\"name\":\"work\",\"icon\":\"💼\",\"servers\":[{\"id\":\"$lid\",\"name\":\"relay\",\"endpoint\":\"$rk\"}]}],\"servers\":[{\"id\":\"$lid\",\"name\":\"relay\",\"url\":\"https://example.com/relay\",\"icon\":\"auto\",\"profile\":\"$wid\",\"endpoint\":\"$rk\",\"signedIn\":true},{\"id\":\"$oid\",\"name\":\"solo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profile\":\"$fid\",\"endpoint\":\"$so\",\"signedIn\":true}]}"
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -97,7 +99,7 @@ pieces = ["👩🏽‍💻", "👨‍👩‍👧‍👦", "🇫🇷", "🇯🇵"
           "e\u0301\u0301\u0301", "Z\u0334\u0321\u031b\u0316\u0317\u0347\u0344\u033e\u035b", "abcdefghij", "WWWWWWWWWWWW", "constructor", "__proto__", " ", "🙂"]
 status = json.loads(sys.argv[1])
 status["profiles"] += [{"id": "01900000-0000-7000-8000-%012x" % (0xf000 + i), "name": "fuzz-%d" % i, "servers": []} for i in range(9)]
-for i, profile in enumerate(status["profiles"]):
+for i, profile in enumerate(p for p in status["profiles"] if p["name"] != "default"):
     # Every page shows at least one label of eight or more characters.
     profile["icon"] = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 5))) + ("WWWWWWWWW" if i == 0 else "")
 print(json.dumps(status))' "$fixture" "$seed")
@@ -110,7 +112,7 @@ for i in range(25):
     endpoint = "%s/v1/mcp/work-00000000a002/%s" % (sys.argv[2], name)
     work["servers"].append({"id": sid, "name": name, "endpoint": endpoint})
     status["servers"].append({"id": sid, "name": name, "url": "https://example.com/%s" % name, "icon": "auto",
-                              "profiles": [{"id": work["id"], "name": "work", "endpoint": endpoint, "signedIn": True}]})
+                              "profile": work["id"], "endpoint": endpoint, "signedIn": True})
 print(json.dumps(status))' "$fixture" "$url")
 # Each profile row: its height, where its name starts, and whether the label's visible ink stays in its tile.
 layout='JSON.stringify({boundary: Boolean(document.querySelector("[data-error=grid]")), overflow: document.scrollingElement.scrollWidth - innerWidth,
@@ -148,42 +150,53 @@ for mode in normal reduced; do
   ab wait --text 'Sign in' >/dev/null
   ab eval "$layout" > "$scratch/$mode-layout.json"
   ab eval --stdin < "$checks/check-ui.js" > "$scratch/$mode.json"
-  # Real key presses: open Add server (no profile preselected) and drive the profile picker.
-  # Each reading waits for the popover's and dialog's animations, then for a closed one to
-  # unmount, which is when focus moves back.
+  # Accessibility rules on the open profile menu of Add server, from a fresh page.
+  # Each reading waits for the menu's and dialog's animations, then for a closed one to unmount.
   settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
     for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
-  state() { ab eval "(async () => { $settle; const active = document.activeElement; return JSON.stringify({focus: active.dataset.picker || (active.matches('input, [cmdk-list]') ? active.dataset.slot : active.textContent.trim()),
-    open: Boolean(document.querySelector('[data-slot=popover-content]')), dialog: Boolean(document.querySelector('[data-slot=dialog-content]')),
-    chips: [...document.querySelectorAll('[data-picker=profiles] [data-slot=badge]')].map(el => el.lastChild.textContent.trim())}) })()"; }
-  keys() { ab press "$1" >/dev/null; printf '%s\t%s\n' "$1" "$(state)"; }
-  {
-    ab click 'header [aria-label="Add server"]' >/dev/null
-    ab wait '[data-picker="profiles"]' >/dev/null
-    ab eval "(async () => { $settle })()" >/dev/null
-    ab focus '[data-picker="profiles"]' >/dev/null
-    for key in Enter ArrowDown ArrowDown Enter ArrowUp Space Backspace Escape ArrowDown Tab Backspace Tab; do keys "$key"; done
-    keys Escape
-  } > "$scratch/$mode-keys.tsv"
-  # Accessibility rules on the settled picker, from a fresh page.
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab click 'header [aria-label="Add server"]' >/dev/null
-  ab wait '[data-picker="profiles"]' >/dev/null
+  ab wait '[data-picker="profile"]' >/dev/null
   ab eval "(async () => { $settle })()" >/dev/null
-  ab click '[data-picker="profiles"]' >/dev/null
-  ab wait '[cmdk-list]' >/dev/null
+  ab click '[data-picker="profile"]' >/dev/null
+  ab wait '[data-slot="dropdown-menu-content"]' >/dev/null
   ab eval "(async () => { $settle })()" >/dev/null
-  ab a11y --json --selector '[data-slot=popover-content]' > "$scratch/$mode-picker-axe.json"
+  ab a11y --json --selector '[data-slot=dropdown-menu-content]' > "$scratch/$mode-picker-axe.json"
   ab eval "$unguarded" > "$scratch/$mode-autofill-server.json"
-  # Undo after dropping a signed-in profile in Edit keeps the sign-in; without Undo it leaves.
+  # Remove and Undo; Move to by keyboard and by drag; Duplicate.
   if [[ $mode == normal ]]; then
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-undo.js" > "$scratch/undo.json"
     ab eval --stdin < "$checks/check-profile.js" > "$scratch/profile.json"
-    ab click 'header [aria-label="Add profile"]' >/dev/null
-    ab click '[aria-label="Choose emoji"]' >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-move.js" > "$scratch/move.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-drag.js" > "$scratch/drag-setup.json"
+    # A real pointer drag: relay's row onto the research group.
+    ab mouse move $(python3 -c 'import json,sys; b=json.loads(json.load(open(sys.argv[1])))["from"]; print(b[0], b[1])' "$scratch/drag-setup.json") >/dev/null
+    ab mouse down >/dev/null
+    for step in 1 2 3 4 5 6 7 8; do
+      ab mouse move $(python3 -c 'import json,sys; d=json.loads(json.load(open(sys.argv[1]))); a,b=d["from"],d["to"]; t=int(sys.argv[2])/8; print(round(a[0]+(b[0]-a[0])*t), round(a[1]+(b[1]-a[1])*t))' "$scratch/drag-setup.json" "$step") >/dev/null
+    done
+    ab eval 'JSON.stringify({lifted: Boolean(document.querySelector("[data-lifted]")), over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.group || el.dataset.empty || el.dataset.row)})' > "$scratch/drag-over.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$mode.png" >/dev/null; fi
+    ab mouse up >/dev/null
+    ab eval "(async () => { $settle; await new Promise(r => setTimeout(r, 300)); return JSON.stringify(window.__sent ?? []) })()" > "$scratch/drag.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-icon.js" > "$scratch/icon.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab click '[aria-label="More"]' >/dev/null
+    ab wait '[data-slot="dropdown-menu-content"]' >/dev/null
+    ab eval '[...document.querySelectorAll("[data-slot=dropdown-menu-item]")].find(el => el.textContent.trim() === "New profile").click()' >/dev/null
+    ab wait '#profile-icon' >/dev/null
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab click '#profile-icon' >/dev/null
     ab wait '[aria-label="Search emoji"]' >/dev/null
     ab eval "$unguarded" > "$scratch/autofill-profile.json"
     ab press Escape >/dev/null
@@ -202,9 +215,6 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait '[data-group="work"]' >/dev/null
     ab eval --stdin < "$checks/check-fallback.js" > "$scratch/fallback.json"
-    ab open "$url" >/dev/null
-    ab wait '[data-group="work"]' >/dev/null
-    ab eval --stdin < "$checks/check-picker.js" > "$scratch/picker.json"
     ab network unroute "$url/v1/status" >/dev/null
     ab network route "$url/v1/status" --body "$fixture" >/dev/null
   fi

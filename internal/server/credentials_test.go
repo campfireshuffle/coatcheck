@@ -40,7 +40,7 @@ func credentialConfig(t *testing.T, upstream string) (*config.Config, string) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "[[profiles]]\nid = '" + defaultID + "'\nname = 'default'\n" +
 		"[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" +
-		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = '" + upstream + "'\nprofiles = [{ id = '" + xID + "', credential = '" + sessionKey + "' }]\n"
+		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = '" + upstream + "'\nprofile = '" + xID + "'\ncredential = '" + sessionKey + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestRetargetOrigin(t *testing.T) {
 			replace := func(rawURL string) {
 				t.Helper()
 				if route == "api" {
-					body, _ := json.Marshal(map[string]any{"profiles": []string{"x"}, "url": rawURL})
+					body, _ := json.Marshal(map[string]any{"profile": "x", "url": rawURL})
 					if w := credentialRequest(h, "PUT", "/v1/servers/work", string(body)); w.Code != 204 {
 						t.Fatal(w.Code, w.Body.String())
 					}
@@ -212,7 +212,7 @@ func TestRefreshFailureCause(t *testing.T) {
 	}
 }
 
-// item names the Keychain item fixtures use for a "profile/server" membership.
+// item names the Keychain item fixtures use for a server.
 func item(key string) string {
 	if len(key) == 32 {
 		return key
@@ -221,21 +221,21 @@ func item(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// seed stores a membership's sign-in as sign-in would, before the config refers to it.
+// seed stores a server's sign-in as sign-in would, before the config refers to it.
 func seed(key, raw string) error {
 	return keyring.Set("coatcheck", item(key), raw)
 }
 
-// signIn makes the saved config refer to a membership's seeded sign-in.
-func signIn(t *testing.T, path, profile, server, raw string) string {
+// signIn makes the saved config refer to a server's seeded sign-in.
+func signIn(t *testing.T, path, server, raw string) string {
 	t.Helper()
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, p := cfg.Member(server, profile)
-	key := p.ID + "/" + srv.ID
-	srv.Membership(p.ID).Credential = item(key)
+	srv := cfg.Server(server)
+	key := srv.ID
+	srv.Credential = item(key)
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}

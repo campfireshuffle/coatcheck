@@ -58,7 +58,7 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 			// Do not sign in for refresh failures: this fixture deliberately has no browser flow.
 			paths := []struct{ method, path string }{{"POST", xWorkPath}, {"GET", "/v1/status"}, {"GET", "/v1/activity"}}
 			if failure == "keychain" {
-				paths = append(paths, struct{ method, path string }{"POST", "/v1/sign-in/x/work"})
+				paths = append(paths, struct{ method, path string }{"POST", "/v1/sign-in/work"})
 			}
 			for _, route := range paths {
 				w := credentialRequest(h, route.method, route.path, "")

@@ -1,13 +1,12 @@
 // Package concurrency drives config changes, sign-outs, reloads, restarts and
 // proxy requests against one in-process server while a scripted Keychain holds,
 // fails and refuses calls. After every step, the config on disk, the config in
-// memory, the Keychain and the status API must agree: a membership keeps its
+// memory, the Keychain and the status API must agree: a server keeps its
 // sign-in unless a saved change signed it out, every sign-in the config refers
-// to belongs to that membership, and no other sign-in is reachable.
+// to belongs to that server, and no other sign-in is reachable.
 package concurrency
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,7 +26,6 @@ import (
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
-	"github.com/campfireshuffle/coatcheck/internal/proxy"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/zalando/go-keyring"
@@ -176,7 +174,7 @@ func (a *authority) issue(key, origin string) *oauth2.Token {
 	return &oauth2.Token{AccessToken: at, RefreshToken: rt, TokenType: "Bearer", Expiry: time.Now().Add(time.Second)}
 }
 
-// session signs client (a membership key) in to origin as grant.
+// session signs client (a server ID) in to origin as grant.
 func (a *authority) session(grant, client, origin string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -227,8 +225,7 @@ type harness struct {
 	authority *authority
 	upstreams []string
 	handler   http.Handler
-	signedIn  map[string]string // the model: membership key -> credential
-	movedFrom map[string]string // membership key -> the key that signed in, after its profile was dropped
+	signedIn  map[string]string // the model: server ID -> credential
 	seq       int
 	log       []string
 }
@@ -241,7 +238,6 @@ func newHarness(t *testing.T, seed int64) *harness {
 		keychain:  newKeychain(),
 		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}},
 		signedIn:  map[string]string{},
-		movedFrom: map[string]string{},
 	}
 	install(t, h.keychain)
 	h.upstreams = []string{h.authority.upstream(t), h.authority.upstream(t)}
@@ -255,7 +251,7 @@ func newHarness(t *testing.T, seed int64) *harness {
 		}
 	}
 	for i := range 3 {
-		if _, err := cfg.ReplaceServer(fmt.Sprintf("s%d", i), &config.Server{URL: h.upstreams[i%2]}, h.someProfiles(cfg)); err != nil {
+		if _, err := cfg.ReplaceServer(fmt.Sprintf("s%d", i), &config.Server{URL: h.upstreams[i%2], Profile: h.someProfile(cfg)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -266,17 +262,8 @@ func newHarness(t *testing.T, seed int64) *harness {
 	return h
 }
 
-func (h *harness) someProfiles(cfg *config.Config) []string {
-	var out []string
-	for _, p := range cfg.Profiles {
-		if h.rng.Intn(2) == 0 {
-			out = append(out, p.Name)
-		}
-	}
-	if len(out) == 0 {
-		out = append(out, cfg.Profiles[h.rng.Intn(len(cfg.Profiles))].Name)
-	}
-	return out
+func (h *harness) someProfile(cfg *config.Config) string {
+	return cfg.Profiles[h.rng.Intn(len(cfg.Profiles))].Name
 }
 
 func (h *harness) load() *config.Config {
@@ -287,25 +274,21 @@ func (h *harness) load() *config.Config {
 	return cfg
 }
 
-// memberships maps each membership's key to its server's origin.
-func memberships(cfg *config.Config) map[string]string {
+// origins maps each server's ID to its origin.
+func origins(cfg *config.Config) map[string]string {
 	out := map[string]string{}
 	for _, srv := range cfg.Servers {
-		for _, m := range srv.Profiles {
-			out[proxy.Key(m.ID, srv.ID)] = vault.Origin(srv.URL)
-		}
+		out[srv.ID] = vault.Origin(srv.URL)
 	}
 	return out
 }
 
-// references maps each membership's key to the credential the config names.
+// references maps each server's ID to the credential the config names.
 func references(cfg *config.Config) map[string]string {
 	out := map[string]string{}
 	for _, srv := range cfg.Servers {
-		for _, m := range srv.Profiles {
-			if m.Credential != "" {
-				out[proxy.Key(m.ID, srv.ID)] = m.Credential
-			}
+		if srv.Credential != "" {
+			out[srv.ID] = srv.Credential
 		}
 	}
 	return out
@@ -321,26 +304,22 @@ func (h *harness) store(key, origin string) string {
 	return id
 }
 
-// restart signs in every membership, as a person would, sometimes leaves a
+// restart signs in every server, as a person would, sometimes leaves a
 // sign-in that never committed, then starts a new server.
 func (h *harness) restart() {
 	cfg := h.load()
 	for _, srv := range cfg.Servers {
-		for i, m := range srv.Profiles {
-			key := proxy.Key(m.ID, srv.ID)
-			if h.signedIn[key] == "" {
-				srv.Profiles[i].Credential = h.store(key, vault.Origin(srv.URL))
-				h.signedIn[key] = srv.Profiles[i].Credential
-				delete(h.movedFrom, key)
-			}
+		if h.signedIn[srv.ID] == "" {
+			srv.Credential = h.store(srv.ID, vault.Origin(srv.URL))
+			h.signedIn[srv.ID] = srv.Credential
 		}
 	}
 	if err := cfg.Save(h.path); err != nil {
 		h.fail("save: %v", err)
 	}
-	if keys := slices.Sorted(maps.Keys(memberships(cfg))); len(keys) > 0 && h.rng.Intn(3) == 0 {
+	if keys := slices.Sorted(maps.Keys(origins(cfg))); len(keys) > 0 && h.rng.Intn(3) == 0 {
 		key := keys[h.rng.Intn(len(keys))]
-		h.note("  uncommitted sign-in %s", h.store(key, memberships(cfg)[key]))
+		h.note("  uncommitted sign-in %s", h.store(key, origins(cfg)[key]))
 	}
 	h.reopen()
 }
@@ -359,8 +338,8 @@ func (h *harness) request(method, path, body string) *httptest.ResponseRecorder 
 	return w
 }
 
-func endpoint(cfg *config.Config, srv *config.Server, profileID string) string {
-	return strings.TrimPrefix(cfg.Endpoint(srv, cfg.Profile(profileID)), "http://"+cfg.Listen)
+func endpoint(cfg *config.Config, srv *config.Server) string {
+	return strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen)
 }
 
 func (h *harness) ping(path string) int {
@@ -374,30 +353,27 @@ func (h *harness) next(cfg *config.Config) change {
 	pick := func(n int) int { return h.rng.Intn(n) }
 	url := func() string { return h.upstreams[pick(2)] }
 	other := func(srv *config.Server) string { return h.upstreams[(slices.Index(h.upstreams, srv.URL)+1)%2] }
-	profiles := func() string { b, _ := json.Marshal(h.someProfiles(cfg)); return string(b) }
 	if len(cfg.Servers) == 0 {
 		h.seq++
-		return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), profiles()), "", ""}
+		return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profile":%q}`, url(), h.someProfile(cfg)), "", ""}
 	}
 	srv := cfg.Servers[pick(len(cfg.Servers))]
 	profile := cfg.Profiles[pick(len(cfg.Profiles))].Name
-	member := srv.Profiles[pick(len(srv.Profiles))].ID
 	switch pick(8) {
 	case 0:
 		if len(cfg.Servers) < 4 {
 			h.seq++
-			return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), profiles()), "", ""}
+			return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profile":%q}`, url(), h.someProfile(cfg)), "", ""}
 		}
 		return change{"remove", "DELETE", "/v1/servers/" + srv.Name, "", srv.Name, ""}
 	case 1:
-		kept, _ := json.Marshal(srv.ProfileIDs())
-		return change{"retarget", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profiles":%s}`, other(srv), kept), srv.Name, ""}
+		return change{"retarget", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q}`, other(srv)), srv.Name, ""}
 	case 2:
-		return change{"replace", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), profiles()), srv.Name, ""}
+		return change{"replace", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profile":%q}`, url(), h.someProfile(cfg)), srv.Name, ""}
 	case 3:
 		return change{"remove", "DELETE", "/v1/servers/" + srv.Name, "", srv.Name, ""}
 	case 4:
-		return change{"leave", "DELETE", "/v1/servers/" + srv.Name + "?profile=" + member, "", srv.Name, ""}
+		return change{"move", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profile":%q}`, srv.URL, profile), srv.Name, srv.ID}
 	case 5:
 		if len(cfg.Profiles) < 4 {
 			h.seq++
@@ -405,7 +381,7 @@ func (h *harness) next(cfg *config.Config) change {
 		}
 		return change{"drop profile", "DELETE", "/v1/profiles/" + profile, "", profile, ""}
 	case 6:
-		return change{"sign out", "POST", "/v1/sign-out/" + cfg.Profile(member).Name + "/" + srv.Name, "", srv.Name, proxy.Key(member, srv.ID)}
+		return change{"sign out", "POST", "/v1/sign-out/" + srv.Name, "", srv.Name, srv.ID}
 	default:
 		return change{"reload", "POST", "/v1/reload", "", "", ""}
 	}
@@ -485,16 +461,9 @@ func (h *harness) step(i int) {
 			}
 		}
 	}
-	if code < 300 {
-		// A sign-in moves with its server into or out of the fallback.
-		after := references(h.load())
-		for from, id := range references(cfg) {
-			for to, moved := range after {
-				if moved == id && to != from && h.signedIn[from] == id {
-					h.signedIn[to] = id
-					h.movedFrom[to] = cmp.Or(h.movedFrom[from], from)
-				}
-			}
+	if c.name == "move" && code < 300 {
+		if after := references(h.load())[c.key]; after != references(cfg)[c.key] {
+			h.fail("moving %s changed its sign-in from %q to %q", c.server, references(cfg)[c.key], after)
 		}
 	}
 	if c.name == "sign out" && code < 300 {
@@ -537,18 +506,16 @@ func (h *harness) deletedOnly(items map[string]string, dropped []string) {
 	}
 }
 
-// alongside sends a request to one membership and maybe to every membership
-// the change names, and maybe a reload
+// alongside sends a request to one server and maybe to every server the
+// change names, and maybe a reload
 // while a Keychain call is held, and gives them a moment to reach the
 // Keychain or a lock.
 func (h *harness) alongside(cfg *config.Config, focus string, wg *sync.WaitGroup) {
 	var paths, focused []string
 	for _, srv := range cfg.Servers {
-		for _, id := range srv.ProfileIDs() {
-			paths = append(paths, endpoint(cfg, srv, id))
-			if p := cfg.Profile(id); focus != "" && (srv.Name == focus || p.Name == focus) {
-				focused = append(focused, endpoint(cfg, srv, id))
-			}
+		paths = append(paths, endpoint(cfg, srv))
+		if p := cfg.Profile(srv.Profile); focus != "" && (srv.Name == focus || p.Name == focus) {
+			focused = append(focused, endpoint(cfg, srv))
 		}
 	}
 	finished := make(chan struct{}, len(paths)+3)
@@ -600,15 +567,15 @@ type statusView struct {
 	Profiles []struct {
 		ID string `json:"id"`
 	} `json:"profiles"`
-	Servers []struct {
-		ID       string `json:"id"`
-		URL      string `json:"url"`
-		Profiles []struct {
-			ID          string `json:"id"`
-			SignedIn    bool   `json:"signedIn"`
-			Unavailable string `json:"unavailable"`
-		} `json:"profiles"`
-	} `json:"servers"`
+	Servers []statusServer `json:"servers"`
+}
+
+type statusServer struct {
+	ID          string `json:"id"`
+	URL         string `json:"url"`
+	Profile     string `json:"profile"`
+	SignedIn    bool   `json:"signedIn"`
+	Unavailable string `json:"unavailable"`
 }
 
 func (h *harness) status() statusView {
@@ -620,20 +587,13 @@ func (h *harness) status() statusView {
 }
 
 func unavailable(st statusView) bool {
-	for _, srv := range st.Servers {
-		for _, m := range srv.Profiles {
-			if m.Unavailable != "" {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(st.Servers, func(srv statusServer) bool { return srv.Unavailable != "" })
 }
 
 // check asserts that disk, memory, Keychain and status agree with the model.
 func (h *harness) check() {
 	cfg := h.load()
-	configured, refs := memberships(cfg), references(cfg)
+	configured, refs := origins(cfg), references(cfg)
 	for key, id := range h.signedIn {
 		if refs[key] != id {
 			if refs[key] != "" {
@@ -654,7 +614,7 @@ func (h *harness) check() {
 		if err := json.Unmarshal([]byte(items[id]), &s); err != nil || s.ResourceOrigin != configured[key] {
 			h.fail("sign-in %s of %s is gone from the Keychain", id, key)
 		}
-		if s.ClientID != key && s.ClientID != h.movedFrom[key] {
+		if s.ClientID != key {
 			h.fail("%s refers to %s, the sign-in of %s", key, id, s.ClientID)
 		}
 	}
@@ -667,21 +627,14 @@ func (h *harness) check() {
 
 	var disk, memory []string
 	for _, srv := range cfg.Servers {
-		ids := srv.ProfileIDs()
-		sort.Strings(ids)
-		disk = append(disk, srv.ID+" "+srv.URL+" "+strings.Join(ids, ","))
+		disk = append(disk, srv.ID+" "+srv.URL+" "+srv.Profile)
 	}
 	for _, p := range cfg.Profiles {
 		disk = append(disk, p.ID)
 	}
 	st := h.status()
 	for _, srv := range st.Servers {
-		var ids []string
-		for _, m := range srv.Profiles {
-			ids = append(ids, m.ID)
-		}
-		sort.Strings(ids)
-		memory = append(memory, srv.ID+" "+srv.URL+" "+strings.Join(ids, ","))
+		memory = append(memory, srv.ID+" "+srv.URL+" "+srv.Profile)
 	}
 	for _, p := range st.Profiles {
 		memory = append(memory, p.ID)
@@ -693,21 +646,15 @@ func (h *harness) check() {
 	}
 
 	for _, srv := range cfg.Servers {
-		for _, m := range srv.Profiles {
-			key := proxy.Key(m.ID, srv.ID)
-			w := h.request("POST", endpoint(cfg, srv, m.ID), `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
-			if (w.Code == http.StatusOK) != (h.signedIn[key] != "") {
-				h.fail("%s/%s answered %d %s; signed in %v", cfg.Profile(m.ID).Name, srv.Name, w.Code, w.Body, h.signedIn[key] != "")
-			}
+		w := h.request("POST", endpoint(cfg, srv), `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+		if (w.Code == http.StatusOK) != (h.signedIn[srv.ID] != "") {
+			h.fail("%s answered %d %s; signed in %v", srv.Name, w.Code, w.Body, h.signedIn[srv.ID] != "")
 		}
 	}
 	st = h.status()
 	for _, srv := range st.Servers {
-		for _, m := range srv.Profiles {
-			key := proxy.Key(m.ID, srv.ID)
-			if m.Unavailable != "" || m.SignedIn != (h.signedIn[key] != "") {
-				h.fail("status of %s: signed in %v, unavailable %q; want signed in %v", key, m.SignedIn, m.Unavailable, h.signedIn[key] != "")
-			}
+		if srv.Unavailable != "" || srv.SignedIn != (h.signedIn[srv.ID] != "") {
+			h.fail("status of %s: signed in %v, unavailable %q; want signed in %v", srv.ID, srv.SignedIn, srv.Unavailable, h.signedIn[srv.ID] != "")
 		}
 	}
 	items = h.keychain.snapshot()

@@ -69,7 +69,7 @@ func TestServerWithoutSignIn(t *testing.T) {
 	if out, err := output(t, func() error { return add([]string{"echo", upstream.URL, "-p", "work"}) }); err != nil || strings.Contains(out, "login") {
 		t.Fatalf("add = %q %v", out, err)
 	}
-	if out, err := output(t, func() error { return login([]string{"echo/work"}) }); err != nil || out != "echo/work: no sign-in needed\n" {
+	if out, err := output(t, func() error { return login([]string{"echo"}) }); err != nil || out != "echo: no sign-in needed\n" {
 		t.Fatalf("login = %q %v", out, err)
 	}
 	if out, err := output(t, func() error { return status(nil) }); err != nil || !strings.Contains(out, "ready") || strings.Contains(out, "not signed in") {
@@ -88,8 +88,8 @@ func TestLoginSaysWhenBrowserOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	daemon(t, cfg)
-	out, err := output(t, func() error { return login([]string{"oauth/work"}) })
-	if err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") || !strings.HasPrefix(out, "Opening the browser to sign in to oauth/work") {
+	out, err := output(t, func() error { return login([]string{"oauth"}) })
+	if err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") || !strings.HasPrefix(out, "Opening the browser to sign in to oauth…") {
 		t.Fatalf("login = %q %v", out, err)
 	}
 }

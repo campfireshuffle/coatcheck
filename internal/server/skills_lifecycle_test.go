@@ -16,7 +16,7 @@ import (
 func folderConfig(t *testing.T, folder string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[profiles]]\nid = '" + workID + "'\nname = 'work'\n[[servers]]\nid = '" + alphaID + "'\nname = 'team'\ndir = '" + folder + "'\nprofiles = [{ id = '" + workID + "' }]\n"
+	body := "[[profiles]]\nid = '" + workID + "'\nname = 'work'\n[[servers]]\nid = '" + alphaID + "'\nname = 'team'\ndir = '" + folder + "'\nprofile = '" + workID + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -70,22 +70,22 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 				if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
 					t.Fatal(err)
 				}
-				p := st.Servers[0].Profiles[0]
+				p := st.Servers[0]
 				if p.Available || p.SignedIn || p.Unavailable == "" || strings.Contains(p.Unavailable, "credential") {
 					t.Fatalf("status = %+v", p)
 				}
-				w = credentialRequest(h, "POST", endpointPath(s.config(), "team", "work"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
+				w = credentialRequest(h, "POST", endpointPath(s.config(), "team"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
 				if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), p.Unavailable) {
 					t.Fatalf("MCP = %d %s", w.Code, w.Body)
 				}
 			}
 			checkUnavailable()
-			replacement, _ := json.Marshal(map[string]any{"dir": folder, "profiles": []string{"work"}, "icon": "S"})
+			replacement, _ := json.Marshal(map[string]any{"dir": folder, "profile": "work", "icon": "S"})
 			for _, request := range []struct{ method, path, body string }{
 				{"PUT", "/v1/servers/team", string(replacement)},
 				{"PUT", "/v1/profiles/other", `{"icon":"O"}`},
-				{"POST", "/v1/sign-in/work/team", ""},
-				{"POST", "/v1/sign-out/work/team", ""},
+				{"POST", "/v1/sign-in/team", ""},
+				{"POST", "/v1/sign-out/team", ""},
 				{"POST", "/v1/reload", ""},
 			} {
 				w := credentialRequest(h, request.method, request.path, request.body)
@@ -96,11 +96,11 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 			}
 			good := t.TempDir()
 			writeFolderSkill(t, good, "Ready.")
-			body, _ := json.Marshal(map[string]any{"dir": good, "profiles": []string{"work"}})
+			body, _ := json.Marshal(map[string]any{"dir": good, "profile": "work"})
 			if w := credentialRequest(h, "PUT", "/v1/servers/team", string(body)); w.Code != 204 {
 				t.Fatalf("repoint = %d %s", w.Code, w.Body)
 			}
-			if p := s.statusData().Servers[0].Profiles[0]; !p.Available || p.Unavailable != "" {
+			if p := s.statusData().Servers[0]; !p.Available || p.Unavailable != "" {
 				t.Fatalf("repoint did not recover folder: %+v", p)
 			}
 			if err := os.RemoveAll(good); err != nil {
@@ -110,9 +110,9 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 				t.Fatalf("reload = %d %s", w.Code, w.Body)
 			}
 			if kind == "empty" {
-				body, _ = json.Marshal(map[string]any{"dir": good, "profiles": []string{"other"}})
+				body, _ = json.Marshal(map[string]any{"dir": good, "profile": "other"})
 				if w := credentialRequest(h, "PUT", "/v1/servers/team", string(body)); w.Code != 204 {
-					t.Fatalf("change membership = %d %s", w.Code, w.Body)
+					t.Fatalf("change profile = %d %s", w.Code, w.Body)
 				}
 				if w := credentialRequest(h, "DELETE", "/v1/profiles/other", ""); w.Code != 204 {
 					t.Fatalf("remove profile = %d %s", w.Code, w.Body)
@@ -138,7 +138,7 @@ func TestMutationsKeepFolderSnapshot(t *testing.T) {
 	h := s.Handler()
 	snapshot := cfg.Server("team").Skills
 	writeFolderSkill(t, folder, "New.")
-	replacement, _ := json.Marshal(map[string]any{"dir": folder, "profiles": []string{"work"}, "icon": "S"})
+	replacement, _ := json.Marshal(map[string]any{"dir": folder, "profile": "work", "icon": "S"})
 	for _, request := range []struct{ method, path, body string }{
 		{"PUT", "/v1/profiles/other", `{"icon":"O"}`},
 		{"PUT", "/v1/servers/team", string(replacement)},
@@ -150,7 +150,7 @@ func TestMutationsKeepFolderSnapshot(t *testing.T) {
 		if s.config().Server("team").Skills != snapshot {
 			t.Fatal("mutation refreshed the snapshot")
 		}
-		w := credentialRequest(h, "POST", endpointPath(s.config(), "team", "work"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
+		w := credentialRequest(h, "POST", endpointPath(s.config(), "team"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), "Old.") || strings.Contains(w.Body.String(), "New.") {
 			t.Fatalf("snapshot = %d %s", w.Code, w.Body)
 		}
@@ -167,20 +167,20 @@ func TestMutationsKeepFolderSnapshot(t *testing.T) {
 	if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
 		t.Fatalf("reload = %d %s", w.Code, w.Body)
 	}
-	if s.config().Server("team").Skills != nil || s.statusData().Servers[0].Profiles[0].Unavailable == "" {
+	if s.config().Server("team").Skills != nil || s.statusData().Servers[0].Unavailable == "" {
 		t.Fatal("reload did not mark missing folder unavailable")
 	}
 	writeFolderSkill(t, folder, "Recovered.")
 	if w := credentialRequest(h, "PUT", "/v1/profiles/other", `{"icon":"O"}`); w.Code != 204 {
 		t.Fatalf("profile = %d %s", w.Code, w.Body)
 	}
-	if s.statusData().Servers[0].Profiles[0].Available {
+	if s.statusData().Servers[0].Available {
 		t.Fatal("mutation recovered folder without reload")
 	}
 	if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
 		t.Fatalf("reload = %d %s", w.Code, w.Body)
 	}
-	if !s.statusData().Servers[0].Profiles[0].Available {
+	if !s.statusData().Servers[0].Available {
 		t.Fatal("reload did not recover folder")
 	}
 }

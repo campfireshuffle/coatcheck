@@ -30,7 +30,10 @@ another check using the same ports.
 Proves the config refuses what it must and accepts what it should: listen
 addresses and ports, plain HTTP only to loopback upstreams, upstream URLs with
 a query, credentials (`user:pass@`) or a fragment, name and id rules (UUIDv7, unique 12-hex suffixes, re-rolled on a
-clash), `url` xor `dir`, at least one profile per server, profile icons (1 to 64
+clash), `url` xor `dir`, one known profile per server, the split of older
+configs that list several profiles per server (stable ids, one sign-in each,
+old endpoints kept as aliases), endpoints that reach exactly one server, by
+both suffixes or an alias a move or a split left, profile icons (1 to 64
 bytes, no control characters or line breaks; complex emoji accepted), and the
 one-line refusals for older config shapes. Every URL the config accepts must
 also parse in the browser: a fixed 6,120-URL corpus (seed 42) goes through
@@ -75,20 +78,21 @@ with fresh seeds: add `-run '^TestFreshSeeds$' -fidelity-soak=10m -timeout=12m`.
 Proves sign-in, refresh, restart and logout against a strict local OAuth
 server (RFC 9728 and RFC 8414 discovery, RFC 7591 registration, S256 PKCE,
 one-use rotating refresh tokens, one-second access tokens). Four seeds run 48
-operations each over 1 to 3 profiles of one server, with concurrent request
+operations each over 1 to 3 servers on one upstream, each in its own profile, with concurrent request
 waves, token expiry, restarts, logins and logouts. After every step:
 
-- P1: signed-in profiles get successful responses with no extra browser approvals.
+- P1: signed-in servers get successful responses with no extra browser approvals.
 - P2: no refresh token is presented twice.
 - P3: the stored refresh token is the newest one issued.
 - P4: no access token appears in responses, headers, the activity API or logs,
   and the harness's own `Authorization` never reaches upstream.
-- P5: each request carries its own profile's token.
+- P5: each request carries its own server's token.
 
 A reference client does the same OAuth steps without the product's auth code.
 Further tests cover two accounts on the same upstream, a refresh that keeps the
-access token but rotates the refresh token, and logout racing a refresh or a
-sign-in.
+access token but rotates the refresh token, logout racing a refresh or a
+sign-in, and a deleted profile whose server keeps its sign-in through both its
+new and its pasted endpoint.
 
 ```sh
 verification/auth/run.sh -v
@@ -98,20 +102,21 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 22 source mutations through Go
+`python3 verification/auth/doctor.py` applies 60 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, logout fences,
-a new credential per sign-in, deleting a sign-in the config refused, cached status, refresh errors and more); each
-must fail its named test.
+a new credential per sign-in, deleting a sign-in the config refused, cached
+status, refresh errors, routing by server alone, the registration metadata
+and more); each must fail its named test.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
 with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
 
 ### Config changes and sign-ins
 
 Proves that saving the config is the only commit point for a sign-in: a
-membership is signed in exactly when the saved config names its credential,
-every credential named belongs to that membership, and nothing else is
+server is signed in exactly when the saved config names its credential,
+every credential named belongs to that server, and nothing else is
 reachable. A seeded fuzzer drives one in-process server through additions,
-removals, URL changes, sign-outs, profile removals, reloads, restarts with and
+removals, URL changes, moves (which must keep the sign-in), sign-outs, profile removals, reloads, restarts with and
 without signing in again, sign-ins that never committed, and proxy requests
 that refresh tokens. A scripted Keychain holds one call while requests and
 reloads run alongside, fails one call, and refuses to delete one item for
@@ -130,9 +135,10 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` keeps the reference on sign-out, fails a
-change when a delete fails, deletes before the save, deletes sessions the
-change kept, and drops the per-item lock; each must fail. Run fresh seeds for a while with
+verification/concurrency/doctor.py` keeps the reference on sign-out, signs out
+on a move, fails a change when a delete fails, deletes before the save,
+deletes sessions the change kept, deletes servers with their profile, and
+drops the per-item lock; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance
@@ -146,7 +152,7 @@ Proves the proxy adds little latency and holds no resources:
 | Load | 0 errors and p99 added <= 5 ms at 50 requests/s over 30 routes |
 | Resources | no goroutine or TCP growth after 10,000 requests |
 | Idle RSS | <= 30 MB for the built daemon |
-| `/v1/status` | each call <= 20 ms on the real daemon with 30 profiles |
+| `/v1/status` | each call <= 20 ms on the real daemon with 30 servers |
 
 Direct and proxied requests alternate and latency is taken from paired
 differences. The status case starts a real daemon on a config with no sign-ins; it never
@@ -168,9 +174,11 @@ Proves the shared controls are usable on real layouts in headless Chromium:
 hit areas of at least 40×40 px (44×44 on coarse pointers) with no overlaps,
 no sideways scrolling at 390 px, no `transition: all`, no dialog scale or
 movement under reduced motion. It also checks behaviour on a mocked
-`/v1/status`: grouping, menus, the profile picker by pointer
-and keyboard, the taken-name stop, the origin-change and dropped-sign-in
-warnings, undoable profile drops, field-specific save errors, and fuzzed
+`/v1/status`: grouping, the row, group and table menus, Move to by keyboard
+with the row moving before the daemon answers, a real pointer drag onto
+another group, Duplicate, the one-profile picker, the single icon control
+(and Icon opening its picker), the taken-name stop, the origin-change
+warning, undoable removes and profile deletes, field-specific save errors, and fuzzed
 profile icon labels that must stay inside their tile (`UI_FUZZ_SEED` repeats a
 run). `check-api.mjs` checks the request contract of `web/src/api.ts`. The
 daemon has no servers, so the run never touches the Keychain.
@@ -188,16 +196,16 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 36 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 40 broken
 variants from `git archive HEAD` and requires each to fail on its own property. It
-runs five at a time on ports 17991–17995 (about a minute).
+runs five at a time on ports 17991–17995 (about ten minutes).
 
 ### Motion
 
 Proves the grid moves smoothly. Against an in-memory API with a group longer
 than a page, Chrome drives every interaction from inside the page: regroup,
-sort, page, dialog open and close, profile filter, add row, remove and Undo,
-a sign-in state change, and the first load. For each it collects layout-shift
+sort, page, dialog open and close, add row, remove and Undo, a move to
+another group, a sign-in state change, and the first load. For each it collects layout-shift
 and long-animation-frame entries, frame intervals and every style that changes
 from frame to frame, while recording a 60 fps screencast. Then the system
 switches to dark and back. It fails on any layout shift, any frame over 50 ms,

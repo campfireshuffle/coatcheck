@@ -34,6 +34,9 @@ var ErrNoAuthNeeded = errors.New("server does not require sign-in")
 
 var ErrSignedOut = errors.New("sign-in needed")
 
+// Version is CoatCheck's version, sent when it registers with an authorization server.
+var Version = "dev"
+
 // Error says why an upstream or a sign-in failed. Cause is one plain line to
 // show. Detail is safe to show: it never holds a body, a query or a token.
 type Error struct {
@@ -284,6 +287,10 @@ func (m *Manager) login(ctx context.Context, serverURL string, commit func(id st
 		DynamicClientRegistrationConfig: &mcpauth.DynamicClientRegistrationConfig{
 			Metadata: &oauthex.ClientRegistrationMetadata{
 				ClientName:              "CoatCheck",
+				ClientURI:               "https://github.com/campfireshuffle/coatcheck",
+				LogoURI:                 "https://raw.githubusercontent.com/campfireshuffle/coatcheck/main/web/public/apple-touch-icon.png",
+				SoftwareID:              "coatcheck",
+				SoftwareVersion:         Version,
 				RedirectURIs:            []string{m.redirectURL},
 				GrantTypes:              []string{"authorization_code", "refresh_token"},
 				ResponseTypes:           []string{"code"},
