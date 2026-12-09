@@ -164,8 +164,13 @@
   const selectMs = []
   const choose = async label => {
     await openSidebar()
+    const item = sidebarItem(label)
+    if (!item) {
+      await closeSidebar()
+      return null
+    }
     const stop = watchRows()
-    sidebarItem(label).click()
+    item.click()
     await until(() => title() === label)
     await gone(() => document.querySelector('[data-mobile="true"]'))
     await rowsAtRest()
