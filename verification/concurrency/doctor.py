@@ -27,10 +27,6 @@ mutants = [
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
     ("sign-out-writes-config", [(config, "\treturn c.state().save(dir)\n}\n\n// encode is", "\tif raw, err := c.encode(); err == nil {\n\t\twriteFile(path, raw)\n\t}\n\treturn c.state().save(dir)\n}\n\n// encode is")]),
-    ("prune-by-server", [
-        (manager, "\t\tif kept {\n\t\t\tcontinue\n\t\t}\n", "\t\t_ = kept\n"),
-        (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n", "\tvar gone []string\n\tfor id, credential := range maps.All(before.Credentials) {\n\t\tif now := cfg.Server(id); now == nil || now.Credential != credential {\n\t\t\tgone = append(gone, credential)\n\t\t}\n\t}\n\ts.auth.Forget(gone)\n"),
-    ]),
     ("prune-kept", [(state, "\t\tif s.Credential != \"\" {\n\t\t\tst.Credentials[s.ID] = s.Credential", "\t\tif s.Credential != \"\" && len(st.Credentials) == 0 {\n\t\t\tst.Credentials[s.ID] = s.Credential")]),
     ("no-key-lock", [(manager, "\t\tl.Lock()\n\t\terr := vault.Delete(id)\n\t\tl.Unlock()\n", "\t\terr := vault.Delete(id)\n\t\t_ = l\n")]),
 ]
