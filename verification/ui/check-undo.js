@@ -24,7 +24,7 @@
     trigger.focus()
     trigger.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))
     const menu = await until(() => document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
-    ;[...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Remove').click()
+    ;[...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Delete server').click()
     const toast = await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Removed relay')))
     const hidden = Boolean(await until(() => !row()))
     return {start: sent.length, toast, hidden}

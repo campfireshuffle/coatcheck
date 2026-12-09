@@ -17,19 +17,18 @@ def check(condition, message):
 # Each surface must expose at least these controls, so a probe that no longer sees
 # a control (renamed, hidden, not rendered) fails instead of passing vacuously.
 REQUIRED = {
-    'page': {'Group by Profile', 'More', 'Add server', 'Sign in to demo', 'Actions for demo', 'Actions for relay',
-             'Actions for docs', 'Actions for example', 'Actions for work', 'Add server to research'},
-    'group-menu': {'Profile', 'None'},
-    'ungrouped': {'Group by None', 'Actions for demo', 'Actions for relay'},
-    'table-menu': {'New profile'},
-    'menu': {'Edit', 'Duplicate', 'Move to', 'Sign out', 'Remove'},
-    'move-menu': {'No profile', 'example', 'research', 'work'},
-    'header-menu': {'Copy all', 'Rename', 'Icon', 'Delete'},
+    'page': {'Add server', 'Sign in to demo', 'Actions for demo', 'Actions for relay', 'Actions for docs'},
+    'sidebar': {'All servers', 'No profile', 'example', 'research', 'work', 'New profile', 'Actions for work', 'Settings'},
+    'menu': {'Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete server'},
+    'tags': {'example', 'research', 'work'},
+    'profile-menu': {'Rename', 'Icon', 'Delete'},
+    'context-menu': {'Rename', 'Icon', 'Delete'},
     'dialog': {'name', 'address', 'Remote', 'Skills', 'Cancel', 'Add', 'Close'},
-    'picker': {'No profile', 'example', 'research', 'work'},
+    'picker': {'example', 'research', 'work'},
     'exists': {'name', 'Edit', 'Add'},
     'edit': {'address', 'Save', 'Close'},
     'profile': {'profile-name', 'Choose icon', 'Cancel', 'Create', 'Close'},
+    'settings': {'Copy MCP JSON', 'Copy address', 'Copy config', 'Copy state', 'Close'},
 }
 
 for mode in ("normal", "reduced"):
@@ -40,6 +39,7 @@ for mode in ("normal", "reduced"):
     layout = json.loads(json.loads((scratch / f"{mode}-layout.json").read_text()))
     fuzz = json.loads(json.loads((scratch / f"{mode}-fuzz.json").read_text()))
     rows = {row['name']: row for row in layout['groups']}
+    result_listen = '127.0.0.1:' + sys.argv[2]
     names = [row['name'] for row in fuzz['groups']]
     check(not fuzz['boundary'] and sorted(names) == sorted(list(rows) + [f'fuzz-{i}' for i in range(9)]),
           f"icon-fuzz {mode}: rendered groups {names}, boundary={fuzz['boundary']}")
@@ -70,37 +70,40 @@ for mode in ("normal", "reduced"):
                   f"transition {name}: transition {control['transition']}")
     check(result["exists"], f"existing-name {mode}: adding a taken name showed no inline error with Edit")
     check(result["originWarning"], f"origin-warning {mode}: a new origin showed no sign-in warning before Save")
-    check(result["profileGroups"] == ['example', 'research', 'work'] and result["ungrouped"] == [],
-          f"grid-grouping {mode}: groups by profile {result['profileGroups']}, ungrouped {result['ungrouped']}")
+    check(result["sidebar"][:2] == ['All servers', 'No profile'] and result["sidebar"][2:5] == ['example', 'research', 'work'] and result["sidebar"][-1] == 'Settings',
+          f"sidebar {mode}: the sidebar lists {result['sidebar']}")
+    want = {'all': ['demo', 'docs', 'relay', 'solo'], 'work': ['docs', 'relay'], 'none': ['solo'], 'research': []}
+    check(result["listed"] == want, f"selection {mode}: listed {result['listed']}, want {want}")
     check('Folder unavailable | folder ~/docs not found' in result["statuses"] and
           not any("sign-in" in status for status in result["statuses"]),
           f"status {mode}: an unavailable folder showed {result['statuses']}")
-    check(result["headerItems"] == ['Copy all', 'Rename', 'Icon', 'Delete'],
-          f"header-menu {mode}: a profile's menu holds {result['headerItems']}")
-    check(result["rowItems"][-5:] == ['Edit', 'Duplicate', 'Move to', 'Sign out', 'Remove'],
+    check(result["profileItems"] == ['Rename', 'Icon', 'Delete'] and result["contextItems"] == ['Rename', 'Icon', 'Delete'],
+          f"profile-menu {mode}: ⋯ holds {result['profileItems']}, right-click {result['contextItems']}")
+    check(result["rowItems"][-5:] == ['Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete server'],
           f"row-menu {mode}: a row's menu holds {result['rowItems']}")
-    check(result["moveItems"] == ['No profile', 'example', 'research', 'work ✓'],
-          f"move-menu {mode}: Move to offers {result['moveItems']}")
-    check(result["preselected"] == 'research' and result["picked"] == 'work',
-          f"one-profile {mode}: the dialog opened on {result['preselected']!r}, then picked {result['picked']!r}")
+    check(result["tagItems"] == ['example', 'research', 'work ✓'], f"tag-menu {mode}: Profiles offers {result['tagItems']}")
+    check(result["preselected"] == 'research' and result["picked"] == 'research work' and result["stays"] and result["editProfiles"] == 'work',
+          f"tag-picker {mode}: opened on {result['preselected']!r}, then {result['picked']!r} (stayed open {result['stays']}); edit relay shows {result['editProfiles']!r}")
+    check(result["settingsText"] == ['http://' + result_listen, '/home/me/.config/coatcheck/config.toml', '/home/me/.local/state/coatcheck'] and result["adminSwitch"] == 'true',
+          f"settings {mode}: shows {result['settingsText']}, admin {result['adminSwitch']}")
     check(result["rowStops"] == 0, f"drag-a11y {mode}: {result['rowStops']} rows became focusable controls")
     check(result["iconControls"] == 1, f"icon-control {mode}: the profile dialog has {result['iconControls']} icon controls")
     check(result["arrowKind"], f"radio {mode}: an arrow key did not select the server type")
-    check(result["returned"] == ['Add server to research', 'More'],
+    check(result["returned"] == ['Add server', 'New profile'],
           f"focus-return {mode}: closing the dialogs left focus on {result['returned']}")
     want = ['dialog', 'dialog', 'dialog'] if coarse else ['name', 'address', 'profile-name']
     got = [result["openFocus"], result["editFocus"], result["profileFocus"]]
     check(got == want, f"autofocus {mode}: Add server, Edit, New profile focused {got}, want {want}")
     check(result["iconLabel"] == 'Icon' and result["emptyName"] == 'name: Enter a name.',
           f"profile-fields {mode}: icon label {result['iconLabel']!r}, empty name {result['emptyName']!r}")
-    header = result["header"]
-    group = next((v for k, v in header.items() if k.startswith('Group by')), {'text': '', 'icons': 0})
+    header = {k: v for k, v in result["header"].items() if k != 'Toggle Sidebar'}
     check(list(header) == ['Add server'] and header['Add server']['text'] == 'Server',
-          f"header {mode}: the top bar shows {header}")
-    # Regroup motion settles within 300 ms; under reduced motion nothing outlasts a frame or two.
+          f"header {mode}: the top bar shows {result['header']}")
+    check(result["phone"] == coarse, f"phone {mode}: the sidebar is a sheet: {result['phone']}")
+    # Rows rest within 300 ms of a choice; under reduced motion nothing outlasts a frame or two.
     limit = 50 if coarse else 300
-    check(len(result["regroupMs"]) == 2 and max(result["regroupMs"]) <= limit,
-          f"regroup-motion {mode}: rows rested after {result['regroupMs']} ms, limit {limit}")
+    check(len(result["selectMs"]) == 4 and max(result["selectMs"]) <= limit,
+          f"select-motion {mode}: rows rested after {result['selectMs']} ms, limit {limit}")
     check(not result["overlaps"], f"hit-area {mode}: overlapping targets {result['overlaps']}")
     check(result["overflow"]["page"] <= 0 and result["overflow"]["table"] <= 0,
           f"overflow {mode}: sideways scroll needed {result['overflow']}")
@@ -109,49 +112,46 @@ for mode in ("normal", "reduced"):
           f"reduced-motion {mode}: animation scale={result['scale']}, translation={result['motionTranslation']}")
     print(f"{mode}: {len(result['controls'])} controls on {sorted(surfaces)}; floor {floor}; "
           f"overlaps={len(result['overlaps'])}; overflow={result['overflow']}; "
-          f"scale={result['scale']}; translation={result['motionTranslation']}; regroup={result['regroupMs']} ms")
+          f"scale={result['scale']}; translation={result['motionTranslation']}; select={result['selectMs']} ms")
 # Add server with its profile search open, and Add profile with its emoji search open.
 for name in ("normal-autofill-server", "reduced-autofill-server", "autofill-profile"):
     fields = json.loads(json.loads((scratch / f"{name}.json").read_text()))
     check(not fields, f"autofill {name}: password managers may fill {fields}")
-# Next to the last page, then Previous back to the first: focus stays on the pager.
-pager = [json.loads(line) for line in (scratch / "pager.txt").read_text().splitlines()]
-check(pager == ['Previous page', 'Next page'], f"pager-focus: after Enter on Next, then on Previous, focus was on {pager}")
 IDS = {'sid': '01900000-0000-7000-8000-00000000b001', 'lid': '01900000-0000-7000-8000-00000000b004',
        'pid': '01900000-0000-7000-8000-00000000a001', 'wid': '01900000-0000-7000-8000-00000000a002',
-       'rid': '01900000-0000-7000-8000-00000000a003', 'fid': '00000000-0000-7000-8000-000000000000'}
+       'rid': '01900000-0000-7000-8000-00000000a003'}
 body = lambda call: json.loads(call.split(" ", 2)[2])
-# Remove relay: hidden at once; the DELETE waits out the undo window; Undo sends nothing.
+# Delete server relay: hidden at once; the DELETE waits out the undo window; Undo sends nothing.
 undo = json.loads(json.loads((scratch / "undo.json").read_text()))
 check(undo["toast"] and undo["hidden"] and undo["waited"] == [f"DELETE /v1/servers/{IDS['lid']}"],
       f"undo-remove: without Undo sent {undo['waited']}, hidden {undo['hidden']}")
 check(undo["undo"] and undo["back"] and undo["undone"] == [], f"undo-remove: after Undo sent {undo['undone']}, back {undo['back']}")
-# Move to by keyboard: the row moves at once and one PUT keeps the server as it is, in work.
-move = json.loads(json.loads((scratch / "move.json").read_text()))
-want = {'url': 'https://example.com/mcp', 'icon': 'auto', 'profile': IDS['wid']}
-check(move["before"] == 'example' and move["moved"] == 'work' and move["toast"] and len(move["sent"]) == 1
-      and move["sent"][0].startswith(f"PUT /v1/servers/{IDS['sid']} ") and body(move["sent"][0]) == want,
-      f"move-keyboard: {move}")
-check(len(move["duplicated"]) == 1 and move["duplicated"][0].startswith("PUT /v1/servers/demo-2 ")
-      and body(move["duplicated"][0]) == {**want, 'profile': IDS['pid']}, f"duplicate: sent {move['duplicated']}")
-# A real pointer drag of relay onto research: a lifted card, research lit, one PUT moving relay.
-over = json.loads(json.loads((scratch / "drag-over.json").read_text()))
-drag = json.loads(json.loads((scratch / "drag.json").read_text()))
-check(over["lifted"] and 'research' in over["over"], f"drag: during the drag {over}")
-check(len(drag) == 1 and drag[0].startswith(f"PUT /v1/servers/{IDS['lid']} ")
-      and body(drag[0]) == {'url': 'https://example.com/relay', 'icon': 'auto', 'profile': IDS['rid']}, f"drag: dropped and sent {drag}")
+# Profiles by keyboard: the count changes at once and one PUT keeps the server as it is, in both profiles.
+tags = json.loads(json.loads((scratch / "tags.json").read_text()))
+want = {'url': 'https://example.com/mcp', 'icon': 'auto', 'profiles': [IDS['pid'], IDS['rid']]}
+check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'true' and tags["toast"] and len(tags["sent"]) == 1
+      and tags["sent"][0].startswith(f"PUT /v1/servers/{IDS['sid']} ") and body(tags["sent"][0]) == want,
+      f"tag-keyboard: {tags}")
+check(len(tags["duplicated"]) == 1 and tags["duplicated"][0].startswith("PUT /v1/servers/demo-2 ")
+      and body(tags["duplicated"][0]) == {**want, 'profiles': [IDS['pid']]}, f"duplicate: sent {tags['duplicated']}")
+# Real pointer drags of relay onto research: a lifted card, research lit, one PUT that adds research; with ⌥ from work, one that moves it.
+for drag, profiles in (('add', [IDS['wid'], IDS['rid']]), ('move', [IDS['rid']])):
+    over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
+    sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
+    check(over["lifted"] and over["over"] == ['research'], f"drag-{drag}: during the drag {over}")
+    check(len(sent) == 1 and sent[0].startswith(f"PUT /v1/servers/{IDS['lid']} ")
+          and body(sent[0]) == {'url': 'https://example.com/relay', 'icon': 'auto', 'profiles': profiles}, f"drag-{drag}: dropped and sent {sent}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.
 icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
       and len(icon["sent"]) == 1 and body(icon["sent"][0]).get("icon") == icon["pick"],
       f"icon-control: {icon}")
-# Servers with no profile come first, without a header; deleting work moves relay there until Undo.
-fallback = json.loads(json.loads((scratch / "fallback.json").read_text()))
-layout = ['row', 'group work', 'row']
-check(fallback["layout"] == layout and fallback["fallbackLabel"] and not fallback["saysDefault"],
-      f"no-profile: rows {fallback['layout']}, want {layout}; plain label {fallback['fallbackLabel']}; says default {fallback['saysDefault']}")
-check(fallback["hidden"] and fallback["moved"] == ['row', 'row'] and fallback["restored"] == layout and fallback["undone"] == [],
-      f"undo-delete: hidden {fallback['hidden']}, moved {fallback['moved']}, after Undo rows {fallback['restored']} and sent {fallback['undone']}")
-check(fallback["waited"] == [f"DELETE /v1/profiles/{IDS['wid']}"], f"undo-delete: without Undo sent {fallback['waited']}")
+# Deleting the chosen profile from its right-click menu: gone at once, the list falls back to all,
+# its servers count as in no profile; Undo sends nothing; without Undo the DELETE follows.
+delete = json.loads(json.loads((scratch / "delete.json").read_text()))
+check(delete["items"] == ['Rename', 'Icon', 'Delete'] and delete["hidden"] and delete["fellBack"] == 'All servers'
+      and delete["before"] == '1' and delete["orphans"] == '3' and delete["back"] and delete["undone"] == [],
+      f"undo-delete: {delete}")
+check(delete["waited"] == [f"DELETE /v1/profiles/{IDS['wid']}"], f"undo-delete: without Undo sent {delete['waited']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

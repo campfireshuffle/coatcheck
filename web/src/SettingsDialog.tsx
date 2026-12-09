@@ -21,20 +21,27 @@ export function SettingsDialog({ status }: { status: Status }) {
   const on = admin.isPending ? admin.variables : status.admin
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && settingsDialog.close()}>
-      <DialogContent {...settingsDialog.focus}>
+      {/* The dialog takes focus itself, so no copy button opens its tooltip over the rest. */}
+      <DialogContent
+        {...settingsDialog.focus}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          ;(e.currentTarget as HTMLElement).focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription className="sr-only">Where CoatCheck runs and keeps its files.</DialogDescription>
         </DialogHeader>
-        <dl className="flex flex-col gap-3 text-sm">
+        <dl className="flex min-w-0 flex-col gap-3 pt-3 text-sm">
           <Setting label="Address" value={`http://${status.listen}`} />
           <Setting label="Config" value={status.config} />
           <Setting label="State" value={status.state} />
         </dl>
-        <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
-          <span>
+        <label className="flex min-h-11 min-w-0 items-center justify-between gap-3 text-sm">
+          <span className="min-w-0">
             <span className="block font-medium">Admin MCP</span>
-            <span className="text-muted-foreground block text-xs">http://{status.listen}/v1/admin/mcp</span>
+            <span className="text-muted-foreground block truncate text-xs">http://{status.listen}/v1/admin/mcp</span>
           </span>
           <Switch checked={on} onCheckedChange={(next) => admin.mutate(next)} aria-label="Admin MCP" />
         </label>

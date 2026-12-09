@@ -174,7 +174,8 @@
 
   // Choosing a sidebar item: rows that stay glide to their place, the rest come and go.
   const choose = async label => {
-    const item = [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => b.textContent.trim().startsWith(label))
+    const item = document.querySelector(`[data-profile="${label}"] [data-sidebar="menu-button"]`) ??
+      [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => b.textContent.trim().startsWith(label))
     item.click()
     await until(() => document.querySelector('[data-title]')?.textContent.trim() === (label === 'All servers' ? 'All servers' : label))
   }
@@ -215,6 +216,10 @@
   })
 
   const alpha = '01900000-0000-7000-8000-00000000c000'
+  await choose('All servers')
+  // A toast that times out mid-measure restacks the others; start with none.
+  await gone(() => document.querySelector('[data-sonner-toast]'))
+  await idle()
   await measure('remove and undo', async () => {
     const menu = await openMenu(row(alpha).querySelector('[aria-label^="Actions for alpha"]'))
     menuItem(menu, 'Delete server').click()

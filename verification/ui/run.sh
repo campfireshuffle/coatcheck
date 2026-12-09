@@ -76,19 +76,26 @@ url=http://127.0.0.1:$port
 pid=01900000-0000-7000-8000-00000000a001
 wid=01900000-0000-7000-8000-00000000a002
 rid=01900000-0000-7000-8000-00000000a003
-fid=00000000-0000-7000-8000-000000000000
 sid=01900000-0000-7000-8000-00000000b001
 did=01900000-0000-7000-8000-00000000b002
-lid=01900000-0000-7000-8000-00000000b004
-ex="$url/v1/mcp/example-00000000a001/demo-00000000b001"
-dk="$url/v1/mcp/work-00000000a002/docs-00000000b002"
-rk="$url/v1/mcp/work-00000000a002/relay-00000000b004"
-# demo is signed out in example; relay is signed in and docs is a missing folder, both in work; research is empty.
-fixture="{\"listen\":\"127.0.0.1:$port\",\"profiles\":[{\"id\":\"$fid\",\"name\":\"default\",\"icon\":\"•\",\"servers\":[]},{\"id\":\"$pid\",\"name\":\"example\",\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"endpoint\":\"$ex\"}]},{\"id\":\"$rid\",\"name\":\"research\",\"icon\":\"🧪\",\"servers\":[]},{\"id\":\"$wid\",\"name\":\"work\",\"icon\":\"💼\",\"servers\":[{\"id\":\"$did\",\"name\":\"docs\",\"endpoint\":\"$dk\"},{\"id\":\"$lid\",\"name\":\"relay\",\"endpoint\":\"$rk\"}]}],\"servers\":[{\"id\":\"$sid\",\"name\":\"demo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profile\":\"$pid\",\"endpoint\":\"$ex\",\"signedIn\":false},{\"id\":\"$did\",\"name\":\"docs\",\"dir\":\"~/docs\",\"icon\":\"auto\",\"profile\":\"$wid\",\"endpoint\":\"$dk\",\"unavailable\":\"folder ~/docs not found\"},{\"id\":\"$lid\",\"name\":\"relay\",\"url\":\"https://example.com/relay\",\"icon\":\"auto\",\"profile\":\"$wid\",\"endpoint\":\"$rk\",\"signedIn\":true}]}"
-# solo has no profile; relay is in work.
 oid=01900000-0000-7000-8000-00000000b003
-so="$url/v1/mcp/default-000000000000/solo-00000000b003"
-fallback="{\"listen\":\"127.0.0.1:$port\",\"profiles\":[{\"id\":\"$fid\",\"name\":\"default\",\"icon\":\"•\",\"servers\":[{\"id\":\"$oid\",\"name\":\"solo\",\"endpoint\":\"$so\"}]},{\"id\":\"$wid\",\"name\":\"work\",\"icon\":\"💼\",\"servers\":[{\"id\":\"$lid\",\"name\":\"relay\",\"endpoint\":\"$rk\"}]}],\"servers\":[{\"id\":\"$lid\",\"name\":\"relay\",\"url\":\"https://example.com/relay\",\"icon\":\"auto\",\"profile\":\"$wid\",\"endpoint\":\"$rk\",\"signedIn\":true},{\"id\":\"$oid\",\"name\":\"solo\",\"url\":\"https://example.com/mcp\",\"icon\":\"auto\",\"profile\":\"$fid\",\"endpoint\":\"$so\",\"signedIn\":true}]}"
+lid=01900000-0000-7000-8000-00000000b004
+# demo is signed out in example; docs is a missing folder and relay is signed in, both in work;
+# solo is in no profile; research is empty.
+fixture=$(python3 -c 'import json, sys
+url = sys.argv[1]
+ids = dict(zip("pid wid rid sid did oid lid".split(), sys.argv[2:]))
+def server(key, name, **rest):
+    return {"id": ids[key], "name": name, "icon": "auto", "endpoint": "%s/v1/mcp/%s-%s" % (url, name, ids[key][-12:]), **rest}
+servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False),
+           server("did", "docs", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
+           server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True),
+           server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True)]
+profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
+            {"id": ids["rid"], "name": "research", "icon": "🧪", "servers": []},
+            {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]
+print(json.dumps({"listen": url[7:], "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
+                  "admin": True, "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -99,24 +106,13 @@ pieces = ["👩🏽‍💻", "👨‍👩‍👧‍👦", "🇫🇷", "🇯🇵"
           "e\u0301\u0301\u0301", "Z\u0334\u0321\u031b\u0316\u0317\u0347\u0344\u033e\u035b", "abcdefghij", "WWWWWWWWWWWW", "constructor", "__proto__", " ", "🙂"]
 status = json.loads(sys.argv[1])
 status["profiles"] += [{"id": "01900000-0000-7000-8000-%012x" % (0xf000 + i), "name": "fuzz-%d" % i, "servers": []} for i in range(9)]
-for i, profile in enumerate(p for p in status["profiles"] if p["name"] != "default"):
-    # Every page shows at least one label of eight or more characters.
+for i, profile in enumerate(status["profiles"]):
+    # At least one label of eight or more characters.
     profile["icon"] = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 5))) + ("WWWWWWWWW" if i == 0 else "")
 print(json.dumps(status))' "$fixture" "$seed")
-# Enough servers in work for a second page, so its pager has an edge to reach.
-many=$(python3 -c 'import json, sys
-status = json.loads(sys.argv[1])
-work = next(p for p in status["profiles"] if p["name"] == "work")
-for i in range(25):
-    sid, name = "01900000-0000-7000-8000-%012x" % (0xe000 + i), "page-%02d" % i
-    endpoint = "%s/v1/mcp/work-00000000a002/%s" % (sys.argv[2], name)
-    work["servers"].append({"id": sid, "name": name, "endpoint": endpoint})
-    status["servers"].append({"id": sid, "name": name, "url": "https://example.com/%s" % name, "icon": "auto",
-                              "profile": work["id"], "endpoint": endpoint, "signedIn": True})
-print(json.dumps(status))' "$fixture" "$url")
-# Each profile row: its height, where its name starts, and whether the label's visible ink stays in its tile.
+# Each sidebar profile: its height, where its name starts, and whether the label's visible ink stays in its tile.
 layout='JSON.stringify({boundary: Boolean(document.querySelector("[data-error=grid]")), overflow: document.scrollingElement.scrollWidth - innerWidth,
-  groups: [...document.querySelectorAll("[data-group]")].map(row => {
+  groups: [...document.querySelectorAll("[data-profile]")].map(row => {
     const tile = row.querySelector("[aria-hidden]"), range = document.createRange()
     range.selectNodeContents(tile)
     let {left, top, right, bottom} = range.getBoundingClientRect()
@@ -127,8 +123,12 @@ layout='JSON.stringify({boundary: Boolean(document.querySelector("[data-error=gr
     }
     const box = tile.getBoundingClientRect()
     const inside = right - left <= 0 || bottom - top <= 0 || (left >= box.left - .5 && right <= box.right + .5 && top >= box.top - .5 && bottom <= box.bottom + .5)
-    return {name: row.dataset.group, height: row.getBoundingClientRect().height, nameLeft: tile.nextElementSibling.getBoundingClientRect().left, inside}
+    return {name: row.dataset.profile, height: row.getBoundingClientRect().height, nameLeft: tile.nextElementSibling.getBoundingClientRect().left, inside}
   })})'
+# On a phone the sidebar is a sheet: open it before reading it.
+sheet='(async () => { const t = document.querySelector("[data-sidebar=trigger]"); if (t && getComputedStyle(t).display !== "none") { t.click();
+  for (let i = 0; i < 120 && !document.querySelector("[data-mobile=true] [data-profile]"); i++) await new Promise(requestAnimationFrame) }
+  await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))) })()'
 # Text fields that a password manager would still fill: each must carry every opt-out.
 unguarded='JSON.stringify([...document.querySelectorAll("input:not([type=hidden], [type=radio], [type=checkbox]), textarea")].filter(el =>
   el.getAttribute("autocomplete") !== "off" || !el.hasAttribute("data-1p-ignore") || !el.hasAttribute("data-lpignore") ||
@@ -148,9 +148,12 @@ for mode in normal reduced; do
   fi
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
-  ab eval "$layout" > "$scratch/$mode-layout.json"
   ab eval --stdin < "$checks/check-ui.js" > "$scratch/$mode.json"
-  # Accessibility rules on the open profile menu of Add server, from a fresh page.
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval "$sheet" >/dev/null
+  ab eval "$layout" > "$scratch/$mode-layout.json"
+  # Accessibility rules on the open profile picker of Add server, from a fresh page.
   # Each reading waits for the menu's and dialog's animations, then for a closed one to unmount.
   settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
     for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
@@ -164,7 +167,6 @@ for mode in normal reduced; do
   ab eval "(async () => { $settle })()" >/dev/null
   ab a11y --json --selector '[data-slot=dropdown-menu-content]' > "$scratch/$mode-picker-axe.json"
   ab eval "$unguarded" > "$scratch/$mode-autofill-server.json"
-  # Remove and Undo; Move to by keyboard and by drag; Duplicate.
   if [[ $mode == normal ]]; then
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -172,60 +174,50 @@ for mode in normal reduced; do
     ab eval --stdin < "$checks/check-profile.js" > "$scratch/profile.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
-    ab eval --stdin < "$checks/check-move.js" > "$scratch/move.json"
-    ab open "$url" >/dev/null
-    ab wait --text 'Sign in' >/dev/null
-    ab eval --stdin < "$checks/check-drag.js" > "$scratch/drag-setup.json"
-    # A real pointer drag: relay's row onto the research group.
-    ab mouse move $(python3 -c 'import json,sys; b=json.loads(json.load(open(sys.argv[1])))["from"]; print(b[0], b[1])' "$scratch/drag-setup.json") >/dev/null
-    ab mouse down >/dev/null
-    for step in 1 2 3 4 5 6 7 8; do
-      ab mouse move $(python3 -c 'import json,sys; d=json.loads(json.load(open(sys.argv[1]))); a,b=d["from"],d["to"]; t=int(sys.argv[2])/8; print(round(a[0]+(b[0]-a[0])*t), round(a[1]+(b[1]-a[1])*t))' "$scratch/drag-setup.json" "$step") >/dev/null
+    ab eval --stdin < "$checks/check-tags.js" > "$scratch/tags.json"
+    # Real pointer drags of relay: onto research adds the tag; from work with ⌥ held moves it.
+    for drag in add move; do
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      if [[ $drag == move ]]; then ab click '[data-profile="work"] [data-sidebar="menu-button"]' >/dev/null; ab wait '[data-title]' >/dev/null; fi
+      ab eval --stdin < "$checks/check-drag.js" > "$scratch/drag-$drag-setup.json"
+      ab mouse move $(python3 -c 'import json,sys; b=json.loads(json.load(open(sys.argv[1])))["from"]; print(b[0], b[1])' "$scratch/drag-$drag-setup.json") >/dev/null
+      ab mouse down >/dev/null
+      for step in 1 2 3 4 5 6 7 8; do
+        ab mouse move $(python3 -c 'import json,sys; d=json.loads(json.load(open(sys.argv[1]))); a,b=d["from"],d["to"]; t=int(sys.argv[2])/8; print(round(a[0]+(b[0]-a[0])*t), round(a[1]+(b[1]-a[1])*t))' "$scratch/drag-$drag-setup.json" "$step") >/dev/null
+      done
+      ab eval 'JSON.stringify({lifted: Boolean(document.querySelector("[data-lifted]")), over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
+      if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$drag.png" >/dev/null; fi
+      if [[ $drag == move ]]; then ab keydown Alt >/dev/null; fi
+      ab mouse up >/dev/null
+      if [[ $drag == move ]]; then ab keyup Alt >/dev/null; fi
+      ab eval "(async () => { $settle; await new Promise(r => setTimeout(r, 300)); return JSON.stringify(window.__sent ?? []) })()" > "$scratch/drag-$drag.json"
     done
-    ab eval 'JSON.stringify({lifted: Boolean(document.querySelector("[data-lifted]")), over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.group || el.dataset.empty || el.dataset.row)})' > "$scratch/drag-over.json"
-    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$mode.png" >/dev/null; fi
-    ab mouse up >/dev/null
-    ab eval "(async () => { $settle; await new Promise(r => setTimeout(r, 300)); return JSON.stringify(window.__sent ?? []) })()" > "$scratch/drag.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-icon.js" > "$scratch/icon.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
-    ab click '[aria-label="More"]' >/dev/null
-    ab wait '[data-slot="dropdown-menu-content"]' >/dev/null
-    ab eval '[...document.querySelectorAll("[data-slot=dropdown-menu-item]")].find(el => el.textContent.trim() === "New profile").click()' >/dev/null
+    ab click '[aria-label="New profile"]' >/dev/null
     ab wait '#profile-icon' >/dev/null
     ab eval "(async () => { $settle })()" >/dev/null
     ab click '#profile-icon' >/dev/null
     ab wait '[aria-label="Search emoji"]' >/dev/null
     ab eval "$unguarded" > "$scratch/autofill-profile.json"
     ab press Escape >/dev/null
-    # Real Enter presses on the pager: a button that turns disabled must not drop focus to the page.
-    ab network unroute "$url/v1/status" >/dev/null
-    ab network route "$url/v1/status" --body "$many" >/dev/null
     ab open "$url" >/dev/null
-    ab wait '[data-pager="work"]' >/dev/null
-    ab focus '[data-pager="work"] [aria-label="Next page"]' >/dev/null
-    for _ in 1 2; do
-      ab press Enter >/dev/null
-      ab eval "(async () => { $settle; return document.activeElement.getAttribute('aria-label') || document.activeElement.tagName })()"
-    done > "$scratch/pager.txt"
-    ab network unroute "$url/v1/status" >/dev/null
-    ab network route "$url/v1/status" --body "$fallback" >/dev/null
-    ab open "$url" >/dev/null
-    ab wait '[data-group="work"]' >/dev/null
-    ab eval --stdin < "$checks/check-fallback.js" > "$scratch/fallback.json"
-    ab network unroute "$url/v1/status" >/dev/null
-    ab network route "$url/v1/status" --body "$fixture" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-delete.js" > "$scratch/delete.json"
   fi
   # The page must survive odd icon labels in the status JSON.
   ab network unroute "$url/v1/status" >/dev/null
   ab network route "$url/v1/status" --body "$fuzz" >/dev/null
   ab open "$url" >/dev/null
-  ab wait '[data-group], [data-error=grid]' >/dev/null || true
+  ab wait '[data-row], [data-error=grid]' >/dev/null || true
+  ab eval "$sheet" >/dev/null
   ab eval "$layout" > "$scratch/$mode-fuzz.json"
   ab close >/dev/null
   session=
 done
-python3 "$checks/assert-ui.py" "$scratch"
+python3 "$checks/assert-ui.py" "$scratch" "$port"
 printf 'UI check completed in %ss\n' "$((SECONDS - start))"

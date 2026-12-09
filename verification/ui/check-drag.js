@@ -1,5 +1,5 @@
 // Before a real pointer drag: record mutations (answered 204), and say where relay's row is
-// grabbed and where the research group's header is.
+// grabbed and where the research profile is in the sidebar.
 (() => {
   window.__sent = []
   const fetch = window.fetch
@@ -10,6 +10,5 @@
   }
   const center = el => { const r = el.getBoundingClientRect(); return [Math.round(r.left + Math.min(80, r.width / 2)), Math.round(r.top + r.height / 2)] }
   const relay = document.querySelector('[aria-label="Actions for relay"]').closest('tr').querySelector('td')
-  relay.scrollIntoView({block: 'center'})
-  return JSON.stringify({from: center(relay), to: center(document.querySelector('[data-group="research"]'))})
+  return JSON.stringify({from: center(relay), to: center(document.querySelector('[data-profile="research"]'))})
 })()

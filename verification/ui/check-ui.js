@@ -9,13 +9,15 @@
     '[data-slot="dropdown-menu-sub-trigger"]',
     '[data-slot="dropdown-menu-radio-item"]',
     '[data-slot="dropdown-menu-item"]',
+    '[data-slot="dropdown-menu-checkbox-item"]',
+    '[data-slot="context-menu-item"]',
   ].join(', ')
   const controls = []
   const overlaps = []
   // What a reader sees: the text without aria-hidden parts such as a profile's icon label.
   const shown = el => { const copy = el.cloneNode(true); copy.querySelectorAll('[aria-hidden]').forEach(n => n.remove()); return copy.textContent.trim() }
   const nameOf = el =>
-    el.getAttribute('aria-label') || (el.matches('[role^="menuitem"]') && shown(el)) || el.id || el.querySelector('input')?.id || el.textContent.trim()
+    el.getAttribute('aria-label') || (el.matches('[role^="menuitem"], [data-sidebar="menu-button"]') && shown(el)) || el.id || el.querySelector('input')?.id || el.textContent.trim()
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
   // Text and icons a sighted reader sees: what is left of the box after every clipping ancestor.
   // Screen-reader-only text is clipped away, whatever width its layout gives it.
@@ -140,6 +142,33 @@
     await focusReturned(trigger)
   }
 
+  // The sidebar: open as a sheet on a phone, always there on a desktop.
+  const trigger = document.querySelector('[data-sidebar="trigger"]')
+  const phone = trigger && getComputedStyle(trigger).display !== 'none'
+  const openSidebar = async () => {
+    if (!phone || document.querySelector('[data-mobile="true"]')) return
+    trigger.click()
+    await until(() => document.querySelector('[data-mobile="true"] [data-profile]'))
+    await settle(document.querySelector('[data-mobile="true"]'))
+  }
+  const closeSidebar = async () => {
+    if (!phone || !document.querySelector('[data-mobile="true"]')) return
+    press(document.querySelector('[data-mobile="true"]'), 'Escape')
+    await gone(() => document.querySelector('[data-mobile="true"]'))
+  }
+  const sidebarItem = label => document.querySelector(`[data-profile="${label}"] [data-sidebar="menu-button"]`) ??
+    [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => shown(b).startsWith(label))
+  const title = () => document.querySelector('[data-title]').textContent.trim()
+  const rows = () => [...document.querySelectorAll('tbody [data-row]')].map(tr => tr.querySelector('.font-name').textContent.trim())
+  const choose = async label => {
+    await openSidebar()
+    sidebarItem(label).click()
+    await until(() => title() === label)
+    await gone(() => document.querySelector('[data-mobile="true"]'))
+    await rowsAtRest()
+    return rows()
+  }
+
   // Page: nothing may need sideways scrolling, so row actions stay reachable at 390px.
   const table = document.querySelector('[data-slot="table-container"]')
   const overflow = {
@@ -147,61 +176,57 @@
     table: table.scrollWidth - table.clientWidth,
   }
   measure(document, 'page')
-  const header = Object.fromEntries([...document.querySelectorAll('header button')].map(b =>
+  const header = Object.fromEntries([...document.querySelectorAll('header button')].filter(visible).map(b =>
     [nameOf(b), {text: visibleText(b), icons: [...b.querySelectorAll('svg')].filter(seen).length}]))
-  const profileGroups = [...document.querySelectorAll('[data-group]')].map(el => el.dataset.group)
   // Dragging a row adds no tab stop and no role: a row is still a row.
   const rowStops = [...document.querySelectorAll('tbody tr')].filter(tr => tr.hasAttribute('tabindex') || tr.hasAttribute('role')).length
   const statuses = [...document.querySelectorAll('[data-status]')].filter(visible)
     .map(el => `${shown(el)} | ${el.getAttribute('aria-description') ?? ''}`)
 
-  // Group menu, at the table header's right edge: None drops the group headers, Profile brings them back.
-  const groupTrigger = () => document.querySelector('thead [aria-label^="Group by"]')
-  // How long each regroup takes, from the choice until every row rests.
-  const regroupMs = []
-  const regroup = async name => {
-    const menu = await openMenu(groupTrigger())
-    const item = [...menu.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === name)
+  await openSidebar()
+  measure(document.querySelector('[data-mobile="true"]') ?? document.querySelector('[data-slot="sidebar"]'), 'sidebar')
+  const sidebar = [...document.querySelectorAll('[data-sidebar="menu-button"]')].filter(visible).map(shown)
+  await closeSidebar()
+  // What each sidebar item lists, and how long the rows take to rest after a choice.
+  const listed = {all: rows()}
+  const selectMs = []
+  for (const [label, key] of [['work', 'work'], ['No profile', 'none'], ['research', 'research'], ['All servers', 'all']]) {
     const stop = watchRows()
-    item.click()
-    await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
-    await focusReturned(groupTrigger())
-    await rowsAtRest()
-    regroupMs.push(stop())
+    listed[key] = await choose(label)
+    selectMs.push(stop())
   }
-  const groupMenu = await openMenu(groupTrigger())
-  measure(groupMenu, 'group-menu')
-  await closeMenu(groupMenu)
-  await regroup('None')
-  const ungrouped = [...document.querySelectorAll('[data-group]')].map(el => el.dataset.group)
-  measure(document, 'ungrouped')
-  await regroup('Profile')
 
-  // The table menu holds New profile.
-  const tableMenu = await openMenu(document.querySelector('thead [aria-label="More"]'))
-  measure(tableMenu, 'table-menu')
-  await closeMenu(tableMenu)
-
-  // Row menu of the signed-in row, with its Move to submenu open.
+  // Row menu of the signed-in row, with its Profiles submenu open.
   const menu = await openMenu(document.querySelector('[aria-label="Actions for relay"]'))
   measure(menu, 'menu')
-  const rowItems = [...menu.querySelectorAll('[role="menuitem"]')].map(nameOf)
+  const rowItems = [...menu.querySelectorAll('[role="menuitem"]')].filter(visible).map(nameOf)
   const sub = menu.querySelector('[data-slot="dropdown-menu-sub-trigger"]')
   sub.focus()
   press(sub, 'ArrowRight')
-  const moveMenu = await until(() => document.querySelector('[data-slot="dropdown-menu-sub-content"][data-state="open"]'))
-  await settle(moveMenu)
-  measure(moveMenu, 'move-menu')
-  const moveItems = [...moveMenu.querySelectorAll('[role="menuitemradio"]')].map(el => `${shown(el)}${el.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`)
-  press(moveMenu, 'Escape')
+  const tagMenu = await until(() => document.querySelector('[data-slot="dropdown-menu-sub-content"][data-state="open"]'))
+  await settle(tagMenu)
+  measure(tagMenu, 'tags')
+  const tagItems = [...tagMenu.querySelectorAll('[role="menuitemcheckbox"]')].map(el => `${shown(el)}${el.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`)
+  press(tagMenu, 'Escape')
   await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
   await focusReturned(document.querySelector('[aria-label="Actions for relay"]'))
 
-  // Profile group header menu.
-  const headerMenu = await openMenu(document.querySelector('[aria-label="Actions for work"]'))
-  measure(headerMenu, 'header-menu')
-  const headerItems = [...headerMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].map(nameOf)
-  await closeMenu(headerMenu)
+  // A profile's menu, from its ⋯ and from a right-click.
+  await openSidebar()
+  const profileTrigger = document.querySelector('[aria-label="Actions for work"]')
+  const profileMenu = await openMenu(profileTrigger)
+  measure(profileMenu, 'profile-menu')
+  const profileItems = [...profileMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].map(nameOf)
+  await closeMenu(profileMenu)
+  const work = sidebarItem('work').getBoundingClientRect()
+  sidebarItem('work').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: work.left + 20, clientY: work.top + 10, button: 2}))
+  const context = await until(() => document.querySelector('[data-slot="context-menu-content"][data-state="open"]'))
+  await settle(context)
+  measure(context, 'context-menu')
+  const contextItems = [...context.querySelectorAll('[data-slot="context-menu-item"]')].map(nameOf)
+  press(context, 'Escape')
+  await gone(() => document.querySelector('[data-slot="context-menu-content"]'))
+  await closeSidebar()
 
   // A single choice is a radio group: an arrow key selects the option it moves to, however quick the press.
   const arrow = (el, key) => {
@@ -210,7 +235,7 @@
     el.dispatchEvent(new KeyboardEvent('keyup', {key, bubbles: true}))
   }
 
-  // Add server from the empty research group, with its entry and exit animation parameters.
+  // Add server while research is chosen, with its entry and exit animation parameters.
   const onAnimation = state => new Promise(resolve => {
     const observer = new MutationObserver(() => {
       const dialog = document.querySelector(`[data-slot="dialog-content"][data-state="${state}"]`)
@@ -224,10 +249,11 @@
     })
     observer.observe(document.body, {subtree: true, attributes: true, childList: true})
   })
+  await choose('research')
   const opening = onAnimation('open')
-  const addToResearch = document.querySelector('[aria-label="Add server to research"]')
-  addToResearch.focus()
-  addToResearch.click()
+  const add = document.querySelector('header [aria-label="Add server"]')
+  add.focus()
+  add.click()
   const open = await opening
   await Promise.all(open.animations.map(animation => animation.finished))
   measure(open.dialog, 'dialog')
@@ -240,15 +266,16 @@
   ])
   remote.click()
 
-  // One profile: it opens on the group it came from; picking another replaces it.
+  // Profiles: the dialog opens on the chosen one; ticking another adds it.
   const chosen = () => shown(open.dialog.querySelector('[data-picker="profile"]'))
   const preselected = chosen()
   const select = await openMenu(open.dialog.querySelector('[data-picker="profile"]'))
   measure(select, 'picker')
-  const options = [...select.querySelectorAll('[role="menuitemradio"]')]
-  options.find(el => shown(el).endsWith('work')).click()
-  await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
+  ;[...select.querySelectorAll('[role="menuitemcheckbox"]')].find(el => shown(el).endsWith('work')).click()
   await new Promise(requestAnimationFrame)
+  const stays = Boolean(document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
+  press(select, 'Escape')
+  await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
   const picked = chosen()
 
   // Adding a taken name must stop in the form with an Edit action, before any request.
@@ -267,6 +294,7 @@
   const address = editButton && await until(() =>
     open.dialog.querySelector('h2')?.textContent === 'Edit relay' && open.dialog.querySelector('#address'))
   const editFocus = address && focused()
+  const editProfiles = address && chosen()
   if (address) type(address, 'https://other.example/mcp')
   await new Promise(requestAnimationFrame)
   const originWarning = Boolean(open.dialog.querySelector('[data-warning="origin"]'))
@@ -275,16 +303,16 @@
   open.dialog.querySelector('[data-slot="dialog-close"]').click()
   const close = await closing
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
-  await focusReturned(addToResearch)
+  await focusReturned(add)
   const returned = [focused()]
 
-  // Profile dialog from the table menu: the first field is the one its label names; an empty name says so.
-  const more = document.querySelector('thead [aria-label="More"]')
-  const newProfileMenu = await openMenu(more)
-  ;[...newProfileMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => nameOf(el) === 'New profile').click()
+  // New profile from the sidebar: the first field is the one its label names; an empty name says so.
+  await openSidebar()
+  const newProfile = document.querySelector('[aria-label="New profile"]')
+  newProfile.focus()
+  newProfile.click()
   const profileDialog = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
   await settle(profileDialog)
-  await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
   measure(profileDialog, 'profile')
   const profileFocus = focused()
   const iconLabel = visibleText(profileDialog.querySelector('label[for="profile-icon"]') ?? document.createElement('i'))
@@ -298,11 +326,23 @@
   ])
   profileDialog.querySelector('[data-slot="dialog-close"]').click()
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
-  await focusReturned(more)
-  returned.push(focused())
+  if (!phone) await focusReturned(newProfile)
+  returned.push(phone ? 'New profile' : focused())
+  await closeSidebar()
 
-  return {coarse, reduced, controls, overlaps, overflow, exists: Boolean(exists), originWarning, headerItems, rowItems, moveItems,
-    profileGroups, rowStops, ungrouped, statuses, preselected, picked, arrowKind, header, regroupMs,
+  // Settings, from the bottom of the sidebar.
+  await openSidebar()
+  ;[...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => shown(b) === 'Settings').click()
+  const settings = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
+  await settle(settings)
+  measure(settings, 'settings')
+  const settingsText = [...settings.querySelectorAll('dd')].map(el => el.textContent.trim())
+  const adminSwitch = settings.querySelector('[role="switch"]')?.getAttribute('aria-checked')
+  settings.querySelector('[data-slot="dialog-close"]').click()
+  await gone(() => document.querySelector('[data-slot="dialog-content"]'))
+
+  return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
+    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, adminSwitch,
     openFocus, editFocus, profileFocus, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}
 })()

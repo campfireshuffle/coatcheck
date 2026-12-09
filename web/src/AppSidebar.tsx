@@ -2,7 +2,7 @@ import { type ReactNode } from 'react'
 import { useDroppable } from '@dnd-kit/react'
 import { CircleDashedIcon, LayersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SettingsIcon, SmileIcon, Trash2Icon } from 'lucide-react'
 
-import { type Profile, type Server, type Status } from '@/api'
+import { type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -32,14 +32,12 @@ export type Drag = { server?: Server; over?: string }
 const item = 'h-10 pointer-coarse:h-11 gap-3'
 
 export function AppSidebar({
-  status,
   servers,
   profiles,
   selected,
   select,
   drag,
 }: {
-  status: Status
   servers: Server[]
   profiles: Profile[]
   selected: Selection
@@ -51,7 +49,11 @@ export function AppSidebar({
     select(s)
     setOpenMobile(false)
   }
-  const count = (list: Server[]) => <span className="text-muted-foreground ml-auto text-xs tabular-nums">{list.length}</span>
+  const count = (list: Server[]) => (
+    <span aria-hidden className="text-muted-foreground ml-auto text-xs tabular-nums">
+      {list.length}
+    </span>
+  )
   return (
     <Sidebar>
       <SidebarHeader className="h-14 flex-row items-center gap-2 px-4">
@@ -82,7 +84,11 @@ export function AppSidebar({
         <SidebarGroup>
           <div className="flex items-center justify-between pr-0">
             <SidebarGroupLabel>Profiles</SidebarGroupLabel>
-            <Button variant="ghost" size="icon" aria-label="New profile" className="text-muted-foreground" onClick={() => profileDialog.open({})}>
+            <Button variant="ghost" size="icon" aria-label="New profile" className="text-muted-foreground" onClick={() => {
+                setOpenMobile(false)
+                profileDialog.open({})
+              }}
+            >
               <PlusIcon aria-hidden />
             </Button>
           </div>
@@ -105,7 +111,11 @@ export function AppSidebar({
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton className={item} onClick={() => settingsDialog.open({})} data-listen={status.listen}>
+            <SidebarMenuButton className={item} onClick={() => {
+                setOpenMobile(false)
+                settingsDialog.open({})
+              }}
+            >
               <SettingsIcon aria-hidden />
               <span>Settings</span>
             </SidebarMenuButton>
@@ -126,7 +136,9 @@ function ProfileItem({ profile, count, active, over, onSelect }: { profile: Prof
           <SidebarMenuButton className={`${item} min-w-0 flex-1`} isActive={active} onClick={onSelect}>
             <ProfileIcon profile={profile} className="size-6 rounded-md text-sm" />
             <span className="font-name truncate">{profile.name}</span>
-            <span className="text-muted-foreground ml-auto text-xs tabular-nums">{count}</span>
+            <span aria-hidden className="text-muted-foreground ml-auto text-xs tabular-nums">
+              {count}
+            </span>
           </SidebarMenuButton>
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>

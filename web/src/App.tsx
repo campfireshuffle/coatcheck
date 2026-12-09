@@ -1,4 +1,4 @@
-import { Component, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { MotionConfig, useReducedMotion } from 'motion/react'
@@ -53,9 +53,9 @@ function useAltKey() {
   const alt = useRef(false)
   useEffect(() => {
     const track = (e: PointerEvent | KeyboardEvent) => (alt.current = e.altKey)
-    for (const type of ['pointermove', 'pointerup', 'keydown', 'keyup'] as const) window.addEventListener(type, track, true)
+    for (const type of ['pointermove', 'keydown', 'keyup'] as const) window.addEventListener(type, track, true)
     return () => {
-      for (const type of ['pointermove', 'pointerup', 'keydown', 'keyup'] as const) window.removeEventListener(type, track, true)
+      for (const type of ['pointermove', 'keydown', 'keyup'] as const) window.removeEventListener(type, track, true)
     }
   }, [])
   return alt
@@ -76,11 +76,9 @@ function Workspace({ status }: { status: Status }) {
   )
   const profile = profiles.find((p) => p.id === selected)
   const shown = selected === 'all' || (selected !== 'none' && !profile) ? 'all' : selected
-  const listed = useDeferredValue(
-    useMemo(
-      () => servers.filter((s) => (shown === 'all' ? true : shown === 'none' ? s.profiles.length === 0 : s.profiles.includes(shown))),
-      [servers, shown],
-    ),
+  const listed = useMemo(
+    () => servers.filter((s) => (shown === 'all' ? true : shown === 'none' ? s.profiles.length === 0 : s.profiles.includes(shown))),
+    [servers, shown],
   )
   const title = shown === 'all' ? 'All servers' : shown === 'none' ? 'No profile' : profile!.name
   const [drag, setDrag] = useState<Drag>({})
@@ -102,7 +100,7 @@ function Workspace({ status }: { status: Status }) {
         if (!server.profiles.includes(to.id) || (from && from.id !== to.id)) void tag(server, to, from)
       }}
     >
-      <AppSidebar status={status} servers={servers} profiles={profiles} selected={shown} select={setSelected} drag={drag} />
+      <AppSidebar servers={servers} profiles={profiles} selected={shown} select={setSelected} drag={drag} />
       <SidebarInset className="min-w-0">
         <header className="flex h-14 shrink-0 items-center gap-2 px-3 md:px-6">
           <SidebarTrigger className="md:hidden" />

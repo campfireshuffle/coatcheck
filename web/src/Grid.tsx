@@ -1,4 +1,4 @@
-import { createContext, startTransition, use, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, startTransition, use, useEffect, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { useDraggable } from '@dnd-kit/react'
 import {
@@ -70,8 +70,8 @@ const helper = createColumnHelper<typeof features, Server>()
 /** Needs action first, then what cannot be used, then what is ready. */
 const statusRank = { signedOut: 0, unavailable: 1, signedIn: 2, available: 2 }
 
-const columnsFor = (profiles: Profile[]) =>
-  helper.columns([
+/** Columns never change, so a new status never rebuilds a cell and closes its open menu. */
+const columns = helper.columns([
     helper.accessor((r) => r.name, {
       id: 'name',
       header: 'Name',
@@ -86,9 +86,11 @@ const columnsFor = (profiles: Profile[]) =>
     }),
     helper.display({
       id: 'actions',
-      cell: ({ row }) => <RowActions server={row.original} profiles={profiles} />,
+      cell: ({ row }) => <RowActions server={row.original} />,
     }),
   ])
+
+const Profiles = createContext<Profile[]>([])
 
 const cellClass: Record<string, string> = {
   name: 'min-w-0',
@@ -99,7 +101,6 @@ const cellClass: Record<string, string> = {
 /** The servers of the selected sidebar item, sorted by a column, in one list. */
 export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles: Profile[]; empty: ReactNode }) {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'name', desc: false }])
-  const columns = useMemo(() => columnsFor(profiles), [profiles])
   const table = useTable({
     features,
     columns,
@@ -111,6 +112,7 @@ export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles
   })
   const rows = table.getRowModel().rows
   return (
+    <Profiles value={profiles}>
     <div className="overflow-hidden rounded-xl border [--row-height:3.5rem]">
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
       <Table className="table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
@@ -151,6 +153,7 @@ export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles
         </TableBody>
       </Table>
     </div>
+    </Profiles>
   )
 }
 
@@ -201,7 +204,8 @@ function NameCell({ server }: { server: Server }) {
   )
 }
 
-function RowActions({ server, profiles }: { server: Server; profiles: Profile[] }) {
+function RowActions({ server }: { server: Server }) {
+  const profiles = use(Profiles)
   const shown = useShown(server)
   const toggle = (p: Profile, on: boolean) =>
     setProfiles(

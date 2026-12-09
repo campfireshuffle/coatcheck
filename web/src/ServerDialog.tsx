@@ -200,7 +200,7 @@ function ProfilePicker({ profiles, value, onChange }: { profiles: Profile[]; val
         >
           <span id="profile-value" className="flex min-w-0 items-center gap-2 pl-1">
             {chosen.length === 0 ? <span className="text-muted-foreground">None</span> : chosen.map((p) => (
-              <span key={p.id} className="bg-muted flex min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-xs">
+              <span key={p.id} data-chip className="bg-muted flex min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-xs">
                 <ProfileIcon profile={p} className="size-4 bg-transparent text-xs" />
                 <span className="truncate">{p.name}</span>
               </span>
