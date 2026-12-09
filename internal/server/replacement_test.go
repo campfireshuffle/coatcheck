@@ -30,8 +30,8 @@ func replacementServer(t *testing.T) (http.Handler, string) {
 	return New(path, cfg, nil).Handler(), path
 }
 
-// Moving a server keeps its sign-in; a new origin drops it.
-func TestReplaceServerMovesTheSignIn(t *testing.T) {
+// Changing a server's profiles keeps its sign-in; a new origin drops it.
+func TestReplaceServerKeepsTheSignIn(t *testing.T) {
 	for _, transport := range []string{"REST", "MCP"} {
 		t.Run(transport, func(t *testing.T) {
 			h, path := replacementServer(t)
@@ -51,21 +51,21 @@ func TestReplaceServerMovesTheSignIn(t *testing.T) {
 					t.Fatal(result)
 				}
 			}
-			if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"profile":"y"}`); w.Code != 400 {
+			if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"profiles":["y"]}`); w.Code != 400 {
 				t.Fatalf("invalid replacement = %d", w.Code)
 			}
-			put(`{"url":"https://example.com/mcp","profile":"y"}`)
+			put(`{"url":"https://example.com/mcp","profiles":["y"]}`)
 			cfg, err := config.Load(path)
 			if err != nil || member(cfg, "work", "y") == nil || cfg.Server("work").Credential != sessionKey {
-				t.Fatalf("move: %+v %v", cfg.Server("work"), err)
+				t.Fatalf("tag: %+v %v", cfg.Server("work"), err)
 			}
 			if _, err := keyring.Get("coatcheck", item(sessionKey)); err != nil {
-				t.Fatal("the move dropped the sign-in", err)
+				t.Fatal("a tag change dropped the sign-in", err)
 			}
 			var status statusView
 			json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
 			if len(status.Servers) != 1 || !status.Servers[0].SignedIn {
-				t.Fatalf("status after the move: %+v", status.Servers)
+				t.Fatalf("status after the tag change: %+v", status.Servers)
 			}
 			put(`{"url":"https://other.example/mcp"}`)
 			cfg, _ = config.Load(path)

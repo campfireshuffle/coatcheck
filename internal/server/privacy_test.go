@@ -75,7 +75,7 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 			safe(adminCall(t, h, "tools/call", `{"name":"status","arguments":{}}`))
 			if failure == "keychain" {
 				for _, name := range []string{"sign_in", "sign_out", "remove_server"} {
-					safe(adminCall(t, h, "tools/call", `{"name":"`+name+`","arguments":{"server":"work","profile":"x"}}`))
+					safe(adminCall(t, h, "tools/call", `{"name":"`+name+`","arguments":{"server":"work","profiles":["x"]}}`))
 				}
 			}
 		})

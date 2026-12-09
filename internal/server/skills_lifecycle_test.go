@@ -16,7 +16,7 @@ import (
 func folderConfig(t *testing.T, folder string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[profiles]]\nid = '" + workID + "'\nname = 'work'\n[[servers]]\nid = '" + alphaID + "'\nname = 'team'\ndir = '" + folder + "'\nprofile = '" + workID + "'\n"
+	body := "[[profiles]]\nid = '" + workID + "'\nname = 'work'\nservers = ['" + alphaID + "']\n[[servers]]\nid = '" + alphaID + "'\nname = 'team'\ndir = '" + folder + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 				}
 			}
 			checkUnavailable()
-			replacement, _ := json.Marshal(map[string]any{"dir": folder, "profile": "work", "icon": "S"})
+			replacement, _ := json.Marshal(map[string]any{"dir": folder, "profiles": []string{"work"}, "icon": "S"})
 			for _, request := range []struct{ method, path, body string }{
 				{"PUT", "/v1/servers/team", string(replacement)},
 				{"PUT", "/v1/profiles/other", `{"icon":"O"}`},
@@ -96,7 +96,7 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 			}
 			good := t.TempDir()
 			writeFolderSkill(t, good, "Ready.")
-			body, _ := json.Marshal(map[string]any{"dir": good, "profile": "work"})
+			body, _ := json.Marshal(map[string]any{"dir": good, "profiles": []string{"work"}})
 			if w := credentialRequest(h, "PUT", "/v1/servers/team", string(body)); w.Code != 204 {
 				t.Fatalf("repoint = %d %s", w.Code, w.Body)
 			}
@@ -110,7 +110,7 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 				t.Fatalf("reload = %d %s", w.Code, w.Body)
 			}
 			if kind == "empty" {
-				body, _ = json.Marshal(map[string]any{"dir": good, "profile": "other"})
+				body, _ = json.Marshal(map[string]any{"dir": good, "profiles": []string{"other"}})
 				if w := credentialRequest(h, "PUT", "/v1/servers/team", string(body)); w.Code != 204 {
 					t.Fatalf("change profile = %d %s", w.Code, w.Body)
 				}
@@ -138,7 +138,7 @@ func TestMutationsKeepFolderSnapshot(t *testing.T) {
 	h := s.Handler()
 	snapshot := cfg.Server("team").Skills
 	writeFolderSkill(t, folder, "New.")
-	replacement, _ := json.Marshal(map[string]any{"dir": folder, "profile": "work", "icon": "S"})
+	replacement, _ := json.Marshal(map[string]any{"dir": folder, "profiles": []string{"work"}, "icon": "S"})
 	for _, request := range []struct{ method, path, body string }{
 		{"PUT", "/v1/profiles/other", `{"icon":"O"}`},
 		{"PUT", "/v1/servers/team", string(replacement)},

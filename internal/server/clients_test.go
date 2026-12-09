@@ -40,11 +40,11 @@ func TestInitializeClientObservation(t *testing.T) {
 		}
 	}
 	w := credentialRequest(h, "GET", "/v1/activity", "")
-	var events []struct{ Method, Client, Profile string }
+	var events []struct{ Method, Client, Server string }
 	if err := json.Unmarshal(w.Body.Bytes(), &events); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 || events[0].Method != "tools/list" || events[0].Client != "" || events[1].Client != "harness" || events[1].Profile != "work" {
+	if len(events) != 2 || events[0].Method != "tools/list" || events[0].Client != "" || events[1].Client != "harness" || events[1].Server != "linear" {
 		t.Fatalf("initialize-only client attribution: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "secret-version") {
@@ -94,7 +94,7 @@ func TestRecentClientsFromActivity(t *testing.T) {
 		{"alpha", "", "initialize", 0, 200},
 	} {
 		srv := cfg.Server(tc.server)
-		s.log.Add(activity.Event{Time: now.Add(-tc.age), ServerID: srv.ID, ProfileID: srv.Profile, Client: tc.client, Method: tc.method, Status: tc.status})
+		s.log.Add(activity.Event{Time: now.Add(-tc.age), ServerID: srv.ID, Client: tc.client, Method: tc.method, Status: tc.status})
 	}
 	w := credentialRequest(s.Handler(), "GET", "/v1/status", "")
 	var status struct {
@@ -119,8 +119,8 @@ func TestRecentClientsFromActivity(t *testing.T) {
 	// The log is the only source of client observation, including after eviction.
 	s.log = activity.NewLog(1)
 	srv := cfg.Server("alpha")
-	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, ProfileID: srv.Profile, Client: "evicted", Method: "initialize", Status: 200})
-	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, ProfileID: srv.Profile, Method: "tools/list", Status: 200})
+	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, Client: "evicted", Method: "initialize", Status: 200})
+	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, Method: "tools/list", Status: 200})
 	w = credentialRequest(s.Handler(), "GET", "/v1/status", "")
 	if strings.Contains(w.Body.String(), `"clients"`) {
 		t.Fatalf("client observation outlived activity: %s", w.Body.String())

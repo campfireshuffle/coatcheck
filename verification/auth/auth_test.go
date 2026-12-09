@@ -348,7 +348,7 @@ func (r *rig) call(method, path string) (int, string) {
 	req.Header.Set("Authorization", "Bearer "+harnessCredential)
 	if strings.HasPrefix(path, "/v1/mcp/") {
 		segment := strings.Split(strings.TrimPrefix(path, "/v1/mcp/"), "/")[0]
-		req.Header.Set("X-Expected-Profile", segment[:len(segment)-len("-")-12])
+		req.Header.Set("X-Expected-Profile", strings.TrimPrefix(segment[:len(segment)-len("-")-12], "x-"))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := r.client.Do(req)

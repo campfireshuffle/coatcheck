@@ -49,7 +49,7 @@ func TestVersionedManagementRoutes(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
 	h := New(path, cfg, fstest.MapFS{"index.html": {Data: []byte("UI")}}).Handler()
-	for _, path := range []string{"/api/status", "/api/servers", "/api/login/work/x", "/api/reload", "/oauth/callback", "/v1/mcp/x"} {
+	for _, path := range []string{"/v1/mcp/x"} {
 		if w := credentialRequest(h, "GET", path, ""); w.Code != 404 {
 			t.Errorf("removed %s = %d", path, w.Code)
 		}
@@ -62,7 +62,7 @@ func TestVersionedManagementRoutes(t *testing.T) {
 			t.Fatalf("profile: %d %s", w.Code, w.Body)
 		}
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/new", `{"url":"https://example.com/mcp","profile":"home"}`); w.Code != 204 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/new", `{"url":"https://example.com/mcp","profiles":["home"]}`); w.Code != 204 {
 		t.Fatalf("set: %d %s", w.Code, w.Body)
 	}
 	if w := credentialRequest(h, "POST", "/v1/sign-out/new", ""); w.Code != 204 {

@@ -11,8 +11,8 @@ import (
 )
 
 // Deleting a server's profile keeps the server, now with no profile, and its
-// sign-in still reaches the upstream through the new and the pasted endpoint,
-// before and after a restart.
+// sign-in still reaches the upstream through its pasted endpoint, before and
+// after a restart.
 func TestRemoveProfileKeepsServer(t *testing.T) {
 	r := newRig(t, 1, false)
 	r.login("work")
@@ -30,10 +30,10 @@ func TestRemoveProfileKeepsServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := cfg.Server(serverName("work"))
-		if s == nil || s.Profile != cfg.Profile(config.Fallback).ID || s.Credential != credential {
+		if s == nil || len(cfg.ProfilesOf(s)) != 0 || s.Credential != credential || cfg.Endpoint(s) != "http://"+cfg.Listen+pasted {
 			t.Fatalf("server after profile delete (restart=%t): %+v", restart, cfg.Servers)
 		}
-		for _, endpoint := range []string{strings.TrimPrefix(cfg.Endpoint(s), "http://"+cfg.Listen), pasted} {
+		for _, endpoint := range []string{pasted} {
 			// The upstream still sees the identity that signed in under work.
 			req, _ := http.NewRequest(http.MethodPost, r.local.URL+endpoint, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 			req.Header.Set(server.APIHeader, "1")
@@ -47,7 +47,7 @@ func TestRemoveProfileKeepsServer(t *testing.T) {
 			body, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("moved server %s (restart=%t): %d %s", endpoint, restart, resp.StatusCode, body)
+				t.Fatalf("untagged server %s (restart=%t): %d %s", endpoint, restart, resp.StatusCode, body)
 			}
 		}
 	}

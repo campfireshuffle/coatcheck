@@ -71,7 +71,7 @@ func exported(cfg *config.Config, profiles []string) ([]member, error) {
 	}
 	var out []member
 	for _, s := range cfg.Servers {
-		if len(ids) > 0 && !slices.ContainsFunc(ids, s.InProfile) {
+		if len(ids) > 0 && !slices.ContainsFunc(cfg.ProfilesOf(s), func(id string) bool { return slices.Contains(ids, id) }) {
 			continue
 		}
 		value, err := json.Marshal(struct {

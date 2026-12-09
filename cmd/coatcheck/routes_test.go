@@ -58,7 +58,7 @@ func TestCLIVersionedRoutes(t *testing.T) {
 		{"profile add", "PUT", "/v1/profiles/home", func() error { return profileCommand([]string{"add", "home"}) }, nil},
 		{"profile rename", "PUT", "/v1/profiles/" + cfg.Profile("work").ID, func() error { return profileCommand([]string{"rename", "work", "office"}) }, nil},
 		{"profile remove", "DELETE", "/v1/profiles/work", func() error { return profileCommand([]string{"remove", "work"}) }, nil},
-		{"profile list", "GET", "/v1/profiles", func() error { return profileCommand([]string{"list"}) }, nil},
+		{"profile list", "GET", "/v1/status", func() error { return profileCommand([]string{"list"}) }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := append([]string{tc.method + " " + tc.path}, tc.then...)
@@ -67,9 +67,6 @@ func TestCLIVersionedRoutes(t *testing.T) {
 				calls++
 				if got := r.Method + " " + r.URL.RequestURI(); calls > len(want) || got != want[calls-1] {
 					t.Errorf("request %d = %s, want %v", calls, got, want)
-				}
-				if r.URL.Path == "/v1/profiles" {
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[]`))}, nil
 				}
 				if r.Header.Get(server.APIHeader) != "1" {
 					t.Error("missing mutation header")

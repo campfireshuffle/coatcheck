@@ -1,4 +1,4 @@
-// Package proxy forwards /v1/mcp/{profile}/{server} to the upstream server,
+// Package proxy forwards /v1/mcp/{server} to the upstream server,
 // unchanged except for the Authorization header, redirects and two headers
 // that keep upstream content from running as a page on CoatCheck's origin.
 package proxy
@@ -41,7 +41,7 @@ type Proxy struct {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	srv, profile := p.Config().Route(r.PathValue("profile"), r.PathValue("server"))
+	srv := p.Config().Route(r.PathValue("server"))
 	if srv == nil {
 		http.Error(w, "coatcheck: no such server", http.StatusNotFound)
 		return
@@ -65,7 +65,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The UI shares this origin, so upstream HTML must never run as a page here.
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	ev := activity.Event{Time: p.Now(), Profile: profile.Name, Server: srv.Name, ProfileID: profile.ID, ServerID: srv.ID, HTTP: r.Method, Method: method, Tool: tool, Client: client}
+	ev := activity.Event{Time: p.Now(), Server: srv.Name, ServerID: srv.ID, HTTP: r.Method, Method: method, Tool: tool, Client: client}
 
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,

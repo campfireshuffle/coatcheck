@@ -22,7 +22,7 @@ mutants = [
     ("mode-lost", "tmp.Chmod(mode)", "tmp.Chmod(0o600)", "TestExportUpsert"),
     ("dry-run-writes", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n\t\treturn nil\n", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n", "TestExportDryRun"),
     ("invalid-overwritten", '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),
-    ("filter-ignored", "if len(ids) > 0 && !slices.ContainsFunc(ids, s.InProfile) {", "if false {", "TestExportPrints"),
+    ("filter-ignored", "if len(ids) > 0 && !slices.ContainsFunc(cfg.ProfilesOf(s),", "if false && !slices.ContainsFunc(cfg.ProfilesOf(s),", "TestExportPrints"),
     ("unsorted", "\tslices.SortFunc(out, func(a, b member) int { return strings.Compare(a.name, b.name) })\n", "", "TestExportPrints"),
     ("no-trailing-newline", "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
 ]

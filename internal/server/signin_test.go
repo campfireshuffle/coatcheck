@@ -109,7 +109,7 @@ func TestAddChecksUpstream(t *testing.T) {
 		{oauth.URL + "/mcp", false, ""},
 		{open.URL + "/mcp", true, ""},
 	} {
-		if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+tc.url+`","profile":"x"}`); w.Code != 204 {
+		if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+tc.url+`","profiles":["x"]}`); w.Code != 204 {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		if got := workServer(t, s); got.Available != tc.ready || got.Unavailable != tc.unavailable || got.SignedIn {
@@ -185,7 +185,7 @@ func TestSignInFailureLifetime(t *testing.T) {
 	}
 	status.Store(404)
 	signIn()
-	if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+upstream.URL+`/other","profile":"x"}`); w.Code/100 != 2 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+upstream.URL+`/other","profiles":["x"]}`); w.Code/100 != 2 {
 		t.Fatalf("retarget = %d %s", w.Code, w.Body)
 	}
 	if failed() || len(s.failed) != 0 {
@@ -231,7 +231,7 @@ func TestCheckOfRemovedUpstreamIsDropped(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	<-started
-	if err := s.setServer(setServerInput{Server: "work", URL: upstream.URL + "/other", Profile: "x"}); err != nil {
+	if err := s.setServer(setServerInput{Server: "work", URL: upstream.URL + "/other"}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -252,7 +252,7 @@ func TestRetargetForgetsCheck(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	settle(s)
-	if err := s.setServer(setServerInput{Server: "work", URL: upstream.URL + "/other", Profile: "x"}); err != nil {
+	if err := s.setServer(setServerInput{Server: "work", URL: upstream.URL + "/other"}); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.RLock()

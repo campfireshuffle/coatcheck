@@ -66,7 +66,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		signIns:    map[string]*context.CancelFunc{},
 	}
 	s.configureAuth(cfg)
-	s.operations = adminOperations{status: s.statusData, setServer: s.setServer, removeServer: s.deleteServer, signIn: s.signIn, signOut: s.signOut, setProfile: s.setProfile, removeProfile: s.removeProfile}
+	s.operations = adminOperations{status: s.statusData, setServer: s.setServer, removeServer: s.deleteServer, signIn: s.signIn, signOut: s.signOut, setProfile: s.setProfile, removeProfile: s.removeProfile, setSettings: s.setSettings}
 	return s
 }
 
@@ -102,6 +102,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /v1/servers/{server}", requireHeader(http.HandlerFunc(s.removeServer)))
 	mux.Handle("POST /v1/sign-in/{server}", requireHeader(http.HandlerFunc(s.login)))
 	mux.Handle("POST /v1/sign-out/{server}", requireHeader(http.HandlerFunc(s.logout)))
+	mux.Handle("PUT /v1/profiles/{profile}", requireHeader(http.HandlerFunc(s.putProfile)))
+	mux.Handle("DELETE /v1/profiles/{profile}", requireHeader(http.HandlerFunc(s.deleteProfile)))
+	mux.Handle("PUT /v1/settings", requireHeader(http.HandlerFunc(s.putSettings)))
 	admin := s.adminMCP()
 	mux.Handle("/v1/admin/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if enabled := s.config().Admin; enabled != nil && !*enabled {
@@ -110,25 +113,16 @@ func (s *Server) Handler() http.Handler {
 		}
 		admin.ServeHTTP(w, r)
 	}))
-	mux.Handle("/api/", http.NotFoundHandler())
-	mux.Handle("/oauth/callback", http.NotFoundHandler())
-
-	mux.Handle("/v1/mcp/{profile}/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth, Log: s.log, Now: s.now}))
-	// Read-only discovery exposes endpoints, never credentials. Host/Origin guards
-	// suffice; unlike mutations it needs no custom request header.
-	mux.HandleFunc("GET /v1/profiles", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.operations.status().Profiles) })
-	mux.HandleFunc("GET /v1/profiles/{profile}", s.profile)
-	mux.Handle("PUT /v1/profiles/{profile}", requireHeader(http.HandlerFunc(s.putProfile)))
-	mux.Handle("DELETE /v1/profiles/{profile}", requireHeader(http.HandlerFunc(s.deleteProfile)))
+	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth, Log: s.log, Now: s.now}))
 	mux.Handle("/v1/", http.NotFoundHandler())
-	mux.Handle("/", root(spa(s.ui)))
+	mux.Handle("/", spa(s.ui))
 	return s.guard(mux)
 }
 
 // mcp serves dir servers from their skills snapshot and proxies the rest.
 func (s *Server) mcp(upstream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		srv, profile := s.config().Route(r.PathValue("profile"), r.PathValue("server"))
+		srv := s.config().Route(r.PathValue("server"))
 		if srv == nil || srv.Dir == "" {
 			upstream.ServeHTTP(w, r)
 			return
@@ -144,7 +138,7 @@ func (s *Server) mcp(upstream http.Handler) http.Handler {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		method, tool, client := activity.Peek(body)
-		ev := activity.Event{Time: s.now(), Profile: profile.Name, Server: srv.Name, ProfileID: profile.ID, ServerID: srv.ID, HTTP: r.Method, Method: method, Tool: tool, Client: client}
+		ev := activity.Event{Time: s.now(), Server: srv.Name, ServerID: srv.ID, HTTP: r.Method, Method: method, Tool: tool, Client: client}
 		start := time.Now()
 		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		srv.Skills.ServeHTTP(rec, r)
@@ -161,18 +155,6 @@ type statusWriter struct {
 func (w *statusWriter) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
-}
-
-// Old MCP routes must not fall back to the UI.
-func root(ui http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) == 3 && parts[2] == "mcp" {
-			http.NotFound(w, r)
-			return
-		}
-		ui.ServeHTTP(w, r)
-	})
 }
 
 // guard rejects requests that did not come from this machine's own origin,
@@ -205,36 +187,28 @@ func requireHeader(next http.Handler) http.Handler {
 }
 
 type serverView struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	URL         string `json:"url,omitempty"`
-	Dir         string `json:"dir,omitempty"`
-	Icon        string `json:"icon"`
-	Profile     string `json:"profile"` // profile ID
-	Endpoint    string `json:"endpoint"`
-	SignedIn    bool   `json:"signedIn"`
-	Available   bool   `json:"available,omitempty"` // usable without sign-in
-	Unavailable string `json:"unavailable,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	URL         string   `json:"url,omitempty"`
+	Dir         string   `json:"dir,omitempty"`
+	Icon        string   `json:"icon"`
+	Profiles    []string `json:"profiles"` // profile IDs
+	Endpoint    string   `json:"endpoint"`
+	SignedIn    bool     `json:"signedIn"`
+	Available   bool     `json:"available,omitempty"` // usable without sign-in
+	Unavailable string   `json:"unavailable,omitempty"`
 	// Why the last sign-in failed.
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	Clients     []string    `json:"clients,omitempty"`
 }
 
-type endpointView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Endpoint string `json:"endpoint"`
-}
-type profileEntityView struct {
-	config.Profile
-	Servers []endpointView `json:"servers"`
-}
-
 type statusView struct {
-	Listen   string              `json:"listen"`
-	Config   string              `json:"config"`
-	Profiles []profileEntityView `json:"profiles"`
-	Servers  []serverView        `json:"servers"`
+	Listen   string           `json:"listen"`
+	Config   string           `json:"config"`
+	State    string           `json:"state"`
+	Admin    bool             `json:"admin"`
+	Profiles []config.Profile `json:"profiles"`
+	Servers  []serverView     `json:"servers"`
 }
 
 func (s *Server) statusData() statusView {
@@ -251,26 +225,16 @@ func (s *Server) statusData() statusView {
 		}
 	}
 	var recheck []string // upstreams that were unavailable
-	out := statusView{Listen: cfg.Listen, Config: s.configPath, Profiles: []profileEntityView{}, Servers: []serverView{}}
+	state, _ := config.StateDir(s.configPath)
+	out := statusView{Listen: cfg.Listen, Config: s.configPath, State: state, Admin: cfg.Admin == nil || *cfg.Admin, Profiles: []config.Profile{}, Servers: []serverView{}}
 	for _, profile := range cfg.Profiles {
-		view := profileEntityView{Profile: *profile, Servers: []endpointView{}}
-		for _, srv := range cfg.Servers {
-			if srv.Profile == profile.ID {
-				view.Servers = append(view.Servers, endpointView{ID: srv.ID, Name: srv.Name, Endpoint: cfg.Endpoint(srv)})
-			}
-		}
-		sort.Slice(view.Servers, func(i, j int) bool { return view.Servers[i].Name < view.Servers[j].Name })
-		out.Profiles = append(out.Profiles, view)
+		out.Profiles = append(out.Profiles, *profile)
 	}
-	// The fallback comes first, as the UI shows its servers before any group.
-	sort.Slice(out.Profiles, func(i, j int) bool {
-		a, b := out.Profiles[i].Name, out.Profiles[j].Name
-		return b != config.Fallback && (a == config.Fallback || a < b)
-	})
+	sort.Slice(out.Profiles, func(i, j int) bool { return out.Profiles[i].Name < out.Profiles[j].Name })
 	for _, srv := range cfg.Servers {
 		names := clients[srv.ID]
 		sort.Strings(names)
-		view := serverView{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profile: srv.Profile, Endpoint: cfg.Endpoint(srv), Clients: names}
+		view := serverView{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv), Clients: names}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		if failed, ok := s.failed[srv.ID]; ok && failed.url == srv.URL {
@@ -305,21 +269,6 @@ func (s *Server) statusData() statusView {
 	return out
 }
 
-func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
-	profile := s.config().Profile(r.PathValue("profile"))
-	if profile == nil {
-		http.NotFound(w, r)
-		return
-	}
-	for _, view := range s.operations.status().Profiles {
-		if view.ID == profile.ID {
-			writeJSON(w, view)
-			return
-		}
-	}
-	http.NotFound(w, r)
-}
-
 func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) {
 	var in setProfileInput
 	if !decodeOne(w, r, &in) {
@@ -331,6 +280,14 @@ func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	respond(w, nil, s.operations.removeProfile(profileInput{Profile: r.PathValue("profile")}))
+}
+
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var in settingsInput
+	if !decodeOne(w, r, &in) {
+		return
+	}
+	respond(w, nil, s.operations.setSettings(in))
 }
 
 // decodeOne reads exactly one JSON object with known fields.
@@ -445,10 +402,23 @@ func (s *Server) removeServer(w http.ResponseWriter, r *http.Request) {
 }
 
 // mutate applies change to a copy of the on-disk config and state and saves
-// them, which commits the change. Only then is it swapped in and are the
+// both, which commits the change. Only then is it swapped in and are the
 // sign-ins the saved state dropped deleted, including those of servers the
 // config file no longer has.
 func (s *Server) mutate(change func(*config.Config) error) error {
+	return s.commitChange(change, (*config.Config).Save)
+}
+
+// mutateState is mutate for sign-ins and sign-outs: it saves only the state,
+// so a hand edit of the config made meanwhile is never overwritten.
+func (s *Server) mutateState(change func(*config.Config) error) error {
+	return s.commitChange(change, (*config.Config).SaveState)
+}
+
+// afterRead runs between reading the config and saving a change; tests edit the file there.
+var afterRead = func() {}
+
+func (s *Server) commitChange(change func(*config.Config) error, save func(*config.Config, string) error) error {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
@@ -458,13 +428,14 @@ func (s *Server) mutate(change func(*config.Config) error) error {
 		before, err = s.state()
 	}
 	if err == nil {
+		afterRead()
 		listen := cfg.Listen
 		cfg.Listen = current.Listen
 		keepSkills(cfg, current)
 		err = change(cfg)
 		if err == nil {
 			cfg.Listen = listen // the file keeps its own, even while the listener cannot move
-			err = cfg.Save(s.configPath)
+			err = save(cfg, s.configPath)
 			cfg.Listen = current.Listen
 		}
 	}

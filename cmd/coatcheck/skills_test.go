@@ -12,7 +12,7 @@ import (
 func TestCLIWithUnavailableFolder(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "missing")
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[profiles]]\nid = '01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b'\nname = 'work'\n[[servers]]\nid = '01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f'\nname = 'team'\ndir = '" + folder + "'\nprofile = '01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b'\n"
+	body := "[[profiles]]\nid = '01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b'\nname = 'work'\nservers = ['01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f']\n[[servers]]\nid = '01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f'\nname = 'team'\ndir = '" + folder + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}

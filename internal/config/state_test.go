@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,11 +25,10 @@ func readState(t *testing.T, path string) map[string]string {
 // A config file never names a sign-in; one that does is refused in one line.
 func TestCredentialLinesRefused(t *testing.T) {
 	for _, fields := range []string{
-		"profile = '" + workID + "'\ncredential = '" + credential + "'",
-		"profiles = [{ id = '" + workID + "', credential = '" + credential + "' }]",
+		"credential = '" + credential + "'",
 	} {
 		_, _, err := load(t, alpha(fields))
-		if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "state") {
+		if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "[[servers]]") {
 			t.Errorf("%s: %v", fields, err)
 		}
 	}
@@ -37,7 +37,7 @@ func TestCredentialLinesRefused(t *testing.T) {
 // Signing in and out writes the state only: a hand-written config keeps its bytes.
 func TestSignInLeavesConfigBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "# my servers\n" + alpha("profile = '"+workID+"'")
+	body := "# my servers\n" + alpha("")
 	os.WriteFile(path, []byte(body), 0o644)
 	for _, id := range []string{credential, ""} {
 		cfg, err := Read(path)
@@ -64,7 +64,7 @@ func TestSignInLeavesConfigBytes(t *testing.T) {
 // no sign-in: the next save drops it from this state.
 func TestDroppedServerIsPruned(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(alpha("profile = '"+workID+"'")), 0o600)
+	os.WriteFile(path, []byte(alpha("")), 0o600)
 	cfg, _ := Read(path)
 	cfg.Server("alpha").Credential = credential
 	if err := cfg.Save(path); err != nil {
@@ -89,7 +89,7 @@ func TestDroppedServerIsPruned(t *testing.T) {
 // The state of a folder server is ignored rather than refusing the config.
 func TestStateOfFolderServerIgnored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(fixture("[[servers]]\nid = '"+serverID+"'\nname = 'team'\ndir = '/tmp'\nprofile = '"+workID+"'\n")), 0o600)
+	os.WriteFile(path, []byte(fixture("[[servers]]\nid = '"+serverID+"'\nname = 'team'\ndir = '/tmp'\n")), 0o600)
 	dir, _ := StateDir(path)
 	(&State{Credentials: map[string]string{serverID: credential}}).save(dir)
 	cfg, err := Read(path)
@@ -161,7 +161,7 @@ func TestStateFileShape(t *testing.T) {
 func TestConfigWrites(t *testing.T) {
 	repo := t.TempDir()
 	target := filepath.Join(repo, "coatcheck.toml")
-	os.WriteFile(target, []byte(alpha("profile = '"+workID+"'")), 0o640)
+	os.WriteFile(target, []byte(alpha("")), 0o640)
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestConfigWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, _ := os.ReadFile(target)
-	if !strings.HasPrefix(string(second), string(first)) || !strings.Contains(string(second[len(first):]), `name = "gamma"`) {
+	if !onlyAdds(string(first), string(second)) || !strings.Contains(string(second), `name = "gamma"`) {
 		t.Fatalf("adding a server changed other lines:\n%s\n---\n%s", first, second)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -197,4 +197,17 @@ func TestConfigWrites(t *testing.T) {
 	if third, _ := os.ReadFile(target); string(third) != string(second) {
 		t.Fatalf("saving the same config changed it:\n%s", third)
 	}
+}
+
+// onlyAdds reports whether after is before with lines inserted.
+func onlyAdds(before, after string) bool {
+	rest := strings.Split(after, "\n")
+	for _, line := range strings.Split(before, "\n") {
+		at := slices.Index(rest, line)
+		if at < 0 {
+			return false
+		}
+		rest = rest[at+1:]
+	}
+	return true
 }

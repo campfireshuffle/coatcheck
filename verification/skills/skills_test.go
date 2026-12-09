@@ -37,8 +37,8 @@ func start(t *testing.T) string {
 	fixture, _ := filepath.Abs("fixture")
 	path := filepath.Join(t.TempDir(), "config.toml")
 	const work = "01900000-0000-7000-8000-00000000a001"
-	os.WriteFile(path, []byte(fmt.Sprintf("listen = %q\n[[profiles]]\nid = %q\nname = \"work\"\n"+
-		"[[servers]]\nid = \"01900000-0000-7000-8000-00000000b001\"\nname = \"team\"\ndir = %q\nprofile = %q\n", listen, work, fixture, work)), 0o600)
+	os.WriteFile(path, []byte(fmt.Sprintf("listen = %q\n[[profiles]]\nid = %q\nname = \"work\"\nservers = [\"01900000-0000-7000-8000-00000000b001\"]\n"+
+		"[[servers]]\nid = \"01900000-0000-7000-8000-00000000b001\"\nname = \"team\"\ndir = %q\n", listen, work, fixture)), 0o600)
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func start(t *testing.T) string {
 	hs := &http.Server{Handler: server.New(path, cfg, nil).Handler()}
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
-	return "http://" + listen + "/v1/mcp/work-00000000a001/team-00000000b001"
+	return "http://" + listen + "/v1/mcp/team-00000000b001"
 }
 
 func TestConformance(t *testing.T) {

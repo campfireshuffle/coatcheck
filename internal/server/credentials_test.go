@@ -32,15 +32,14 @@ const (
 	xID        = "01900000-0000-7000-8000-0000000000c1"
 	workSrvID  = "01900000-0000-7000-8000-0000000000d1"
 	sessionKey = "000000000000000000000000000000c1" // x's credential for work
-	xWorkPath  = "/v1/mcp/x-0000000000c1/work-0000000000d1"
+	xWorkPath  = "/v1/mcp/work-0000000000d1"
 )
 
 func credentialConfig(t *testing.T, upstream string) (*config.Config, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[profiles]]\nid = '" + defaultID + "'\nname = 'default'\n" +
-		"[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" +
-		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = '" + upstream + "'\nprofile = '" + xID + "'\n"
+	body := "[[profiles]]\nid = '" + xID + "'\nname = 'x'\nservers = ['" + workSrvID + "']\n" +
+		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = '" + upstream + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +117,7 @@ func TestRetargetOrigin(t *testing.T) {
 			replace := func(rawURL string) {
 				t.Helper()
 				if route == "api" {
-					body, _ := json.Marshal(map[string]any{"profile": "x", "url": rawURL})
+					body, _ := json.Marshal(map[string]any{"profiles": []string{"x"}, "url": rawURL})
 					if w := credentialRequest(h, "PUT", "/v1/servers/work", string(body)); w.Code != 204 {
 						t.Fatal(w.Code, w.Body.String())
 					}

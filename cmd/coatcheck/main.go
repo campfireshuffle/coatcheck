@@ -1,4 +1,4 @@
-// Command coatcheck serves MCP servers at a local URL per profile.
+// Command coatcheck serves MCP servers at a local URL each.
 package main
 
 import (
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,7 @@ Example: coatcheck add linear https://mcp.linear.app/mcp -p work
 Commands:
   serve     Run the router
   status    Show servers, profiles, endpoints and sign-in state
-  add       Add <server> <url> [-p profile]
+  add       Add <server> <url> [-p profile]...
   remove    Remove <server> and its sign-in
   login     Sign in to <server> (opens the browser)
   logout    Forget the sign-in for <server>
@@ -246,19 +247,23 @@ func status(args []string) error {
 		return nil
 	}
 	for _, s := range st.Servers {
-		fmt.Printf("%-16s %-16s %-14s %s\n", s.Name, shown(st.profileName(s.Profile)), s.state(), s.Endpoint)
+		fmt.Printf("%-16s %-16s %-14s %s\n", s.Name, st.profileNames(s.Profiles), s.state(), s.Endpoint)
 	}
 	return nil
 }
 
 type statusOutput struct {
-	Profiles []struct{ ID, Name string }
-	Servers  []serverOutput
+	Profiles []struct {
+		ID, Name string
+		Servers  []string
+	}
+	Servers []serverOutput
 }
 
 type serverOutput struct {
-	Name, Profile, Endpoint, Unavailable string
-	SignedIn, Available                  bool
+	ID, Name, Endpoint, Unavailable string
+	Profiles                        []string
+	SignedIn, Available             bool
 }
 
 func readStatus(cfg *config.Config) (*statusOutput, error) {
@@ -266,13 +271,18 @@ func readStatus(cfg *config.Config) (*statusOutput, error) {
 	return &st, call(cfg, http.MethodGet, "/v1/status", "", &st)
 }
 
-func (st *statusOutput) profileName(id string) string {
+// profileNames lists the named profiles, or a dash for none.
+func (st *statusOutput) profileNames(ids []string) string {
+	var names []string
 	for _, p := range st.Profiles {
-		if p.ID == id {
-			return p.Name
+		if slices.Contains(ids, p.ID) {
+			names = append(names, p.Name)
 		}
 	}
-	return id
+	if len(names) == 0 {
+		return "-"
+	}
+	return strings.Join(names, ",")
 }
 
 func (st *statusOutput) server(name string) *serverOutput {
@@ -297,9 +307,10 @@ func (s serverOutput) state() string {
 }
 
 func add(args []string) error {
-	fs := newFlags("add", "Add a server, or move it to a profile.", "add linear https://mcp.linear.app/mcp -p work")
+	fs := newFlags("add", "Add a server, or set its URL and profiles.", "add linear https://mcp.linear.app/mcp -p work")
 	fs.operands = 2
-	profile := fs.String("profile", "", "`profile` to put it in (default: none, or its current one)")
+	var profiles listFlag
+	fs.Var(&profiles, "profile", "Put it in `profile`; repeat for more (default: keep its profiles)")
 	fs.alias("profile", "p")
 	dry := dryRunFlag(fs)
 	if err := fs.parse(args); err != nil {
@@ -310,24 +321,36 @@ func add(args []string) error {
 	if err != nil {
 		return err
 	}
-	known := cfg.Profile(*profile)
+	var missing []string
+	for _, p := range profiles {
+		if cfg.Profile(p) == nil {
+			missing = append(missing, p)
+			if _, err := cfg.SetProfile(p, config.Profile{}); err != nil {
+				return err
+			}
+		}
+	}
 	icon := ""
 	if old := cfg.Server(name); old != nil {
 		icon = old.Icon
 	}
-	if err := cfg.SetServer(name, *profile, rawURL); err != nil {
+	if _, err := cfg.ReplaceServer(name, &config.Server{URL: rawURL, Icon: icon}, profiles); err != nil {
 		return err
 	}
 	if *dry {
 		fmt.Printf("would add %s → %s\n", name, rawURL)
 		return nil
 	}
-	if *profile != "" && known == nil {
-		if err := call(cfg, http.MethodPut, "/v1/profiles/"+*profile, "{}", nil); err != nil {
+	for _, p := range missing {
+		if err := call(cfg, http.MethodPut, "/v1/profiles/"+p, "{}", nil); err != nil {
 			return err
 		}
 	}
-	body, err := json.Marshal(map[string]any{"url": rawURL, "profile": *profile, "icon": icon})
+	spec := map[string]any{"url": rawURL, "icon": icon}
+	if profiles != nil {
+		spec["profiles"] = profiles
+	}
+	body, err := json.Marshal(spec)
 	if err != nil {
 		return err
 	}
@@ -340,7 +363,7 @@ func add(args []string) error {
 	}
 	fmt.Printf("added %s\n", name)
 	if s := st.server(name); s != nil {
-		fmt.Printf("  %s: %s\n", shown(st.profileName(s.Profile)), s.Endpoint)
+		fmt.Printf("  %s\n", s.Endpoint)
 		switch {
 		case s.Unavailable != "":
 			fmt.Printf("    %s\n", s.Unavailable)
@@ -456,17 +479,16 @@ func profileCommand(args []string) error {
 	case "remove", "rm":
 		err = call(cfg, http.MethodDelete, "/v1/profiles/"+name, "", nil)
 	case "list", "ls":
-		var profiles []struct {
-			Name    string
-			Servers []struct{ Name, Endpoint string }
-		}
-		if err := call(cfg, http.MethodGet, "/v1/profiles", "", &profiles); err != nil {
+		st, err := readStatus(cfg)
+		if err != nil {
 			return err
 		}
-		for _, p := range profiles {
-			fmt.Println(shown(p.Name))
-			for _, s := range p.Servers {
-				fmt.Printf("  %-16s %s\n", s.Name, s.Endpoint)
+		for _, p := range st.Profiles {
+			fmt.Println(p.Name)
+			for _, s := range st.Servers {
+				if slices.Contains(p.Servers, s.ID) {
+					fmt.Printf("  %-16s %s\n", s.Name, s.Endpoint)
+				}
 			}
 		}
 		return nil
@@ -519,12 +541,4 @@ func call(cfg *config.Config, method, path, body string, out any) error {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
-}
-
-// shown is how a profile name reads in output.
-func shown(profile string) string {
-	if profile == config.Fallback {
-		return "(no profile)"
-	}
-	return profile
 }

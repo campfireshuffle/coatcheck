@@ -21,12 +21,12 @@ mutants = [
         (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\treturn nil\n", "\tif err := s.auth.Forget(slices.Collect(maps.Values(before.Credentials))); err != nil {\n\t\treturn &operationError{http.StatusInternalServerError, \"could not forget sign-in\"}\n\t}\n\treturn nil\n"),
     ]),
     ("delete-before-save", [
-        (server, "\t\t\terr = cfg.Save(s.configPath)\n", "\t\t\ts.configureAuth(cfg)\n\t\t\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\t\t\terr = cfg.Save(s.configPath)\n"),
+        (server, "\t\t\terr = save(cfg, s.configPath)\n", "\t\t\ts.configureAuth(cfg)\n\t\t\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\t\t\terr = save(cfg, s.configPath)\n"),
     ]),
     ("delete-kept", [(manager, "\t\tif kept {\n\t\t\tcontinue\n\t\t}\n", "\t\tif false && kept {\n\t\t\tcontinue\n\t\t}\n")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
-        "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return s.Profile == fallback.ID })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
-    ("sign-in-writes-config", [(config, "rewrite = err != nil || !bytes.Equal(saved, declared)", "rewrite = err != nil || !bytes.Equal(saved, declared) || true")]),
+        "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
+    ("sign-out-writes-config", [(config, "\treturn c.state().save(dir)\n}\n\n// encode is", "\tif raw, err := c.encode(); err == nil {\n\t\twriteFile(path, raw)\n\t}\n\treturn c.state().save(dir)\n}\n\n// encode is")]),
     ("prune-by-server", [
         (manager, "\t\tif kept {\n\t\t\tcontinue\n\t\t}\n", "\t\t_ = kept\n"),
         (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n", "\tvar gone []string\n\tfor id, credential := range maps.All(before.Credentials) {\n\t\tif now := cfg.Server(id); now == nil || now.Credential != credential {\n\t\t\tgone = append(gone, credential)\n\t\t}\n\t}\n\ts.auth.Forget(gone)\n"),

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,9 +16,8 @@ import (
 func TestStatusShape(t *testing.T) {
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[profiles]]\nid = '" + defaultID + "'\nname = 'default'\n" +
-		"[[profiles]]\nid = '" + workID + "'\nname = 'work'\n" +
-		"[[servers]]\nid = '" + alphaID + "'\nname = 'alpha'\nurl = 'https://mcp.example.com/mcp'\nprofile = '" + workID + "'\n"
+	body := "[[profiles]]\nid = '" + workID + "'\nname = 'work'\nservers = ['" + alphaID + "']\n" +
+		"[[servers]]\nid = '" + alphaID + "'\nname = 'alpha'\nurl = 'https://mcp.example.com/mcp'\n"
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -29,15 +29,16 @@ func TestStatusShape(t *testing.T) {
 	w := credentialRequest(h, "GET", "/v1/status", "")
 	var status struct {
 		Servers []struct {
-			Name, URL, Profile, Endpoint string
-			SignedIn                     bool
+			Name, URL, Endpoint string
+			Profiles            []string
+			SignedIn            bool
 		}
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != 200 || len(status.Servers) != 1 || status.Servers[0].Name != "alpha" || status.Servers[0].Profile != workID ||
-		status.Servers[0].Endpoint != "http://"+cfg.Listen+"/v1/mcp/work-00000000a001/alpha-00000000b001" {
+	if w.Code != 200 || len(status.Servers) != 1 || status.Servers[0].Name != "alpha" || !slices.Equal(status.Servers[0].Profiles, []string{workID}) ||
+		status.Servers[0].Endpoint != "http://"+cfg.Listen+"/v1/mcp/alpha-00000000b001" {
 		t.Fatalf("status: %d %s", w.Code, w.Body.String())
 	}
 	for _, path := range []string{"/v1/sign-out/missing", "/v1/servers/missing"} {
@@ -62,7 +63,7 @@ func TestServerMutations(t *testing.T) {
 	if w := credentialRequest(h, "PUT", "/v1/profiles/work", `{}`); w.Code != 204 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/alpha", `{"url":"https://mcp.example.com/mcp","profile":"work"}`); w.Code != 204 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/alpha", `{"url":"https://mcp.example.com/mcp","profiles":["work"]}`); w.Code != 204 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	if w := credentialRequest(h, "PUT", "/v1/servers/beta", `{"url":"https://mcp.example.com/mcp"}`); w.Code != 204 {
@@ -73,7 +74,7 @@ func TestServerMutations(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	cfg, err = config.Load(path)
-	if err != nil || cfg.Server("alpha") != nil || member(cfg, "beta", config.Fallback) == nil {
+	if err != nil || cfg.Server("alpha") != nil || cfg.Server("beta") == nil || len(cfg.Profile("work").Servers) != 0 {
 		t.Fatalf("remove: %+v %v", cfg.Servers, err)
 	}
 	if _, err := keyring.Get("coatcheck", item(betaKey)); err != nil {

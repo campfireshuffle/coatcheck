@@ -21,9 +21,8 @@ func TestDirServer(t *testing.T) {
 	os.MkdirAll(filepath.Dir(skill), 0o755)
 	os.WriteFile(skill, []byte("---\nname: review\ndescription: Old.\n---\n"), 0o644)
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte("[[profiles]]\nid = '"+defaultID+"'\nname = 'default'\n"+
-		"[[profiles]]\nid = '"+workID+"'\nname = 'work'\n[[profiles]]\nid = '"+personalID+"'\nname = 'home'\n"+
-		"[[servers]]\nid = '"+alphaID+"'\nname = 'team'\ndir = \""+folder+"\"\nprofile = '"+personalID+"'\n"), 0o600)
+	os.WriteFile(path, []byte("[[profiles]]\nid = '"+workID+"'\nname = 'work'\n[[profiles]]\nid = '"+personalID+"'\nname = 'home'\nservers = ['"+alphaID+"']\n"+
+		"[[servers]]\nid = '"+alphaID+"'\nname = 'team'\ndir = \""+folder+"\"\n"), 0o600)
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -65,9 +64,9 @@ func TestDirServer(t *testing.T) {
 	if status.Servers[0].Dir != folder || len(status.Servers[0].Clients) != 1 || status.Servers[0].Clients[0] != "claude-code" {
 		t.Errorf("status = %+v", status)
 	}
-	var events []struct{ Server, Profile, Method string }
+	var events []struct{ Server, Method string }
 	json.Unmarshal(credentialRequest(h, "GET", "/v1/activity", "").Body.Bytes(), &events)
-	if len(events) != 2 || events[0].Method != "skills/list" || events[0].Profile != "home" || events[1].Method != "initialize" {
+	if len(events) != 2 || events[0].Method != "skills/list" || events[0].Server != "team" || events[1].Method != "initialize" {
 		t.Errorf("activity = %+v", events)
 	}
 	if w := credentialRequest(h, "POST", "/v1/sign-in/team", ""); !strings.Contains(w.Body.String(), "no sign-in needed") {

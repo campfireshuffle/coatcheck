@@ -24,7 +24,7 @@ func TestRESTAndToolsShareOperations(t *testing.T) {
 	h := s.Handler()
 	calls := map[string]int{}
 	target := targetInput{Server: "example"}
-	definition := setServerInput{Server: "example", URL: "https://example.com/mcp", Profile: "work"}
+	definition := setServerInput{Server: "example", URL: "https://example.com/mcp", Profiles: &[]string{"work"}}
 	// Swap after both transports have been built, so neither can capture a different implementation.
 	s.operations = adminOperations{
 		status: func() statusView {
@@ -79,7 +79,7 @@ func TestRESTAndToolsShareOperations(t *testing.T) {
 		status                         int
 	}{
 		{"status", "GET", "/v1/status", "", `{}`, 200},
-		{"set_server", "PUT", "/v1/servers/example", `{"url":"https://example.com/mcp","profile":"work"}`, `{"server":"example","url":"https://example.com/mcp","profile":"work"}`, 204},
+		{"set_server", "PUT", "/v1/servers/example", `{"url":"https://example.com/mcp","profiles":["work"]}`, `{"server":"example","url":"https://example.com/mcp","profiles":["work"]}`, 204},
 		{"remove_server", "DELETE", "/v1/servers/example", "", `{"server":"example"}`, 204},
 		{"sign_in", "POST", "/v1/sign-in/example", "", `{"server":"example"}`, 200},
 		{"sign_out", "POST", "/v1/sign-out/example", "", `{"server":"example"}`, 204},
@@ -180,7 +180,7 @@ func TestManagementNeverReturnsStoredToken(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/v1/status", ""}, {"GET", "/v1/activity", ""}, {"GET", "/v1/profiles/x", ""}, {"GET", "/v1/oauth/callback?state=missing", ""},
 		{"POST", "/v1/sign-in/work", ""}, {"POST", xWorkPath, `{"jsonrpc":"2.0","id":0,"method":"ping"}`},
-		{"PUT", "/v1/servers/work", `{"url":"` + upstream.URL + `/mcp","profile":"x"}`},
+		{"PUT", "/v1/servers/work", `{"url":"` + upstream.URL + `/mcp","profiles":["x"]}`},
 		{"POST", "/v1/reload", ""},
 	} {
 		w := credentialRequest(h, tc.method, tc.path, tc.body)
@@ -194,7 +194,7 @@ func TestManagementNeverReturnsStoredToken(t *testing.T) {
 	}
 	for _, call := range []string{
 		`{"name":"status","arguments":{}}`,
-		`{"name":"set_server","arguments":{"server":"work","url":"` + upstream.URL + `/mcp","profile":"x"}}`,
+		`{"name":"set_server","arguments":{"server":"work","url":"` + upstream.URL + `/mcp","profiles":["x"]}}`,
 		`{"name":"sign_in","arguments":{"server":"work"}}`,
 		`{"name":"sign_out","arguments":{"server":"work"}}`,
 		`{"name":"remove_server","arguments":{"server":"work"}}`,
@@ -226,7 +226,7 @@ func TestSetFolderAndRejectInvalidDefinitions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: review\ndescription: Review code.\n---\nReview."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(map[string]any{"dir": dir, "profile": "team"})
+	body, _ := json.Marshal(map[string]any{"dir": dir, "profiles": []string{"team"}})
 	if w := credentialRequest(h, "PUT", "/v1/servers/local", string(body)); w.Code != 204 {
 		t.Fatal(w.Code, w.Body)
 	}
@@ -241,7 +241,7 @@ func TestSetFolderAndRejectInvalidDefinitions(t *testing.T) {
 		`{}`,
 		`{"url":"https://example.com","dir":"` + dir + `"}`,
 		`{"dir":"` + filepath.Join(dir, "missing") + `"}`,
-		`{"url":"https://example.com","profile":"nobody"}`,
+		`{"url":"https://example.com","profiles":["nobody"]}`,
 		`{"url":"https://example.com","unexpected":true}`,
 		`{"url":"https://example.com"} {}`,
 		strings.Repeat(" ", 1<<20) + `{"url":"https://example.com"}`,

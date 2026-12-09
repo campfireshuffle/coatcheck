@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,43 +19,38 @@ import (
 const (
 	workID     = "01900000-0000-7000-8000-00000000a001"
 	personalID = "01900000-0000-7000-8000-00000000a002"
-	defaultID  = "01900000-0000-7000-8000-00000000a000"
 	alphaID    = "01900000-0000-7000-8000-00000000b001"
 	betaID     = "01900000-0000-7000-8000-00000000b002"
 	gammaID    = "01900000-0000-7000-8000-00000000b003"
 )
 
-// entityFixture writes alpha and beta in work and gamma in personal, all
-// pointing at upstream and each referring to its own sign-in.
+// entityFixture writes alpha and beta in work, alpha also in personal, and
+// gamma in personal, all pointing at upstream and each with its own sign-in.
 func entityFixture(t *testing.T, upstream string) (http.Handler, string) {
 	t.Helper()
 	keyring.MockInit()
 	body := `
-[[profiles]]
-id = "` + defaultID + `"
-name = "default"
-[[profiles]]
-id = "` + workID + `"
-name = "work"
-icon = "💼"
-[[profiles]]
-id = "` + personalID + `"
-name = "personal"
 [[servers]]
 id = "` + alphaID + `"
 name = "alpha"
 url = "` + upstream + `/mcp"
-profile = "` + workID + `"
 [[servers]]
 id = "` + betaID + `"
 name = "beta"
 url = "` + upstream + `/mcp"
-profile = "` + workID + `"
 [[servers]]
 id = "` + gammaID + `"
 name = "gamma"
 url = "` + upstream + `/mcp"
-profile = "` + personalID + `"
+[[profiles]]
+id = "` + workID + `"
+name = "work"
+icon = "💼"
+servers = ["` + alphaID + `", "` + betaID + `"]
+[[profiles]]
+id = "` + personalID + `"
+name = "personal"
+servers = ["` + alphaID + `", "` + gammaID + `"]
 `
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -99,32 +95,37 @@ func mcpCall(h http.Handler, path string) int {
 	return w.Code
 }
 
-func TestRenamesKeepPastedEndpointsAndSignIns(t *testing.T) {
+// A server's endpoint is its own: renames and profile changes never move it,
+// and the sign-in stays.
+func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 	upstream := signedInUpstream(t)
 	h, _ := entityFixture(t, upstream.URL)
 	// Sign-ins are keyed by IDs before the handler loads them.
 	storeSession(t, alphaID, upstream.URL)
 	h, _ = reload(t, h)
-	pasted := "/v1/mcp/work-00000000a001/alpha-00000000b001"
+	pasted := "/v1/mcp/alpha-00000000b001"
 	if code := mcpCall(h, pasted); code != 200 {
-		t.Fatalf("canonical endpoint before rename: %d", code)
+		t.Fatalf("endpoint before rename: %d", code)
 	}
 	if w := credentialRequest(h, "PUT", "/v1/profiles/work", `{"name":"office","icon":"💼"}`); w.Code != 204 {
 		t.Fatalf("rename profile: %d %s", w.Code, w.Body)
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/"+alphaID, `{"name":"linear","url":"`+upstream.URL+`/mcp","profile":"personal"}`); w.Code != 204 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/"+alphaID, `{"name":"linear","url":"`+upstream.URL+`/mcp","profiles":["personal"]}`); w.Code != 204 {
 		t.Fatalf("rename server: %d %s", w.Code, w.Body)
+	}
+	if w := credentialRequest(h, "DELETE", "/v1/profiles/personal", ""); w.Code != 204 {
+		t.Fatalf("delete profile: %d %s", w.Code, w.Body)
 	}
 	if code := mcpCall(h, pasted); code != 200 {
 		t.Fatalf("pasted endpoint after renames: %d", code)
 	}
 	if raw, err := keyring.Get("coatcheck", item(alphaID)); err != nil || raw == "" {
-		t.Fatalf("rename or move touched the sign-in: %v", err)
+		t.Fatalf("a rename or a tag change touched the sign-in: %v", err)
 	}
 	var status statusView
 	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
-	want := "http://" + config.DefaultListen + "/v1/mcp/personal-00000000a002/linear-00000000b001"
-	if status.Servers[2].Name != "linear" || status.Servers[2].Endpoint != want || !status.Servers[2].SignedIn {
+	want := "http://" + config.DefaultListen + "/v1/mcp/linear-00000000b001"
+	if status.Servers[2].Name != "linear" || status.Servers[2].Endpoint != want || !status.Servers[2].SignedIn || len(status.Servers[2].Profiles) != 0 {
 		t.Fatalf("status after rename: %+v", status.Servers)
 	}
 	saved, _ := os.ReadFile(strings.TrimSpace(status.Config))
@@ -145,28 +146,27 @@ func reload(t *testing.T, h http.Handler) (http.Handler, string) {
 	return New(status.Config, cfg, nil).Handler(), status.Config
 }
 
-// Endpoints resolve by both suffixes; the names are only for people.
-func TestEndpointsResolveBySuffixes(t *testing.T) {
+// An endpoint resolves by the server's suffix alone; the name is only for people.
+func TestEndpointsResolveBySuffix(t *testing.T) {
 	upstream := signedInUpstream(t)
 	h, _ := entityFixture(t, upstream.URL)
 	storeSession(t, alphaID, upstream.URL)
 	h, _ = reload(t, h)
 	for path, want := range map[string]int{
-		"/v1/mcp/work-00000000a001/alpha-00000000b001":        200,
-		"/v1/mcp/garbage-00000000a001/x-y-z-00000000b001":     200,
-		"/v1/mcp/00000000a001/00000000b001":                   200,
-		"/v1/mcp/work/alpha":                                  404,
-		"/v1/mcp/work-00000000a009/alpha-00000000b001":        404, // a profile alpha was never in
-		"/v1/mcp/work00000000a001/alpha-00000000b001":         404,
-		"/v1/mcp/work-00000000A001/alpha-00000000b001":        404,
-		"/v1/mcp/personal-00000000a002/beta-00000000b002":     404, // not by the server alone
-		"/v1/mcp/work-00000000a001/alpha-00000000b009":        404,
-		"/v1/mcp/" + workID + "/" + alphaID:                   200, // a full ID ends in -<suffix>
-		"/v1/mcp/work-00000000a001/alpha-00000000b001-extra":  404,
-		"/v1/mcp/default-00000000a000/alpha-00000000b001":     404,
-		"/v1/mcp/personal-00000000a002/gamma-00000000b003":    503, // not signed in
-		"/v1/mcp/work-00000000a001/beta-00000000b002":         503,
-		"/v1/mcp/office-00000000a001/linear-00000000b001?x=1": 200,
+		"/v1/mcp/alpha-00000000b001":                   200,
+		"/v1/mcp/x-y-z-00000000b001":                   200,
+		"/v1/mcp/00000000b001":                         200,
+		"/v1/mcp/" + alphaID:                           200, // a full ID ends in -<suffix>
+		"/v1/mcp/alpha-00000000b001?x=1":               200,
+		"/v1/mcp/alpha":                                404,
+		"/v1/mcp/alpha00000000b001":                    404,
+		"/v1/mcp/alpha-00000000B001":                   404,
+		"/v1/mcp/alpha-00000000b009":                   404,
+		"/v1/mcp/work-00000000a001":                    404, // a profile is no endpoint
+		"/v1/mcp/work-00000000a001/alpha-00000000b001": 404, // nor is a profile and server pair
+		"/v1/mcp/alpha-00000000b001/extra":             404,
+		"/v1/mcp/gamma-00000000b003":                   503, // not signed in
+		"/v1/mcp/beta-00000000b002":                    503,
 	} {
 		if code := mcpCall(h, path); code != want {
 			t.Errorf("%s: %d, want %d", path, code, want)
@@ -174,40 +174,40 @@ func TestEndpointsResolveBySuffixes(t *testing.T) {
 	}
 }
 
+// Profiles are tags: deleting one keeps every server and sign-in; deleting a
+// server takes it out of every profile.
 func TestProfileCRUD(t *testing.T) {
 	h, path := entityFixture(t, "https://example.com")
 	for _, key := range []string{alphaID, betaID, gammaID} {
 		seed(key, "session")
 	}
-	var profiles []profileEntityView
-	json.Unmarshal(credentialRequest(h, "GET", "/v1/profiles", "").Body.Bytes(), &profiles)
-	if len(profiles) != 3 || profiles[2].Name != "work" || profiles[2].Icon != "💼" || len(profiles[2].Servers) != 2 ||
-		profiles[2].Servers[0].Endpoint != "http://"+config.DefaultListen+"/v1/mcp/work-00000000a001/alpha-00000000b001" {
-		t.Fatalf("profiles: %+v", profiles)
-	}
-	for ref, code := range map[string]int{"work": 200, workID: 200, "missing": 404} {
-		if w := credentialRequest(h, "GET", "/v1/profiles/"+ref, ""); w.Code != code {
-			t.Errorf("GET %s: %d", ref, w.Code)
-		}
+	var status statusView
+	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
+	if len(status.Profiles) != 2 || status.Profiles[1].Name != "work" || status.Profiles[1].Icon != "💼" ||
+		!slices.Equal(status.Profiles[1].Servers, []string{alphaID, betaID}) || !slices.Equal(status.Servers[0].Profiles, []string{workID, personalID}) {
+		t.Fatalf("status: %+v", status)
 	}
 	if w := credentialRequest(h, "PUT", "/v1/profiles/team", `{"icon":"🚀"}`); w.Code != 204 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	for body, want := range map[string]string{`{"name":"work"}`: "unique", `{"name":"Bad"}`: "unique", `{"id":"x"}`: "invalid", `{"description":"Team"}`: "invalid", `{"icon":"a\nb"}`: "icon", `{"color":"blue"}`: "invalid"} {
+	for body, want := range map[string]string{`{"name":"work"}`: "unique", `{"name":"Bad"}`: "unique", `{"id":"x"}`: "invalid", `{"servers":[]}`: "invalid", `{"icon":"a\nb"}`: "icon", `{"color":"blue"}`: "invalid"} {
 		if w := credentialRequest(h, "PUT", "/v1/profiles/team", body); w.Code != 400 || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("PUT %s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if w := credentialRequest(h, "PUT", "/v1/profiles/default", `{"name":"home"}`); w.Code != 400 {
-		t.Fatalf("renamed the fallback: %d %s", w.Code, w.Body)
-	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profile":"nobody"}`); w.Code != 400 {
+	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profiles":["nobody"]}`); w.Code != 400 {
 		t.Errorf("unknown profile accepted: %d", w.Code)
+	}
+	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profiles":["team","work"]}`); w.Code != 204 {
+		t.Fatalf("tag: %d %s", w.Code, w.Body)
 	}
 	if w := credentialRequest(h, "DELETE", "/v1/profiles/work", ""); w.Code != 204 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body)
 	}
-	for key, kept := range map[string]bool{alphaID: true, betaID: true, gammaID: true} {
+	if w := credentialRequest(h, "DELETE", "/v1/servers/alpha", ""); w.Code != 204 {
+		t.Fatalf("delete server: %d %s", w.Code, w.Body)
+	}
+	for key, kept := range map[string]bool{alphaID: false, betaID: true, gammaID: true} {
 		_, err := keyring.Get("coatcheck", item(key))
 		if kept != (err == nil) || (!kept && !errors.Is(err, keyring.ErrNotFound)) {
 			t.Errorf("%s: kept=%t, err=%v", key, kept, err)
@@ -217,25 +217,14 @@ func TestProfileCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Work's servers moved to the fallback with their sign-ins.
-	alpha, beta := cfg.Server("alpha"), cfg.Server("beta")
-	if cfg.Profile("work") != nil || alpha.Profile != defaultID || beta.Profile != defaultID || beta.Credential != item(betaID) ||
-		cfg.Server("gamma").Profile != personalID {
-		t.Fatalf("servers after delete: %+v", cfg.Servers)
-	}
-	for _, ref := range []string{"personal", "team"} {
-		if w := credentialRequest(h, "DELETE", "/v1/profiles/"+ref, ""); w.Code != 204 {
-			t.Fatalf("delete %s: %d %s", ref, w.Code, w.Body)
-		}
-	}
-	for _, ref := range []string{"default", defaultID} {
-		if w := credentialRequest(h, "DELETE", "/v1/profiles/"+ref, ""); w.Code != 400 || !strings.Contains(w.Body.String(), "cannot be removed") {
-			t.Errorf("deleted the fallback via %s: %d %s", ref, w.Code, w.Body)
-		}
+	beta, gamma := cfg.Server("beta"), cfg.Server("gamma")
+	if cfg.Profile("work") != nil || len(cfg.ProfilesOf(beta)) != 0 || beta.Credential != item(betaID) ||
+		!slices.Equal(cfg.ProfilesOf(gamma), []string{cfg.Profile("team").ID}) || len(cfg.Profile("personal").Servers) != 0 {
+		t.Fatalf("after deletes: %v %v %v", cfg.ProfilesOf(beta), cfg.ProfilesOf(gamma), cfg.Profile("personal"))
 	}
 }
 
-// endpointPath is the canonical MCP path for a server.
+// endpointPath is the MCP path for a server.
 func endpointPath(cfg *config.Config, server string) string {
 	return strings.TrimPrefix(cfg.Endpoint(cfg.Server(server)), "http://"+cfg.Listen)
 }
@@ -243,7 +232,7 @@ func endpointPath(cfg *config.Config, server string) string {
 // member returns the server only when it is in the profile.
 func member(cfg *config.Config, server, profile string) *config.Server {
 	s, p := cfg.Server(server), cfg.Profile(profile)
-	if s == nil || p == nil || s.Profile != p.ID {
+	if s == nil || p == nil || !slices.Contains(p.Servers, s.ID) {
 		return nil
 	}
 	return s

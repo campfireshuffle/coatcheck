@@ -16,7 +16,7 @@ import (
 func exportConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := &config.Config{}
-	for _, s := range [][2]string{{"notion", "home"}, {"alpha", ""}, {"linear", "work"}} {
+	for _, s := range [][2]string{{"notion", "home"}, {"alpha", "home"}, {"linear", "work"}, {"linear", "home"}, {"solo", ""}} {
 		if err := cfg.SetServer(s[0], s[1], "https://"+s[0]+".example.com/mcp"); err != nil {
 			t.Fatal(err)
 		}
@@ -70,15 +70,17 @@ func TestExportPrints(t *testing.T) {
 	want := "{\n  \"mcpServers\": {\n" +
 		"    \"alpha\": {\n      \"type\": \"http\",\n      \"url\": \"" + cfg.Endpoint(cfg.Server("alpha")) + "\"\n    },\n" +
 		"    \"linear\": {\n      \"type\": \"http\",\n      \"url\": \"" + cfg.Endpoint(cfg.Server("linear")) + "\"\n    },\n" +
-		"    \"notion\": {\n      \"type\": \"http\",\n      \"url\": \"" + cfg.Endpoint(cfg.Server("notion")) + "\"\n    }\n" +
+		"    \"notion\": {\n      \"type\": \"http\",\n      \"url\": \"" + cfg.Endpoint(cfg.Server("notion")) + "\"\n    },\n" +
+		"    \"solo\": {\n      \"type\": \"http\",\n      \"url\": \"" + cfg.Endpoint(cfg.Server("solo")) + "\"\n    }\n" +
 		"  }\n}\n"
 	if err != nil || out != want {
 		t.Fatalf("export = %v\n%s\nwant\n%s", err, out, want)
 	}
 
-	out, err = runExport(t, "-p", "work", "--profile", config.Fallback)
-	if err != nil || strings.Contains(out, "notion") || !strings.Contains(out, `"alpha"`) || !strings.Contains(out, `"linear"`) {
-		t.Fatalf("export -p work -p default = %v\n%s", err, out)
+	// A server in two of the chosen profiles is listed once.
+	out, err = runExport(t, "-p", "work", "--profile", "home")
+	if err != nil || strings.Contains(out, "solo") || strings.Count(out, `"linear"`) != 1 || !strings.Contains(out, `"alpha"`) || !strings.Contains(out, `"notion"`) {
+		t.Fatalf("export -p work -p home = %v\n%s", err, out)
 	}
 	if out, err := runExport(t, "-p", "nowhere"); err == nil || !strings.Contains(err.Error(), `no profile "nowhere"`) {
 		t.Fatalf("unknown profile: %v %s", err, out)
@@ -119,7 +121,7 @@ func TestExportUpsert(t *testing.T) {
 	"zeta": null
 }`, 0o640)
 
-	out, err := runExport(t, "--file", file, "-p", "work", "-p", "home", "-p", config.Fallback)
+	out, err := runExport(t, "--file", file, "-p", "work", "-p", "home")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,7 @@ func TestExportUpsert(t *testing.T) {
 	}
 
 	// A second run finds nothing to do; a narrower one drops what -p filters out.
-	if out, err := runExport(t, "-f", file, "-p", "work", "-p", "home", "-p", config.Fallback); err != nil || out != "no changes\n" {
+	if out, err := runExport(t, "-f", file, "-p", "work", "-p", "home"); err != nil || out != "no changes\n" {
 		t.Errorf("repeat = %v %q", err, out)
 	}
 	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "removed notion\nremoved alpha\n" {
@@ -212,10 +214,10 @@ func TestExportDryRun(t *testing.T) {
 func TestExportCreatesFile(t *testing.T) {
 	exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
-	if out, err := runExport(t, "-f", file); err != nil || out != "added alpha\nadded linear\nadded notion\n" {
+	if out, err := runExport(t, "-f", file); err != nil || out != "added alpha\nadded linear\nadded notion\nadded solo\n" {
 		t.Fatalf("create = %v %q", err, out)
 	}
-	if servers, _ := parsed(t, file); len(servers) != 3 {
+	if servers, _ := parsed(t, file); len(servers) != 4 {
 		t.Errorf("created servers: %v", servers)
 	}
 }
@@ -238,7 +240,7 @@ func TestExportThroughSymlink(t *testing.T) {
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("link replaced by a file: %v", err)
 	}
-	if servers, _ := parsed(t, real); len(servers) != 3 {
+	if servers, _ := parsed(t, real); len(servers) != 4 {
 		t.Errorf("target not updated: %v", servers)
 	}
 	if info, _ := os.Stat(real); info.Mode().Perm() != 0o600 {

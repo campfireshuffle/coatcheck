@@ -9,19 +9,17 @@ import (
 )
 
 type Event struct {
-	Time    time.Time `json:"time"`
-	Profile string    `json:"profile"`
-	Server  string    `json:"server"`
-	// IDs key observations so renames keep them.
-	ProfileID string `json:"profileId"`
-	ServerID  string `json:"serverId"`
-	HTTP      string `json:"http"`
-	Method    string `json:"method,omitempty"`
-	Tool      string `json:"tool,omitempty"`
-	Client    string `json:"client,omitempty"`
-	Status    int    `json:"status"`
-	Duration  int64  `json:"durationMs"`
-	Error     string `json:"error,omitempty"`
+	Time   time.Time `json:"time"`
+	Server string    `json:"server"`
+	// The ID keys observations so renames keep them.
+	ServerID string `json:"serverId"`
+	HTTP     string `json:"http"`
+	Method   string `json:"method,omitempty"`
+	Tool     string `json:"tool,omitempty"`
+	Client   string `json:"client,omitempty"`
+	Status   int    `json:"status"`
+	Duration int64  `json:"durationMs"`
+	Error    string `json:"error,omitempty"`
 }
 
 type Log struct {

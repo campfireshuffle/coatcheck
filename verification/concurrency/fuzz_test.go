@@ -252,7 +252,7 @@ func newHarness(t *testing.T, seed int64) *harness {
 		}
 	}
 	for i := range 3 {
-		if _, err := cfg.ReplaceServer(fmt.Sprintf("s%d", i), &config.Server{URL: h.upstreams[i%2], Profile: h.someProfile(cfg)}); err != nil {
+		if _, err := cfg.ReplaceServer(fmt.Sprintf("s%d", i), &config.Server{URL: h.upstreams[i%2]}, h.someProfiles(cfg)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -263,8 +263,20 @@ func newHarness(t *testing.T, seed int64) *harness {
 	return h
 }
 
-func (h *harness) someProfile(cfg *config.Config) string {
-	return cfg.Profiles[h.rng.Intn(len(cfg.Profiles))].Name
+// someProfiles picks any number of the profiles, possibly none.
+func (h *harness) someProfiles(cfg *config.Config) []string {
+	names := []string{}
+	for _, p := range cfg.Profiles {
+		if h.rng.Intn(2) == 0 {
+			names = append(names, p.Name)
+		}
+	}
+	return names
+}
+
+func (h *harness) someProfilesJSON(cfg *config.Config) string {
+	raw, _ := json.Marshal(h.someProfiles(cfg))
+	return string(raw)
 }
 
 func (h *harness) load() *config.Config {
@@ -337,17 +349,27 @@ func (h *harness) annotate() {
 	}
 }
 
-// dropByHand removes one server from the config file, as a hand edit or a
-// pull would, and reloads. Its sign-in stays in the state until the next save.
+// dropByHand removes one server and its mentions in profiles from the config
+// file, as a hand edit or a pull would, and reloads. Its sign-in stays in the
+// state until the next save.
 func (h *harness) dropByHand(i int) {
-	blocks := strings.Split(h.configFile(), "\n[[servers]]")
-	if len(blocks) < 3 {
+	cfg := h.load()
+	if len(cfg.Servers) < 2 {
 		return
 	}
-	n := 1 + h.rng.Intn(len(blocks)-1)
-	h.note("%d drop by hand: %s", i, strings.Fields(blocks[n])[2])
-	blocks = slices.Delete(blocks, n, n+1)
-	os.WriteFile(h.path, []byte(strings.Join(blocks, "\n[[servers]]")), 0o600)
+	srv := cfg.Servers[h.rng.Intn(len(cfg.Servers))]
+	h.note("%d drop by hand: %s", i, srv.Name)
+	var kept []string
+	for _, block := range strings.SplitAfter(h.configFile(), "\n\n") {
+		if !strings.Contains(block, "[[servers]]") || !strings.Contains(block, srv.ID) {
+			kept = append(kept, block)
+		}
+	}
+	body := strings.Join(kept, "")
+	for _, mention := range []string{`"` + srv.ID + `", `, `, "` + srv.ID + `"`, `"` + srv.ID + `"`} {
+		body = strings.ReplaceAll(body, mention, "")
+	}
+	os.WriteFile(h.path, []byte(body), 0o600)
 	state := h.stateFile()
 	if code := h.request("POST", "/v1/reload", "").Code; code != http.StatusNoContent {
 		h.fail("reload after a hand edit = %d", code)
@@ -415,27 +437,30 @@ func (h *harness) next(cfg *config.Config) change {
 	other := func(srv *config.Server) string { return h.upstreams[(slices.Index(h.upstreams, srv.URL)+1)%2] }
 	if len(cfg.Servers) == 0 {
 		h.seq++
-		return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profile":%q}`, url(), h.someProfile(cfg)), "", ""}
+		return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), h.someProfilesJSON(cfg)), "", ""}
 	}
 	srv := cfg.Servers[pick(len(cfg.Servers))]
-	profile := cfg.Profiles[pick(len(cfg.Profiles))].Name
+	profile := ""
+	if len(cfg.Profiles) > 0 {
+		profile = cfg.Profiles[pick(len(cfg.Profiles))].Name
+	}
 	switch pick(8) {
 	case 0:
 		if len(cfg.Servers) < 4 {
 			h.seq++
-			return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profile":%q}`, url(), h.someProfile(cfg)), "", ""}
+			return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), h.someProfilesJSON(cfg)), "", ""}
 		}
 		return change{"remove", "DELETE", "/v1/servers/" + srv.Name, "", srv.Name, ""}
 	case 1:
 		return change{"retarget", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q}`, other(srv)), srv.Name, ""}
 	case 2:
-		return change{"replace", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profile":%q}`, url(), h.someProfile(cfg)), srv.Name, ""}
+		return change{"replace", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), h.someProfilesJSON(cfg)), srv.Name, ""}
 	case 3:
 		return change{"remove", "DELETE", "/v1/servers/" + srv.Name, "", srv.Name, ""}
 	case 4:
-		return change{"move", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profile":%q}`, srv.URL, profile), srv.Name, srv.ID}
+		return change{"tag", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profiles":%s}`, srv.URL, h.someProfilesJSON(cfg)), srv.Name, srv.ID}
 	case 5:
-		if len(cfg.Profiles) < 4 {
+		if len(cfg.Profiles) < 4 || profile == "" {
 			h.seq++
 			return change{"new profile", "PUT", fmt.Sprintf("/v1/profiles/q%d", h.seq), "{}", "", ""}
 		}
@@ -539,9 +564,9 @@ func (h *harness) step(i int) {
 			}
 		}
 	}
-	if c.name == "move" && code < 300 {
+	if c.name == "tag" && code < 300 {
 		if after := references(h.load())[c.key]; after != references(cfg)[c.key] {
-			h.fail("moving %s changed its sign-in from %q to %q", c.server, references(cfg)[c.key], after)
+			h.fail("tagging %s changed its sign-in from %q to %q", c.server, references(cfg)[c.key], after)
 		}
 	}
 	if c.name == "sign out" && code < 300 {
@@ -592,7 +617,7 @@ func (h *harness) alongside(cfg *config.Config, focus string, wg *sync.WaitGroup
 	var paths, focused []string
 	for _, srv := range cfg.Servers {
 		paths = append(paths, endpoint(cfg, srv))
-		if p := cfg.Profile(srv.Profile); focus != "" && (srv.Name == focus || p.Name == focus) {
+		if focus != "" && (srv.Name == focus || slices.ContainsFunc(cfg.ProfilesOf(srv), func(id string) bool { return cfg.Profile(id).Name == focus })) {
 			focused = append(focused, endpoint(cfg, srv))
 		}
 	}
@@ -643,7 +668,8 @@ func (h *harness) within(what string, f func() int) int {
 
 type statusView struct {
 	Profiles []struct {
-		ID string `json:"id"`
+		ID      string   `json:"id"`
+		Servers []string `json:"servers"`
 	} `json:"profiles"`
 	Servers []statusServer `json:"servers"`
 }
@@ -651,7 +677,7 @@ type statusView struct {
 type statusServer struct {
 	ID          string `json:"id"`
 	URL         string `json:"url"`
-	Profile     string `json:"profile"`
+	Profiles    []string `json:"profiles"`
 	SignedIn    bool   `json:"signedIn"`
 	Unavailable string `json:"unavailable"`
 }
@@ -705,17 +731,17 @@ func (h *harness) check() {
 
 	var disk, memory []string
 	for _, srv := range cfg.Servers {
-		disk = append(disk, srv.ID+" "+srv.URL+" "+srv.Profile)
+		disk = append(disk, srv.ID+" "+srv.URL+" "+strings.Join(cfg.ProfilesOf(srv), ","))
 	}
 	for _, p := range cfg.Profiles {
-		disk = append(disk, p.ID)
+		disk = append(disk, p.ID+" "+strings.Join(p.Servers, ","))
 	}
 	st := h.status()
 	for _, srv := range st.Servers {
-		memory = append(memory, srv.ID+" "+srv.URL+" "+srv.Profile)
+		memory = append(memory, srv.ID+" "+srv.URL+" "+strings.Join(srv.Profiles, ","))
 	}
 	for _, p := range st.Profiles {
-		memory = append(memory, p.ID)
+		memory = append(memory, p.ID+" "+strings.Join(p.Servers, ","))
 	}
 	sort.Strings(disk)
 	sort.Strings(memory)

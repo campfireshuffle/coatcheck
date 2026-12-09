@@ -21,7 +21,7 @@ func TestSelfURLRefused(t *testing.T) {
 	h := New(path, cfg, nil).Handler()
 	self := "http://localhost:7777" + xWorkPath
 	for _, server := range []string{"loop", "work"} {
-		w := credentialRequest(h, "PUT", "/v1/servers/"+server, `{"url":"`+self+`","profile":"x"}`)
+		w := credentialRequest(h, "PUT", "/v1/servers/"+server, `{"url":"`+self+`","profiles":["x"]}`)
 		if w.Code != 400 || strings.TrimSpace(w.Body.String()) != config.ErrSelf.Error() {
 			t.Fatalf("%s: %d %s", server, w.Code, w.Body.String())
 		}
@@ -45,8 +45,8 @@ func TestHandEditedSelfURL(t *testing.T) {
 	_, port, _ := net.SplitHostPort(own.Listener.Addr().String())
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "listen = '" + own.Listener.Addr().String() + "'\n" +
-		"[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" +
-		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = 'http://localhost:" + port + "/mcp'\nprofile = '" + xID + "'\n"
+		"[[profiles]]\nid = '" + xID + "'\nname = 'x'\nservers = ['" + workSrvID + "']\n" +
+		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = 'http://localhost:" + port + "/mcp'\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
