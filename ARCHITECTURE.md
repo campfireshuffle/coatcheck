@@ -7,15 +7,18 @@ same API.
 
 ## Model
 
-The config file (`~/.config/coatcheck/config.toml`) holds two lists.
+The config file (`$XDG_CONFIG_HOME/coatcheck/config.toml`, by default
+`~/.config/coatcheck/config.toml`; `COATCHECK_CONFIG` overrides it) holds what
+you declare: `listen`, `admin` and two lists. It can live in a dotfiles repo.
 
 - A **profile** has an `id`, a `name` and an `icon` (a short text label,
   usually one emoji). The profile named `default` always exists, cannot be
   removed or renamed, and reads as "No profile". Deleting another profile
   never deletes a server: its servers move to `default` with their sign-ins.
 - A **server** has an `id`, a `name`, an `icon`, exactly one of `url` (an
-  upstream MCP server) or `dir` (a folder of skills), one `profile` and at
-  most one `credential`. A server without a profile is in `default`.
+  upstream MCP server) or `dir` (a folder of skills) and one `profile`. A
+  server without a profile is in `default`. A `dir` may start with `~/`; the
+  file keeps it and loading expands it.
 
 Ids are UUIDv7, assigned by CoatCheck. Names are lowercase letters, digits and
 dashes, unique across all servers. Two accounts on one upstream are two
@@ -33,11 +36,33 @@ name = "linear"
 url = "https://mcp.linear.app/mcp"
 icon = "auto"
 profile = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
-credential = "5f0c7e2a9b8d4c6e1f3a5b7c9d0e2f41"
 ```
 
-A server's `credential` names its sign-in. Sign-in sets it; without one, the
-server is signed out. Moving a server to another profile keeps it.
+Only a change you make rewrites the file: adding, editing, moving or removing
+a server, or changing a profile. Signing in, refreshing, signing out and
+starting never do. Writes are atomic, go through a symlink to its target, keep
+the file's mode, and give the same declarations the same bytes, so a dotfiles
+repo sees only what changed.
+
+The **state** is what CoatCheck records for itself and never syncs. It lives
+in `$XDG_STATE_HOME/coatcheck` (by default `~/.local/state/coatcheck`;
+`COATCHECK_STATE` overrides it). A config other than the default one keeps its
+state in a `state` folder beside it, so a throwaway `COATCHECK_CONFIG` never
+touches the real sign-ins. `state.json` maps each server id to its sign-in;
+without one, the server is signed out. Moving a server keeps it. `sessions/`
+holds the encrypted sessions.
+
+```json
+{
+  "credentials": {
+    "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f": "5f0c7e2a9b8d4c6e1f3a5b7c9d0e2f41"
+  }
+}
+```
+
+A server that disappears from the config, by a hand edit or a pull, keeps
+its entry until the next save of the state, which drops it and deletes its
+session. A config that still names a `credential` is refused with one line.
 
 Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or moved, coatcheck sends it an `initialize` without
@@ -60,12 +85,12 @@ keeping its sign-in. Any other pair is not found. Suffixes are
 unique; a clash when creating an id rolls a new one.
 
 A config from before one profile per server lists a server's profiles as
-`profiles = [{ id, credential }]`. Reading it splits each such server into one
-server per profile, each with its own sign-in. The first keeps the id and
-name; the others are named `<server>-<profile>` and get an id derived from
-both ids, so every read agrees until the next save writes the new shape. The
-others keep their old pair as an alias, so a split-off profile's old endpoint
-still reaches its own copy and sign-in, even after that profile is deleted.
+`profiles = [{ id }]`. Reading it splits each such server into one server per
+profile. The first keeps the id and name; the others are named
+`<server>-<profile>` and get an id derived from both ids, so every read agrees
+until your next change writes the new shape. The others keep their old pair
+as an alias, so a split-off profile's old endpoint still reaches its own copy,
+even after that profile is deleted.
 
 Configs in older shapes (`[servers.<name>]` tables, profiles-first files,
 profiles with `color` or `description`, servers listing bare profile ids) are refused with one line that names
@@ -119,22 +144,22 @@ to 45 seconds, for the code exchange and the saved session, then says
   error. The server's `signInError` in `/v1/status` keeps it until the next
   sign-in, a sign-out, or a change to the server's URL.
 
-- Each session is saved under a new random id. Saving the config with that id
-  in the server's `credential` is what signs it in. Renames and moves never
-  touch the session.
-- The daemon keeps sessions as files in `sessions/` next to the config (`0700`,
+- Each session is saved under a new random id. Saving the state with that id
+  for the server is what signs it in. Renames and moves never touch the
+  session.
+- The daemon keeps sessions as files in the state's `sessions/` (`0700`,
   each file `0600`), encrypted with AES-256-GCM under one random key. That key
   is the only Keychain item, under the service `coatcheck`. Each file is bound
   to its id, so a file renamed to another id does not decrypt. Files have no
   size limit, which the Keychain's `security` command has (about 4 KB). A
   session from an older version, still a Keychain item, moves to a file the
   first time it is read.
-- Sign-out, removal and a change of origin drop the reference from the config,
-  which signs out. Once the config is saved, coatcheck deletes exactly the
+- Sign-out, removal and a change of origin drop the reference from the state,
+  which signs out. Once the state is saved, coatcheck deletes exactly the
   sessions that change dropped. A delete the Keychain refuses is logged; it
   never fails the change, and the session stays unreachable because nothing
-  refers to it. CoatCheck never deletes a session it was not referring to, so
-  configs sharing one Keychain never sign each other out.
+  refers to it. CoatCheck never deletes a session its own state was not referring
+  to, so configs sharing one Keychain never sign each other out.
 - Refreshed tokens are saved straight away, so a restart keeps the newest
   refresh token. A logout during a refresh or a sign-in wins: the late result
   is dropped.

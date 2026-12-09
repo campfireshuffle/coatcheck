@@ -12,7 +12,8 @@ make test               # go vet, then go test ./... with verification/auth and 
 ```
 
 Set `COATCHECK_CONFIG` to use a scratch config instead of
-`~/.config/coatcheck/config.toml`. Tests use `keyring.MockInit()` and never
+`~/.config/coatcheck/config.toml`; its state then lives in a `state` folder
+beside it. Tests use `keyring.MockInit()` and never
 touch the real Keychain or open a browser.
 
 Releases use GoReleaser (`.goreleaser.yaml`).
@@ -102,9 +103,10 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 64 source mutations through Go
+`python3 verification/auth/doctor.py` applies 66 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, logout fences,
-a new credential per sign-in, deleting a sign-in the config refused, cached
+a new credential per sign-in, saving the session before the state refers to
+it, a sign-in that rewrites the config, deleting a sign-in the state refused, cached
 status, refresh errors, routing by server alone, the registration metadata
 and more); each must fail its named test.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
@@ -112,20 +114,23 @@ with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds
 
 ### Config changes and sign-ins
 
-Proves that saving the config is the only commit point for a sign-in: a
-server is signed in exactly when the saved config names its credential,
+Proves that saving the state is the only commit point for a sign-in: a
+server is signed in exactly when the saved state names its credential,
 every credential named belongs to that server, and nothing else is
 reachable. A seeded fuzzer drives one in-process server through additions,
-removals, URL changes, moves (which must keep the sign-in), sign-outs, profile removals, reloads, restarts with and
+removals, URL changes, moves (which must keep the sign-in), sign-outs, profile removals, servers dropped from
+the file by hand, reloads, restarts with and
 without signing in again, sign-ins that never committed, and proxy requests
 that refresh tokens. A scripted Keychain holds one call while requests and
 reloads run alongside, fails one call, and refuses to delete one item for
-several steps. After every step, the config on disk and in memory, the
-Keychain, the status API and a strict token server must agree; no Keychain
-failure may fail a change, a saved change deletes the sessions it dropped,
-and nothing else is ever deleted. Further tests move a server away and back
+several steps. After every step, the config and state on disk, the config in
+memory, the Keychain, the status API and a strict token server must agree; no
+Keychain failure may fail a change, a saved change deletes the sessions it
+dropped, including those of servers dropped by hand, nothing else is ever
+deleted, and only a change to what the config declares rewrites its file. Further tests move a server away and back
 while the Keychain refuses to delete its sign-in, keep one item undeletable
-across changes and restarts, sign out during a refresh, and check that a
+across changes and restarts, sign out during a refresh, move a server that
+must take a fresh id, and check that a
 request to another server never waits on a change. A server test checks that
 another config sharing the Keychain never signs this one out.
 
@@ -137,8 +142,9 @@ verification/concurrency/run.sh -v
 running the package without it fails setup. `python3
 verification/concurrency/doctor.py` keeps the reference on sign-out, signs out
 on a move, fails a change when a delete fails, deletes before the save,
-deletes sessions the change kept, deletes servers with their profile, and
-drops the per-item lock; each must fail. Run fresh seeds for a while with
+deletes sessions the change kept, deletes servers with their profile, rewrites
+the config on every save, prunes by server id instead of by sign-in, drops
+sign-ins from the saved state, and drops the per-item lock; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance

@@ -87,6 +87,13 @@ seven tools: `status`, `set_server`, `remove_server`, `sign_in`, `sign_out`,
 `set_profile` and `remove_profile`. Turn it off with `admin = false` in
 `~/.config/coatcheck/config.toml`.
 
+## Config and state
+
+`~/.config/coatcheck/config.toml` holds only what you declare, so it can live
+in a dotfiles repo. Only a change you make rewrites it. Sign-ins live apart, in
+`~/.local/state/coatcheck`, which never syncs. Both follow the XDG variables;
+`COATCHECK_CONFIG` and `COATCHECK_STATE` override them.
+
 ## Security
 
 CoatCheck listens on loopback only. It does not yet authenticate local
