@@ -39,6 +39,7 @@ Commands:
   login     Sign in to <server> (opens the browser)
   logout    Forget the sign-in for <server>
   profile   Manage profiles: add, rename, remove, list
+  export    Print MCP JSON for your servers, or write it into a file
   ui        Open the web UI
   version   Print the version (-v, --version)
 
@@ -72,6 +73,8 @@ func main() {
 		err = logout(args)
 	case "profile":
 		err = profileCommand(args)
+	case "export":
+		err = export(args)
 	case "ui":
 		err = openUI(args)
 	case "version", "--version", "-v":
@@ -146,8 +149,7 @@ func (fs *commandFlags) parse(args []string) error {
 			continue
 		}
 		flags = append(flags, arg)
-		// Profile is the only option that consumes a separate value.
-		if arg == "-p" || arg == "--profile" {
+		if fs.takesValue(arg) {
 			i++
 			if i == len(args) {
 				return fs.Parse(flags)
@@ -170,6 +172,17 @@ func (fs *commandFlags) parse(args []string) error {
 	}
 	return nil
 }
+
+// takesValue reports an option, given without =value, that consumes the next argument.
+func (fs *commandFlags) takesValue(arg string) bool {
+	f := fs.Lookup(strings.TrimLeft(arg, "-"))
+	if f == nil || strings.Contains(arg, "=") {
+		return false
+	}
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return !ok || !b.IsBoolFlag()
+}
+
 func loadConfig() (string, *config.Config, error) {
 	path, err := config.Path()
 	if err != nil {

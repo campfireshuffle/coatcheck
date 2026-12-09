@@ -280,6 +280,9 @@ func (c *Config) Endpoint(s *Server) string {
 	return "http://" + c.Listen + "/v1/mcp/" + p.Name + "-" + Suffix(p.ID) + "/" + s.Name + "-" + Suffix(s.ID)
 }
 
+// InProfile reports whether s is linked to the profile with id profileID.
+func (s *Server) InProfile(profileID string) bool { return s.Profile == profileID }
+
 // SetProfile creates or updates the profile found by ref; definition.Name renames it.
 func (c *Config) SetProfile(ref string, definition Profile) (*Profile, error) {
 	p := c.Profile(ref)

@@ -42,6 +42,17 @@ pi mcp add linear --url http://127.0.0.1:7777/v1/mcp/default-000000000000/linear
 codex mcp add linear --url http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
 ```
 
+For harnesses that read an `mcpServers` JSON file, export them all at once:
+
+```sh
+coatcheck export                                   # print the JSON
+coatcheck export --file ~/.cursor/mcp.json -p work # merge into a file
+```
+
+`--file` adds and updates CoatCheck's servers, removes ones you deleted or
+left out with `-p`, and keeps everything else. `--dry-run` shows the change;
+`--overwrite` makes the file only CoatCheck's servers.
+
 ## Profiles
 
 A profile groups servers. Each server is in one profile and has one sign-in.

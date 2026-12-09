@@ -91,6 +91,7 @@ func TestCLIHelp(t *testing.T) {
 		{"rm", "Remove a server", []string{"-d, --dry-run"}},
 		{"login", "Sign in to a server", nil},
 		{"logout", "Forget the sign-in", nil},
+		{"export", "Print MCP JSON", []string{"-p, --profile profile", "-f, --file path", "-o, --overwrite", "-d, --dry-run"}},
 		{"ui", "Open the web UI", nil},
 		{"version", "Print the version", nil},
 	} {
