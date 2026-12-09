@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -62,12 +63,30 @@ type operationError struct {
 
 func (e *operationError) Error() string { return e.message }
 
+// signInError says why a sign-in failed; the REST API sends it as JSON.
+type signInError struct{ why *auth.Error }
+
+func (e signInError) Error() string { return "sign-in failed: " + e.why.Cause }
+
+// failedSignIn is why a membership's last sign-in to url failed.
+type failedSignIn struct {
+	url string
+	err *auth.Error
+}
+
 func respond(w http.ResponseWriter, out any, err error) {
 	if err != nil {
 		status := http.StatusBadRequest
 		var op *operationError
 		if errors.As(err, &op) {
 			status = op.status
+		}
+		var failed signInError
+		if errors.As(err, &failed) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			json.NewEncoder(w).Encode(failed.why)
+			return
 		}
 		http.Error(w, err.Error(), status)
 		return
@@ -160,7 +179,9 @@ func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	defer s.signingIn(proxy.Key(profile.ID, srv.ID), cancel)()
+	key := proxy.Key(profile.ID, srv.ID)
+	defer s.signingIn(key, cancel)()
+	s.fail(key, srv.URL, nil)
 	err := s.auth.Login(ctx, srv.URL, func(id string) error {
 		return s.mutate(func(c *config.Config) error {
 			if ctx.Err() != nil {
@@ -183,15 +204,26 @@ func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, err
 		return &signInResult{"no sign-in needed"}, nil
 	}
 	if err != nil {
-		var failed *auth.Error
-		detail := ""
-		if errors.As(err, &failed) {
-			detail = failed.Detail
+		failed := &auth.Error{Cause: err.Error()}
+		errors.As(err, &failed)
+		slog.Warn("sign-in failed", "server", srv.Name, "profile", profile.Name, "cause", failed.Cause, "detail", failed.Detail)
+		if ctx.Err() == nil {
+			s.fail(key, srv.URL, failed) // a canceled sign-in is no failure to show
 		}
-		slog.Warn("sign-in failed", "server", srv.Name, "profile", profile.Name, "cause", err.Error(), "detail", detail)
-		return nil, &operationError{http.StatusBadGateway, "sign-in failed: " + err.Error()}
+		return nil, signInError{failed}
 	}
 	return &signInResult{"signed in"}, nil
+}
+
+// fail records why key's sign-in to rawURL failed, or clears it when err is nil.
+func (s *Server) fail(key, rawURL string, err *auth.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		delete(s.failed, key)
+		return
+	}
+	s.failed[key] = failedSignIn{rawURL, err}
 }
 
 // signingIn records a sign-in in progress until the returned function runs, so
@@ -221,8 +253,10 @@ func (s *Server) signOut(in targetInput) error {
 	if srv.Dir != "" {
 		return nil
 	}
+	key := proxy.Key(profile.ID, srv.ID)
+	s.fail(key, srv.URL, nil)
 	s.signInsMu.Lock()
-	if cancel := s.signIns[proxy.Key(profile.ID, srv.ID)]; cancel != nil {
+	if cancel := s.signIns[key]; cancel != nil {
 		(*cancel)()
 	}
 	s.signInsMu.Unlock()

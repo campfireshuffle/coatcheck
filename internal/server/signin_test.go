@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/zalando/go-keyring"
 )
@@ -143,16 +145,53 @@ func TestSignInToBrokenUpstream(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			defer slog.SetDefault(previous)
 			w := credentialRequest(s.Handler(), "POST", "/v1/sign-in/x/work", "")
-			if w.Code != 502 || strings.TrimSpace(w.Body.String()) != "sign-in failed: "+tc.cause {
+			var failed auth.Error
+			if w.Code != 502 || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &failed) != nil ||
+				failed.Cause != tc.cause || !strings.Contains(failed.Detail, tc.detail) {
 				t.Fatalf("sign-in = %d %q", w.Code, w.Body.String())
 			}
 			if !strings.Contains(logs.String(), tc.cause) || !strings.Contains(logs.String(), tc.detail) {
 				t.Fatalf("log = %s", &logs)
 			}
-			if got := membershipOf(t, s); got.Available {
-				t.Fatalf("membership = %+v, want not ready", got)
+			if got := membershipOf(t, s); got.Available || got.SignInError == nil || *got.SignInError != failed {
+				t.Fatalf("membership = %+v, want not ready, with the failure", got)
 			}
 		})
+	}
+}
+
+// A failed sign-in shows on its row until the next sign-in, a sign-out, or
+// a change to the server's URL.
+func TestSignInFailureLifetime(t *testing.T) {
+	keyring.MockInit()
+	status := new(atomic.Int32)
+	status.Store(404)
+	upstream := mcpUpstream(t, status)
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	s := New(path, cfg, nil)
+	h := s.Handler()
+	failed := func() bool { return membershipOf(t, s).SignInError != nil }
+	signIn := func() { credentialRequest(h, "POST", "/v1/sign-in/x/work", "") }
+	signIn()
+	if !failed() {
+		t.Fatal("failure not shown")
+	}
+	credentialRequest(h, "POST", "/v1/sign-out/x/work", "")
+	if failed() {
+		t.Fatal("sign-out kept the failure")
+	}
+	signIn()
+	status.Store(0)
+	if w := credentialRequest(h, "POST", "/v1/sign-in/x/work", ""); w.Code != 200 || failed() {
+		t.Fatalf("sign-in = %d, failure shown %v", w.Code, failed())
+	}
+	status.Store(404)
+	signIn()
+	if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+upstream.URL+`/other","profiles":["x"]}`); w.Code/100 != 2 {
+		t.Fatalf("retarget = %d %s", w.Code, w.Body)
+	}
+	if failed() || len(s.failed) != 0 {
+		t.Fatalf("a new URL kept the failure: %v", s.failed)
 	}
 }
 

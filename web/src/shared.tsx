@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, isFallback, type Membership, type Profile, type Server } from '@/api'
+import { api, describe, isFallback, SignInFailed, type Membership, type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -102,7 +102,10 @@ export function useSignIn(server: Server, membership: Membership) {
     mutationFn: () => api.signIn(membership.id, server.id),
     onSuccess: (result) =>
       toast.success(result === 'no sign-in needed' ? `${server.name} needs no sign-in` : `Signed in to ${label(server, membership)}`),
-    onError: (e) => toast.error(describe(e, `sign in to ${label(server, membership)}`)),
+    onError: (e) =>
+      toast.error(describe(e, `sign in to ${label(server, membership)}`), {
+        description: e instanceof SignInFailed ? e.why.detail || undefined : undefined,
+      }),
     onSettled: refreshStatus,
   })
   return { waiting, start: () => mutation.mutate() }
@@ -125,8 +128,9 @@ export function useShown(server: Server, membership: Membership): Shown {
 }
 
 /**
- * One control or one dot: a row that needs a sign-in shows only the Sign in button; a ready
- * row shows a green dot; one that cannot be used, an amber dot and a short reason.
+ * One control or one dot: a row that needs a sign-in shows only the Sign in button, with an
+ * amber dot and the reason when the last try failed; a ready row shows a green dot; one that
+ * cannot be used, an amber dot and a short reason.
  */
 export function StatusCell({ server, membership }: { server: Server; membership: Membership }) {
   const shown = useShown(server, membership)
@@ -138,12 +142,29 @@ export function StatusCell({ server, membership }: { server: Server; membership:
         <span className="truncate">Waiting…</span>
       </span>
     )
-  if (shown === 'signedOut')
-    return (
-      <Button size="sm" variant="outline" onClick={signIn.start} aria-label={`Sign in to ${label(server, membership)}`}>
+  if (shown === 'signedOut') {
+    const failed = membership.signInError
+    const why = failed && (failed.detail ? `${failed.cause}: ${failed.detail}` : failed.cause)
+    const button = (
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={signIn.start}
+        aria-label={`Sign in to ${label(server, membership)}`}
+        aria-description={why ? `Last try failed: ${why}` : undefined}
+      >
+        {why && <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber-500" />}
         Sign in
       </Button>
     )
+    if (!why) return button
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent>{why}</TooltipContent>
+      </Tooltip>
+    )
+  }
   const reason = shown === 'unavailable' ? membership.unavailable : ''
   const name = shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : shown === 'available' ? 'Ready' : 'Signed in'
   return (

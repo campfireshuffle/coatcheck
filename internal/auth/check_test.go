@@ -139,7 +139,7 @@ func TestLoginFailure(t *testing.T) {
 			t.Cleanup(upstream.Close)
 			return upstream.URL
 		}, nil, "server returned 404", ""},
-		{"keychain", func() string { return "http://127.0.0.1:1" }, errors.New("locked"), "credential store unavailable", "locked"},
+		{"keychain", func() string { return "http://127.0.0.1:1" }, errors.New("locked"), "credential store unavailable", ""},
 		{"no resource metadata", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "authorization failed", "/register: HTTP 401"},
 		{"no authorization server", func() string {
 			return oauthUpstream(t, func(host string) string { return `{"resource":"http://` + host + `/mcp","authorization_servers":[]}` }).URL + "/mcp"

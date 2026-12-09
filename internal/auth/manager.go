@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"mime"
@@ -34,10 +35,20 @@ var ErrNoAuthNeeded = errors.New("server does not require sign-in")
 var ErrSignedOut = errors.New("sign-in needed")
 
 // Error says why an upstream or a sign-in failed. Cause is one plain line to
-// show. Detail is safe to log: it never holds a body, a query or a token.
-type Error struct{ Cause, Detail string }
+// show. Detail is safe to show: it never holds a body, a query or a token.
+type Error struct {
+	Cause  string `json:"cause"`
+	Detail string `json:"detail,omitempty"`
+}
 
 func (e *Error) Error() string { return e.Cause }
+
+// storeUnavailable logs the credential store's own error, which may quote
+// what it holds, and returns one that does not.
+func storeUnavailable(err error) *Error {
+	slog.Warn("credential store failed", "error", err)
+	return &Error{Cause: "credential store unavailable"}
+}
 
 // profile is a stored session, read once and then refreshed in memory.
 type profile struct {
@@ -63,21 +74,36 @@ type Manager struct {
 	targets  map[string]string // credential ID -> resource origin
 	profiles map[string]*profile
 	signing  map[string]bool // saved, but not yet in the config
-	pending  map[string]chan *mcpauth.AuthorizationResult
+	pending  map[string]*callback
+
+	// open shows a sign-in page in the browser.
+	open func(ctx context.Context, url string) error
+	// wait bounds how long the callback page waits for the sign-in to finish.
+	wait time.Duration
+}
+
+// callback joins a sign-in to the browser tab it redirects to: the tab
+// hands over the code, then shows how the sign-in ended.
+type callback struct {
+	code chan *mcpauth.AuthorizationResult // closed if the user refused
+	done chan error
 }
 
 // NewManager serves sign-ins at redirectURL, on coatcheck's own listener.
 func NewManager(redirectURL string) *Manager {
-	callback, _ := url.Parse(redirectURL)
+	redirect, _ := url.Parse(redirectURL)
 	return &Manager{
 		redirectURL: redirectURL,
-		listen:      callback.Host,
-		client:      &http.Client{Timeout: 30 * time.Second, Transport: Guard{Listen: callback.Host}},
+		listen:      redirect.Host,
+		client:      &http.Client{Timeout: 30 * time.Second, Transport: Guard{Listen: redirect.Host}},
 		locks:       map[string]*sync.RWMutex{},
 		targets:     map[string]string{},
 		profiles:    map[string]*profile{},
 		signing:     map[string]bool{},
-		pending:     map[string]chan *mcpauth.AuthorizationResult{},
+		pending:     map[string]*callback{},
+		open:        func(ctx context.Context, url string) error { return exec.CommandContext(ctx, "open", url).Run() },
+		// Longer than the code exchange's own timeout, so the page can say it timed out.
+		wait: 45 * time.Second,
 	}
 }
 
@@ -238,10 +264,17 @@ func (m *Manager) State(id string) (bool, error) {
 // under a new credential ID and calls commit with it; the sign-in counts only
 // once commit has saved the config.
 func (m *Manager) Login(ctx context.Context, serverURL string, commit func(id string) error) error {
+	done := make(chan error, 1) // read by the callback page, if the flow reached it
+	err := m.login(ctx, serverURL, commit, done)
+	done <- err
+	return err
+}
+
+func (m *Manager) login(ctx context.Context, serverURL string, commit func(id string) error, done chan error) error {
 	origin := vault.Origin(serverURL)
 	// Check that the Keychain works before opening a browser.
 	if _, err := vault.Load(vault.NewID()); err != nil {
-		return &Error{Cause: "credential store unavailable", Detail: err.Error()}
+		return storeUnavailable(err)
 	}
 	trail := &trail{base: Guard{Listen: m.listen}}
 	client := &http.Client{Timeout: m.client.Timeout, Transport: trail}
@@ -257,10 +290,12 @@ func (m *Manager) Login(ctx context.Context, serverURL string, commit func(id st
 				TokenEndpointAuthMethod: "none",
 			},
 		},
-		RedirectURL:              m.redirectURL,
-		AuthorizationCodeFetcher: m.fetchCode,
-		RequestRefreshToken:      true,
-		Client:                   client,
+		RedirectURL: m.redirectURL,
+		AuthorizationCodeFetcher: func(ctx context.Context, args *mcpauth.AuthorizationArgs) (*mcpauth.AuthorizationResult, error) {
+			return m.fetchCode(ctx, args, done)
+		},
+		RequestRefreshToken: true,
+		Client:              client,
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
 			return m.signIn(ctx, origin, cfg, tok, func(id string) error {
 				commitErr = commit(id)
@@ -327,7 +362,7 @@ func (m *Manager) signIn(ctx context.Context, origin string, cfg *oauth2.Config,
 		}
 	}()
 	if err := vault.Save(id, session); err != nil {
-		return nil, &Error{Cause: "credential store unavailable", Detail: err.Error()}
+		return nil, storeUnavailable(err)
 	}
 	if err := commit(id); err != nil {
 		refused = true // the config never referred to id
@@ -336,37 +371,67 @@ func (m *Manager) signIn(ctx context.Context, origin string, cfg *oauth2.Config,
 	return a.source, nil
 }
 
-// Callback receives the OAuth redirect and completes a pending sign-in.
+// Callback receives the OAuth redirect and completes a pending sign-in. The
+// page waits for the code exchange and the saved session, then says how the
+// sign-in ended.
 func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	state := q.Get("state")
 	m.mu.Lock()
-	ch := m.pending[state]
+	c := m.pending[state]
 	delete(m.pending, state)
 	m.mu.Unlock()
-	if ch == nil {
+	if c == nil {
 		http.Error(w, "This sign-in link has expired. Start again from CoatCheck.", http.StatusBadRequest)
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		close(ch)
+		close(c.code)
 		http.Error(w, "Sign-in was refused. Start again from CoatCheck.", http.StatusBadRequest)
 		return
 	}
-	ch <- &mcpauth.AuthorizationResult{Code: q.Get("code"), State: state, Iss: q.Get("iss")}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<!doctype html><title>Signed in</title><body style="font:16px system-ui;padding:3rem">Signed in. You can close this tab.</body>`)
+	c.code <- &mcpauth.AuthorizationResult{Code: q.Get("code"), State: state, Iss: q.Get("iss")}
+	timeout := time.NewTimer(m.wait)
+	defer timeout.Stop()
+	select {
+	case err := <-c.done:
+		if err != nil {
+			page(w, http.StatusBadGateway, "Couldn't sign in", "Couldn't sign in: "+cause(err)+". Try again from CoatCheck.")
+			return
+		}
+		page(w, http.StatusOK, "Signed in", "Signed in. You can close this tab.")
+	case <-timeout.C:
+		page(w, http.StatusGatewayTimeout, "Still signing in", "CoatCheck is still signing in. Check CoatCheck for the result.")
+	case <-r.Context().Done():
+	}
 }
 
-func (m *Manager) fetchCode(ctx context.Context, args *mcpauth.AuthorizationArgs) (*mcpauth.AuthorizationResult, error) {
+func page(w http.ResponseWriter, status int, title, text string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `<!doctype html><title>%s</title><body style="font:16px system-ui;padding:3rem">%s</body>`, html.EscapeString(title), html.EscapeString(text))
+}
+
+// cause is err's one plain line.
+func cause(err error) string {
+	var known *Error
+	if errors.As(err, &known) {
+		return known.Cause
+	}
+	return err.Error()
+}
+
+// fetchCode opens the sign-in page and waits for the browser to hand back
+// the code. done receives how the sign-in ended, for the callback page.
+func (m *Manager) fetchCode(ctx context.Context, args *mcpauth.AuthorizationArgs, done chan error) (*mcpauth.AuthorizationResult, error) {
 	u, err := url.Parse(args.URL)
 	if err != nil {
 		return nil, err
 	}
 	state := u.Query().Get("state")
-	ch := make(chan *mcpauth.AuthorizationResult, 1)
+	c := &callback{code: make(chan *mcpauth.AuthorizationResult, 1), done: done}
 	m.mu.Lock()
-	m.pending[state] = ch
+	m.pending[state] = c
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
@@ -374,17 +439,24 @@ func (m *Manager) fetchCode(ctx context.Context, args *mcpauth.AuthorizationArgs
 		m.mu.Unlock()
 	}()
 
-	if err := exec.Command("open", args.URL).Run(); err != nil {
-		return nil, &Error{Cause: "could not open the browser", Detail: err.Error()}
-	}
-	select {
-	case res, ok := <-ch:
-		if !ok {
-			return nil, &Error{Cause: "sign-in was refused"}
+	// The browser may hand back the code before the opener returns.
+	opened := make(chan error, 1)
+	go func() { opened <- m.open(ctx, args.URL) }()
+	for {
+		select {
+		case err := <-opened:
+			if err != nil && ctx.Err() == nil {
+				return nil, &Error{Cause: "could not open the browser", Detail: err.Error()}
+			}
+			opened = nil
+		case res, ok := <-c.code:
+			if !ok {
+				return nil, &Error{Cause: "sign-in was refused"}
+			}
+			return res, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return res, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 }
 

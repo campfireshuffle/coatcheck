@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
@@ -503,6 +504,13 @@ func call(cfg *config.Config, method, path, body string, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(resp.Body)
+		var failed auth.Error // a failed sign-in says why as JSON
+		if json.Unmarshal(msg, &failed) == nil && failed.Cause != "" {
+			if failed.Detail != "" {
+				return fmt.Errorf("sign-in failed: %s (%s)", failed.Cause, failed.Detail)
+			}
+			return errors.New("sign-in failed: " + failed.Cause)
+		}
 		return errors.New(strings.TrimSpace(string(msg)))
 	}
 	if out != nil {

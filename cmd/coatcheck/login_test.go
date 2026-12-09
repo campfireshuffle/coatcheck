@@ -89,7 +89,7 @@ func TestLoginSaysWhenBrowserOpens(t *testing.T) {
 	}
 	daemon(t, cfg)
 	out, err := output(t, func() error { return login([]string{"oauth/work"}) })
-	if err == nil || !strings.HasPrefix(out, "Opening the browser to sign in to oauth/work") {
+	if err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") || !strings.HasPrefix(out, "Opening the browser to sign in to oauth/work") {
 		t.Fatalf("login = %q %v", out, err)
 	}
 }

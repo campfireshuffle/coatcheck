@@ -97,7 +97,13 @@ it also records `clientInfo.name`, which `status` shows as recent clients.
 
 Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
 issuer discovery, dynamic client registration and PKCE. The browser redirect
-comes back to `/v1/oauth/callback`.
+comes back to `/v1/oauth/callback`. That page waits, up to 45 seconds, for the
+code exchange and the saved session, then says "Signed in" or why not.
+
+- A failed sign-in returns 502 with `{cause, detail}`: one plain line and the
+  failed request, never a body, query, token or the credential store's own
+  error. The membership's `signInError` in `/v1/status` keeps it until the next
+  sign-in, a sign-out, or a change to the server's URL.
 
 - Each session is saved under a new random id. Saving the config with that id
   in the membership's `credential` is what signs it in. Renames never touch

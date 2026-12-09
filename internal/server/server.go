@@ -39,6 +39,9 @@ type Server struct {
 	// auth.Manager.Check returns it, and the checks still running.
 	upstreams map[string]error
 	checking  map[string]chan struct{}
+	// By membership: why its last sign-in to a URL failed, until it signs in
+	// or out, or the membership or its URL changes.
+	failed map[string]failedSignIn
 
 	signInsMu sync.Mutex
 	signIns   map[string]*context.CancelFunc // by membership
@@ -56,6 +59,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		cfg:        cfg,
 		upstreams:  map[string]error{},
 		checking:   map[string]chan struct{}{},
+		failed:     map[string]failedSignIn{},
 		auth:       auth.NewManager("http://" + cfg.Listen + "/v1/oauth/callback"),
 		log:        activity.NewLog(500),
 		now:        time.Now,
@@ -204,13 +208,15 @@ func requireHeader(next http.Handler) http.Handler {
 
 // profileView is one server's membership in a profile.
 type profileView struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Endpoint    string   `json:"endpoint"`
-	SignedIn    bool     `json:"signedIn"`
-	Available   bool     `json:"available,omitempty"` // usable without sign-in
-	Unavailable string   `json:"unavailable,omitempty"`
-	Clients     []string `json:"clients,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Endpoint    string `json:"endpoint"`
+	SignedIn    bool   `json:"signedIn"`
+	Available   bool   `json:"available,omitempty"` // usable without sign-in
+	Unavailable string `json:"unavailable,omitempty"`
+	// Why the last sign-in failed.
+	SignInError *auth.Error `json:"signInError,omitempty"`
+	Clients     []string    `json:"clients,omitempty"`
 }
 type serverView struct {
 	ID       string        `json:"id"`
@@ -279,6 +285,9 @@ func (s *Server) statusData() statusView {
 			membership := profileView{ID: profile.ID, Name: profile.Name, Endpoint: cfg.Endpoint(srv, profile), Clients: names}
 			s.mu.RLock()
 			upstream, checked := s.upstreams[srv.URL]
+			if failed, ok := s.failed[key]; ok && failed.url == srv.URL {
+				membership.SignInError = failed.err
+			}
 			s.mu.RUnlock()
 			signedIn, err := s.auth.State(m.Credential)
 			switch {
@@ -396,6 +405,26 @@ func (s *Server) swap(cfg *config.Config) {
 			s.check(srv.URL)
 		}
 	}
+	for key, failed := range s.failed {
+		if !signsIn(cfg, key, failed.url) {
+			delete(s.failed, key)
+		}
+	}
+}
+
+// signsIn reports whether cfg still has the membership key on rawURL.
+func signsIn(cfg *config.Config, key, rawURL string) bool {
+	for _, srv := range cfg.Servers {
+		if srv.URL != rawURL || srv.Dir != "" {
+			continue
+		}
+		for _, m := range srv.Profiles {
+			if proxy.Key(m.ID, srv.ID) == key {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // check asks rawURL to initialize without credentials, unless that is

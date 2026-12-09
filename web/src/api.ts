@@ -11,8 +11,13 @@ export type Membership = {
   available: boolean
   /** Why the server cannot be used now, such as a missing skills folder; empty when it can. */
   unavailable: string
+  /** Why the last sign-in failed, until the next one. */
+  signInError: SignInError | null
   clients: string[]
 }
+
+/** Why a sign-in failed, in the daemon's words: one plain line and an optional detail. */
+export type SignInError = { cause: string; detail: string }
 
 export type Server = { id: string; name: string; url: string; dir: string; icon: string; profiles: Membership[] }
 
@@ -60,11 +65,30 @@ async function request(method: string, path: string, body?: unknown, keepalive =
   }
 }
 
+/** A sign-in the daemon tried and could not finish. */
+export class SignInFailed extends ApiError {
+  readonly why: SignInError
+  constructor(why: SignInError) {
+    super('http', 502, why.cause)
+    this.why = why
+  }
+}
+
+const parseJSON = (s: string): unknown => {
+  try {
+    return JSON.parse(s)
+  } catch {
+    return undefined
+  }
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const text = (v: unknown) => (typeof v === 'string' ? v : '')
 const strings = (v: unknown) =>
   Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string' && s !== '') : []
 const objects = (v: unknown) => (Array.isArray(v) ? v.filter(isObject) : [])
+const signInError = (v: unknown): SignInError | null =>
+  isObject(v) && text(v.cause) ? { cause: text(v.cause), detail: text(v.detail) } : null
 
 /** Accepts any payload: a missing list is an error, never an empty one. */
 export function parseStatus(raw: unknown): Status {
@@ -84,6 +108,7 @@ export function parseStatus(raw: unknown): Status {
           signedIn: p.signedIn === true && !unavailable,
           available: p.available === true,
           unavailable,
+          signInError: signInError(p.signInError),
           clients: strings(p.clients),
         },
       ]
@@ -131,8 +156,13 @@ export const api = {
   removeProfile: (profile: string, keepalive = false) =>
     request('DELETE', `/v1/profiles/${seg(profile)}`, undefined, keepalive),
   signIn: async (profile: string, server: string) => {
-    const r = await request('POST', `/v1/sign-in/${seg(profile)}/${seg(server)}`)
-    return isObject(r) ? text(r.result) : ''
+    try {
+      const r = await request('POST', `/v1/sign-in/${seg(profile)}/${seg(server)}`)
+      return isObject(r) ? text(r.result) : ''
+    } catch (e) {
+      const why = e instanceof ApiError && e.status === 502 ? signInError(parseJSON(e.message)) : null
+      throw why ? new SignInFailed(why) : e
+    }
   },
   signOut: (profile: string, server: string, keepalive = false) =>
     request('POST', `/v1/sign-out/${seg(profile)}/${seg(server)}`, undefined, keepalive),
@@ -197,5 +227,6 @@ export function describe(e: unknown, action: string) {
   if (e instanceof ApiError && e.kind === 'offline')
     return `Couldn't ${action}: CoatCheck isn't running. Start it with \`coatcheck serve\`.`
   if (e instanceof ApiError && e.status === 404) return `Couldn't ${action}: it no longer exists.`
+  if (e instanceof SignInFailed) return `Couldn't ${action}: ${e.why.cause}.`
   return `Couldn't ${action}.`
 }
