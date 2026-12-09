@@ -63,9 +63,10 @@ elif case == 'sidebar':
     start = text.index("              <SidebarMenuItem>\n                <SidebarMenuButton className={item} isActive={selected === 'none'}")
     end = text.index('</SidebarMenuItem>\n', start) + len('</SidebarMenuItem>\n')
     path.write_text(text[:start] + text[end:])
+    mutate('AppSidebar.tsx', 'import { CircleDashedIcon, LayersIcon,', 'import { LayersIcon,')
 elif case == 'profile-menu':
     # A profile's menu has no Delete.
-    mutate('AppSidebar.tsx', "      <Separator />\n      <Item variant=\"destructive\" onSelect={() => defer('deleteProfile', profile.id, profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
+    mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" onSelect={() => defer('deleteProfile', profile.id, profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
     mutate('AppSidebar.tsx', 'SmileIcon, Trash2Icon }', 'SmileIcon }')
     mutate('AppSidebar.tsx', "import { defer } from '@/store'\n", '')
 elif case == 'context-menu':
