@@ -25,11 +25,11 @@ coatcheck status
 ```
 
 `login` opens your browser. CoatCheck keeps the tokens encrypted, with the key
-in the Keychain, and refreshes them. `status` prints each server's profile,
+in the Keychain, and refreshes them. `status` prints each server's profiles,
 sign-in state and endpoint. Before `login`, it looks like this:
 
 ```
-linear           (no profile)     not signed in  http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
+linear           -                not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
 
 ## Use it in a harness
@@ -37,9 +37,9 @@ linear           (no profile)     not signed in  http://127.0.0.1:7777/v1/mcp/de
 Add the endpoint as a Streamable HTTP server, without any credentials.
 
 ```sh
-claude mcp add --transport http linear http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
-pi mcp add linear --url http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
-codex mcp add linear --url http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
+claude mcp add --transport http linear http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+pi mcp add linear --url http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+codex mcp add linear --url http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
 
 For harnesses that read an `mcpServers` JSON file, export them all at once:
@@ -55,20 +55,22 @@ left out with `-p`, and keeps everything else. `--dry-run` shows the change;
 
 ## Profiles
 
-A profile groups servers. Each server is in one profile and has one sign-in.
-To use two accounts on the same MCP server, add it twice under two names: in
-the UI, Duplicate it and sign in to the copy.
+A profile is a tag. A server can be in any number of profiles, or none, and
+keeps one endpoint and one sign-in whatever its profiles. Renaming anything
+or changing profiles never changes a pasted endpoint.
 
 ```sh
 coatcheck profile add work
-coatcheck add linear-work https://mcp.linear.app/mcp -p work
-coatcheck login linear-work
+coatcheck add linear https://mcp.linear.app/mcp -p work -p home
 ```
 
-A server added without `-p` has no profile. Move a server by dragging its row
-to another group, with Move to in its menu, or with `coatcheck add <server> <url> -p <profile>`.
-It keeps its sign-in. Deleting a profile keeps its servers: they move to no
-profile and stay signed in. Renaming or moving keeps pasted endpoints working.
+In the UI, choose a profile in the sidebar to see its servers. Drop a row on
+a profile to add it there, or hold Option to move it out of the one you are
+in. Profiles in a row's menu does the same by keyboard. Deleting a profile
+keeps its servers.
+
+To use two accounts on the same MCP server, add it twice under two names: in
+the UI, Duplicate it and sign in to the copy.
 
 ## Skills folders
 
@@ -84,8 +86,8 @@ servers keep working. You can edit or remove the unavailable server.
 
 `http://127.0.0.1:7777/v1/admin/mcp` lets an agent manage CoatCheck. It has
 seven tools: `status`, `set_server`, `remove_server`, `sign_in`, `sign_out`,
-`set_profile` and `remove_profile`. Turn it off with `admin = false` in
-`~/.config/coatcheck/config.toml`.
+`set_profile` and `remove_profile`. Turn it off in Settings, or with
+`admin = false` in `~/.config/coatcheck/config.toml`.
 
 ## Config and state
 

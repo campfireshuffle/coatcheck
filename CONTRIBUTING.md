@@ -31,12 +31,12 @@ another check using the same ports.
 Proves the config refuses what it must and accepts what it should: listen
 addresses and ports, plain HTTP only to loopback upstreams, upstream URLs with
 a query, credentials (`user:pass@`) or a fragment, name and id rules (UUIDv7, unique 12-hex suffixes, re-rolled on a
-clash), `url` xor `dir`, one known profile per server, the split of older
-configs that list several profiles per server (stable ids, one sign-in each,
-old endpoints kept as aliases), endpoints that reach exactly one server, by
-both suffixes or an alias a move or a split left, profile icons (1 to 64
-bytes, no control characters or line breaks; complex emoji accepted), and the
-one-line refusals for older config shapes. Every URL the config accepts must
+clash), `url` xor `dir`, profiles that list existing servers once each,
+profiles as tags (any number per server, none deleted with a profile, all
+left when a server goes), endpoints that route by the server's suffix alone
+and never change with profiles, profile icons (1 to 64 bytes, no control
+characters or line breaks; complex emoji accepted), and the one-line refusal
+of any other config shape. Every URL the config accepts must
 also parse in the browser: a fixed 6,120-URL corpus (seed 42) goes through
 Node's WHATWG `URL` parser. The accepted host subset is conservative on
 purpose: IDN, underscores and digit-led final labels are refused.
@@ -92,8 +92,8 @@ waves, token expiry, restarts, logins and logouts. After every step:
 A reference client does the same OAuth steps without the product's auth code.
 Further tests cover two accounts on the same upstream, a refresh that keeps the
 access token but rotates the refresh token, logout racing a refresh or a
-sign-in, and a deleted profile whose server keeps its sign-in through both its
-new and its pasted endpoint.
+sign-in, and a deleted profile whose server keeps its sign-in and its pasted
+endpoint.
 
 ```sh
 verification/auth/run.sh -v
@@ -106,9 +106,10 @@ mutex added to the mock only; running the package without it fails setup.
 `python3 verification/auth/doctor.py` applies 66 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, logout fences,
 a new credential per sign-in, saving the session before the state refers to
-it, a sign-in that rewrites the config, deleting a sign-in the state refused, cached
-status, refresh errors, routing by server alone, the registration metadata
-and more); each must fail its named test.
+it, a sign-in or sign-out that rewrites the config over a hand edit, saving
+the running listen address instead of the file's, deleting a sign-in the state
+refused, cached status, refresh errors, routing by name, links to missing
+servers, the registration metadata and more); each must fail its named test.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
 with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
 
@@ -118,7 +119,7 @@ Proves that saving the state is the only commit point for a sign-in: a
 server is signed in exactly when the saved state names its credential,
 every credential named belongs to that server, and nothing else is
 reachable. A seeded fuzzer drives one in-process server through additions,
-removals, URL changes, moves (which must keep the sign-in), sign-outs, profile removals, servers dropped from
+removals, URL changes, profile changes (which must keep the sign-in), sign-outs, profile removals, servers dropped from
 the file by hand, reloads, restarts with and
 without signing in again, sign-ins that never committed, and proxy requests
 that refresh tokens. A scripted Keychain holds one call while requests and
@@ -127,10 +128,9 @@ several steps. After every step, the config and state on disk, the config in
 memory, the Keychain, the status API and a strict token server must agree; no
 Keychain failure may fail a change, a saved change deletes the sessions it
 dropped, including those of servers dropped by hand, nothing else is ever
-deleted, and only a change to what the config declares rewrites its file. Further tests move a server away and back
+deleted, and only a change to what the config declares rewrites its file. Further tests point a server away and back
 while the Keychain refuses to delete its sign-in, keep one item undeletable
-across changes and restarts, sign out during a refresh, move a server that
-must take a fresh id, and check that a
+across changes and restarts, sign out during a refresh, and check that a
 request to another server never waits on a change. A server test checks that
 another config sharing the Keychain never signs this one out.
 
@@ -141,10 +141,10 @@ verification/concurrency/run.sh -v
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
 verification/concurrency/doctor.py` keeps the reference on sign-out, signs out
-on a move, fails a change when a delete fails, deletes before the save,
+on a profile change, fails a change when a delete fails, deletes before the save,
 deletes sessions the change kept, deletes servers with their profile, rewrites
-the config on every save, prunes by server id instead of by sign-in, drops
-sign-ins from the saved state, and drops the per-item lock; each must fail. Run fresh seeds for a while with
+the config on a sign-out, drops sign-ins from the saved state, and drops the
+per-item lock; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance
@@ -180,14 +180,17 @@ Proves the shared controls are usable on real layouts in headless Chromium:
 hit areas of at least 40×40 px (44×44 on coarse pointers) with no overlaps,
 no sideways scrolling at 390 px, no `transition: all`, no dialog scale or
 movement under reduced motion. It also checks behaviour on a mocked
-`/v1/status`: grouping, the row, group and table menus, Move to by keyboard
-with the row moving before the daemon answers, a real pointer drag onto
-another group, Duplicate, the one-profile picker, the single icon control
-(and Icon opening its picker), the taken-name stop, the origin-change
-warning, undoable removes and profile deletes, field-specific save errors, and fuzzed
-profile icon labels that must stay inside their tile (`UI_FUZZ_SEED` repeats a
-run). `check-api.mjs` checks the request contract of `web/src/api.ts`. The
-daemon has no servers, so the run never touches the Keychain.
+`/v1/status`: the sidebar (a sheet on a phone) and what each item lists, the
+row menu and its Profiles ticks by keyboard with the count changing before
+the daemon answers, a profile's menu from ⋯ and from a right-click, real
+pointer drags onto a profile that add it and, with Option, move it,
+Duplicate, the profile picker in the dialog, the single icon control (and
+Icon opening its picker), Settings, the taken-name stop, the origin-change
+warning, undoable deletes of servers and profiles, field-specific save
+errors, and fuzzed profile icon labels that must stay inside their tile
+(`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the request contract
+of `web/src/api.ts`. The daemon has no servers, so the run never touches the
+Keychain.
 
 ```sh
 verification/ui/run.sh 17990
@@ -202,16 +205,17 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 40 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 46 broken
 variants from `git archive HEAD` and requires each to fail on its own property. It
 runs five at a time on ports 17991–17995 (about ten minutes).
 
 ### Motion
 
-Proves the grid moves smoothly. Against an in-memory API with a group longer
-than a page, Chrome drives every interaction from inside the page: regroup,
-sort, page, dialog open and close, add row, remove and Undo, a move to
-another group, a sign-in state change, and the first load. For each it collects layout-shift
+Proves the list moves smoothly. Against an in-memory API with a profile of
+over forty servers, Chrome drives every interaction from inside the page:
+choosing sidebar items, sort, dialog open and close, add row, delete and
+Undo, a sign-in state change, taking a server out of the chosen profile,
+and the first load. For each it collects layout-shift
 and long-animation-frame entries, frame intervals and every style that changes
 from frame to frame, while recording a 60 fps screencast. Then the system
 switches to dark and back. It fails on any layout shift, any frame over 50 ms,
@@ -226,7 +230,7 @@ verification/motion/run.sh 18581 [--keep DIR]
 Needs the Web UI check's agent-browser and Chrome, and ffmpeg. `--keep DIR`
 saves the screencast, its frames and the measurements.
 `verification/motion/run.sh --doctor 18581` builds six janky variants (rows
-that animate their height or blur in, a grid rebuilt on regroup, a status that
+that animate their height or blur in, a list rebuilt on each choice, a status that
 grows the row when signing in, a slow highlight, a theme switch that fades) and
 requires each to fail on its own assertion while the
 product passes. Cases run one at a time, since frame timing is what they measure
