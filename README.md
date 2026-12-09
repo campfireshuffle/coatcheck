@@ -1,0 +1,87 @@
+<p align="center"><img src="web/public/favicon.svg" width="96" height="96" alt=""></p>
+
+# CoatCheck
+
+Sign in to your MCP servers once on your Mac, then use them from any agent
+harness through a local URL.
+
+## Install
+
+```sh
+brew install campfireshuffle/tap/coatcheck
+brew services start coatcheck
+```
+
+Homebrew is the supported install. The release binaries are not notarised.
+
+## Add a server
+
+Run `coatcheck ui` and press Add server. Or use the CLI:
+
+```sh
+coatcheck add linear https://mcp.linear.app/mcp
+coatcheck login linear
+coatcheck status
+```
+
+`login` opens your browser. CoatCheck keeps the tokens in the Keychain and
+refreshes them. `status` prints each server's profiles, sign-in state and
+endpoints. Before `login`, it looks like this:
+
+```
+linear
+  (no profile)     not signed in  http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
+```
+
+## Use it in a harness
+
+Add the endpoint as a Streamable HTTP server, without any credentials.
+
+```sh
+claude mcp add --transport http linear http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
+pi mcp add linear --url http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
+codex mcp add linear --url http://127.0.0.1:7777/v1/mcp/default-000000000000/linear-a58755c853a3
+```
+
+## Profiles
+
+A profile holds one set of sign-ins. Put a server in two profiles to sign in
+to two accounts on it. Each pair gets its own endpoint.
+
+```sh
+coatcheck profile add work
+coatcheck add linear https://mcp.linear.app/mcp -p work
+coatcheck login linear/work
+```
+
+A server added without `-p` has no profile. Deleting a profile keeps its
+servers: those only in it move to no profile and stay signed in. Renaming a
+profile or server keeps pasted endpoints working.
+
+## Skills folders
+
+A server can serve a folder of [Agent Skills](https://agentskills.io/specification)
+instead of a URL. In the UI, choose Skills in Add server. Each subfolder with a
+valid `SKILL.md` is served over the MCP Skills extension. Folder servers need
+no sign-in. Folder edits appear after a restart or an explicit reload
+(`POST /v1/reload`). Other configuration changes keep the current snapshot.
+A missing folder or one with no valid skills shows as unavailable; other
+servers keep working. You can edit or remove the unavailable server.
+
+## Admin MCP
+
+`http://127.0.0.1:7777/v1/admin/mcp` lets an agent manage CoatCheck. It has
+seven tools: `status`, `set_server`, `remove_server`, `sign_in`, `sign_out`,
+`set_profile` and `remove_profile`. Turn it off with `admin = false` in
+`~/.config/coatcheck/config.toml`.
+
+## Security
+
+CoatCheck listens on loopback only. It does not yet authenticate local
+clients, so any process on your Mac can use your signed-in servers. That is
+tracked in [issue #2](https://github.com/campfireshuffle/coatcheck/issues/2).
+
+## Credits
+
+The UI is set in [Allo](https://allo.joshpuckett.me) by Josh Puckett (SIL Open Font License 1.1).
+The emoji picker is [Frimousse](https://frimousse.liveblocks.io) (MIT) with [Emojibase](https://emojibase.dev) data (MIT).

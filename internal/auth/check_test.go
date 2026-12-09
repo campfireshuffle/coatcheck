@@ -1,0 +1,202 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zalando/go-keyring"
+	"golang.org/x/oauth2"
+
+	"github.com/campfireshuffle/coatcheck/internal/config"
+)
+
+func TestCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, contentType, challenge, body string
+		status                             int
+		want                               error
+	}{
+		{"json", "application/json", "", `{"jsonrpc":"2.0","id":0,"result":{}}`, 200, nil},
+		{"stream", "text/event-stream", "", "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}\n\n", 200, nil},
+		{"oauth", "", `Bearer resource_metadata="https://example.com/m"`, "", 401, ErrSignedOut},
+		{"scope", "", `Bearer error="insufficient_scope"`, "", 403, ErrSignedOut},
+		{"no challenge", "", "", "", 401, ErrSignedOut},
+		{"forbidden", "", "", "", 403, &Error{Cause: "server returned 403"}},
+		{"basic", "", `Basic realm="x"`, "", 401, &Error{Cause: "server returned 401"}},
+		{"missing", "", "", "", 404, &Error{Cause: "server returned 404"}},
+		{"broken", "", "", "", 500, &Error{Cause: "server returned 500"}},
+		{"page", "text/html", "", "<!doctype html><p>hello", 200, &Error{Cause: "not an MCP server", Detail: "text/html"}},
+		{"rpc error", "application/json", "", `{"jsonrpc":"2.0","id":0,"error":{"code":-1}}`, 200, &Error{Cause: "not an MCP server", Detail: "application/json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "" {
+					t.Error("check sent a credential")
+				}
+				if tc.challenge != "" {
+					w.Header().Set("WWW-Authenticate", tc.challenge)
+				}
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer upstream.Close()
+			err := NewManager("http://127.0.0.1/cb").Check(context.Background(), upstream.URL)
+			if want, ok := tc.want.(*Error); ok {
+				if got, ok := err.(*Error); !ok || *got != *want {
+					t.Fatalf("Check = %#v, want %#v", err, want)
+				}
+			} else if err != tc.want {
+				t.Fatalf("Check = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckUnreachable(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	upstream.Close()
+	var got *Error
+	if !errors.As(NewManager("http://127.0.0.1/cb").Check(context.Background(), upstream.URL), &got) || got.Cause != "server unreachable" || !strings.Contains(got.Detail, "connection refused") {
+		t.Fatalf("Check = %#v", got)
+	}
+}
+
+func TestCheckTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer upstream.Close()
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var got *Error
+	if !errors.As(NewManager("http://127.0.0.1/cb").Check(ctx, upstream.URL), &got) || got.Cause != "timed out" {
+		t.Fatalf("Check = %#v", got)
+	}
+}
+
+// Causes come from error types, and details never carry provider text.
+func TestFailureCause(t *testing.T) {
+	const secret = "private-provider-secret"
+	for _, tc := range []struct {
+		err           error
+		cause, detail string
+	}{
+		{fmt.Errorf("wrapped: %w", &Error{Cause: "sign-in was refused"}), "sign-in was refused", ""},
+		{fmt.Errorf("%s: %w", secret, context.Canceled), "canceled", ""},
+		{fmt.Errorf("%s: %w", secret, context.DeadlineExceeded), "timed out", "GET a/b: HTTP 504"},
+		{&net.DNSError{Err: secret, IsTimeout: true}, "timed out", "GET a/b: HTTP 504"},
+		{fmt.Errorf("token exchange failed: %w", &oauth2.RetrieveError{ErrorCode: "invalid_client", ErrorDescription: secret, Body: []byte(secret), Response: &http.Response{StatusCode: 401}}), "token request refused", "invalid_client"},
+		{&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}, "server unreachable", "dial tcp: connection refused"},
+		{errors.New(secret), "authorization failed", "GET a/b: HTTP 504"},
+	} {
+		got, ok := failure(tc.err, "GET a/b: HTTP 504").(*Error)
+		if !ok || got.Cause != tc.cause || got.Detail != tc.detail || strings.Contains(got.Cause+got.Detail, secret) {
+			t.Errorf("failure(%v) = %#v, want %q %q", tc.err, got, tc.cause, tc.detail)
+		}
+	}
+}
+
+// oauthUpstream asks for sign-in and serves metadata as given; anything else is 404.
+func oauthUpstream(t *testing.T, metadata func(host string) string) *httptest.Server {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="http://`+r.Host+`/.well-known/oauth-protected-resource"`)
+			w.WriteHeader(401)
+		case r.URL.Path == "/.well-known/oauth-protected-resource" && metadata != nil:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, metadata(r.Host))
+		default:
+			http.Error(w, "private-provider-secret", 404)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream
+}
+
+func TestLoginFailure(t *testing.T) {
+	never := func(string) error { t.Error("committed a failed sign-in"); return nil }
+	for _, tc := range []struct {
+		name          string
+		upstream      func() string
+		keychain      error
+		cause, detail string
+	}{
+		{"broken upstream", func() string {
+			upstream := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(upstream.Close)
+			return upstream.URL
+		}, nil, "server returned 404", ""},
+		{"keychain", func() string { return "http://127.0.0.1:1" }, errors.New("locked"), "credential store unavailable", "locked"},
+		{"no resource metadata", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "authorization failed", "/register: HTTP 401"},
+		{"no authorization server", func() string {
+			return oauthUpstream(t, func(host string) string { return `{"resource":"http://` + host + `/mcp","authorization_servers":[]}` }).URL + "/mcp"
+		}, nil, "authorization failed", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keyring.MockInit()
+			if tc.keychain != nil {
+				keyring.MockInitWithError(tc.keychain)
+			}
+			t.Cleanup(keyring.MockInit)
+			err := NewManager("http://127.0.0.1/cb").Login(context.Background(), tc.upstream(), never)
+			var got *Error
+			if !errors.As(err, &got) || got.Cause != tc.cause || !strings.HasSuffix(got.Detail, tc.detail) || strings.Contains(got.Detail, "secret") {
+				t.Fatalf("Login = %#v, want %q %q", err, tc.cause, tc.detail)
+			}
+		})
+	}
+}
+
+// A 403 that is not a step-up asks for nothing the SDK can sign in to.
+func TestLoginWithoutTokenFails(t *testing.T) {
+	keyring.MockInit()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		w.WriteHeader(403)
+	}))
+	defer upstream.Close()
+	err := NewManager("http://127.0.0.1/cb").Login(context.Background(), upstream.URL, func(string) error { return nil })
+	var got *Error
+	if !errors.As(err, &got) || got.Cause != "authorization failed" {
+		t.Fatalf("Login = %v", err)
+	}
+}
+
+// Neither a check nor a sign-in sends a request to coatcheck's own listener.
+func TestCheckRefusesSelf(t *testing.T) {
+	keyring.MockInit()
+	var reached atomic.Int32
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) }))
+	defer own.Close()
+	_, port, _ := net.SplitHostPort(own.Listener.Addr().String())
+	m := NewManager(own.URL + "/v1/oauth/callback")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, host := range []string{"localhost", "127.0.0.1", "127.1.2.3"} {
+		serverURL := "http://" + host + ":" + port + "/mcp"
+		for name, err := range map[string]error{
+			"check":   m.Check(ctx, serverURL),
+			"sign-in": m.Login(ctx, serverURL, func(string) error { return nil }),
+		} {
+			if got, ok := err.(*Error); !ok || got.Cause != config.ErrSelf.Error() {
+				t.Errorf("%s %s = %#v", name, serverURL, err)
+			}
+		}
+	}
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("coatcheck's listener got %d requests", n)
+	}
+}

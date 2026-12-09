@@ -1,0 +1,176 @@
+# Architecture
+
+CoatCheck is one Go binary. `coatcheck serve` runs a single HTTP listener on
+loopback (default `127.0.0.1:7777`). It serves the MCP endpoints, the `/v1`
+management API and the embedded web UI. The CLI talks to that daemon over the
+same API.
+
+## Model
+
+The config file (`~/.config/coatcheck/config.toml`) holds two lists.
+
+- A **profile** has an `id`, a `name` and an `icon` (a short text label,
+  usually one emoji). The profile named `default` always exists, cannot be
+  removed or renamed, and reads as "No profile". Deleting another profile
+  never deletes a server: one in no other profile moves to `default` with its
+  sign-in.
+- A **server** has an `id`, a `name`, an `icon`, exactly one of `url` (an
+  upstream MCP server) or `dir` (a folder of skills), and the ids of the
+  profiles it belongs to. Every server is in at least one profile.
+
+Ids are UUIDv7, assigned by CoatCheck. Names are lowercase letters, digits and
+dashes.
+
+```toml
+[[profiles]]
+id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
+name = "work"
+icon = "💼"
+
+[[servers]]
+id = "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"
+name = "linear"
+url = "https://mcp.linear.app/mcp"
+icon = "auto"
+profiles = [{ id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b", credential = "5f0c7e2a9b8d4c6e1f3a5b7c9d0e2f41" }]
+```
+
+A membership's `credential` names its sign-in in the Keychain. Sign-in sets it;
+without one, the membership is signed out.
+
+Whether a server needs a sign-in is never stored. At startup, and when a
+server is added or moved, coatcheck sends it an `initialize` without
+credentials: an MCP answer means Ready, an OAuth challenge means it needs a
+sign-in, and anything else marks it unavailable with the reason. Reading the
+status checks unavailable servers again.
+
+Each profile/server pair is an endpoint:
+
+```
+/v1/mcp/<profile>-<pid12>/<server>-<sid12>
+```
+
+`pid12` and `sid12` are the last 12 hex digits of the ids. Only the suffixes
+route. The names are there for people and are ignored, so a rename changes the
+URL that `status` shows while URLs already pasted keep working. Suffixes are
+unique; a clash when creating an id rolls a new one.
+
+Configs in older shapes (`[servers.<name>]` tables, profiles-first files,
+profiles with `color` or `description`, servers listing bare profile ids) are refused with one line that names
+the current shape.
+
+## Request path
+
+CoatCheck is a passthrough. It does not merge servers, rename tools or parse
+responses beyond reading the JSON-RPC method for the activity log.
+
+```mermaid
+flowchart LR
+  H[Harness] -->|"POST /v1/mcp/work-…/linear-…"| G[Host/Origin guard]
+  G --> R[Route by id suffix]
+  R -->|dir server| S[Skills snapshot]
+  R -->|url server| P[Reverse proxy]
+  P -->|"token for the membership's credential"| K[(Keychain)]
+  P -->|"Authorization: Bearer …"| U[Upstream MCP server]
+```
+
+For a URL server the proxy:
+
+1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers.
+2. Rewrites scheme, host and path to the upstream URL. The harness's query
+   string passes through byte for byte. Upstream URLs with a query are refused.
+3. Adds the profile's access token, refreshing it first if needed.
+4. Streams the response back unbuffered, SSE included. It never asks for
+   compression the harness did not, so encoding and `Content-Length` pass through.
+5. Makes `Location` absolute and relays it only if it stays on the upstream's
+   origin. Otherwise it returns 502, so a redirect never lands on CoatCheck's API.
+6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
+   so upstream content never runs as a page on the UI's origin.
+
+A missing or rejected sign-in returns 503 with `coatcheck login <server>/<profile>`.
+It never returns 401, which would make the harness start its own OAuth flow.
+
+Each call is recorded in a bounded in-memory activity log. On `initialize`
+it also records `clientInfo.name`, which `status` shows as recent clients.
+
+## Sign-in and the Keychain
+
+Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
+issuer discovery, dynamic client registration and PKCE. The browser redirect
+comes back to `/v1/oauth/callback`.
+
+- Sessions live in the macOS Keychain under the service `coatcheck`, each under
+  a new random id. Saving the config with that id in the membership's
+  `credential` is what signs it in. Renames never touch the Keychain.
+- Sign-out, removal and a change of origin drop the reference from the config,
+  which signs out. Once the config is saved, coatcheck deletes exactly the
+  sessions that change dropped. A delete the Keychain refuses is logged; it
+  never fails the change, and the session stays unreachable because nothing
+  refers to it. CoatCheck never deletes a session it was not referring to, so
+  configs sharing one Keychain never sign each other out.
+- Refreshed tokens are saved straight away, so a restart keeps the newest
+  refresh token. A logout during a refresh or a sign-in wins: the late result
+  is dropped.
+- A session is bound to the upstream origin (scheme and host) it was issued
+  for. A token is never sent to a different origin, even after a hand edit.
+- The daemon reads every session once at startup. `status` answers from that
+  state and does not touch the Keychain per request.
+
+## Skills folders
+
+A server with `dir` serves a folder of [Agent Skills](https://agentskills.io/specification)
+over the MCP Skills extension (`io.modelcontextprotocol/skills`). CoatCheck
+answers these requests itself; nothing is proxied.
+
+- The folder is read at startup and on reload into an immutable snapshot, so the
+  bytes served are the bytes hashed in the manifest.
+- A skill is a subfolder with a valid `SKILL.md`. The frontmatter must pass both
+  the `skills-ref` rules and the SEP-2640 name rule. Validation is deliberately
+  conservative: rare valid shapes may be skipped, and each skipped skill is
+  logged.
+- Hidden files are skipped. Skills with symlinks, over 512 files or over 16 MiB
+  are skipped.
+- Folder servers expose no tools and need no sign-in.
+
+## The /v1 surface
+
+Every `/v1` route requires a loopback `Host` and, when present, a matching
+local `Origin`. This blocks DNS rebinding and requests from web pages.
+Mutating REST requests also need `X-Coatcheck: 1`, which a browser cannot add
+cross-origin without a CORS preflight that CoatCheck never grants.
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/v1/status` | GET | Servers, profiles, endpoints and sign-in state |
+| `/v1/profiles` | GET | Profiles and their endpoints |
+| `/v1/profiles/<ref>` | GET, PUT, DELETE | One profile; PUT takes `{name?, icon}` |
+| `/v1/servers/<ref>` | PUT, DELETE | PUT takes `{url or dir, profiles, icon?, name?}`; `?profile=` removes one membership |
+| `/v1/sign-in/<profile>/<server>` | POST | Start sign-in |
+| `/v1/sign-out/<profile>/<server>` | POST | Forget a sign-in |
+| `/v1/oauth/callback` | GET | OAuth redirect |
+| `/v1/activity` | GET | Recent calls |
+| `/v1/reload` | POST | Reload the config and skills folders |
+| `/v1/admin/mcp` | MCP | Administration |
+
+`<ref>` is a name or an id. PUT replaces the whole definition.
+
+The admin MCP endpoint is built on the official Go SDK. Its seven tools
+(`status`, `set_server`, `remove_server`, `sign_in`, `sign_out`, `set_profile`,
+`remove_profile`) call the same functions as the REST routes. Tools that can
+change URLs or forget sign-ins are marked destructive. It also serves one
+bundled skill, `coatcheck`, that explains the tools. No response carries a
+stored token. Set `admin = false` to turn it off.
+
+## Web UI
+
+The UI is a React app in `web/`, built by Vite and embedded with `go:embed`.
+It uses only the public `/v1` API. It shows servers grouped by profile or by
+server, with copy, sign-in and edit actions per row. Removing a signed-in
+membership is undoable for a few seconds before the request is sent.
+
+## Not done on purpose
+
+- **No merging.** Each endpoint is one upstream server. Combining servers or
+  renaming tools would change what the harness sees.
+- **No client configuration.** CoatCheck never edits a harness's config. You
+  paste the endpoint yourself.

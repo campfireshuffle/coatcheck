@@ -1,0 +1,282 @@
+# Contributing
+
+## Build, run, test
+
+You need Go (the version in `go.mod`) and pnpm.
+
+```sh
+make build              # web UI into web/dist, then bin/coatcheck
+bin/coatcheck serve     # the daemon on 127.0.0.1:7777
+make dev                # Vite dev server for the UI; run bin/coatcheck serve alongside
+make test               # go vet, then go test ./... with verification/auth and verification/concurrency run through their run.sh
+```
+
+Set `COATCHECK_CONFIG` to use a scratch config instead of
+`~/.config/coatcheck/config.toml`. Tests use `keyring.MockInit()` and never
+touch the real Keychain or open a browser.
+
+Releases use GoReleaser (`.goreleaser.yaml`).
+
+## Checks
+
+Each check below runs the real code against an independent reference. Most
+also have a doctor: deliberate breakages that the check must catch on the
+property it tests, not on a setup error or a timeout. Run every command from the repository
+root. Checks that bind fixed loopback ports must not run at the same time as
+another check using the same ports.
+
+### Config validation
+
+Proves the config refuses what it must and accepts what it should: listen
+addresses and ports, plain HTTP only to loopback upstreams, upstream URLs with
+a query, credentials (`user:pass@`) or a fragment, name and id rules (UUIDv7, unique 12-hex suffixes, re-rolled on a
+clash), `url` xor `dir`, at least one profile per server, profile icons (1 to 64
+bytes, no control characters or line breaks; complex emoji accepted), and the
+one-line refusals for older config shapes. Every URL the config accepts must
+also parse in the browser: a fixed 6,120-URL corpus (seed 42) goes through
+Node's WHATWG `URL` parser. The accepted host subset is conservative on
+purpose: IDN, underscores and digit-led final labels are refused.
+
+```sh
+go test -race ./internal/config -count=1
+```
+
+Needs Node.js.
+
+### Passthrough fidelity
+
+Proves that a client's transcript through CoatCheck equals its direct
+transcript, with only the header exclusions listed below.
+The official go-sdk client and server run once directly and once
+through an in-process `server.Server`. The transcript keeps request methods,
+raw queries, headers and exact bodies, response statuses, headers and exact
+JSON/SSE bytes, and what the SDK reports: results, progress, sampling and
+`list_changed` notifications. Seeds 1, 7, 42 and 20250326 shuffle the
+operations and payloads. Progress events are acknowledged through channels, so
+streaming is checked without sleeps.
+
+Request headers are compared exactly, excluding only `Authorization`, `Cookie`
+and `Origin`. Response headers are compared exactly, excluding only `Date`,
+`Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`,
+`Trailer`, `Transfer-Encoding`, `Upgrade` and any header named in `Connection`.
+`TestResponseHeaders` checks the response headers on their own.
+
+```sh
+go test ./verification/fidelity -count=1
+```
+
+Uses ports 18104 and 18105. The doctor (`TestDoctors`, part of the run) drops
+a request header, drops a response header, rewrites a body and buffers a
+progress stream. A longer run
+with fresh seeds: add `-run '^TestFreshSeeds$' -fidelity-soak=10m -timeout=12m`.
+
+### Auth and refresh
+
+Proves sign-in, refresh, restart and logout against a strict local OAuth
+server (RFC 9728 and RFC 8414 discovery, RFC 7591 registration, S256 PKCE,
+one-use rotating refresh tokens, one-second access tokens). Four seeds run 48
+operations each over 1 to 3 profiles of one server, with concurrent request
+waves, token expiry, restarts, logins and logouts. After every step:
+
+- P1: signed-in profiles get successful responses with no extra browser approvals.
+- P2: no refresh token is presented twice.
+- P3: the stored refresh token is the newest one issued.
+- P4: no access token appears in responses, headers, the activity API or logs,
+  and the harness's own `Authorization` never reaches upstream.
+- P5: each request carries its own profile's token.
+
+A reference client does the same OAuth steps without the product's auth code.
+Further tests cover two accounts on the same upstream, a refresh that keeps the
+access token but rotates the refresh token, and logout racing a refresh or a
+sign-in.
+
+```sh
+verification/auth/run.sh -v
+```
+
+Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
+mock is not safe for concurrent use, so `run.sh` builds against a copy with a
+mutex added to the mock only; running the package without it fails setup.
+`TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
+`python3 verification/auth/doctor.py` applies 22 source mutations through Go
+overlays (raw query passthrough, origin binding, persistence, logout fences,
+a new credential per sign-in, deleting a sign-in the config refused, cached status, refresh errors and more); each
+must fail its named test.
+Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
+with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
+
+### Config changes and sign-ins
+
+Proves that saving the config is the only commit point for a sign-in: a
+membership is signed in exactly when the saved config names its credential,
+every credential named belongs to that membership, and nothing else is
+reachable. A seeded fuzzer drives one in-process server through additions,
+removals, URL changes, sign-outs, profile removals, reloads, restarts with and
+without signing in again, sign-ins that never committed, and proxy requests
+that refresh tokens. A scripted Keychain holds one call while requests and
+reloads run alongside, fails one call, and refuses to delete one item for
+several steps. After every step, the config on disk and in memory, the
+Keychain, the status API and a strict token server must agree; no Keychain
+failure may fail a change, a saved change deletes the sessions it dropped,
+and nothing else is ever deleted. Further tests move a server away and back
+while the Keychain refuses to delete its sign-in, keep one item undeletable
+across changes and restarts, sign out during a refresh, and check that a
+request to another server never waits on a change. A server test checks that
+another config sharing the Keychain never signs this one out.
+
+```sh
+verification/concurrency/run.sh -v
+```
+
+`run.sh` builds against a copy of go-keyring whose mock can be scripted;
+running the package without it fails setup. `python3
+verification/concurrency/doctor.py` keeps the reference on sign-out, fails a
+change when a delete fails, deletes before the save, deletes sessions the
+change kept, and drops the per-item lock; each must fail. Run fresh seeds for a while with
+`verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
+
+### Performance
+
+Proves the proxy adds little latency and holds no resources:
+
+| Property | Limit |
+| --- | --- |
+| JSON added latency | p50 <= 0.5 ms, p99 <= 2 ms over 10,000 paired requests |
+| SSE forwarding | each of 1,000 events <= 1 ms |
+| Load | 0 errors and p99 added <= 5 ms at 50 requests/s over 30 routes |
+| Resources | no goroutine or TCP growth after 10,000 requests |
+| Idle RSS | <= 30 MB for the built daemon |
+| `/v1/status` | each call <= 20 ms on the real daemon with 30 profiles |
+
+Direct and proxied requests alternate and latency is taken from paired
+differences. The status case starts a real daemon on a config with no sign-ins; it never
+touches the Keychain.
+
+```sh
+bench/run.sh --scratch "$DIR" --port 17830
+```
+
+Takes about 40 seconds plus builds. `--port` reserves three ports from the base.
+All files go under `--scratch`. Add `--mutant`, or `--fault` with `sse`,
+`load-errors`, `resources`, `rss` or `status`, to build with a source overlay
+that breaks one limit; the run must then fail on that limit. Timings depend on
+the machine. `go test ./bench -run '^$' -bench .` runs the microbenchmarks.
+
+### Web UI
+
+Proves the shared controls are usable on real layouts in headless Chromium:
+hit areas of at least 40×40 px (44×44 on coarse pointers) with no overlaps,
+no sideways scrolling at 390 px, no `transition: all`, no dialog scale or
+movement under reduced motion. It also checks behaviour on a mocked
+`/v1/status`: grouping, menus, the profile picker by pointer
+and keyboard, the taken-name stop, the origin-change and dropped-sign-in
+warnings, undoable profile drops, field-specific save errors, and fuzzed
+profile icon labels that must stay inside their tile (`UI_FUZZ_SEED` repeats a
+run). `check-api.mjs` checks the request contract of `web/src/api.ts`. The
+daemon has no servers, so the run never touches the Keychain.
+
+```sh
+verification/ui/run.sh 17990
+```
+
+Needs pnpm, Python 3, Node 22.6+, `agent-browser` 0.45.0 and Chrome
+158.0.8127.108 (set `CHROMIUM` to its executable; download it from the
+[Chrome for Testing archive](https://googlechromelabs.github.io/chrome-for-testing/)).
+
+```sh
+npm install --global agent-browser@0.45.0
+agent-browser install
+```
+
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 36 broken
+variants from `git archive HEAD` and requires each to fail on its own property. It
+runs five at a time on ports 17991–17995 (about a minute).
+
+### Motion
+
+Proves the grid moves smoothly. Against an in-memory API with a group longer
+than a page, Chrome drives every interaction from inside the page: regroup,
+sort, page, dialog open and close, profile filter, add row, remove and Undo,
+a sign-in state change, and the first load. For each it collects layout-shift
+and long-animation-frame entries, frame intervals and every style that changes
+from frame to frame, while recording a 60 fps screencast. Then the system
+switches to dark and back. It fails on any layout shift, any frame over 50 ms,
+a 95th-percentile frame interval over 20 ms, motion on anything but transform,
+opacity and colours, a row rebuilt instead of moved, any transition during the
+theme switch, or a request leaving 127.0.0.1.
+
+```sh
+verification/motion/run.sh 18581 [--keep DIR]
+```
+
+Needs the Web UI check's agent-browser and Chrome, and ffmpeg. `--keep DIR`
+saves the screencast, its frames and the measurements.
+`verification/motion/run.sh --doctor 18581` builds six janky variants (rows
+that animate their height or blur in, a grid rebuilt on regroup, a status that
+grows the row when signing in, a slow highlight, a theme switch that fades) and
+requires each to fail on its own assertion while the
+product passes. Cases run one at a time, since frame timing is what they measure
+(about two minutes).
+
+### Skills
+
+Proves a folder server works for an MCP host. The fixture folder is served by a
+real `server.Server`. The pinned official conformance suite
+(`@modelcontextprotocol/conformance@0.2.0-alpha.12`) runs the three SEP-2640
+Skills scenarios at revisions 2025-11-25 and 2026-07-28. A host probe then
+follows the documented loading path: `server/discover`, `skills/list` (at most
+100), `skills/get`, and reads every manifest file, checking size, SHA-256 and
+frontmatter against the folder on disk. `run.sh` then breaks one digest in a
+copy of the tree and requires the probe to fail.
+
+```sh
+verification/skills/run.sh
+```
+
+Needs Node.js and rsync; uses port 18108.
+
+### Skill validation differential
+
+Proves `skills.Load` accepts only skills that the reference validator
+(`skills-ref` at a pinned commit, run through `uv`) and the SEP-2640 name rule
+both accept, and that it accepts ordinary skills. Inputs are fixed edge cases
+(hyphens, lengths, Unicode and NFKC names, BOM/CRLF, YAML anchors, merges,
+duplicate keys, tabs), realistic skills, and 1,000 seeded random cases.
+`run.sh` then removes the unknown-field guard and the SEP-2640 rule in copies of
+the tree; each must be caught.
+
+```sh
+verification/skills/differential/run.sh
+```
+
+Needs uv, Node.js and rsync. This is a subset check, not equivalence: CoatCheck
+counts description limits in UTF-8 bytes, requires visible ASCII in
+descriptions and reads only `SKILL.md`, so some rare valid skills are skipped.
+
+### Admin MCP
+
+Proves `/v1/admin/mcp` against the pinned official conformance suite: tool and
+resource listing, DNS-rebinding protection, the Skills scenarios, legacy
+initialization and the stateless transport scenarios, at 2025-11-25 and
+2026-07-28. Four probes need diagnostic tools the product does not have; the
+check accepts exactly those four "Not testable" results and fails on any other
+failure or warning. Product tests in `internal/server` cover the seven tools,
+their schemas and annotations, and that REST and MCP share each operation.
+
+```sh
+go test ./verification/admin -count=1 -v
+```
+
+Needs Node.js; uses port 18109.
+
+## Credits
+
+The web UI bundles and serves these locally:
+
+- [Allo](https://allo.joshpuckett.me) by Josh Puckett (https://joshpuckett.me),
+  SIL Open Font License 1.1. Copyright 2026 Josh Puckett; Copyright (c) 2016
+  The Inter Project Authors. The licence ships as `/fonts/OFL.txt`.
+- [Frimousse](https://frimousse.liveblocks.io), the emoji picker, MIT License,
+  Copyright (c) 2025 Liveblocks.
+- [Emojibase](https://emojibase.dev) emoji data, MIT License, Copyright (c)
+  2017-2019 Miles Johnson.

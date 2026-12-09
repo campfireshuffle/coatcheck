@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Usage: doctor.sh PORT
+# Shows the motion check rejects jank: one mutant per kind of motion must fail on its own
+# assertion, and the committed product must pass.
+set -euo pipefail
+checks=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$checks/../.." && pwd)
+port=${1:-17991}
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/coatcheck-motion-doctor.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+start=$SECONDS
+# The assertion each mutant must fail.
+expect() {
+  case $1 in
+    height) echo 'property add row' ;;
+    rerender) echo 'rows-replaced regroup' ;;
+    status-shift) echo 'shift sign-in state' ;;
+    filter) echo 'property add row' ;;
+    slow-colour) echo 'colour-duration remove and undo' ;;
+    theme-fade) echo 'transitions theme switch' ;;
+  esac
+}
+cases=(fixed height rerender status-shift filter slow-colour theme-fade)
+for case_name in "${cases[@]}"; do
+  mkdir "$scratch/$case_name"
+  git -C "$root" archive HEAD web | tar -x -C "$scratch/$case_name"
+  python3 - "$scratch/$case_name/web/src" "$case_name" <<'PY'
+import pathlib, sys
+src, case = pathlib.Path(sys.argv[1]), sys.argv[2]
+
+def mutate(name, old, new):
+    path = src / name
+    text = path.read_text()
+    assert text.count(old) == 1, (name, old)
+    path.write_text(text.replace(old, new))
+
+if case == 'height':
+    # Rows grow open instead of fading in.
+    mutate('Grid.tsx', "animate: { opacity: 1 } }", "animate: { opacity: 1, height: 56 } }")
+    mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, height: 0 } : false")
+elif case == 'rerender':
+    # A new grouping builds a new grid, so no row can glide to its new place.
+    mutate('App.tsx', '<Grid status={rows} grouping={grouping} />', '<Grid key={grouping} status={rows} grouping={grouping} />')
+elif case == 'status-shift':
+    # A ready row's status is taller than a Sign in button, so signing in pushes the rows below.
+    mutate('shared.tsx', 'inline-flex h-10 max-w-full', 'inline-flex h-16 max-w-full')
+elif case == 'filter':
+    # Rows come into focus from a blur.
+    mutate('Grid.tsx', "animate: { opacity: 1 } }", "animate: { opacity: 1, filter: 'blur(0px)' } }")
+    mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, filter: 'blur(4px)' } : false")
+elif case == 'slow-colour':
+    # A row's open-menu highlight fades in over 300 ms instead of at once.
+    mutate('components/ui/table.tsx', 'border-b transition-colors hover:bg-muted/50', 'border-b transition-colors duration-300 hover:bg-muted/50')
+elif case == 'theme-fade':
+    # A system theme switch cross-fades every colour to the new theme.
+    mutate('index.css', '.theme-switch, .theme-switch * {\n    transition: none !important;\n}\n', '')
+PY
+done
+run() {
+  local status=0
+  COATCHECK_UI_SOURCE="$scratch/$1" "$checks/run.sh" "$2" > "$scratch/$1.log" 2>&1 || status=$?
+  echo "$status" > "$scratch/$1.status"
+}
+# One at a time: frame timing is the thing measured, so no case may load the machine for another.
+for case_name in "${cases[@]}"; do run "$case_name" "$port"; done
+for case_name in "${cases[@]}"; do
+  status=$(cat "$scratch/$case_name.status")
+  echo "=== $case_name: exit $status ==="
+  grep -E '^(FAIL|PASS)' "$scratch/$case_name.log" || true
+  if [[ $case_name == fixed ]]; then
+    if [[ $status != 0 ]]; then cat "$scratch/$case_name.log"; exit 1; fi
+  elif [[ $status != 1 ]] || ! grep -q "^FAIL $(expect "$case_name")" "$scratch/$case_name.log"; then
+    cat "$scratch/$case_name.log"
+    echo "Doctor expected a '$(expect "$case_name")' failure, not an infrastructure failure" >&2
+    exit 1
+  fi
+done
+printf 'PASS motion doctor: %s mutants rejected; current product accepted (%ss)\n' "$((${#cases[@]} - 1))" "$((SECONDS - start))"
