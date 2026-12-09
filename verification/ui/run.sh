@@ -149,8 +149,10 @@ for mode in normal reduced; do
   ab eval "$layout" > "$scratch/$mode-layout.json"
   ab eval --stdin < "$checks/check-ui.js" > "$scratch/$mode.json"
   # Real key presses: open Add server (no profile preselected) and drive the profile picker.
-  # Each reading waits for the popover's and dialog's animations, so focus has settled.
-  settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))'
+  # Each reading waits for the popover's and dialog's animations, then for a closed one to
+  # unmount, which is when focus moves back.
+  settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
+    for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
   state() { ab eval "(async () => { $settle; const active = document.activeElement; return JSON.stringify({focus: active.dataset.picker || (active.matches('input, [cmdk-list]') ? active.dataset.slot : active.textContent.trim()),
     open: Boolean(document.querySelector('[data-slot=popover-content]')), dialog: Boolean(document.querySelector('[data-slot=dialog-content]')),
     chips: [...document.querySelectorAll('[data-picker=profiles] [data-slot=badge]')].map(el => el.lastChild.textContent.trim())}) })()"; }
