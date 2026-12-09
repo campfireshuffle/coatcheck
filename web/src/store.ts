@@ -2,31 +2,45 @@ import { useSyncExternalStore } from 'react'
 import { QueryClient } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
-import { api, describe, freeName, isFallback, specOf, type Profile, type Server, type Status } from '@/api'
+import { api, describe, freeName, specOf, type Profile, type Server, type Status } from '@/api'
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
 
 export const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ['status'] })
 
 /**
- * Moves the server, and its sign-in, to another profile. The row goes there at once; a failed
- * move puts it back.
+ * Sets the server's profiles. The sidebar and the list change at once; a failed request puts
+ * them back. `done` is the toast for success.
  */
-export async function move(server: Server, to: Profile) {
+export async function setProfiles(server: Server, profiles: string[], done: string) {
   await queryClient.cancelQueries({ queryKey: ['status'] })
   queryClient.setQueryData<Status>(['status'], (status) =>
-    status && { ...status, servers: status.servers.map((s) => (s.id === server.id ? { ...s, profile: to.id } : s)) },
+    status && {
+      ...status,
+      servers: status.servers.map((s) => (s.id === server.id ? { ...s, profiles } : s)),
+      profiles: status.profiles.map((p) => ({
+        ...p,
+        servers: profiles.includes(p.id) ? [...new Set([...p.servers, server.id])] : p.servers.filter((id) => id !== server.id),
+      })),
+    },
   )
   try {
-    await api.setServer(server.id, specOf(server, to.id))
-    toast.success(isFallback(to) ? `Moved ${server.name} out of its profile` : `Moved ${server.name} to ${to.name}`)
+    await api.setServer(server.id, specOf(server, profiles))
+    toast.success(done)
   } catch (e) {
-    toast.error(describe(e, `move ${server.name}`))
+    toast.error(describe(e, `change the profiles of ${server.name}`))
   }
   await refreshStatus()
 }
 
-/** Adds a copy of the server in the same profile, signed out, under the next free name. */
+/** Adds the server to `to`; with `from`, takes it out of that one too, so it moves. */
+export function tag(server: Server, to: Profile, from?: Profile) {
+  const kept = server.profiles.filter((id) => id !== from?.id && id !== to.id)
+  const verb = from && server.profiles.includes(from.id) ? `Moved ${server.name} to` : `Added ${server.name} to`
+  return setProfiles(server, [...kept, to.id], `${verb} ${to.name}`)
+}
+
+/** Adds a copy of the server in the same profiles, signed out, under the next free name. */
 export async function duplicate(server: Server) {
   const status = queryClient.getQueryData<Status>(['status'])
   const name = status ? freeName(status, server.name) : `${server.name}-2`

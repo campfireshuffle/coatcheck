@@ -19,7 +19,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
 import { profileDialog, type ProfileRequest } from '@/dialogs'
-import { copyText, noAutofill, ProfileIcon } from '@/shared'
+import { noAutofill, ProfileIcon } from '@/shared'
 import { queryClient, refreshStatus } from '@/store'
 
 // The picker and its data load the first time it opens.
@@ -49,20 +49,6 @@ function openPicker(e: Event) {
   tile?.click()
 }
 
-/** After a rename every endpoint of the profile changes; offer them once, never stored. */
-function endpointsUpdated(profile: Profile) {
-  toast.success('Endpoints updated', {
-    action: {
-      label: 'Copy all',
-      onClick: () =>
-        void api.profileEndpoints(profile.id).then(
-          (json) => copyText(json, `${profile.name} endpoints`),
-          (e) => toast.error(describe(e, `copy ${profile.name} endpoints`)),
-        ),
-    },
-  })
-}
-
 function ProfileForm({ status, request }: { status: Status; request: ProfileRequest }) {
   const editing = request.profile ? status.profiles.find((p) => p.id === request.profile) : undefined
   const [name, setName] = useState(editing?.name ?? '')
@@ -76,10 +62,9 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
       await refreshStatus()
       return queryClient.getQueryData<Status>(['status'])?.profiles.find((p) => p.name === next)
     },
-    onSuccess: (saved, next) => {
+    onSuccess: (_, next) => {
       profileDialog.close()
-      if (editing && saved && next !== editing.name) endpointsUpdated(saved)
-      else toast.success(editing ? `Saved ${next}` : `Created ${next}`)
+      toast.success(editing ? `Saved ${next}` : `Created ${next}`)
     },
     onError: (e, next) => {
       const field = e instanceof ApiError && e.status === 400

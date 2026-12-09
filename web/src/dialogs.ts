@@ -57,10 +57,12 @@ function slot<T>() {
   }
 }
 
-/** Add a server to a profile, or edit one by ID. */
-export type ServerRequest = { server?: string; profile: string }
+/** Add a server in some profiles, or edit one by ID. */
+export type ServerRequest = { server?: string; profiles: string[] }
 export const serverDialog = slot<ServerRequest>()
 
 /** Create a profile, or edit one by ID; `icon` opens straight onto its icon. */
 export type ProfileRequest = { profile?: string; icon?: boolean }
 export const profileDialog = slot<ProfileRequest>()
+
+export const settingsDialog = slot<object>()

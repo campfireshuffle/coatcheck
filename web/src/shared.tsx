@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, isFallback, SignInFailed, type Profile, type Server } from '@/api'
+import { api, describe, SignInFailed, type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -45,15 +45,6 @@ export async function copyText(text: string, what: string) {
   }
 }
 
-/** Copies the profile's endpoints JSON exactly as GET /v1/profiles/<id> returns it. */
-export function useCopyAll(profile: Pick<Profile, 'id' | 'name'>) {
-  return useMutation({
-    mutationFn: () => api.profileEndpoints(profile.id),
-    onSuccess: (json) => void copyText(json, `${profile.name} endpoints`),
-    onError: (e) => toast.error(describe(e, `copy ${profile.name} endpoints`)),
-  })
-}
-
 /** An icon button that copies; its accessible name always says "Copy". */
 export function CopyButton({ text, what, variant = 'ghost' }: { text: string; what: string; variant?: 'ghost' | 'outline' }) {
   const [done, setDone] = useState(false)
@@ -87,9 +78,6 @@ export const noAutofill = {
   'data-bwignore': true,
   'data-form-type': 'other',
 } as const
-
-/** A profile's name as people read it. */
-export const profileName = (p: { name: string }) => (isFallback(p) ? 'No profile' : p.name)
 
 /** Starts a browser sign-in; the request resolves once the user finishes in the browser. */
 export function useSignIn(server: Server) {

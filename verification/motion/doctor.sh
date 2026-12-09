@@ -14,7 +14,7 @@ start=$SECONDS
 expect() {
   case $1 in
     height) echo 'property add row' ;;
-    rerender) echo 'rows-replaced regroup' ;;
+    rerender) echo 'rows-replaced select' ;;
     status-shift) echo 'row-motion sign-in state' ;;
     filter) echo 'property add row' ;;
     slow-colour) echo 'colour-duration remove and undo' ;;
@@ -40,8 +40,8 @@ if case == 'height':
     mutate('Grid.tsx', "animate: { opacity: 1 } }", "animate: { opacity: 1, height: 56 } }")
     mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, height: 0 } : false")
 elif case == 'rerender':
-    # A new grouping builds a new grid, so no row can glide to its new place.
-    mutate('App.tsx', '<Grid status={rows} grouping={grouping} setGrouping={setGrouping} />', '<Grid key={grouping} status={rows} grouping={grouping} setGrouping={setGrouping} />')
+    # A new selection builds a new list, so no row can glide to its new place.
+    mutate('App.tsx', '<Grid servers={listed}', '<Grid key={shown} servers={listed}')
 elif case == 'status-shift':
     # A ready row's status is taller than a Sign in button, so signing in pushes the rows below.
     mutate('shared.tsx', 'inline-flex h-10 max-w-full', 'inline-flex h-16 max-w-full')

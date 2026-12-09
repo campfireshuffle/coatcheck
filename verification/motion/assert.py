@@ -21,8 +21,8 @@ def read(name):
     return json.loads(value) if isinstance(value, str) else value
 
 
-INTERACTIONS = ['regroup none', 'regroup profile', 'sort', 'sort back', 'page', 'page back',
-                'dialog open', 'dialog close', 'add row', 'remove and undo', 'sign-in state', 'move']
+INTERACTIONS = ['select example', 'select All servers', 'sort', 'sort back',
+                'dialog open', 'dialog close', 'add row', 'remove and undo', 'sign-in state', 'untag']
 # Movement, enter, exit and scale use only these.
 MOTION = {'transform', 'translate', 'scale', 'rotate', 'opacity'}
 # Hover and press states may also change paint-only colour, briefly.
@@ -57,8 +57,8 @@ for name in INTERACTIONS:
         glides = sorted({el for found in (r['properties'], r['declared']) for p in ('transform', 'translate')
                          for el in found.get(p, []) if el.startswith('tr[')})
         check(not glides, f"row-motion {name}: rows moved {glides}")
-    # A row that only regroups, sorts or pages stays the same row; a removed one may come back new.
-    if name.startswith(('regroup', 'sort', 'page')):
+    # A row that stays through a selection or a sort stays the same row; a removed one may come back new.
+    if name.startswith(('select', 'sort')):
         check(not r['replaced'], f"rows-replaced {name}: {r['replaced']} rows rebuilt instead of moved")
     print(f"{name}: {r['ms']} ms, {r['frames']} frames, p95 {r['p95Frame']} ms, max {r['maxFrame']} ms, "
           f"shifts {len(r['shifts'])}, motion on {sorted(r['properties'])}")

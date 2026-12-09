@@ -1,15 +1,15 @@
 // Client for the CoatCheck /v1 API.
 // No path aliases here: verification/ui/check-api.mjs imports this file directly.
 
-/** A server: one profile, one endpoint, one sign-in. */
+/** A server: one endpoint, one sign-in, in any number of profiles. */
 export type Server = {
   id: string
   name: string
   url: string
   dir: string
   icon: string
-  /** The ID of its profile. */
-  profile: string
+  /** The IDs of its profiles. */
+  profiles: string[]
   endpoint: string
   signedIn: boolean
   /** Usable without sign-in (a skills folder). */
@@ -24,17 +24,10 @@ export type Server = {
 /** Why a sign-in failed, in the daemon's words: one plain line and an optional detail. */
 export type SignInError = { cause: string; detail: string }
 
-export type Profile = {
-  id: string
-  name: string
-  icon: string
-  servers: { id: string; name: string; endpoint: string }[]
-}
+/** A tag: the IDs of the servers in it. */
+export type Profile = { id: string; name: string; icon: string; servers: string[] }
 
-/** The profile that is never deleted. It holds the servers in no other profile, and reads as none. */
-export const isFallback = (p: { name: string }) => p.name === 'default'
-
-export type Status = { listen: string; config: string; profiles: Profile[]; servers: Server[] }
+export type Status = { listen: string; config: string; state: string; admin: boolean; profiles: Profile[]; servers: Server[] }
 
 /** HTTP errors retain the daemon's validation message for field-level feedback. */
 export class ApiError extends Error {
@@ -108,7 +101,7 @@ export function parseStatus(raw: unknown): Status {
         url: text(s.url),
         dir: text(s.dir),
         icon: text(s.icon),
-        profile: text(s.profile),
+        profiles: strings(s.profiles),
         endpoint: text(s.endpoint),
         signedIn: s.signedIn === true && !unavailable,
         available: s.available === true,
@@ -125,17 +118,16 @@ export function parseStatus(raw: unknown): Status {
             id: text(p.id),
             name: text(p.name),
             icon: text(p.icon),
-            servers: objects(p.servers)
-              .map((s) => ({ id: text(s.id), name: text(s.name), endpoint: text(s.endpoint) }))
-              .filter((s) => s.id && s.endpoint),
+            servers: strings(p.servers),
           },
         ]
       : [],
   )
-  return { listen: text(raw.listen), config: text(raw.config), profiles, servers }
+  return { listen: text(raw.listen), config: text(raw.config), state: text(raw.state), admin: raw.admin !== false, profiles, servers }
 }
 
-export type ServerSpec = { name?: string; url?: string; dir?: string; icon?: string; profile: string }
+/** `profiles` replaces the server's profiles; leaving it out keeps them. */
+export type ServerSpec = { name?: string; url?: string; dir?: string; icon?: string; profiles?: string[] }
 export type ProfileSpec = { name?: string; icon: string }
 
 const seg = encodeURIComponent
@@ -143,13 +135,7 @@ const seg = encodeURIComponent
 // Targets are IDs, so a rename elsewhere never redirects a request.
 export const api = {
   status: async () => parseStatus(await request('GET', '/v1/status')),
-  /** The profile's endpoints exactly as the daemon serves them. */
-  profileEndpoints: async (profile: string) => {
-    const raw = await request('GET', `/v1/profiles/${seg(profile)}`)
-    if (!isObject(raw) || !Array.isArray(raw.servers)) throw new ApiError('shape')
-    return JSON.stringify(raw, null, 2)
-  },
-  /** Creates or replaces a server: exactly one of url / dir, its icon and its profile. A new profile moves it, with its sign-in. */
+  /** Creates or replaces a server: exactly one of url / dir, its icon and its profiles. */
   setServer: (server: string, spec: ServerSpec) => request('PUT', `/v1/servers/${seg(server)}`, spec),
   removeServer: (server: string, keepalive = false) => request('DELETE', `/v1/servers/${seg(server)}`, undefined, keepalive),
   /** Creates or replaces a profile; `name` renames it. */
@@ -166,6 +152,13 @@ export const api = {
     }
   },
   signOut: (server: string, keepalive = false) => request('POST', `/v1/sign-out/${seg(server)}`, undefined, keepalive),
+  setSettings: (settings: { admin: boolean }) => request('PUT', '/v1/settings', settings),
+}
+
+/** The mcpServers JSON that `coatcheck export` prints, for these servers. */
+export function mcpJSON(servers: Server[]) {
+  const entries = [...servers].sort((a, b) => (a.name < b.name ? -1 : 1)).map((s) => [s.name, { type: 'http', url: s.endpoint }])
+  return JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2) + '\n'
 }
 
 /** Lowercase letters, digits and dashes, and not something that reads as an ID. */
@@ -185,11 +178,11 @@ export function origin(url: string) {
 export const clearsSignIn = (server: Server, spec: ServerSpec) =>
   !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
 
-/** The spec that recreates the server as it is, in `profile`. */
-export const specOf = (server: Server, profile = server.profile): ServerSpec => ({
+/** The spec that recreates the server as it is, in `profiles`. */
+export const specOf = (server: Server, profiles = server.profiles): ServerSpec => ({
   ...(server.dir ? { dir: server.dir } : { url: server.url }),
   icon: server.icon,
-  profile,
+  profiles,
 })
 
 /** name-2, name-3 and so on: the first name no server has. */
@@ -210,7 +203,7 @@ export type Plan =
 export function planServer(
   status: Status,
   editing: Server | undefined,
-  form: { name: string; kind: 'url' | 'dir'; address: string; profile: string },
+  form: { name: string; kind: 'url' | 'dir'; address: string; profiles: string[] },
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
@@ -230,7 +223,7 @@ export function planServer(
   return {
     kind: 'save',
     target: editing?.id ?? form.name,
-    spec: { ...(renamed ? { name: form.name } : {}), ...source, ...(editing ? { icon: editing.icon } : {}), profile: form.profile },
+    spec: { ...(renamed ? { name: form.name } : {}), ...source, ...(editing ? { icon: editing.icon } : {}), profiles: form.profiles },
   }
 }
 

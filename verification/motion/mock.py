@@ -17,29 +17,23 @@ def uid(n):
     return '01900000-0000-7000-8000-%012x' % n
 
 
-PROFILES = [(uid(0xa001), 'example', ''), (uid(0xa002), 'work', '💼'), (uid(0xa003), 'research', '🧪')]
-# work holds more than a page of servers; example a few; research none.
+PROFILES = [(uid(0xa001), 'example', '🧭'), (uid(0xa002), 'work', '💼'), (uid(0xa003), 'research', '🧪')]
+# work holds many servers; example a few; research none.
 servers = []
 for i in range(43):
     servers.append({'id': uid(0xb000 + i), 'name': f'svc-{i:02d}', 'url': f'https://mcp{i}.example.com/mcp',
-                    'profile': PROFILES[1][0], 'signedIn': i % 3 == 0})
+                    'profiles': [PROFILES[1][0]], 'signedIn': i % 3 == 0})
 for i, name in enumerate(['alpha', 'demo', 'notes']):
     servers.append({'id': uid(0xc000 + i), 'name': name, 'url': f'https://{name}.example.com/mcp',
-                    'profile': PROFILES[0][0], 'signedIn': False})
+                    'profiles': [PROFILES[0][0], PROFILES[1][0]] if name == 'alpha' else [PROFILES[0][0]], 'signedIn': False})
 profiles = [{'id': pid, 'name': name, 'icon': icon} for pid, name, icon in PROFILES]
 
 
-def endpoint(server, profile):
-    return f'http://127.0.0.1:{port}/v1/mcp/{profile["name"]}-{profile["id"][-12:]}/{server["name"]}-{server["id"][-12:]}'
-
-
 def status():
-    by_id = {p['id']: p for p in profiles}
-    out_servers = [{'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profile': s['profile'],
-                    'endpoint': endpoint(s, by_id[s['profile']]), 'signedIn': s['signedIn']} for s in servers]
-    out_profiles = [{**p, 'servers': [{'id': s['id'], 'name': s['name'], 'endpoint': endpoint(s, p)}
-                                      for s in servers if s['profile'] == p['id']]} for p in profiles]
-    return {'listen': f'127.0.0.1:{port}', 'config': '', 'profiles': out_profiles, 'servers': out_servers}
+    out_servers = [{'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profiles': s['profiles'],
+                    'endpoint': f'http://127.0.0.1:{port}/v1/mcp/{s["name"]}-{s["id"][-12:]}', 'signedIn': s['signedIn']} for s in servers]
+    out_profiles = [{**p, 'servers': [s['id'] for s in servers if p['id'] in s['profiles']]} for p in profiles]
+    return {'listen': f'127.0.0.1:{port}', 'config': '', 'state': '', 'admin': True, 'profiles': out_profiles, 'servers': out_servers}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -69,8 +63,6 @@ class Handler(SimpleHTTPRequestHandler):
         path, _ = self.parts()
         if path == ['v1', 'status']:
             return self.reply(200, status())
-        if path[:2] == ['v1', 'profiles']:
-            return self.reply(200, next(p for p in status()['profiles'] if p['id'] == path[2]))
         if path[0] != 'assets' and not (dist / '/'.join(path)).is_file():
             self.path = '/index.html'
         return super().do_GET()
@@ -81,11 +73,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path[:2] == ['v1', 'servers']:
             server = next((s for s in servers if s['id'] == path[2]), None)
             if server is None:
-                server = {'id': uid(0xd000 + len(servers)), 'name': path[2], 'profile': PROFILES[0][0], 'signedIn': False}
+                server = {'id': uid(0xd000 + len(servers)), 'name': path[2], 'profiles': [], 'signedIn': False}
                 servers.append(server)
             server['name'] = spec.get('name', server['name'])
             server['url'] = spec.get('url', '')
-            server['profile'] = spec.get('profile') or server['profile']
+            server['profiles'] = spec.get('profiles', server['profiles'])
         elif path[:2] == ['v1', 'profiles']:
             profile = next((p for p in profiles if p['id'] == path[2]), None)
             if profile is None:

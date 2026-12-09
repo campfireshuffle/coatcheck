@@ -172,13 +172,14 @@
   }
   const idle = async () => { await watch()() }
 
-  const regroup = async to => {
-    const menu = await openMenu(document.querySelector('thead [aria-label^="Group by"]'))
-    menuItem(menu, to).click()
-    await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
+  // Choosing a sidebar item: rows that stay glide to their place, the rest come and go.
+  const choose = async label => {
+    const item = [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => b.textContent.trim().startsWith(label))
+    item.click()
+    await until(() => document.querySelector('[data-title]')?.textContent.trim() === (label === 'All servers' ? 'All servers' : label))
   }
   await idle()
-  for (const to of ['None', 'Profile']) await measure(`regroup ${to.toLowerCase()}`, () => regroup(to))
+  for (const to of ['example', 'All servers']) await measure(`select ${to}`, () => choose(to))
 
   const sortButton = () => [...document.querySelectorAll('thead button')].find(b => b.textContent.trim() === 'Name')
   await measure('sort', async () => {
@@ -194,18 +195,6 @@
     await until(() => button.closest('th').getAttribute('aria-sort') === 'ascending')
   })
 
-  const pager = label => document.querySelector(`[data-pager="work"] [aria-label="${label}"]`)
-  await measure('page', async () => {
-    if (!pager('Next page')) return false
-    pager('Next page').click()
-    await until(() => document.querySelector('[data-pager="work"]')?.textContent.includes('21'))
-  })
-  await measure('page back', async () => {
-    if (!pager('Previous page')) return false
-    pager('Previous page').click()
-    await until(() => document.querySelector('[data-pager="work"]')?.textContent.includes('1–20'))
-  })
-
   await measure('dialog open', async () => {
     document.querySelector('header [aria-label="Add server"]').click()
     await until(dialog)
@@ -213,8 +202,9 @@
   await idle()
   await measure('dialog close', closeDialog)
 
-  const research = await until(() => document.querySelector('[aria-label="Add server to research"]'))
-  research.click()
+  await choose('research')
+  await idle()
+  document.querySelector('header [aria-label="Add server"]').click()
   await until(dialog)
   await idle()
   type(dialog().querySelector('#name'), 'zeta')
@@ -227,7 +217,7 @@
   const alpha = '01900000-0000-7000-8000-00000000c000'
   await measure('remove and undo', async () => {
     const menu = await openMenu(row(alpha).querySelector('[aria-label^="Actions for alpha"]'))
-    menuItem(menu, 'Remove').click()
+    menuItem(menu, 'Delete server').click()
     await gone(() => row(alpha))
     const undo = await until(() => [...document.querySelectorAll('[data-sonner-toast] button')].find(b => b.textContent.trim() === 'Undo'))
     undo.click()
@@ -239,22 +229,21 @@
     await until(() => row(alpha)?.querySelector('[data-status="signedIn"]'), 8000)
   })
 
-  // Move to research: the row glides from example into the research group.
-  await measure('move', async () => {
+  // Untag in work: alpha leaves work's list, and the rows below glide up.
+  await choose('work')
+  await idle()
+  await measure('untag', async () => {
     const menu = await openMenu(row(alpha).querySelector('[aria-label="Actions for alpha"]'))
     const sub = menu.querySelector('[data-slot="dropdown-menu-sub-trigger"]')
     sub.focus()
     press(sub, 'ArrowRight')
-    const moveMenu = await until(() => document.querySelector('[data-slot="dropdown-menu-sub-content"][data-state="open"]'))
-    const research = [...moveMenu.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === 'research')
-    research.focus()
-    press(research, 'Enter')
+    const tags = await until(() => document.querySelector('[data-slot="dropdown-menu-sub-content"][data-state="open"]'))
+    const work = [...tags.querySelectorAll('[role="menuitemcheckbox"]')].find(el => el.textContent.trim().endsWith('work'))
+    work.focus()
+    press(work, 'Enter')
+    await gone(() => row(alpha))
+    press(document.querySelector('[data-slot="dropdown-menu-sub-content"]') ?? document.body, 'Escape')
     await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
-    await until(() => {
-      let tr = row(alpha)
-      while (tr && !tr.dataset.group) tr = tr.previousElementSibling
-      return tr?.dataset.group === 'research'
-    })
   })
   return results
 })()

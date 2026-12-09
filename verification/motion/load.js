@@ -8,7 +8,7 @@
     requestAnimationFrame(() => requestAnimationFrame(() => { observer.disconnect(); resolve(observer.takeRecords()) }))
   })
   await document.fonts.ready
-  for (let i = 0; i < 600 && !document.querySelector('[data-group]'); i++) await new Promise(requestAnimationFrame)
+  for (let i = 0; i < 600 && !document.querySelector('[data-row]'); i++) await new Promise(requestAnimationFrame)
   for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame)
   const shifts = await entries('layout-shift')
   const loafs = await entries('long-animation-frame')

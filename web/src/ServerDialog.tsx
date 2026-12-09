@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { api, ApiError, clearsSignIn, describe, isFallback, planServer, type Server, type ServerSpec, type Status } from '@/api'
+import { api, ApiError, clearsSignIn, describe, planServer, type Profile, type Server, type ServerSpec, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,14 +14,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { serverDialog, touch, type ServerRequest } from '@/dialogs'
-import { noAutofill, ProfileIcon, profileName } from '@/shared'
+import { noAutofill, ProfileIcon } from '@/shared'
 import { isDeleting, refreshStatus, usePending } from '@/store'
 
 type Kind = 'url' | 'dir'
@@ -44,10 +44,10 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   const [name, setName] = useState(editing?.name ?? '')
   const [kind, setKind] = useState<Kind>(editing?.dir ? 'dir' : 'url')
   const [address, setAddress] = useState(editing ? editing.dir || editing.url : '')
-  const [profile, setProfile] = useState(request.profile)
+  const [chosen, setChosen] = useState(request.profiles)
   const [problem, setProblem] = useState<Problem>(null)
   const profiles = status.profiles.filter((p) => !isDeleting(pending, p.id))
-  const spec: ServerSpec = kind === 'url' ? { url: address.trim(), profile } : { dir: address.trim(), profile }
+  const spec: ServerSpec = kind === 'url' ? { url: address.trim() } : { dir: address.trim() }
   const warn = editing !== undefined && clearsSignIn(editing, spec)
   const verb = editing ? 'save' : 'add'
   // Edit from the taken-name stop swaps the form under focus; on touch the dialog takes it back.
@@ -60,9 +60,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     mutationFn: ({ target, spec }: { target: string; spec: ServerSpec }) => api.setServer(target, spec),
     onSuccess: () => {
       serverDialog.close()
-      // A rename or a move changes the server's endpoint; the old one keeps working.
-      if (editing && (name.trim() !== editing.name || profile !== editing.profile)) toast.success('Endpoint updated')
-      else toast.success(editing ? `Saved ${editing.name}` : `Added ${name}`)
+      toast.success(editing ? `Saved ${name.trim()}` : `Added ${name}`)
       void refreshStatus()
     },
     onError: (e) => {
@@ -75,7 +73,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     },
   })
 
-  const edit = (server: Server) => serverDialog.open({ server: server.id, profile: server.profile })
+  const edit = (server: Server) => serverDialog.open({ server: server.id, profiles: server.profiles })
   const errorFor = (field: 'name' | 'address') =>
     problem && problem.field === field ? <FieldError>{problem.message}</FieldError> : null
 
@@ -87,7 +85,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       onChange={() => setProblem(null)}
       onSubmit={(e) => {
         e.preventDefault()
-        const plan = planServer(status, editing, { name: name.trim(), kind, address: address.trim(), profile })
+        const plan = planServer(status, editing, { name: name.trim(), kind, address: address.trim(), profiles: chosen.filter((id) => profiles.some((p) => p.id === id)) })
         if (plan.kind === 'save') save.mutate(plan)
         else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)
       }}
@@ -167,8 +165,8 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           )}
         </Field>
         <Field>
-          <FieldLabel id="profile-label">Profile</FieldLabel>
-          <ProfileSelect profiles={profiles} value={profile} onChange={setProfile} />
+          <FieldLabel id="profile-label">Profiles</FieldLabel>
+          <ProfilePicker profiles={profiles} value={chosen} onChange={setChosen} />
         </Field>
       </FieldGroup>
       <DialogFooter>
@@ -186,28 +184,43 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   )
 }
 
-/** One profile, picked from a menu. */
-function ProfileSelect({ profiles, value, onChange }: { profiles: { id: string; name: string; icon: string }[]; value: string; onChange: (id: string) => void }) {
-  const chosen = profiles.find((p) => p.id === value)
+/** Any number of profiles, ticked in a menu that stays open. */
+function ProfilePicker({ profiles, value, onChange }: { profiles: Profile[]; value: string[]; onChange: (ids: string[]) => void }) {
+  const chosen = profiles.filter((p) => value.includes(p.id))
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" aria-labelledby="profile-label profile-value" className="w-full justify-between px-2 font-normal" data-picker="profile">
-          <span id="profile-value" className="flex min-w-0 items-center gap-2 pl-1 has-data-icon:pl-0">
-            {chosen && !isFallback(chosen) && <ProfileIcon profile={chosen} data-icon className="size-6 rounded-md text-sm" />}
-            <span className="truncate">{chosen ? profileName(chosen) : 'No profile'}</span>
+        <Button
+          type="button"
+          variant="outline"
+          aria-labelledby="profile-label profile-value"
+          className="w-full justify-between px-2 font-normal"
+          data-picker="profile"
+          disabled={profiles.length === 0}
+        >
+          <span id="profile-value" className="flex min-w-0 items-center gap-2 pl-1">
+            {chosen.length === 0 ? <span className="text-muted-foreground">None</span> : chosen.map((p) => (
+              <span key={p.id} className="bg-muted flex min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-xs">
+                <ProfileIcon profile={p} className="size-4 bg-transparent text-xs" />
+                <span className="truncate">{p.name}</span>
+              </span>
+            ))}
           </span>
           <ChevronsUpDownIcon aria-hidden className="text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width)">
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          {profiles.map((p) => (
-            <DropdownMenuRadioItem key={p.id} value={p.id} className={isFallback(p) ? 'text-muted-foreground' : undefined}>
-              {profileName(p)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        {profiles.map((p) => (
+          <DropdownMenuCheckboxItem
+            key={p.id}
+            checked={value.includes(p.id)}
+            onCheckedChange={(on) => onChange(on ? [...value, p.id] : value.filter((id) => id !== p.id))}
+            onSelect={(e) => e.preventDefault()}
+          >
+            <ProfileIcon profile={p} className="size-6 rounded-md text-sm" />
+            <span className="truncate">{p.name}</span>
+          </DropdownMenuCheckboxItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )
