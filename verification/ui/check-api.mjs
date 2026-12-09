@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIns, parseStatus, planServer } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, clearsSignIns, describe, parseStatus, planServer } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 const calls = []
 globalThis.fetch = async (path, options) => {
   calls.push({ path, ...options })
@@ -118,6 +118,24 @@ await check('status', 'unavailable keeps the reason', () => {
   assert.equal(membership.signedIn, false)
 })
 
+// A failed sign-in says why, in the toast and on the row.
+await check('sign-in-error', 'a failed sign-in keeps its cause and detail', async () => {
+  const why = { cause: 'authorization failed', detail: 'GET auth.example.com/.well-known/oauth-authorization-server: HTTP 404' }
+  const raw = { servers: [{ id: 's', name: 'team', url: 'https://example.com/mcp', profiles: [{ id: 'p', name: 'work', signInError: why }] }], profiles: [] }
+  assert.deepEqual(parseStatus(raw).servers[0].profiles[0].signInError, why)
+  const fetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify(why), { status: 502, headers: { 'Content-Type': 'application/json' } })
+  try {
+    await assert.rejects(api.signIn('p', 's'), (error) => {
+      assert.deepEqual(error.why, why)
+      assert.equal(describe(error, 'sign in to team'), "Couldn't sign in to team: authorization failed.")
+      return true
+    })
+  } finally {
+    globalThis.fetch = fetch
+  }
+})
+
 await check('profile-error', 'preserve the API validation error', async () => {
   const fetch = globalThis.fetch
   const message = 'profile research: icon must be at most 64 bytes of text without control characters'
@@ -137,4 +155,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, origin-warning, profile, leave, status)')
+console.log('PASS: UI API contract (set-server, existing-name, origin-warning, profile, leave, status, sign-in-error)')
