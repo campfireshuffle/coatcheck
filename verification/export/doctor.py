@@ -1,0 +1,53 @@
+"""Mutation doctor for coatcheck export: each mutant must fail its test."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+root = pathlib.Path(__file__).resolve().parents[2]
+scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-export-mutants-", dir=os.environ.get("COATCHECK_EXPORT_SCRATCH")))
+print("Mutation logs:", scratch, flush=True)
+source = "cmd/coatcheck/export.go"
+mutants = [
+    ("symlink-replaced", "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
+    ("foreign-dropped", "case overwrite || owned(m.value, base):", "case true:", "TestExportUpsert"),
+    ("stale-kept", "case overwrite || owned(m.value, base):", "case overwrite:", "TestExportUpsert"),
+    ("replace-unreported", '\t\t\tchanges = append(changes, change{"replace", m.name, " (not CoatCheck\'s)"})\n', "", "TestExportUpsert"),
+    ("any-coatcheck-owned", "strings.HasPrefix(entry.URL, base)", 'strings.Contains(entry.URL, "/v1/mcp/")', "TestExportUpsert"),
+    ("update-skipped", "case exported && sameJSON(m.value, value):", "case exported && owned(m.value, base):", "TestExportUpdatesItsOwnEntries"),
+    ("overwrite-keeps-keys", "\t\ttop = nil\n", "", "TestExportOverwrite"),
+    ("in-place-write", 'os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")', "os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0)", "TestExportWriteFailureKeepsFile"),
+    ("mode-lost", "tmp.Chmod(mode)", "tmp.Chmod(0o600)", "TestExportUpsert"),
+    ("dry-run-writes", "\tif dry {\n\t\treturn nil\n\t}\n", "", "TestExportDryRun"),
+    ("invalid-overwritten", '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),
+    ("filter-ignored", "if len(ids) > 0 && !slices.ContainsFunc(ids, s.InProfile) {", "if false {", "TestExportPrints"),
+    ("unsorted", "\tslices.SortFunc(out, func(a, b member) int { return strings.Compare(a.name, b.name) })\n", "", "TestExportPrints"),
+    ("no-trailing-newline", "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
+]
+
+reference = subprocess.run(["go", "test", "./cmd/coatcheck", "-count=1", "-race"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+(scratch / "reference.log").write_text(reference.stdout)
+if reference.returncode != 0:
+    sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
+
+original = (root / source).read_text()
+failed = []
+for name, old, new, test in mutants:
+    assert original.count(old) == 1, (name, original.count(old))
+    folder = scratch / name
+    folder.mkdir()
+    mutated = folder / "export.go"
+    mutated.write_text(original.replace(old, new))
+    overlay = folder / "overlay.json"
+    overlay.write_text(json.dumps({"Replace": {str(root / source): str(mutated)}}))
+    command = ["go", "test", "./cmd/coatcheck", "-overlay", str(overlay), "-run", "^" + test + "$", "-count=1", "-v"]
+    result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+    (folder / "test.log").write_text(result.stdout)
+    killed = result.returncode != 0 and "--- FAIL: " + test in result.stdout and "[build failed]" not in result.stdout
+    print(name, "KILLED" if killed else "SURVIVED/SETUP", flush=True)
+    if not killed:
+        failed.append(name)
+print("TOTAL", len(mutants), "KILLED", len(mutants) - len(failed), "MISSED", failed)
+sys.exit(bool(failed))
