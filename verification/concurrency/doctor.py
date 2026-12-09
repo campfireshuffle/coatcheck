@@ -1,4 +1,4 @@
-"""Mutation doctor for sign-ins stored by reference: the config is the only commit point."""
+"""Mutation doctor for sign-ins stored by reference: saving the state is the only commit point."""
 import json
 import os
 import pathlib
@@ -10,6 +10,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-concurrency-mutants-", dir=os.environ.get("COATCHECK_CONCURRENCY_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)
 manager, server, operations, config = "internal/auth/manager.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
+state = "internal/config/state.go"
 mutants = [
     ("keep-reference-on-sign-out", [(operations, '\t\t\tnow.Credential = ""\n', '\t\t\t_ = now\n')]),
     ("move-signs-out", [(config, "vault.Origin(definition.URL) != vault.Origin(s.URL) {", "vault.Origin(definition.URL) != vault.Origin(s.URL) || true {")]),
@@ -17,14 +18,20 @@ mutants = [
         (manager, "func (m *Manager) Forget(ids []string) {", "func (m *Manager) Forget(ids []string) error {"),
         (manager, "\t\tif err != nil {\n\t\t\tslog.Warn(\"could not delete an unused sign-in\", \"item\", id, \"error\", err)\n\t\t}\n\t}\n}", "\t\tif err != nil {\n\t\t\tslog.Warn(\"could not delete an unused sign-in\", \"item\", id, \"error\", err)\n\t\t\treturn err\n\t\t}\n\t}\n\treturn nil\n}"),
         (manager, "\t\t\tm.Forget([]string{id})\n", "\t\t\t_ = m.Forget([]string{id})\n"),
-        (server, "\ts.auth.Forget(slices.Collect(maps.Keys(before)))\n\treturn nil\n", "\tif err := s.auth.Forget(slices.Collect(maps.Keys(before))); err != nil {\n\t\treturn &operationError{http.StatusInternalServerError, \"could not forget sign-in\"}\n\t}\n\treturn nil\n"),
+        (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\treturn nil\n", "\tif err := s.auth.Forget(slices.Collect(maps.Values(before.Credentials))); err != nil {\n\t\treturn &operationError{http.StatusInternalServerError, \"could not forget sign-in\"}\n\t}\n\treturn nil\n"),
     ]),
     ("delete-before-save", [
-        (server, "\tif err == nil {\n\t\terr = cfg.Save(s.configPath)\n\t}\n", "\tif err == nil {\n\t\ts.configureAuth(cfg)\n\t\ts.auth.Forget(slices.Collect(maps.Keys(before)))\n\t\terr = cfg.Save(s.configPath)\n\t}\n"),
+        (server, "\t\t\terr = cfg.Save(s.configPath)\n", "\t\t\ts.configureAuth(cfg)\n\t\t\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\t\t\terr = cfg.Save(s.configPath)\n"),
     ]),
     ("delete-kept", [(manager, "\t\tif kept {\n\t\t\tcontinue\n\t\t}\n", "\t\tif false && kept {\n\t\t\tcontinue\n\t\t}\n")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return s.Profile == fallback.ID })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
+    ("sign-in-writes-config", [(config, "rewrite = err != nil || !bytes.Equal(saved, declared)", "rewrite = err != nil || !bytes.Equal(saved, declared) || true")]),
+    ("prune-by-server", [
+        (manager, "\t\tif kept {\n\t\t\tcontinue\n\t\t}\n", "\t\t_ = kept\n"),
+        (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n", "\tvar gone []string\n\tfor id, credential := range maps.All(before.Credentials) {\n\t\tif now := cfg.Server(id); now == nil || now.Credential != credential {\n\t\t\tgone = append(gone, credential)\n\t\t}\n\t}\n\ts.auth.Forget(gone)\n"),
+    ]),
+    ("prune-kept", [(state, "\t\tif s.Credential != \"\" {\n\t\t\tst.Credentials[s.ID] = s.Credential", "\t\tif s.Credential != \"\" && len(st.Credentials) == 0 {\n\t\t\tst.Credentials[s.ID] = s.Credential")]),
     ("no-key-lock", [(manager, "\t\tl.Lock()\n\t\terr := vault.Delete(id)\n\t\tl.Unlock()\n", "\t\terr := vault.Delete(id)\n\t\t_ = l\n")]),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]

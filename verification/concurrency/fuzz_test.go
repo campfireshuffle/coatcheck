@@ -1,9 +1,10 @@
-// Package concurrency drives config changes, sign-outs, reloads, restarts and
-// proxy requests against one in-process server while a scripted Keychain holds,
-// fails and refuses calls. After every step, the config on disk, the config in
-// memory, the Keychain and the status API must agree: a server keeps its
-// sign-in unless a saved change signed it out, every sign-in the config refers
-// to belongs to that server, and no other sign-in is reachable.
+// Package concurrency drives config changes, hand edits, sign-outs, reloads,
+// restarts and proxy requests against one in-process server while a scripted
+// Keychain holds, fails and refuses calls. After every step, the config and
+// state on disk, the config in memory, the Keychain and the status API must
+// agree: a server keeps its sign-in unless a saved change signed it out, every
+// sign-in the state refers to belongs to that server, no other sign-in is
+// reachable, and only a change to what the config declares rewrites its file.
 package concurrency
 
 import (
@@ -283,7 +284,7 @@ func origins(cfg *config.Config) map[string]string {
 	return out
 }
 
-// references maps each server's ID to the credential the config names.
+// references maps each server's ID to the credential the state names for it.
 func references(cfg *config.Config) map[string]string {
 	out := map[string]string{}
 	for _, srv := range cfg.Servers {
@@ -304,9 +305,68 @@ func (h *harness) store(key, origin string) string {
 	return id
 }
 
+// entries is the saved state, including servers the config no longer has.
+func (h *harness) entries() map[string]string {
+	dir, err := config.StateDir(h.path)
+	if err != nil {
+		h.fail("state dir: %v", err)
+	}
+	st, err := config.ReadState(dir)
+	if err != nil {
+		h.fail("read state: %v", err)
+	}
+	return st.Credentials
+}
+
+func (h *harness) stateFile() string {
+	dir, _ := config.StateDir(h.path)
+	raw, _ := os.ReadFile(filepath.Join(dir, "state.json"))
+	return string(raw)
+}
+
+func (h *harness) configFile() string {
+	raw, _ := os.ReadFile(h.path)
+	return string(raw)
+}
+
+// annotate adds a comment by hand, which changes nothing the config declares,
+// so a write that was not a user change shows.
+func (h *harness) annotate() {
+	if body := h.configFile(); !strings.HasPrefix(body, "#") {
+		os.WriteFile(h.path, []byte("# by hand\n"+body), 0o600)
+	}
+}
+
+// dropByHand removes one server from the config file, as a hand edit or a
+// pull would, and reloads. Its sign-in stays in the state until the next save.
+func (h *harness) dropByHand(i int) {
+	blocks := strings.Split(h.configFile(), "\n[[servers]]")
+	if len(blocks) < 3 {
+		return
+	}
+	n := 1 + h.rng.Intn(len(blocks)-1)
+	h.note("%d drop by hand: %s", i, strings.Fields(blocks[n])[2])
+	blocks = slices.Delete(blocks, n, n+1)
+	os.WriteFile(h.path, []byte(strings.Join(blocks, "\n[[servers]]")), 0o600)
+	state := h.stateFile()
+	if code := h.request("POST", "/v1/reload", "").Code; code != http.StatusNoContent {
+		h.fail("reload after a hand edit = %d", code)
+	}
+	if h.stateFile() != state {
+		h.fail("a reload changed the state")
+	}
+}
+
 // restart signs in every server, as a person would, sometimes leaves a
-// sign-in that never committed, then starts a new server.
+// sign-in that never committed, then starts a new server. Neither writes
+// the config file.
 func (h *harness) restart() {
+	before := h.configFile()
+	defer func() {
+		if after := h.configFile(); after != before {
+			h.fail("signing in and restarting rewrote the config:\n%s", after)
+		}
+	}()
 	cfg := h.load()
 	for _, srv := range cfg.Servers {
 		if h.signedIn[srv.ID] == "" {
@@ -391,9 +451,16 @@ func (h *harness) next(cfg *config.Config) change {
 // seeded calls and refuses to delete one item for a while, and sends requests
 // and reloads while the call is held.
 func (h *harness) step(i int) {
-	cfg := h.load()
-	before, _ := os.ReadFile(h.path)
+	h.annotate()
 	items := h.keychain.snapshot()
+	if h.rng.Intn(12) == 0 {
+		h.dropByHand(i)
+		h.deletedOnly(items, nil)
+		h.check()
+		return
+	}
+	cfg := h.load()
+	before, state, entries := h.configFile(), h.stateFile(), h.entries()
 	if h.rng.Intn(10) == 0 {
 		h.keychain.mu.Lock()
 		h.keychain.stuck = ""
@@ -448,10 +515,21 @@ func (h *harness) step(i int) {
 	os.Chmod(filepath.Dir(h.path), 0o700)
 	h.note("  = %d", code)
 	if code >= 500 && !readOnly {
-		h.fail("the Keychain failed a change (%d); only saving the config may", code)
+		h.fail("the Keychain failed a change (%d); only saving the config or state may", code)
 	}
-	if after, _ := os.ReadFile(h.path); code >= 300 && string(after) != string(before) {
-		h.fail("a failed change (%d) changed the saved config", code)
+	if code >= 300 && (h.configFile() != before || h.stateFile() != state) {
+		h.fail("a failed change (%d) changed the saved config or state", code)
+	}
+	if (c.name == "sign out" || c.name == "reload") && h.configFile() != before {
+		h.fail("%s rewrote the config:\n%s", c.name, h.configFile())
+	}
+	if code < 300 && c.name != "reload" {
+		saved := h.load()
+		for id := range h.entries() {
+			if saved.Server(id) == nil {
+				h.fail("a saved change kept the sign-in of %s, which the config no longer has", id)
+			}
+		}
 	}
 	if c.name == "drop profile" && code < 300 {
 		after := h.load()
@@ -473,8 +551,8 @@ func (h *harness) step(i int) {
 	}
 	var dropped []string
 	if code < 300 {
-		after := slices.Collect(maps.Values(references(h.load())))
-		for _, id := range references(cfg) {
+		after := slices.Collect(maps.Values(h.entries()))
+		for _, id := range entries {
 			if !slices.Contains(after, id) {
 				dropped = append(dropped, id)
 			}

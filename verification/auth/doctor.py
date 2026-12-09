@@ -76,6 +76,8 @@ mutants=[
 ('registration-metadata','internal/auth/manager.go','SoftwareID:              "coatcheck",','SoftwareID:              "",','./internal/auth','TestRegistrationMetadata'),
 ('split-keeps-old-endpoint','internal/config/config.go','one.Aliases = []Alias{{m.ID, s.ID}}','one.Aliases = nil','./internal/config','TestSplitOlderServers'),
 ('alias-handover','internal/config/config.go','\ts.ID = c.newID()\n','\tfor _, other := range c.Servers {\n\t\t\tother.Aliases = slices.DeleteFunc(other.Aliases, func(a Alias) bool { return a.matches(Suffix(profileID), Suffix(s.ID)) })\n\t\t}\n','./internal/config','TestMoveKeepsAnotherServersAlias'),
+('session-before-state','internal/auth/manager.go','\tif err := vault.Save(id, session); err != nil {\n\t\treturn nil, storeUnavailable(err)\n\t}\n\tif err := commit(id); err != nil {\n\t\trefused = true // the state never referred to id\n\t\treturn nil, err\n\t}\n','\tif err := commit(id); err != nil {\n\t\trefused = true // the state never referred to id\n\t\treturn nil, err\n\t}\n\tif err := vault.Save(id, session); err != nil {\n\t\treturn nil, storeUnavailable(err)\n\t}\n','./internal/auth','TestSessionSavedBeforeCommit'),
+('sign-in-writes-config','internal/config/config.go','rewrite = err != nil || !bytes.Equal(saved, declared)','rewrite = err != nil || !bytes.Equal(saved, declared) || true','authcheck','TestSignInsNeverWriteConfig'),
 ('alias-unique','internal/config/config.go','|| pairs[key] {','|| false {','./internal/config','TestSharedAliasRefused'),
 ]
 for name, command in [

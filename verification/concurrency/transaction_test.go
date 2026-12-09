@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func (h *harness) endpoint(server string) string {
 	return endpoint(cfg, cfg.Server(server))
 }
 
-// credential returns the credential the saved config names for a server.
+// credential returns the credential the saved state names for a server.
 func (h *harness) credential(server string) string {
 	return h.load().Server(server).Credential
 }
@@ -196,5 +197,38 @@ func TestUnrelatedRequestNeverWaits(t *testing.T) {
 				t.Fatalf("change = %d", code)
 			}
 		})
+	}
+}
+
+// A move that must give a server a fresh id, because another server holds
+// its endpoint as an alias, keeps its sign-in: the session is pruned by
+// credential, never by server id.
+func TestMoveWithFreshIDKeepsSignIn(t *testing.T) {
+	h := newHarness(t, 1)
+	cfg := h.load()
+	x, _ := cfg.SetProfile("x", config.Profile{})
+	y, _ := cfg.SetProfile("y", config.Profile{})
+	var old strings.Builder
+	for _, p := range cfg.Profiles {
+		fmt.Fprintf(&old, "[[profiles]]\nid = %q\nname = %q\n", p.ID, p.Name)
+	}
+	const id = "01900000-0000-7000-8000-00000000b001"
+	fmt.Fprintf(&old, "[[servers]]\nid = %q\nname = \"work\"\nurl = %q\nprofiles = [{ id = %q }, { id = %q }]\n", id, h.upstreams[0], x.ID, y.ID)
+	if err := os.WriteFile(h.path, []byte(old.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.signedIn = map[string]string{}
+	h.restart()
+	signedIn := h.credential("work")
+	h.expect(204, "PUT", "/v1/servers/work", fmt.Sprintf(`{"url":%q,"profile":"y"}`, h.upstreams[0]))
+	moved := h.load().Server("work")
+	if moved.ID == id {
+		t.Fatal("setup: the move kept its id")
+	}
+	if moved.Credential != signedIn || h.keychain.snapshot()[signedIn] == "" {
+		t.Fatalf("the move lost its sign-in: %q", moved.Credential)
+	}
+	if code := h.ping(h.endpoint("work")); code != 200 {
+		t.Fatalf("moved server answered %d", code)
 	}
 }
