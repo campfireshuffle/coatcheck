@@ -25,7 +25,12 @@ brews:
     repository:
       owner: campfireshuffle
       name: homebrew-tap
+      # The tap's main branch takes changes only through pull requests.
+      branch: "coatcheck-{{ .Version }}"
+      pull_request:
+        enabled: true
     directory: Formula
+    commit_msg_template: "feat(formula): update coatcheck to {{ .Version }}"
     homepage: https://github.com/campfireshuffle/coatcheck
     description: Sign in to MCP servers once and use them from every agent harness
     install: |
