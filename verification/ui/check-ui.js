@@ -230,6 +230,15 @@
   const contextItems = [...context.querySelectorAll('[data-slot="context-menu-item"]')].map(nameOf)
   press(context, 'Escape')
   await gone(() => document.querySelector('[data-slot="context-menu-content"]'))
+  // Rename from the ⋯ menu: closing the dialog hands focus back to the menu's trigger.
+  const renameMenu = await openMenu(profileTrigger)
+  ;[...renameMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => nameOf(el) === 'Rename').click()
+  const rename = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
+  await settle(rename)
+  rename.querySelector('[data-slot="dialog-close"]').click()
+  await gone(() => document.querySelector('[data-slot="dialog-content"]'))
+  await focusReturned(profileTrigger)
+  const renameReturned = focused()
   await closeSidebar()
 
   // A single choice is a radio group: an arrow key selects the option it moves to, however quick the press.
@@ -348,6 +357,6 @@
 
   return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
     sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, adminSwitch,
-    openFocus, editFocus, profileFocus, iconLabel, iconControls, emptyName, returned,
+    openFocus, editFocus, profileFocus, renameReturned, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}
 })()

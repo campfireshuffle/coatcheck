@@ -89,8 +89,8 @@ for mode in ("normal", "reduced"):
     check(result["rowStops"] == 0, f"drag-a11y {mode}: {result['rowStops']} rows became focusable controls")
     check(result["iconControls"] == 1, f"icon-control {mode}: the profile dialog has {result['iconControls']} icon controls")
     check(result["arrowKind"], f"radio {mode}: an arrow key did not select the server type")
-    check(result["returned"] == ['Add server', 'New profile'],
-          f"focus-return {mode}: closing the dialogs left focus on {result['returned']}")
+    check(result["returned"] == ['Add server', 'New profile'] and result["renameReturned"] == 'Actions for work',
+          f"focus-return {mode}: closing the dialogs left focus on {result['returned']}, then {result['renameReturned']}")
     want = ['dialog', 'dialog', 'dialog'] if coarse else ['name', 'address', 'profile-name']
     got = [result["openFocus"], result["editFocus"], result["profileFocus"]]
     check(got == want, f"autofocus {mode}: Add server, Edit, New profile focused {got}, want {want}")
