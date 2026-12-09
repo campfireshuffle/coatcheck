@@ -20,6 +20,7 @@ mutants=[
 ('refresh-fence','internal/auth/manager.go','if !current {','if false && !current {','authcheck','TestLogoutDuringRefresh'),
 ('sign-out-cancels-sign-in','internal/server/operations.go','\t\t(*cancel)()\n\t}\n\ts.signInsMu.Unlock()\n\treturn s.mutate(','\t\t_ = cancel\n\t}\n\ts.signInsMu.Unlock()\n\treturn s.mutate(','authcheck','TestLogoutDuringLogin'),
 ('new-credential-per-sign-in','internal/auth/manager.go','id := vault.NewID()','id := fmt.Sprintf("%032x", len(origin))','authcheck','TestSameUpstreamProfileIsolation'),
+('refresh-without-resource','internal/auth/resource.go','form.Set("resource", t.resource)','_ = t.resource','./internal/auth','TestRefreshSendsResource'),
 ('refused-sign-in-kept','internal/auth/manager.go','refused = true','refused = false','./internal/auth','TestRefusedSignInIsDeleted'),
 ('status-unavailable','internal/auth/manager.go','return a.source != nil, a.err','return a.source != nil, nil','./internal/server','TestCredentialStoreUnavailable'),
 ('status-cache','internal/auth/manager.go','return a.source != nil, a.err','session, err := vault.Load(id)\n\treturn session != nil, err','./internal/server','TestStatusUsesLoadedState'),

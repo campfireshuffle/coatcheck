@@ -161,7 +161,7 @@ func (m *Manager) Configure(targets map[string]string) {
 	}
 	m.mu.Unlock()
 	for id := range loaded {
-		loaded[id] = m.load(id, origins[id])
+		loaded[id] = m.load(id, origins[id], targets[id])
 	}
 	m.mu.Lock()
 	m.targets = origins
@@ -202,7 +202,7 @@ func (m *Manager) Forget(ids []string) {
 
 // load reads id's session for origin. A session bound to another origin is
 // never handed out.
-func (m *Manager) load(id, origin string) *profile {
+func (m *Manager) load(id, origin, serverURL string) *profile {
 	l := m.lock(id)
 	l.RLock()
 	defer l.RUnlock()
@@ -212,9 +212,13 @@ func (m *Manager) load(id, origin string) *profile {
 		a.session = nil
 		return a
 	}
+	resource := a.session.Resource
+	if resource == "" {
+		resource = serverURL
+	}
 	cfg := a.session.Config()
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, m.client)
-	a.source = m.saving(id, a, cfg, a.session.Token, cfg.TokenSource(ctx, a.session.Token))
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, withResource(m.client, resource))
+	a.source = m.saving(id, a, resource, cfg, a.session.Token, cfg.TokenSource(ctx, a.session.Token))
 	return a
 }
 
@@ -274,7 +278,6 @@ func (m *Manager) Login(ctx context.Context, serverURL string, commit func(id st
 }
 
 func (m *Manager) login(ctx context.Context, serverURL string, commit func(id string) error, done chan error) error {
-	origin := vault.Origin(serverURL)
 	// Check that the Keychain works before opening a browser.
 	if _, err := vault.Load(vault.NewID()); err != nil {
 		return storeUnavailable(err)
@@ -304,7 +307,7 @@ func (m *Manager) login(ctx context.Context, serverURL string, commit func(id st
 		RequestRefreshToken: true,
 		Client:              client,
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
-			return m.signIn(ctx, origin, cfg, tok, func(id string) error {
+			return m.signIn(ctx, serverURL, cfg, tok, func(id string) error {
 				commitErr = commit(id)
 				committed = commitErr == nil
 				return commitErr
@@ -345,13 +348,20 @@ func (m *Manager) Check(ctx context.Context, serverURL string) error {
 }
 
 // signIn saves a new session under a new ID, then commits it.
-func (m *Manager) signIn(ctx context.Context, origin string, cfg *oauth2.Config, tok *oauth2.Token, commit func(id string) error) (oauth2.TokenSource, error) {
+func (m *Manager) signIn(ctx context.Context, serverURL string, cfg *oauth2.Config, tok *oauth2.Token, commit func(id string) error) (oauth2.TokenSource, error) {
+	origin := vault.Origin(serverURL)
 	id := vault.NewID()
 	session := vault.NewSession(cfg, tok)
 	session.ResourceOrigin = origin
+	session.Resource = serverURL
 	a := &profile{origin: origin, session: session}
 	// The flow's context ends with the sign-in request; refreshes outlive it.
-	a.source = m.saving(id, a, cfg, tok, cfg.TokenSource(context.WithoutCancel(ctx), tok))
+	client, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	if client == nil {
+		client = m.client
+	}
+	refreshCtx := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient, withResource(client, serverURL))
+	a.source = m.saving(id, a, serverURL, cfg, tok, cfg.TokenSource(refreshCtx, tok))
 	m.mu.Lock()
 	m.signing[id] = true
 	m.profiles[id] = a
@@ -592,19 +602,20 @@ func (t *trail) failed() string {
 }
 
 // saving persists refreshed tokens so restarts keep the newest refresh token.
-func (m *Manager) saving(key string, a *profile, cfg *oauth2.Config, initial *oauth2.Token, src oauth2.TokenSource) oauth2.TokenSource {
+func (m *Manager) saving(key string, a *profile, resource string, cfg *oauth2.Config, initial *oauth2.Token, src oauth2.TokenSource) oauth2.TokenSource {
 	last, _ := json.Marshal(vault.NewSession(cfg, initial))
-	return &savingSource{manager: m, profile: a, key: key, cfg: cfg, src: src, last: string(last)}
+	return &savingSource{manager: m, profile: a, key: key, resource: resource, cfg: cfg, src: src, last: string(last)}
 }
 
 type savingSource struct {
-	manager *Manager
-	profile *profile
-	key     string
-	cfg     *oauth2.Config
-	src     oauth2.TokenSource
-	mu      sync.Mutex
-	last    string
+	manager  *Manager
+	profile  *profile
+	key      string
+	resource string
+	cfg      *oauth2.Config
+	src      oauth2.TokenSource
+	mu       sync.Mutex
+	last     string
 }
 
 func (s *savingSource) Token() (*oauth2.Token, error) {
@@ -612,6 +623,7 @@ func (s *savingSource) Token() (*oauth2.Token, error) {
 	defer s.mu.Unlock()
 	tok, err := s.src.Token()
 	if err != nil {
+		slog.Warn("refresh failed", "item", s.key, "detail", refreshDetail(err))
 		return nil, err
 	}
 	session := vault.NewSession(s.cfg, tok)
@@ -634,6 +646,7 @@ func (s *savingSource) Token() (*oauth2.Token, error) {
 		return tok, nil
 	}
 	session.ResourceOrigin = s.profile.origin
+	session.Resource = s.resource
 	err = vault.Save(s.key, session)
 	m.mu.Lock()
 	defer m.mu.Unlock()

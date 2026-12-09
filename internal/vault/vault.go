@@ -26,15 +26,18 @@ const service = "coatcheck"
 
 // Session is everything needed to refresh a token without signing in again.
 type Session struct {
-	ResourceOrigin string           `json:"resource_origin"`
-	ClientID       string           `json:"client_id"`
-	ClientSecret   string           `json:"client_secret,omitempty"`
-	AuthURL        string           `json:"auth_url"`
-	TokenURL       string           `json:"token_url"`
-	AuthStyle      oauth2.AuthStyle `json:"auth_style"`
-	RedirectURL    string           `json:"redirect_url"`
-	Scopes         []string         `json:"scopes,omitempty"`
-	Token          *oauth2.Token    `json:"token"`
+	ResourceOrigin string `json:"resource_origin"`
+	// Resource is the server URL the token was issued for, sent again when
+	// the token is refreshed (RFC 8707). Older sessions leave it empty.
+	Resource     string           `json:"resource,omitempty"`
+	ClientID     string           `json:"client_id"`
+	ClientSecret string           `json:"client_secret,omitempty"`
+	AuthURL      string           `json:"auth_url"`
+	TokenURL     string           `json:"token_url"`
+	AuthStyle    oauth2.AuthStyle `json:"auth_style"`
+	RedirectURL  string           `json:"redirect_url"`
+	Scopes       []string         `json:"scopes,omitempty"`
+	Token        *oauth2.Token    `json:"token"`
 }
 
 func (s *Session) Config() *oauth2.Config {
