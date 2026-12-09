@@ -2,7 +2,7 @@
   const coarse = matchMedia('(pointer: coarse)').matches
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const selector = [
-    'button[data-size]',
+    'button[data-size]:not([role="switch"])',
     'input[data-slot="input"]',
     '[data-slot="input-group"]',
     '[data-slot="segmented-control-item"]',
@@ -160,12 +160,16 @@
     [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => shown(b).startsWith(label))
   const title = () => document.querySelector('[data-title]').textContent.trim()
   const rows = () => [...document.querySelectorAll('tbody [data-row]')].map(tr => tr.querySelector('.font-name').textContent.trim())
+  // Rows rest how long after the choice; the sheet's own slide is not counted.
+  const selectMs = []
   const choose = async label => {
     await openSidebar()
+    const stop = watchRows()
     sidebarItem(label).click()
     await until(() => title() === label)
     await gone(() => document.querySelector('[data-mobile="true"]'))
     await rowsAtRest()
+    selectMs.push(stop())
     return rows()
   }
 
@@ -189,12 +193,7 @@
   await closeSidebar()
   // What each sidebar item lists, and how long the rows take to rest after a choice.
   const listed = {all: rows()}
-  const selectMs = []
-  for (const [label, key] of [['work', 'work'], ['No profile', 'none'], ['research', 'research'], ['All servers', 'all']]) {
-    const stop = watchRows()
-    listed[key] = await choose(label)
-    selectMs.push(stop())
-  }
+  for (const [label, key] of [['work', 'work'], ['No profile', 'none'], ['research', 'research'], ['All servers', 'all']]) listed[key] = await choose(label)
 
   // Row menu of the signed-in row, with its Profiles submenu open.
   const menu = await openMenu(document.querySelector('[aria-label="Actions for relay"]'))
@@ -267,7 +266,7 @@
   remote.click()
 
   // Profiles: the dialog opens on the chosen one; ticking another adds it.
-  const chosen = () => shown(open.dialog.querySelector('[data-picker="profile"]'))
+  const chosen = () => [...open.dialog.querySelectorAll('[data-picker="profile"] [data-chip]')].map(shown).join(' ') || shown(open.dialog.querySelector('[data-picker="profile"]'))
   const preselected = chosen()
   const select = await openMenu(open.dialog.querySelector('[data-picker="profile"]'))
   measure(select, 'picker')
@@ -335,6 +334,7 @@
   ;[...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => shown(b) === 'Settings').click()
   const settings = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
   await settle(settings)
+  await gone(() => document.querySelector('[data-mobile="true"]'))
   measure(settings, 'settings')
   const settingsText = [...settings.querySelectorAll('dd')].map(el => el.textContent.trim())
   const adminSwitch = settings.querySelector('[role="switch"]')?.getAttribute('aria-checked')

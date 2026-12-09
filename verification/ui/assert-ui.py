@@ -102,7 +102,7 @@ for mode in ("normal", "reduced"):
     check(result["phone"] == coarse, f"phone {mode}: the sidebar is a sheet: {result['phone']}")
     # Rows rest within 300 ms of a choice; under reduced motion nothing outlasts a frame or two.
     limit = 50 if coarse else 300
-    check(len(result["selectMs"]) == 4 and max(result["selectMs"]) <= limit,
+    check(len(result["selectMs"]) == 5 and max(result["selectMs"]) <= limit,
           f"select-motion {mode}: rows rested after {result['selectMs']} ms, limit {limit}")
     check(not result["overlaps"], f"hit-area {mode}: overlapping targets {result['overlaps']}")
     check(result["overflow"]["page"] <= 0 and result["overflow"]["table"] <= 0,

@@ -46,8 +46,10 @@
     research.focus()
     key(research, 'Enter')
     const after = await until(() => count('research') === '1' && '1')
-    const checked = research.getAttribute('aria-checked')
     const toast = Boolean(await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Added demo to research'))))
+    // The submenu stays open, now with research ticked.
+    const checked = await until(() => [...document.querySelectorAll('[data-slot="dropdown-menu-sub-content"] [role="menuitemcheckbox"]')]
+      .find(el => el.textContent.trim().endsWith('research'))?.getAttribute('aria-checked'))
     const afterTag = [...sent]
     key(document.activeElement, 'Escape')
     await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
