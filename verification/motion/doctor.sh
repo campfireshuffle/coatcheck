@@ -54,7 +54,7 @@ elif case == 'slow-colour':
     mutate('components/ui/table.tsx', 'border-b transition-colors hover:bg-muted/50', 'border-b transition-colors duration-300 hover:bg-muted/50')
 elif case == 'theme-fade':
     # A system theme switch cross-fades every colour to the new theme.
-    mutate('index.css', '.theme-switch, .theme-switch * {\n    transition: none !important;\n}\n', '')
+    mutate('index.css', '    transition-duration: 0s;\n', '')
 PY
 done
 run() {
