@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,6 +101,9 @@ func TestExportEmpty(t *testing.T) {
 func TestExportUpsert(t *testing.T) {
 	cfg := exportConfig(t)
 	stale := strings.Replace(cfg.Endpoint(cfg.Server("alpha")), "alpha-", "gone-", 1)
+	// The same address with one more digit on the port is another server.
+	u, _ := url.Parse(cfg.Endpoint(cfg.Server("alpha")))
+	boundary := strings.Replace(u.String(), ":"+u.Port()+"/", ":"+u.Port()+"0/", 1)
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	other := `{"command": "npx", "args": ["-y", "pkg"], "env": {"N": 1.50, "U": "\u00e9 & <x>"}}`
 	writeJSON(t, file, `{
@@ -109,7 +113,8 @@ func TestExportUpsert(t *testing.T) {
 		"linear": {"type": "sse", "url": "https://example.com/sse"},
 		"gone": {"type": "http", "url": "`+stale+`"},
 		"notion": `+entry(cfg, "notion")+`,
-		"elsewhere": {"type": "http", "url": "http://127.0.0.1:9/v1/mcp/default-000000000000/x-a58755c853a3"}
+		"elsewhere": {"type": "http", "url": "http://127.0.0.1:9/v1/mcp/default-000000000000/x-a58755c853a3"},
+		"boundary": {"type": "http", "url": "`+boundary+`"}
 	},
 	"zeta": null
 }`, 0o640)
@@ -123,7 +128,7 @@ func TestExportUpsert(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(file)
 	text := string(raw)
-	for _, kept := range []string{`"local": {`, `"N": 1.50`, `"U": "\u00e9 & <x>"`, `"a": [`, `"\u2603"`, `2.0`, `"zeta": null`} {
+	for _, kept := range []string{`"boundary": {`, `"local": {`, `"N": 1.50`, `"U": "\u00e9 & <x>"`, `"a": [`, `"\u2603"`, `2.0`, `"zeta": null`} {
 		if !strings.Contains(text, kept) {
 			t.Errorf("lost %s:\n%s", kept, text)
 		}
@@ -135,7 +140,7 @@ func TestExportUpsert(t *testing.T) {
 		t.Errorf("top-level order changed:\n%s", text)
 	}
 	servers, _ := parsed(t, file)
-	if len(servers) != 5 || servers["elsewhere"] == nil || !sameJSON(servers["linear"], json.RawMessage(entry(cfg, "linear"))) || !sameJSON(servers["local"], json.RawMessage(other)) || servers["gone"] != nil {
+	if len(servers) != 6 || servers["elsewhere"] == nil || servers["boundary"] == nil || !sameJSON(servers["linear"], json.RawMessage(entry(cfg, "linear"))) || !sameJSON(servers["local"], json.RawMessage(other)) || servers["gone"] != nil {
 		t.Errorf("servers after upsert:\n%s", text)
 	}
 	if info, _ := os.Stat(file); info.Mode().Perm() != 0o640 {
@@ -149,7 +154,7 @@ func TestExportUpsert(t *testing.T) {
 	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "removed notion\nremoved alpha\n" {
 		t.Errorf("filtered = %v %q", err, out)
 	}
-	if servers, _ := parsed(t, file); len(servers) != 3 || servers["local"] == nil || servers["linear"] == nil {
+	if servers, _ := parsed(t, file); len(servers) != 4 || servers["local"] == nil || servers["linear"] == nil || servers["boundary"] == nil {
 		t.Errorf("filtered servers: %v", servers)
 	}
 }
@@ -296,5 +301,21 @@ func TestExportFlagOrder(t *testing.T) {
 	out, err := runCLI("export", "--file", file, "-d", "-p", "work")
 	if err != nil || out != "would add linear\n" {
 		t.Fatalf("export via the CLI = %v %q", err, out)
+	}
+}
+
+func TestExportReportsOnlyWrittenChanges(t *testing.T) {
+	exportConfig(t)
+	dir := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	out, err := runExport(t, "--file", filepath.Join(dir, "mcp.json"))
+	if err == nil {
+		t.Fatal("wrote into a read-only directory")
+	}
+	if out != "" {
+		t.Errorf("reported changes that were not written:\n%s", out)
 	}
 }

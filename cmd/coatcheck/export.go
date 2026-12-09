@@ -128,18 +128,21 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 		fmt.Println("no changes")
 		return nil
 	}
-	for _, c := range changes {
-		if dry {
-			fmt.Println("would", c)
-		} else {
-			c.verb = strings.TrimSuffix(c.verb, "e") + "ed"
-			fmt.Println(c)
-		}
-	}
 	if dry {
+		for _, c := range changes {
+			fmt.Println("would", c)
+		}
 		return nil
 	}
-	return replace(target, mode, document(top))
+	// Report changes only once they are on disk.
+	if err := replace(target, mode, document(top)); err != nil {
+		return err
+	}
+	for _, c := range changes {
+		c.verb = strings.TrimSuffix(c.verb, "e") + "ed"
+		fmt.Println(c)
+	}
+	return nil
 }
 
 // merge keeps existing entries in place and appends new ones in order.
