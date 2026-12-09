@@ -166,3 +166,19 @@ func TestRefusedSignInIsDeleted(t *testing.T) {
 		t.Fatalf("refused sign-in kept: %v %v", stored, err)
 	}
 }
+
+// The session is saved before the state refers to it: a session the store
+// cannot save is never committed.
+func TestSessionSavedBeforeCommit(t *testing.T) {
+	keyring.MockInitWithError(errors.New("keychain locked"))
+	defer keyring.MockInit()
+	m := NewManager("http://127.0.0.1/v1/oauth/callback")
+	committed := false
+	_, err := m.signIn(context.Background(), "https://example.com:443", &oauth2.Config{}, &oauth2.Token{AccessToken: "new"}, func(string) error {
+		committed = true
+		return nil
+	})
+	if err == nil || committed {
+		t.Fatalf("committed a session that was never saved: %v", err)
+	}
+}

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -46,6 +45,7 @@ Commands:
   -h, --help  Show help (or run coatcheck help <command>)
 
 Config: ~/.config/coatcheck/config.toml (override with COATCHECK_CONFIG).
+State:  ~/.local/state/coatcheck (override with COATCHECK_STATE).
 `
 
 func main() {
@@ -209,9 +209,11 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Sessions live next to the config, so a throwaway COATCHECK_CONFIG never
-	// touches the real ones.
-	if err := vault.UseFiles(filepath.Join(filepath.Dir(path), "sessions")); err != nil {
+	sessions, err := config.Sessions(path)
+	if err != nil {
+		return err
+	}
+	if err := vault.UseFiles(sessions); err != nil {
 		return err
 	}
 	auth.Version = version

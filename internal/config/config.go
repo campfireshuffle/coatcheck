@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -33,6 +34,8 @@ const Fallback = "default"
 // fallbackID is fixed so every read of a config without the fallback agrees on its endpoints.
 const fallbackID = "00000000-0000-7000-8000-000000000000"
 
+// Config is what the user declares. Which sign-in each server uses is state,
+// kept apart so the config file can live in a dotfiles repo.
 type Config struct {
 	Listen   string     `toml:"listen"`
 	Admin    *bool      `toml:"admin,omitempty"`
@@ -50,6 +53,7 @@ type Profile struct {
 
 // Server is an upstream (URL) or a local skills folder (Dir), never both, in
 // one profile. Credential names the stored sign-in; none means signed out.
+// It lives in the state, never in the config file.
 type Server struct {
 	ID         string `toml:"id"`
 	Name       string `toml:"name"`
@@ -57,12 +61,12 @@ type Server struct {
 	Dir        string `toml:"dir,omitempty"`
 	Icon       string `toml:"icon"`
 	Profile    string `toml:"profile"`
-	Credential string `toml:"credential,omitempty"`
+	Credential string `toml:"-"`
 
 	// Aliases are earlier (profile, server) ID pairs whose endpoints still reach this server.
 	Aliases []Alias `toml:"aliases,omitempty"`
 
-	// Memberships is the older shape, one sign-in per profile; Read splits it into servers.
+	// Memberships is the older shape, one entry per profile; Read splits it into servers.
 	Memberships []membership `toml:"profiles,omitempty"`
 
 	// Skills is the folder snapshot taken by Load; edits show after a reload.
@@ -81,11 +85,12 @@ func (a Alias) matches(pid, sid string) bool {
 }
 
 type membership struct {
-	ID         string `toml:"id"`
-	Credential string `toml:"credential,omitempty"`
+	ID string `toml:"id"`
 }
 
 const shapeError = "use [[profiles]] (id, name, icon = short text such as an emoji) and [[servers]] (id, name, url or dir, profile = profile id)"
+
+const credentialError = "sign-ins live in the state folder now, not the config: delete the credential lines, then sign in again"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -103,20 +108,36 @@ var hostPattern = regexp.MustCompile(`(?i)^([a-z0-9-]+\.)*[a-z][a-z0-9-]*\.?$`)
 // newUUID is replaced in tests to force suffix clashes.
 var newUUID = uuid.NewV7
 
-// Path returns the config file location, honouring COATCHECK_CONFIG.
+// Path returns the config file location: COATCHECK_CONFIG, or
+// $XDG_CONFIG_HOME/coatcheck/config.toml (~/.config/coatcheck/config.toml).
 func Path() (string, error) {
 	if p := os.Getenv("COATCHECK_CONFIG"); p != "" {
 		return p, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".config", "coatcheck", "config.toml"), nil
+	return defaultPath()
 }
 
-// Load reads the config and snapshots each skills folder. Folder failures stay
-// on the server so the rest of the config remains usable.
+func defaultPath() (string, error) {
+	dir, err := xdg("XDG_CONFIG_HOME", ".config")
+	return filepath.Join(dir, "config.toml"), err
+}
+
+// xdg is coatcheck's folder under an XDG base directory. Relative values
+// are ignored, as the spec says.
+func xdg(variable, fallback string) (string, error) {
+	base := os.Getenv(variable)
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, fallback)
+	}
+	return filepath.Join(base, "coatcheck"), nil
+}
+
+// Load reads the config and its state and snapshots each skills folder.
+// Folder failures stay on the server so the rest of the config remains usable.
 func Load(path string) (*Config, error) {
 	cfg, err := Read(path)
 	if err != nil {
@@ -133,9 +154,30 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// Read reads only the config file, without accessing skills folders.
-// A missing file yields an empty config.
+// Read reads the config and its state, without accessing skills folders or
+// writing anything. A missing file yields an empty config.
 func Read(path string) (*Config, error) {
+	cfg, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := StateDir(path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := ReadState(dir)
+	if err != nil {
+		return nil, err
+	}
+	cfg.attach(st)
+	if err := cfg.validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "state.json"), err)
+	}
+	return cfg, nil
+}
+
+// readFile reads only the config file.
+func readFile(path string) (*Config, error) {
 	cfg := &Config{Listen: DefaultListen}
 	var shape map[string]any
 	if _, err := toml.DecodeFile(path, &shape); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -145,6 +187,9 @@ func Read(path string) (*Config, error) {
 	_, profiles := shape["profiles"].(map[string]any)
 	if servers || profiles || shape["accounts"] != nil || bareProfileIDs(shape) {
 		return nil, fmt.Errorf("%s: %s", path, shapeError)
+	}
+	if namesSignIn(shape) {
+		return nil, fmt.Errorf("%s: %s", path, credentialError)
 	}
 	meta, err := toml.DecodeFile(path, cfg)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -163,6 +208,18 @@ func Read(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// namesSignIn reports a server naming its sign-in, which lives in the state.
+func namesSignIn(shape map[string]any) bool {
+	servers, _ := shape["servers"].([]map[string]any)
+	for _, s := range servers {
+		profiles, _ := s["profiles"].([]any)
+		if s["credential"] != nil || slices.ContainsFunc(profiles, func(p any) bool { m, _ := p.(map[string]any); return m["credential"] != nil }) {
+			return true
+		}
+	}
+	return false
+}
+
 // bareProfileIDs reports a server listing its profiles as plain IDs.
 func bareProfileIDs(shape map[string]any) bool {
 	servers, _ := shape["servers"].([]map[string]any)
@@ -177,28 +234,48 @@ func bareProfileIDs(shape map[string]any) bool {
 	return false
 }
 
-// Save writes the config atomically.
+// Save commits c: the config file, rewritten only when what it declares
+// changed, then the state, which drops the sign-ins of servers c no longer has.
 func (c *Config) Save(path string) error {
 	c.ensureFallback()
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
+	dir, err := StateDir(path)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	if err := toml.NewEncoder(tmp).Encode(c); err != nil {
-		tmp.Close()
+	declared, err := c.encode()
+	if err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
+	rewrite := true
+	_, missing := os.Stat(path)
+	if current, err := readFile(path); err == nil && missing == nil {
+		saved, err := current.encode()
+		rewrite = err != nil || !bytes.Equal(saved, declared)
 	}
-	return os.Rename(tmp.Name(), path)
+	if rewrite {
+		if err := writeFile(path, declared); err != nil {
+			return err
+		}
+	}
+	return c.state().save(dir)
+}
+
+// encode is the config file for c, without sign-ins. The same declarations
+// always give the same bytes.
+func (c *Config) encode() ([]byte, error) {
+	out := *c
+	out.Servers = make([]*Server, len(c.Servers))
+	for i, s := range c.Servers {
+		declared := *s
+		declared.Memberships = nil
+		out.Servers[i] = &declared
+	}
+	var b bytes.Buffer
+	err := toml.NewEncoder(&b).Encode(out)
+	return b.Bytes(), err
 }
 
 // Suffix is the random tail of an ID that endpoints carry.
@@ -369,7 +446,7 @@ func (c *Config) SetServer(name, profile, rawURL string) error {
 }
 
 // split turns each server listing several profiles into one server per
-// profile, each with its own sign-in. The first keeps the server's ID and
+// profile. The first keeps the server's ID and
 // name; the others get an ID derived from both IDs, so every read agrees,
 // and keep the old endpoint as an alias.
 func (c *Config) split() error {
@@ -382,12 +459,12 @@ func (c *Config) split() error {
 			out = append(out, s)
 			continue
 		}
-		if s.Profile != "" || s.Credential != "" {
-			return fmt.Errorf("server %s: use profile and credential, not profiles", s.Name)
+		if s.Profile != "" {
+			return fmt.Errorf("server %s: use profile, not profiles", s.Name)
 		}
 		for i, m := range s.Memberships {
 			one := *s
-			one.Memberships, one.Profile, one.Credential = nil, m.ID, m.Credential
+			one.Memberships, one.Profile = nil, m.ID
 			if i > 0 {
 				one.ID = splitID(s.ID, m.ID)
 				one.Name = c.freeName(s.Name + "-" + c.profileName(m.ID))

@@ -45,28 +45,22 @@ id = "` + alphaID + `"
 name = "alpha"
 url = "` + upstream + `/mcp"
 profile = "` + workID + `"
-credential = "` + item(alphaID) + `"
 [[servers]]
 id = "` + betaID + `"
 name = "beta"
 url = "` + upstream + `/mcp"
 profile = "` + workID + `"
-credential = "` + item(betaID) + `"
 [[servers]]
 id = "` + gammaID + `"
 name = "gamma"
 url = "` + upstream + `/mcp"
 profile = "` + personalID + `"
-credential = "` + item(gammaID) + `"
 `
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := signedIn(t, path, map[string]string{"alpha": item(alphaID), "beta": item(betaID), "gamma": item(gammaID)})
 	return New(path, cfg, nil).Handler(), path
 }
 

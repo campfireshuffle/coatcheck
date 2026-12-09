@@ -14,9 +14,18 @@ func alpha(fields string) string {
 }
 
 func load(t *testing.T, body string) (*Config, string, error) {
+	return loadSignedIn(t, body, nil)
+}
+
+// loadSignedIn loads body with state holding signedIn, server ID to credential.
+func loadSignedIn(t *testing.T, body string, signedIn map[string]string) (*Config, string, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := StateDir(path)
+	if err := (&State{Credentials: signedIn}).save(dir); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
@@ -30,31 +39,11 @@ func TestBareProfileIDsNameTheNewShape(t *testing.T) {
 	}
 }
 
-func TestCredentialRoundTrip(t *testing.T) {
-	cfg, path, err := load(t, alpha("profile = '"+workID+"'\ncredential = '"+credential+"'"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.Save(path); err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), "profile = \""+workID+"\"\n  credential = \""+credential+"\"") || strings.Contains(string(raw), "profiles =") {
-		t.Fatalf("saved:\n%s", raw)
-	}
-}
-
 func TestInvalidCredentials(t *testing.T) {
-	twice := alpha("profile = '"+workID+"'\ncredential = '"+credential+"'") +
-		"[[servers]]\nid = '" + otherID + "'\nname = 'beta'\nurl = 'https://example.com/mcp'\nprofile = '" + homeID + "'\ncredential = '" + credential + "'\n"
-	for _, body := range []string{alpha("profile = '" + workID + "'\ncredential = 'work/alpha'"), twice} {
-		if _, _, err := load(t, body); err == nil || !strings.Contains(err.Error(), "credential") {
-			t.Errorf("%s: %v", body, err)
-		}
-	}
-	dir := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'team'\ndir = '/tmp'\nprofile = '" + workID + "'\ncredential = '" + credential + "'\n")
-	if _, _, err := load(t, dir); err == nil || !strings.Contains(err.Error(), "credential") {
-		t.Errorf("folder with a credential: %v", err)
+	twice := alpha("profile = '"+workID+"'") +
+		"[[servers]]\nid = '" + otherID + "'\nname = 'beta'\nurl = 'https://example.com/mcp'\nprofile = '" + homeID + "'\n"
+	if _, _, err := loadSignedIn(t, twice, map[string]string{serverID: credential, otherID: credential}); err == nil || !strings.Contains(err.Error(), "credential") {
+		t.Errorf("one sign-in on two servers: %v", err)
 	}
 }
 
@@ -65,7 +54,7 @@ func TestReplaceServerKeepsTheCredentialOnlyForTheSameOrigin(t *testing.T) {
 		"https://other.example/mcp":     false,
 		"https://example.com:8443/mcp":  false,
 	} {
-		cfg, _, err := load(t, alpha("profile = '"+workID+"'\ncredential = '"+credential+"'"))
+		cfg, _, err := loadSignedIn(t, alpha("profile = '"+workID+"'"), map[string]string{serverID: credential})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,13 +69,14 @@ func TestReplaceServerKeepsTheCredentialOnlyForTheSameOrigin(t *testing.T) {
 }
 
 // An older config listing several profiles becomes one server per profile:
-// the first keeps the ID and name, every one keeps its own sign-in, and every
-// read agrees on the new IDs, so endpoints hold still until the next save.
+// the first keeps the ID and name, every one keeps the sign-in its ID has,
+// and every read agrees on the new IDs, so endpoints hold still until the
+// next save.
 func TestSplitOlderServers(t *testing.T) {
 	other := strings.Repeat("b", 32)
-	body := alpha("profiles = [{ id = '"+workID+"', credential = '"+credential+"' }, { id = '"+homeID+"', credential = '"+other+"' }, { id = '"+defaultID+"' }]") +
+	body := alpha("profiles = [{ id = '"+workID+"' }, { id = '"+homeID+"' }, { id = '"+defaultID+"' }]") +
 		"[[servers]]\nid = '" + otherID + "'\nname = 'alpha-home'\nurl = 'https://example.com/mcp'\nprofile = '" + workID + "'\n"
-	cfg, path, err := load(t, body)
+	cfg, path, err := loadSignedIn(t, body, map[string]string{serverID: credential, splitID(serverID, homeID): other})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,11 +104,22 @@ func TestSplitOlderServers(t *testing.T) {
 	if s, _ := cfg.Route("work-"+Suffix(workID), "alpha-"+Suffix(serverID)); s != first {
 		t.Fatalf("old work endpoint: %+v", s)
 	}
+	// Saving with nothing changed keeps the file; the next change writes the new shape.
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != body {
+		t.Fatalf("an unchanged save rewrote the file:\n%s", raw)
+	}
+	first.Icon = "🔧"
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "profiles =") {
 		t.Fatalf("saved the old shape:\n%s", raw)
+	}
+	if again, _ := Read(path); again.Server("alpha-home-2").Credential != other {
+		t.Fatal("the new shape lost a copy's sign-in")
 	}
 	if _, _, err := load(t, alpha("profile = '"+workID+"'\nprofiles = [{ id = '"+homeID+"' }]")); err == nil {
 		t.Fatal("accepted both shapes on one server")
@@ -145,7 +146,7 @@ func TestMoveKeepsEndpoints(t *testing.T) {
 func split(t *testing.T) (*Config, string) {
 	t.Helper()
 	other := strings.Repeat("b", 32)
-	cfg, path, err := load(t, alpha("profiles = [{ id = '"+workID+"', credential = '"+credential+"' }, { id = '"+homeID+"', credential = '"+other+"' }]"))
+	cfg, path, err := loadSignedIn(t, alpha("profiles = [{ id = '"+workID+"' }, { id = '"+homeID+"' }]"), map[string]string{serverID: credential, splitID(serverID, homeID): other})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
-// An older config lists one server in two profiles, each signed in as itself.
+// An older config lists one server in two profiles, each copy signed in as itself.
 // After the split, the personal endpoint pasted before the upgrade keeps
 // reaching the personal copy's sign-in, also once that profile is deleted.
 func TestSplitEndpointSurvivesProfileDelete(t *testing.T) {
@@ -27,9 +27,20 @@ func TestSplitEndpointSurvivesProfileDelete(t *testing.T) {
 	for _, p := range cfg.Profiles {
 		fmt.Fprintf(&old, "[[profiles]]\nid = %q\nname = %q\n", p.ID, p.Name)
 	}
-	fmt.Fprintf(&old, "[[servers]]\nid = %q\nname = %q\nurl = %q\nprofiles = [{ id = %q, credential = %q }, { id = %q, credential = %q }]\n",
-		work.ID, work.Name, work.URL, work.Profile, work.Credential, personal.Profile, personal.Credential)
+	fmt.Fprintf(&old, "[[servers]]\nid = %q\nname = %q\nurl = %q\nprofiles = [{ id = %q }, { id = %q }]\n",
+		work.ID, work.Name, work.URL, work.Profile, personal.Profile)
 	if err := os.WriteFile(r.path, []byte(old.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Each copy keeps the sign-in it had, now under its split id.
+	split, err := config.Read(r.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range split.Servers {
+		s.Credential = map[string]string{work.Profile: work.Credential, personal.Profile: personal.Credential}[s.Profile]
+	}
+	if err := split.Save(r.path); err != nil {
 		t.Fatal(err)
 	}
 	r.restart()

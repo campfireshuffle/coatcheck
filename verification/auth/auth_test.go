@@ -294,7 +294,7 @@ func profileName(i int) string { return []string{"work", "personal", "third"}[i]
 // serverName names profile p's server; every one points at the same upstream.
 func serverName(p string) string { return "x-" + p }
 
-// key names the Keychain item the saved config refers to for profile p's server.
+// key names the Keychain item the saved state refers to for profile p's server.
 func (r *rig) key(p string) string {
 	cfg, err := config.Load(r.path)
 	if err != nil {

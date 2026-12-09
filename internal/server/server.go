@@ -70,7 +70,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 	return s
 }
 
-// configureAuth points sign-ins at the credentials cfg refers to.
+// configureAuth points sign-ins at the credentials cfg's state refers to.
 func (s *Server) configureAuth(cfg *config.Config) {
 	s.auth.Configure(credentials(cfg))
 }
@@ -444,31 +444,45 @@ func (s *Server) removeServer(w http.ResponseWriter, r *http.Request) {
 	respond(w, nil, s.operations.removeServer(targetInput{Server: r.PathValue("server")}))
 }
 
-// mutate applies change to a copy of the on-disk config and saves it, which
-// commits the change. Only then is it swapped in and are the sign-ins it
-// dropped deleted.
+// mutate applies change to a copy of the on-disk config and state and saves
+// them, which commits the change. Only then is it swapped in and are the
+// sign-ins the saved state dropped deleted, including those of servers the
+// config file no longer has.
 func (s *Server) mutate(change func(*config.Config) error) error {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
-	var before map[string]string
+	var before *config.State
 	cfg, err := config.Read(s.configPath)
 	if err == nil {
-		before = credentials(cfg)
+		before, err = s.state()
+	}
+	if err == nil {
+		listen := cfg.Listen
 		cfg.Listen = current.Listen
 		keepSkills(cfg, current)
 		err = change(cfg)
-	}
-	if err == nil {
-		err = cfg.Save(s.configPath)
+		if err == nil {
+			cfg.Listen = listen // the file keeps its own, even while the listener cannot move
+			err = cfg.Save(s.configPath)
+			cfg.Listen = current.Listen
+		}
 	}
 	if err != nil {
 		return err
 	}
 	s.configureAuth(cfg)
 	s.swap(cfg)
-	s.auth.Forget(slices.Collect(maps.Keys(before)))
+	s.auth.Forget(slices.Collect(maps.Values(before.Credentials)))
 	return nil
+}
+
+func (s *Server) state() (*config.State, error) {
+	dir, err := config.StateDir(s.configPath)
+	if err != nil {
+		return nil, err
+	}
+	return config.ReadState(dir)
 }
 
 // keepSkills carries loaded skills over to folders that did not move.

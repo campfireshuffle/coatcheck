@@ -40,15 +40,31 @@ func credentialConfig(t *testing.T, upstream string) (*config.Config, string) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "[[profiles]]\nid = '" + defaultID + "'\nname = 'default'\n" +
 		"[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" +
-		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = '" + upstream + "'\nprofile = '" + xID + "'\ncredential = '" + sessionKey + "'\n"
+		"[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\nurl = '" + upstream + "'\nprofile = '" + xID + "'\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(path)
+	return signedIn(t, path, map[string]string{"work": sessionKey}), path
+}
+
+// signedIn records credentials, by server name, in the state of the config at
+// path, as sign-in does, and loads the result.
+func signedIn(t *testing.T, path string, credentials map[string]string) *config.Config {
+	t.Helper()
+	cfg, err := config.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg, path
+	for name, id := range credentials {
+		cfg.Server(name).Credential = id
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = config.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
 func credentialSession(t *testing.T, upstream, tokenURL string, expiry time.Time) {
@@ -226,7 +242,7 @@ func seed(key, raw string) error {
 	return keyring.Set("coatcheck", item(key), raw)
 }
 
-// signIn makes the saved config refer to a server's seeded sign-in.
+// signIn makes the saved state refer to a server's seeded sign-in.
 func signIn(t *testing.T, path, server, raw string) string {
 	t.Helper()
 	cfg, err := config.Load(path)

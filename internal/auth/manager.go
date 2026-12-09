@@ -62,7 +62,7 @@ type profile struct {
 }
 
 // Manager keys sessions by credential ID. Configure names the IDs the saved
-// config refers to; no other session is ever handed out, so a session the
+// state refers to; no other session is ever handed out, so a session the
 // Keychain fails to delete stays unreachable.
 type Manager struct {
 	redirectURL string
@@ -76,7 +76,7 @@ type Manager struct {
 	mu       sync.Mutex
 	targets  map[string]string // credential ID -> resource origin
 	profiles map[string]*profile
-	signing  map[string]bool // saved, but not yet in the config
+	signing  map[string]bool // saved, but not yet in the state
 	pending  map[string]*callback
 
 	// open shows a sign-in page in the browser.
@@ -147,7 +147,7 @@ func reaches(ctx context.Context, listen string, u *url.URL) bool {
 }
 
 // Configure switches to targets (credential ID to server URL), the sign-ins
-// the saved config refers to. It reads new sessions and ones that failed to
+// the saved state refers to. It reads new sessions and ones that failed to
 // read; a failed save is retried by the next refresh. Calls must not overlap.
 func (m *Manager) Configure(targets map[string]string) {
 	origins := map[string]string{}
@@ -176,7 +176,7 @@ func (m *Manager) Configure(targets map[string]string) {
 	m.mu.Unlock()
 }
 
-// Forget deletes those of ids the config no longer refers to, such as the
+// Forget deletes those of ids the state no longer refers to, such as the
 // ones a saved change dropped. A failed delete is logged and leaves an item
 // nothing refers to; it never fails the change.
 func (m *Manager) Forget(ids []string) {
@@ -233,8 +233,8 @@ func (m *Manager) lock(id string) *sync.RWMutex {
 	return l
 }
 
-// TokenSource returns id's session only if the config refers to it for this
-// resource origin, and none if the config refers to no session.
+// TokenSource returns id's session only if the state refers to it for this
+// resource origin, and none if the state refers to no session.
 func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (oauth2.TokenSource, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -269,7 +269,7 @@ func (m *Manager) State(id string) (bool, error) {
 
 // Login runs the browser sign-in flow against serverURL. It saves the session
 // under a new credential ID and calls commit with it; the sign-in counts only
-// once commit has saved the config.
+// once commit has saved the state.
 func (m *Manager) Login(ctx context.Context, serverURL string, commit func(id string) error) error {
 	done := make(chan error, 1) // read by the callback page, if the flow reached it
 	err := m.login(ctx, serverURL, commit, done)
@@ -382,7 +382,7 @@ func (m *Manager) signIn(ctx context.Context, serverURL string, cfg *oauth2.Conf
 		return nil, storeUnavailable(err)
 	}
 	if err := commit(id); err != nil {
-		refused = true // the config never referred to id
+		refused = true // the state never referred to id
 		return nil, err
 	}
 	return a.source, nil
