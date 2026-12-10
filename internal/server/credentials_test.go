@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,6 @@ import (
 
 func credentialRequest(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://"+config.DefaultListen+path, strings.NewReader(body))
-	r.Header.Set(APIHeader, "1")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
@@ -89,7 +89,7 @@ func credentialSession(t *testing.T, upstream, tokenURL string, expiry time.Time
 }
 
 func TestRetargetOrigin(t *testing.T) {
-	for _, route := range []string{"api", "reload", "restart"} {
+	for _, route := range []string{"api", "change", "restart"} {
 		t.Run(route, func(t *testing.T) {
 			keyring.MockInit()
 			seen := make(chan string, 4)
@@ -117,10 +117,8 @@ func TestRetargetOrigin(t *testing.T) {
 			replace := func(rawURL string) {
 				t.Helper()
 				if route == "api" {
-					body, _ := json.Marshal(map[string]any{"profiles": []string{"x"}, "url": rawURL})
-					if w := credentialRequest(h, "PUT", "/v1/servers/work", string(body)); w.Code != 204 {
-						t.Fatal(w.Code, w.Body.String())
-					}
+					body, _ := json.Marshal(map[string]any{"server": "work", "url": rawURL})
+					mustTool(t, h, "set_server", string(body))
 				} else {
 					// A hand edit keeps the credential; only its origin binding stops it.
 					raw, err := os.ReadFile(path)
@@ -136,8 +134,9 @@ func TestRetargetOrigin(t *testing.T) {
 							t.Fatal(err)
 						}
 						h = New(path, cfg, nil).Handler()
-					} else if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
-						t.Fatal(w.Code, w.Body.String())
+					} else {
+						// Any change reads the file, hand edits included.
+						mustTool(t, h, "set_profile", `{"name":"p`+strconv.Itoa(len(current))+`"}`)
 					}
 				}
 				current = rawURL
@@ -168,16 +167,13 @@ func TestCredentialStoreUnavailable(t *testing.T) {
 	defer keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
 	h := New(path, cfg, nil).Handler()
-	w := credentialRequest(h, "GET", "/v1/status", "")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "unavailable") {
-		t.Fatalf("status hid store failure: %d %s", w.Code, w.Body.String())
+	if out := mustTool(t, h, "status", `{}`); !strings.Contains(string(out), "unavailable") {
+		t.Fatalf("status hid store failure: %s", out)
 	}
 	keyring.MockInit()
-	if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if w := credentialRequest(h, "GET", "/v1/status", ""); w.Code != 200 || strings.Contains(w.Body.String(), "unavailable") {
-		t.Fatalf("reload did not retry unavailable store: %d %s", w.Code, w.Body.String())
+	mustTool(t, h, "set_profile", `{"name":"team"}`)
+	if out := mustTool(t, h, "status", `{}`); strings.Contains(string(out), "unavailable") {
+		t.Fatalf("a change did not retry the unavailable store: %s", out)
 	}
 }
 
@@ -190,8 +186,8 @@ func TestStatusUsesLoadedState(t *testing.T) {
 	keyring.MockInitWithError(errors.New("status must not access keychain"))
 	defer keyring.MockInit()
 	for range 2 {
-		if w := credentialRequest(h, "GET", "/v1/status", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"signedIn":true`) {
-			t.Fatalf("status reread store: %d %s", w.Code, w.Body.String())
+		if out := mustTool(t, h, "status", `{}`); !strings.Contains(string(out), `"signedIn":true`) {
+			t.Fatalf("status reread store: %s", out)
 		}
 	}
 }

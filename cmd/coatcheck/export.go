@@ -13,78 +13,48 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/server"
 )
 
-// listFlag collects every use of a repeatable option.
-type listFlag []string
+type exportCmd struct {
+	server.ExportInput `embed:""`
+	File      string `short:"f" type:"path" help:"Merge into the mcpServers in this file."`
+	Overwrite bool   `short:"o" help:"Replace the whole file with CoatCheck's servers."`
+	DryRun    bool   `short:"d" help:"Show the change to the file without writing it."`
+}
 
-func (l *listFlag) String() string     { return strings.Join(*l, ",") }
-func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
-
-func export(args []string) error {
-	fs := newFlags("export", "Print MCP JSON for your servers, or write it into a harness's file.", "export --file ~/.cursor/mcp.json -p work")
-	var profiles listFlag
-	fs.Var(&profiles, "profile", "Only servers in `profile`; repeat for more")
-	fs.alias("profile", "p")
-	file := fs.String("file", "", "Merge into the mcpServers in `path`")
-	fs.alias("file", "f")
-	overwrite := fs.Bool("overwrite", false, "Replace the whole file with CoatCheck's servers")
-	fs.alias("overwrite", "o")
-	dry := dryRunFlag(fs)
-	if err := fs.parse(args); err != nil {
-		return err
-	}
-	if *file == "" && (*overwrite || *dry) {
+func (c exportCmd) Validate() error {
+	if c.File == "" && (c.Overwrite || c.DryRun) {
 		return errors.New("--overwrite and --dry-run need --file")
 	}
-	_, cfg, err := loadConfig()
-	if err != nil {
+	return c.ExportInput.Validate()
+}
+
+func (c exportCmd) Run(d *daemon) error {
+	var out server.ExportResult
+	if err := d.call("export", c.ExportInput, &out); err != nil {
 		return err
 	}
-	servers, err := exported(cfg, profiles)
-	if err != nil {
+	var servers []member
+	for name, entry := range out.MCPServers {
+		value, err := json.Marshal(entry)
+		if err != nil {
+			return err
+		}
+		servers = append(servers, member{name, value})
+	}
+	slices.SortFunc(servers, func(a, b member) int { return strings.Compare(a.name, b.name) })
+	if c.File == "" {
+		_, err := os.Stdout.Write(document([]member{{"mcpServers", object(servers)}}))
 		return err
 	}
-	if *file == "" {
-		_, err = os.Stdout.Write(document([]member{{"mcpServers", object(servers)}}))
-		return err
-	}
-	return exportFile(*file, "http://"+cfg.Listen+"/v1/mcp/", servers, *overwrite, *dry)
+	return exportFile(c.File, "http://"+d.listen+"/v1/mcp/", servers, c.Overwrite, c.DryRun)
 }
 
 // member is one key of a JSON object, in file order, with its value as written.
 type member struct {
 	name  string
 	value json.RawMessage
-}
-
-// exported lists the servers in the chosen profiles (all when none), sorted by name.
-func exported(cfg *config.Config, profiles []string) ([]member, error) {
-	var ids []string
-	for _, ref := range profiles {
-		p := cfg.Profile(ref)
-		if p == nil {
-			return nil, fmt.Errorf("no profile %q", ref)
-		}
-		ids = append(ids, p.ID)
-	}
-	var out []member
-	for _, s := range cfg.Servers {
-		if len(ids) > 0 && !slices.ContainsFunc(cfg.ProfilesOf(s), func(id string) bool { return slices.Contains(ids, id) }) {
-			continue
-		}
-		value, err := json.Marshal(struct {
-			Type string `json:"type"`
-			URL  string `json:"url"`
-		}{"http", cfg.Endpoint(s)})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, member{s.Name, value})
-	}
-	slices.SortFunc(out, func(a, b member) int { return strings.Compare(a.name, b.name) })
-	return out, nil
 }
 
 type change struct{ verb, name, note string }

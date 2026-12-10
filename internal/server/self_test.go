@@ -21,9 +21,12 @@ func TestSelfURLRefused(t *testing.T) {
 	h := New(path, cfg, nil).Handler()
 	self := "http://localhost:7777" + xWorkPath
 	for _, server := range []string{"loop", "work"} {
-		w := credentialRequest(h, "PUT", "/v1/servers/"+server, `{"url":"`+self+`","profiles":["x"]}`)
-		if w.Code != 400 || strings.TrimSpace(w.Body.String()) != config.ErrSelf.Error() {
-			t.Fatalf("%s: %d %s", server, w.Code, w.Body.String())
+		args := `{"server":"work","url":"` + self + `"}`
+		if server == "loop" {
+			args = `{"name":"loop","url":"` + self + `"}`
+		}
+		if _, err := callTool(h, "set_server", args); err == nil || err.Error() != config.ErrSelf.Error() {
+			t.Fatalf("%s: %v", server, err)
 		}
 	}
 	saved, err := config.Load(path)

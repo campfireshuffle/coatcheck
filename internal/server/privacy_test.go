@@ -45,7 +45,8 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 				}
 			}
 			cfg, path := credentialConfig(t, upstream.URL+"/mcp")
-			h := New(path, cfg, nil).Handler()
+			s := New(path, cfg, nil)
+			h := s.Handler()
 			safe := func(response any) {
 				t.Helper()
 				raw, _ := json.Marshal(response)
@@ -56,26 +57,21 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 				}
 			}
 			// Do not sign in for refresh failures: this fixture deliberately has no browser flow.
-			paths := []struct{ method, path string }{{"POST", xWorkPath}, {"GET", "/v1/status"}, {"GET", "/v1/activity"}}
-			if failure == "keychain" {
-				paths = append(paths, struct{ method, path string }{"POST", "/v1/sign-in/work"})
-			}
-			for _, route := range paths {
-				w := credentialRequest(h, route.method, route.path, "")
-				safe(map[string]any{"headers": w.Header(), "body": w.Body.String()})
-				if failure == "refresh-generic" {
-					if route.method == "POST" && w.Code != http.StatusBadGateway {
-						t.Fatalf("refresh error status = %d, want 502", w.Code)
-					}
-					if route.path == "/v1/activity" && !strings.Contains(w.Body.String(), "refresh upstream token failed") {
-						t.Fatalf("activity did not record redacted refresh failure: %s", w.Body.String())
-					}
+			w := credentialRequest(h, "POST", xWorkPath, "")
+			safe(map[string]any{"headers": w.Header(), "body": w.Body.String()})
+			safe(s.log.Recent())
+			if failure == "refresh-generic" {
+				if w.Code != http.StatusBadGateway {
+					t.Fatalf("refresh error status = %d, want 502", w.Code)
+				}
+				if raw, _ := json.Marshal(s.log.Recent()); !strings.Contains(string(raw), "refresh upstream token failed") {
+					t.Fatalf("activity did not record redacted refresh failure: %s", raw)
 				}
 			}
 			safe(adminCall(t, h, "tools/call", `{"name":"status","arguments":{}}`))
 			if failure == "keychain" {
 				for _, name := range []string{"sign_in", "sign_out", "remove_server"} {
-					safe(adminCall(t, h, "tools/call", `{"name":"`+name+`","arguments":{"server":"work","profiles":["x"]}}`))
+					safe(adminCall(t, h, "tools/call", `{"name":"`+name+`","arguments":{"server":"work"}}`))
 				}
 			}
 		})

@@ -31,7 +31,6 @@ var ErrSelf = errors.New("That URL is CoatCheck itself.")
 // kept apart so the config file can live in a dotfiles repo.
 type Config struct {
 	Listen   string     `toml:"listen"`
-	Admin    *bool      `toml:"admin,omitempty"`
 	Servers  []*Server  `toml:"servers"`
 	Profiles []*Profile `toml:"profiles"`
 }
@@ -68,8 +67,8 @@ var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var credentialPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// validName rejects ID-shaped names so a reference never means two entities.
-func validName(name string) bool {
+// ValidName rejects ID-shaped names so a reference never means two entities.
+func ValidName(name string) bool {
 	return namePattern.MatchString(name) && !suffixPattern.MatchString(name) && !uuidPattern.MatchString(name)
 }
 
@@ -318,7 +317,7 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	}
 	if profiles != nil {
 		for _, p := range c.Profiles {
-			c.link(p, s, slices.Contains(tagged, p))
+			c.Link(p, s, slices.Contains(tagged, p))
 		}
 	}
 	if definition.Dir != "" || vault.Origin(definition.URL) != vault.Origin(s.URL) {
@@ -349,7 +348,7 @@ func (c *Config) SetServer(name, profile, rawURL string) error {
 			return err
 		}
 	}
-	c.link(p, s, true)
+	c.Link(p, s, true)
 	return c.validate()
 }
 
@@ -360,14 +359,14 @@ func (c *Config) RemoveServer(ref string) error {
 		return fmt.Errorf("no server %q", ref)
 	}
 	for _, p := range c.Profiles {
-		c.link(p, s, false)
+		c.Link(p, s, false)
 	}
 	c.Servers = slices.DeleteFunc(c.Servers, func(other *Server) bool { return other == s })
 	return nil
 }
 
-// link puts s in p or takes it out. Other servers keep their place in p.
-func (c *Config) link(p *Profile, s *Server, in bool) {
+// Link puts s in p or takes it out. Other servers keep their place in p.
+func (c *Config) Link(p *Profile, s *Server, in bool) {
 	at := slices.Index(p.Servers, s.ID)
 	switch {
 	case in && at < 0:
@@ -404,7 +403,7 @@ func (c *Config) validate() error {
 	ids := map[string]bool{}
 	names, credentials := map[string]bool{}, map[string]bool{}
 	for _, s := range c.Servers {
-		if s == nil || !validName(s.Name) {
+		if s == nil || !ValidName(s.Name) {
 			return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
 		}
 		if names[s.Name] {
@@ -428,14 +427,14 @@ func (c *Config) validate() error {
 func (c *Config) validateLinks() error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	for _, p := range c.Profiles {
-		if p == nil || !validName(p.Name) || names[p.Name] {
+		if p == nil || !ValidName(p.Name) || names[p.Name] {
 			return errors.New("profile names must be unique lowercase letters, digits and dashes, not an ID")
 		}
 		names[p.Name] = true
 		if p.Icon == "" {
 			p.Icon = "•"
 		}
-		if !validIcon(p.Icon) {
+		if !ValidIcon(p.Icon) {
 			return fmt.Errorf("profile %s: icon must be at most 64 bytes of text without control characters", p.Name)
 		}
 		if err := checkID(ids, "profile", p.Name, p.ID); err != nil {
@@ -479,7 +478,7 @@ func (c *Config) validateServer(s *Server, credentials map[string]bool) error {
 	if s.Dir != "" {
 		return nil
 	}
-	if err := validateUpstream(s.URL); err != nil {
+	if err := ValidateURL(s.URL); err != nil {
 		return fmt.Errorf("server %s: %w", s.Name, err)
 	}
 	if u, _ := url.Parse(s.URL); u.RawQuery != "" {
@@ -523,7 +522,8 @@ func validateListen(address string) error {
 	return nil
 }
 
-func validateUpstream(raw string) error {
+// ValidateURL checks an upstream URL: http(s), a plain host, https except on loopback.
+func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return fmt.Errorf("url must be http(s) with a host")
@@ -556,9 +556,9 @@ func validateUpstream(raw string) error {
 	return nil
 }
 
-// validIcon bounds the bytes, not the characters: the UI hints at 8 characters,
+// ValidIcon bounds the bytes, not the characters: the UI hints at 8 characters,
 // and 64 bytes leave room for the longest RGI emoji sequences.
-func validIcon(icon string) bool {
+func ValidIcon(icon string) bool {
 	return len(icon) <= 64 && !strings.ContainsFunc(icon, func(r rune) bool {
 		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
 	})

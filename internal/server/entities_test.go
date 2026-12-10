@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -107,23 +106,16 @@ func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 	if code := mcpCall(h, pasted); code != 200 {
 		t.Fatalf("endpoint before rename: %d", code)
 	}
-	if w := credentialRequest(h, "PUT", "/v1/profiles/work", `{"name":"office","icon":"💼"}`); w.Code != 204 {
-		t.Fatalf("rename profile: %d %s", w.Code, w.Body)
-	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/"+alphaID, `{"name":"linear","url":"`+upstream.URL+`/mcp","profiles":["personal"]}`); w.Code != 204 {
-		t.Fatalf("rename server: %d %s", w.Code, w.Body)
-	}
-	if w := credentialRequest(h, "DELETE", "/v1/profiles/personal", ""); w.Code != 204 {
-		t.Fatalf("delete profile: %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "set_profile", `{"profile":"work","name":"office"}`)
+	mustTool(t, h, "set_server", `{"server":"`+alphaID+`","name":"linear","url":"`+upstream.URL+`/mcp","profiles":["personal"]}`)
+	mustTool(t, h, "remove_profile", `{"profile":"personal"}`)
 	if code := mcpCall(h, pasted); code != 200 {
 		t.Fatalf("pasted endpoint after renames: %d", code)
 	}
 	if raw, err := keyring.Get("coatcheck", item(alphaID)); err != nil || raw == "" {
 		t.Fatalf("a rename or a tag change touched the sign-in: %v", err)
 	}
-	var status statusView
-	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
+	status := readStatus(t, h)
 	want := "http://" + config.DefaultListen + "/v1/mcp/linear-00000000b001"
 	if status.Servers[2].Name != "linear" || status.Servers[2].Endpoint != want || !status.Servers[2].SignedIn || len(status.Servers[2].Profiles) != 0 {
 		t.Fatalf("status after rename: %+v", status.Servers)
@@ -137,8 +129,7 @@ func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 // reload rebuilds the handler from the saved config so stored sessions load.
 func reload(t *testing.T, h http.Handler) (http.Handler, string) {
 	t.Helper()
-	var status statusView
-	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
+	status := readStatus(t, h)
 	cfg, err := config.Load(status.Config)
 	if err != nil {
 		t.Fatal(err)
@@ -181,32 +172,24 @@ func TestProfileCRUD(t *testing.T) {
 	for _, key := range []string{alphaID, betaID, gammaID} {
 		seed(key, "session")
 	}
-	var status statusView
-	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
+	status := readStatus(t, h)
 	if len(status.Profiles) != 2 || status.Profiles[1].Name != "work" || status.Profiles[1].Icon != "💼" ||
 		!slices.Equal(status.Profiles[1].Servers, []string{alphaID, betaID}) || !slices.Equal(status.Servers[0].Profiles, []string{workID, personalID}) {
 		t.Fatalf("status: %+v", status)
 	}
-	if w := credentialRequest(h, "PUT", "/v1/profiles/team", `{"icon":"🚀"}`); w.Code != 204 {
-		t.Fatalf("create: %d %s", w.Code, w.Body)
-	}
-	for body, want := range map[string]string{`{"name":"work"}`: "unique", `{"name":"Bad"}`: "unique", `{"id":"x"}`: "invalid", `{"servers":[]}`: "invalid", `{"icon":"a\nb"}`: "icon", `{"color":"blue"}`: "invalid"} {
-		if w := credentialRequest(h, "PUT", "/v1/profiles/team", body); w.Code != 400 || !strings.Contains(w.Body.String(), want) {
-			t.Errorf("PUT %s: %d %s", body, w.Code, w.Body)
+	mustTool(t, h, "set_profile", `{"name":"team","icon":"🚀"}`)
+	for args, want := range map[string]string{`{"name":"team"}`: "unique", `{"profile":"team","name":"work"}`: "unique", `{"profile":"team","name":"Bad"}`: "unique",
+		`{"profile":"team","id":"x"}`: "id", `{"profile":"team","servers":[]}`: "servers", `{"profile":"team","icon":"a\nb"}`: "icon", `{"profile":"team","color":"blue"}`: "color"} {
+		if _, err := callTool(h, "set_profile", args); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("set_profile %s: %v", args, err)
 		}
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profiles":["nobody"]}`); w.Code != 400 {
-		t.Errorf("unknown profile accepted: %d", w.Code)
+	if _, err := callTool(h, "set_server", `{"server":"gamma","profiles":["nobody"]}`); err == nil {
+		t.Error("unknown profile accepted")
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/gamma", `{"url":"https://example.com/mcp","profiles":["team","work"]}`); w.Code != 204 {
-		t.Fatalf("tag: %d %s", w.Code, w.Body)
-	}
-	if w := credentialRequest(h, "DELETE", "/v1/profiles/work", ""); w.Code != 204 {
-		t.Fatalf("delete: %d %s", w.Code, w.Body)
-	}
-	if w := credentialRequest(h, "DELETE", "/v1/servers/alpha", ""); w.Code != 204 {
-		t.Fatalf("delete server: %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "set_server", `{"server":"gamma","profiles":["team","work"]}`)
+	mustTool(t, h, "remove_profile", `{"profile":"work"}`)
+	mustTool(t, h, "remove_server", `{"server":"alpha"}`)
 	for key, kept := range map[string]bool{alphaID: false, betaID: true, gammaID: true} {
 		_, err := keyring.Get("coatcheck", item(key))
 		if kept != (err == nil) || (!kept && !errors.Is(err, keyring.ErrNotFound)) {

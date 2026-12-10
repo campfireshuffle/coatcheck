@@ -666,7 +666,7 @@ func (h *harness) within(what string, f func() int) int {
 	}
 }
 
-type statusView struct {
+type Status struct {
 	Profiles []struct {
 		ID      string   `json:"id"`
 		Servers []string `json:"servers"`
@@ -682,15 +682,15 @@ type statusServer struct {
 	Unavailable string   `json:"unavailable"`
 }
 
-func (h *harness) status() statusView {
-	var out statusView
+func (h *harness) status() Status {
+	var out Status
 	if err := json.Unmarshal(h.request("GET", "/v1/status", "").Body.Bytes(), &out); err != nil {
 		h.fail("status: %v", err)
 	}
 	return out
 }
 
-func unavailable(st statusView) bool {
+func unavailable(st Status) bool {
 	return slices.ContainsFunc(st.Servers, func(srv statusServer) bool { return srv.Unavailable != "" })
 }
 

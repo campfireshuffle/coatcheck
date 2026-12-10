@@ -34,6 +34,7 @@ func TestMCPRoutes(t *testing.T) {
 		endpoint + "/extra": 404,
 		"/v1/profiles":      404,
 		"/v1/profiles/work": 404,
+		"/v1/status":        404,
 	} {
 		w := credentialRequest(h, "POST", path, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 		if w.Code != want {

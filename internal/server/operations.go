@@ -1,11 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
@@ -14,59 +17,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
-// Server names the target by name or ID; Name renames it. Profiles, names or
-// IDs, replace the server's profiles; leaving it out keeps them.
-type setServerInput struct {
-	Server   string    `json:"server"`
-	Name     string    `json:"name,omitempty"`
-	URL      string    `json:"url,omitempty"`
-	Dir      string    `json:"dir,omitempty"`
-	Icon     string    `json:"icon,omitempty"`
-	Profiles *[]string `json:"profiles,omitempty"`
-}
-
-type setProfileInput struct {
-	Profile string `json:"profile"`
-	Name    string `json:"name,omitempty"`
-	Icon    string `json:"icon,omitempty"`
-}
-
-type profileInput struct {
-	Profile string `json:"profile"`
-}
-
-type settingsInput struct {
-	Admin bool `json:"admin"`
-}
-
-type targetInput struct {
-	Server string `json:"server"`
-}
-
-type signInResult struct {
-	Result string `json:"result"`
-}
-
-// Both transports resolve these functions at call time.
-type adminOperations struct {
-	status        func() statusView
-	setServer     func(setServerInput) error
-	removeServer  func(targetInput) error
-	signIn        func(context.Context, targetInput) (*signInResult, error)
-	signOut       func(targetInput) error
-	setProfile    func(setProfileInput) error
-	removeProfile func(profileInput) error
-	setSettings   func(settingsInput) error
-}
-
-type operationError struct {
-	status  int
-	message string
-}
-
-func (e *operationError) Error() string { return e.message }
-
-// signInError says why a sign-in failed; the REST API sends it as JSON.
+// signInError says why a sign-in failed; the sign_in tool sends it as structured content.
 type signInError struct{ why *auth.Error }
 
 func (e signInError) Error() string { return "sign-in failed: " + e.why.Cause }
@@ -77,107 +28,185 @@ type failedSignIn struct {
 	err *auth.Error
 }
 
-func respond(w http.ResponseWriter, out any, err error) {
-	if err != nil {
-		status := http.StatusBadRequest
-		var op *operationError
-		if errors.As(err, &op) {
-			status = op.status
-		}
-		var failed signInError
-		if errors.As(err, &failed) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			json.NewEncoder(w).Encode(failed.why)
-			return
-		}
-		http.Error(w, err.Error(), status)
-		return
-	}
-	if out == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	writeJSON(w, out)
-}
-
-func (s *Server) setServer(in setServerInput) error {
-	definition := &config.Server{Name: in.Name, URL: in.URL, Dir: in.Dir, Icon: in.Icon}
-	var profiles []string
-	if in.Profiles != nil {
-		profiles = append([]string{}, *in.Profiles...)
-	}
+func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
+	var id, rawURL string
 	err := s.mutate(func(c *config.Config) error {
-		previous := c.Server(in.Server)
+		ref, definition := in.Server, &config.Server{Name: in.Name}
+		if ref == "" {
+			if c.Server(in.Name) != nil {
+				return fmt.Errorf("server %s: name already used", in.Name)
+			}
+			ref, definition.Name = in.Name, ""
+		} else if previous := c.Server(ref); previous == nil {
+			return fmt.Errorf("no server %q", ref)
+		} else {
+			definition.URL, definition.Dir, definition.Icon = previous.URL, previous.Dir, previous.Icon
+			definition.Skills, definition.SkillsError = previous.Skills, previous.SkillsError
+		}
+		definition.Icon = cmp.Or(in.Icon, definition.Icon)
+		if in.URL != "" {
+			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = in.URL, "", nil, ""
+		}
 		if in.Dir != "" {
-			if previous != nil && previous.Dir == in.Dir {
-				definition.Skills, definition.SkillsError = previous.Skills, previous.SkillsError
-			} else {
-				var err error
-				definition.Skills, err = skills.Load(in.Dir)
-				if err != nil {
-					return err
-				}
+			// Saving reads the folder again. A new folder must load; the one
+			// the server has may stay unavailable.
+			set, err := skills.Load(in.Dir)
+			if err != nil && definition.Dir != in.Dir {
+				return err
+			}
+			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", in.Dir, set, ""
+			if err != nil {
+				definition.SkillsError = err.Error()
 			}
 		}
-		_, err := c.ReplaceServer(in.Server, definition, profiles)
+		srv, err := c.ReplaceServer(ref, definition, in.Profiles)
+		if err == nil {
+			id, rawURL = srv.ID, srv.URL
+		}
 		return err
 	})
-	if err != nil || in.URL == "" {
-		return err
+	if err != nil {
+		return ServerStatus{}, err
 	}
 	// Status right after an add says whether the server needs a sign-in.
 	s.mu.RLock()
-	done := s.checking[in.URL]
+	done := s.checking[rawURL]
 	s.mu.RUnlock()
 	if done != nil {
 		<-done
 	}
-	return nil
+	return s.view(id), nil
 }
 
-func (s *Server) deleteServer(in targetInput) error {
-	return s.mutate(func(c *config.Config) error {
-		if c.Server(in.Server) == nil {
-			return errors.New("no such server")
+// duplicateServer copies a server, signed out, into the same profiles.
+func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) {
+	var id string
+	err := s.mutate(func(c *config.Config) error {
+		from := c.Server(in.Server)
+		if from == nil {
+			return fmt.Errorf("no server %q", in.Server)
 		}
-		return c.RemoveServer(in.Server)
-	})
-}
-
-func (s *Server) setProfile(in setProfileInput) error {
-	return s.mutate(func(c *config.Config) error {
-		_, err := c.SetProfile(in.Profile, config.Profile{Name: in.Name, Icon: in.Icon})
+		name := cmp.Or(in.Name, freeName(c, from.Name))
+		if c.Server(name) != nil {
+			return fmt.Errorf("server %s: name already used", name)
+		}
+		copied := &config.Server{URL: from.URL, Dir: from.Dir, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError}
+		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(from))
+		if err == nil {
+			id = srv.ID
+		}
 		return err
 	})
+	if err != nil {
+		return ServerStatus{}, err
+	}
+	return s.view(id), nil
+}
+
+// freeName is name-2, name-3 and so on: the first name no server has.
+func freeName(c *config.Config, name string) string {
+	base := strings.TrimRightFunc(name, func(r rune) bool { return r >= '0' && r <= '9' })
+	if base == name || !strings.HasSuffix(base, "-") {
+		base = name + "-"
+	}
+	for n := 2; ; n++ {
+		if candidate := base + strconv.Itoa(n); c.Server(candidate) == nil {
+			return candidate
+		}
+	}
+}
+
+// view is the status of the server with this ID.
+func (s *Server) view(id string) ServerStatus {
+	for _, v := range s.statusData().Servers {
+		if v.ID == id {
+			return v
+		}
+	}
+	return ServerStatus{}
+}
+
+func (s *Server) removeServer(in ServerInput) (Result, error) {
+	return Result{"removed"}, s.mutate(func(c *config.Config) error { return c.RemoveServer(in.Server) })
+}
+
+// link puts a server in a profile or takes it out; nothing else about it changes.
+func (s *Server) link(in LinkInput) (Result, error) {
+	err := s.mutate(func(c *config.Config) error {
+		srv, p := c.Server(in.Server), c.Profile(in.Profile)
+		if srv == nil {
+			return fmt.Errorf("no server %q", in.Server)
+		}
+		if p == nil {
+			return fmt.Errorf("no profile %q", in.Profile)
+		}
+		c.Link(p, srv, !in.Unlink)
+		return nil
+	})
+	if in.Unlink {
+		return Result{"unlinked"}, err
+	}
+	return Result{"linked"}, err
+}
+
+func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
+	var out config.Profile
+	err := s.mutate(func(c *config.Config) error {
+		ref, definition := in.Profile, config.Profile{Name: in.Name, Icon: in.Icon}
+		if ref == "" {
+			if c.Profile(in.Name) != nil {
+				return errors.New("profile names must be unique lowercase letters, digits and dashes, not an ID")
+			}
+			ref = in.Name
+		} else if previous := c.Profile(ref); previous == nil {
+			return fmt.Errorf("no profile %q", ref)
+		} else {
+			definition.Icon = cmp.Or(in.Icon, previous.Icon)
+		}
+		p, err := c.SetProfile(ref, definition)
+		if err == nil {
+			out = *p
+		}
+		return err
+	})
+	return out, err
 }
 
 // removeProfile deletes a profile; its servers stay, with their sign-ins.
-func (s *Server) removeProfile(in profileInput) error {
-	return s.mutate(func(c *config.Config) error {
+func (s *Server) removeProfile(in ProfileInput) (Result, error) {
+	return Result{"removed"}, s.mutate(func(c *config.Config) error {
 		_, err := c.RemoveProfile(in.Profile)
 		return err
 	})
 }
 
-// setSettings turns the admin MCP endpoint on or off; on is the default and is not written.
-func (s *Server) setSettings(in settingsInput) error {
-	return s.mutate(func(c *config.Config) error {
-		c.Admin = nil
-		if !in.Admin {
-			c.Admin = &in.Admin
+// export lists the servers in the chosen profiles, or all of them, as mcpServers entries.
+func (s *Server) export(in ExportInput) (ExportResult, error) {
+	cfg := s.config()
+	var ids []string
+	for _, ref := range in.Profiles {
+		p := cfg.Profile(ref)
+		if p == nil {
+			return ExportResult{}, fmt.Errorf("no profile %q", ref)
 		}
-		return nil
-	})
+		ids = append(ids, p.ID)
+	}
+	out := ExportResult{MCPServers: map[string]ExportEntry{}}
+	for _, srv := range cfg.Servers {
+		if len(ids) == 0 || slices.ContainsFunc(cfg.ProfilesOf(srv), func(id string) bool { return slices.Contains(ids, id) }) {
+			out.MCPServers[srv.Name] = ExportEntry{"http", cfg.Endpoint(srv)}
+		}
+	}
+	return out, nil
 }
 
-func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, error) {
+func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	srv := s.config().Server(in.Server)
 	if srv == nil {
-		return nil, &operationError{http.StatusNotFound, "no such server"}
+		return Result{}, fmt.Errorf("no server %q", in.Server)
 	}
 	if srv.Dir != "" {
-		return &signInResult{"no sign-in needed"}, nil
+		return Result{"no sign-in needed"}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -190,7 +219,7 @@ func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, err
 			s.upstreams[srv.URL] = nil
 		}
 		s.mu.Unlock()
-		return &signInResult{"no sign-in needed"}, nil
+		return Result{"no sign-in needed"}, nil
 	}
 	if err != nil {
 		failed := &auth.Error{Cause: err.Error()}
@@ -199,9 +228,9 @@ func (s *Server) signIn(ctx context.Context, in targetInput) (*signInResult, err
 		if ctx.Err() == nil {
 			s.fail(srv.ID, srv.URL, failed) // a canceled sign-in is no failure to show
 		}
-		return nil, signInError{failed}
+		return Result{}, signInError{failed}
 	}
-	return &signInResult{"signed in"}, nil
+	return Result{"signed in"}, nil
 }
 
 // commitSignIn makes the saved state refer to credential id for srv, if srv
@@ -250,13 +279,13 @@ func (s *Server) signingIn(key string, cancel context.CancelFunc) func() {
 	}
 }
 
-func (s *Server) signOut(in targetInput) error {
+func (s *Server) signOut(in ServerInput) (Result, error) {
 	srv := s.config().Server(in.Server)
 	if srv == nil {
-		return &operationError{http.StatusNotFound, "no such server"}
+		return Result{}, fmt.Errorf("no server %q", in.Server)
 	}
 	if srv.Dir != "" {
-		return nil
+		return Result{"no sign-in needed"}, nil
 	}
 	s.fail(srv.ID, srv.URL, nil)
 	s.signInsMu.Lock()
@@ -264,7 +293,7 @@ func (s *Server) signOut(in targetInput) error {
 		(*cancel)()
 	}
 	s.signInsMu.Unlock()
-	return s.mutateState(func(c *config.Config) error {
+	return Result{"signed out"}, s.mutateState(func(c *config.Config) error {
 		if now := c.Server(srv.ID); now != nil {
 			now.Credential = ""
 		}

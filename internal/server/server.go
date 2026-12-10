@@ -1,11 +1,10 @@
-// Package server wires the proxy, OAuth callback, JSON API and web UI onto
-// one loopback listener.
+// Package server wires the MCP endpoints, the admin MCP, the OAuth callback
+// and the web UI onto one loopback listener.
 package server
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -26,10 +25,6 @@ import (
 	"golang.org/x/text/language"
 )
 
-// APIHeader must be sent on mutating REST requests. Browsers cannot add it cross-origin
-// without a CORS preflight, which CoatCheck never grants.
-const APIHeader = "X-Coatcheck"
-
 type Server struct {
 	configPath string
 	ui         fs.FS
@@ -48,10 +43,9 @@ type Server struct {
 	signInsMu sync.Mutex
 	signIns   map[string]*context.CancelFunc // by server ID
 
-	auth       *auth.Manager
-	log        *activity.Log
-	now        func() time.Time
-	operations adminOperations
+	auth *auth.Manager
+	log  *activity.Log
+	now  func() time.Time
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
@@ -68,7 +62,6 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		signIns:    map[string]*context.CancelFunc{},
 	}
 	s.configureAuth(cfg)
-	s.operations = adminOperations{status: s.statusData, setServer: s.setServer, removeServer: s.deleteServer, signIn: s.signIn, signOut: s.signOut, setProfile: s.setProfile, removeProfile: s.removeProfile, setSettings: s.setSettings}
 	return s
 }
 
@@ -97,24 +90,7 @@ func (s *Server) config() *config.Config {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/oauth/callback", s.auth.Callback)
-	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.operations.status()) })
-	mux.HandleFunc("GET /v1/activity", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.log.Recent()) })
-	mux.Handle("POST /v1/reload", requireHeader(http.HandlerFunc(s.reload)))
-	mux.Handle("PUT /v1/servers/{server}", requireHeader(http.HandlerFunc(s.addServer)))
-	mux.Handle("DELETE /v1/servers/{server}", requireHeader(http.HandlerFunc(s.removeServer)))
-	mux.Handle("POST /v1/sign-in/{server}", requireHeader(http.HandlerFunc(s.login)))
-	mux.Handle("POST /v1/sign-out/{server}", requireHeader(http.HandlerFunc(s.logout)))
-	mux.Handle("PUT /v1/profiles/{profile}", requireHeader(http.HandlerFunc(s.putProfile)))
-	mux.Handle("DELETE /v1/profiles/{profile}", requireHeader(http.HandlerFunc(s.deleteProfile)))
-	mux.Handle("PUT /v1/settings", requireHeader(http.HandlerFunc(s.putSettings)))
-	admin := s.adminMCP()
-	mux.Handle("/v1/admin/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if enabled := s.config().Admin; enabled != nil && !*enabled {
-			http.NotFound(w, r)
-			return
-		}
-		admin.ServeHTTP(w, r)
-	}))
+	mux.Handle("/v1/admin/mcp", s.adminMCP())
 	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth, Log: s.log, Now: s.now}))
 	mux.Handle("/v1/", http.NotFoundHandler())
 	mux.Handle("/", spa(s.ui))
@@ -178,17 +154,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-func requireHeader(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(APIHeader) != "1" {
-			http.Error(w, "missing "+APIHeader+" header", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-type serverView struct {
+type ServerStatus struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	URL         string   `json:"url,omitempty"`
@@ -204,16 +170,15 @@ type serverView struct {
 	Clients     []string    `json:"clients,omitempty"`
 }
 
-type statusView struct {
+type Status struct {
 	Listen   string           `json:"listen"`
 	Config   string           `json:"config"`
 	State    string           `json:"state"`
-	Admin    bool             `json:"admin"`
 	Profiles []config.Profile `json:"profiles"`
-	Servers  []serverView     `json:"servers"`
+	Servers  []ServerStatus   `json:"servers"`
 }
 
-func (s *Server) statusData() statusView {
+func (s *Server) statusData() Status {
 	cfg := s.config()
 	clients := map[string][]string{}
 	now := s.now()
@@ -228,7 +193,7 @@ func (s *Server) statusData() statusView {
 	}
 	var recheck []string // upstreams that were unavailable
 	state, _ := config.StateDir(s.configPath)
-	out := statusView{Listen: cfg.Listen, Config: s.configPath, State: state, Admin: cfg.Admin == nil || *cfg.Admin, Profiles: []config.Profile{}, Servers: []serverView{}}
+	out := Status{Listen: cfg.Listen, Config: s.configPath, State: state, Profiles: []config.Profile{}, Servers: []ServerStatus{}}
 	for _, profile := range cfg.Profiles {
 		out.Profiles = append(out.Profiles, *profile)
 	}
@@ -238,7 +203,7 @@ func (s *Server) statusData() statusView {
 	for _, srv := range cfg.Servers {
 		names := clients[srv.ID]
 		sort.Strings(names)
-		view := serverView{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv), Clients: names}
+		view := ServerStatus{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv), Clients: names}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		if failed, ok := s.failed[srv.ID]; ok && failed.url == srv.URL {
@@ -271,57 +236,6 @@ func (s *Server) statusData() statusView {
 	}
 	s.mu.Unlock()
 	return out
-}
-
-func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) {
-	var in setProfileInput
-	if !decodeOne(w, r, &in) {
-		return
-	}
-	in.Profile = r.PathValue("profile")
-	respond(w, nil, s.operations.setProfile(in))
-}
-
-func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
-	respond(w, nil, s.operations.removeProfile(profileInput{Profile: r.PathValue("profile")}))
-}
-
-func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
-	var in settingsInput
-	if !decodeOne(w, r, &in) {
-		return
-	}
-	respond(w, nil, s.operations.setSettings(in))
-}
-
-// decodeOne reads exactly one JSON object with known fields.
-func decodeOne(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return false
-	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF {
-		http.Error(w, "expected one JSON object", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
-func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
-	s.commit.Lock()
-	defer s.commit.Unlock()
-	cfg, err := config.Load(s.configPath)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	cfg.Listen = s.config().Listen // the listener cannot move while running
-	s.configureAuth(cfg)
-	s.swap(cfg)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // CheckUpstreams asks every upstream whether it needs a sign-in.
@@ -392,19 +306,6 @@ func proxied(cfg *config.Config, rawURL string) bool {
 	return slices.ContainsFunc(cfg.Servers, func(srv *config.Server) bool { return srv.Dir == "" && srv.URL == rawURL })
 }
 
-func (s *Server) addServer(w http.ResponseWriter, r *http.Request) {
-	var in setServerInput
-	if !decodeOne(w, r, &in) {
-		return
-	}
-	in.Server = r.PathValue("server")
-	respond(w, nil, s.operations.setServer(in))
-}
-
-func (s *Server) removeServer(w http.ResponseWriter, r *http.Request) {
-	respond(w, nil, s.operations.removeServer(targetInput{Server: r.PathValue("server")}))
-}
-
 // mutate applies change to a copy of the on-disk config and state and saves
 // both, which commits the change. Only then is it swapped in and are the
 // sign-ins the saved state dropped deleted, including those of servers the
@@ -469,17 +370,9 @@ func keepSkills(cfg, current *config.Config) {
 		if previous := current.Server(srv.ID); previous != nil && previous.Dir == srv.Dir {
 			srv.Skills, srv.SkillsError = previous.Skills, previous.SkillsError
 		} else {
-			srv.SkillsError = "reload to load folder"
+			srv.SkillsError = "restart or save the server to read the folder"
 		}
 	}
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	out, err := s.operations.signIn(r.Context(), targetInput{Server: r.PathValue("server")})
-	respond(w, out, err)
-}
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	respond(w, nil, s.operations.signOut(targetInput{Server: r.PathValue("server")}))
 }
 
 // spa serves the embedded UI, falling back to index.html for client routes.
@@ -502,9 +395,4 @@ func spa(ui fs.FS) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(index)
 	})
-}
-
-func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
 }

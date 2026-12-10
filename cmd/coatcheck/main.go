@@ -2,9 +2,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,87 +13,58 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/alecthomas/kong"
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/campfireshuffle/coatcheck/web"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var version = "dev"
 
 var errDaemonNotRunning = errors.New("CoatCheck isn't running — start it with: coatcheck serve  (or: brew services start coatcheck)")
 
-const usage = `CoatCheck: sign in to MCP servers once, use them from every harness.
+const description = "Sign in to MCP servers once, use them from every harness."
 
-Usage: coatcheck <command> [arguments] [options]
-Example: coatcheck add linear https://mcp.linear.app/mcp -p work
+type cli struct {
+	Version kong.VersionFlag `short:"v" help:"Print the version."`
 
-Commands:
-  serve     Run the router
-  status    Show servers, profiles, endpoints and sign-in state
-  add       Add <server> <url> [-p profile]...
-  remove    Remove <server> and its sign-in
-  login     Sign in to <server> (opens the browser)
-  logout    Forget the sign-in for <server>
-  profile   Manage profiles: add, rename, remove, list
-  export    Print MCP JSON for your servers, or write it into a file
-  ui        Open the web UI
-  version   Print the version (-v, --version)
+	Serve   serveCmd   `cmd:"" help:"Run the daemon."`
+	Status  statusCmd  `cmd:"" help:"Show servers, profiles, endpoints and sign-in state."`
+	Server  serverCmd  `cmd:"" help:"Add, change, copy and remove servers."`
+	SignIn  signInCmd  `cmd:"" help:"Sign in to a server in your browser."`
+	SignOut signOutCmd `cmd:"" help:"Forget the sign-in for a server."`
+	Profile profileCmd `cmd:"" help:"Add, change and remove profiles."`
+	Export  exportCmd  `cmd:"" help:"Print MCP JSON for your servers, or write it into a harness's file."`
+	UI      uiCmd      `cmd:"" name:"ui" help:"Open the web UI."`
+}
 
-  -h, --help  Show help (or run coatcheck help <command>)
+type serverCmd struct {
+	Add       serverAddCmd       `cmd:"" help:"Add a server."`
+	Edit      serverEditCmd      `cmd:"" help:"Change a server. Options left out stay as they are."`
+	Duplicate serverDuplicateCmd `cmd:"" help:"Copy a server into the same profiles, signed out, for a second account."`
+	Remove    serverRemoveCmd    `cmd:"" help:"Remove a server and its sign-in."`
+	Link      serverLinkCmd      `cmd:"" help:"Put a server in a profile."`
+	Unlink    serverUnlinkCmd    `cmd:"" help:"Take a server out of a profile."`
+}
 
-Config: ~/.config/coatcheck/config.toml (override with COATCHECK_CONFIG).
-State:  ~/.local/state/coatcheck (override with COATCHECK_STATE).
-`
+type profileCmd struct {
+	Add    profileAddCmd    `cmd:"" help:"Add a profile."`
+	Edit   profileEditCmd   `cmd:"" help:"Rename a profile or change its icon."`
+	Remove profileRemoveCmd `cmd:"" help:"Remove a profile. Its servers stay."`
+}
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
-	}
-	cmd, args := os.Args[1], os.Args[2:]
-	if cmd == "help" && len(args) == 1 && !strings.HasPrefix(args[0], "-") {
-		cmd, args = args[0], []string{"--help"}
-	}
-	var err error
-	switch cmd {
-	case "serve":
-		err = serve(args)
-	case "status":
-		err = status(args)
-	case "add":
-		err = add(args)
-	case "remove", "rm":
-		err = remove(args)
-	case "login":
-		err = login(args)
-	case "logout":
-		err = logout(args)
-	case "profile":
-		err = profileCommand(args)
-	case "export":
-		err = export(args)
-	case "ui":
-		err = openUI(args)
-	case "version", "--version", "-v":
-		fs := newFlags("version", "Print the version.", "version")
-		if err = fs.parse(args); err == nil {
-			fmt.Println(version)
-		}
-	case "help", "--help", "-h":
-		fs := newFlags("help", "", "")
-		fs.showHelp = func() { fmt.Print(usage) }
-		if err = fs.parse(args); err == nil {
-			fs.showHelp()
-		}
-	default:
-		fmt.Fprintf(os.Stderr, "coatcheck: unknown command %q\n\n%s", cmd, usage)
-		os.Exit(2)
-	}
-	if err != nil && !errors.Is(err, flag.ErrHelp) {
+	parser := kong.Must(&cli{}, kong.Name("coatcheck"), kong.Description(description),
+		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
+	ctx, err := parser.Parse(os.Args[1:])
+	parser.FatalIfErrorf(err)
+	if err := ctx.Run(&daemon{}); err != nil {
 		if errors.Is(err, errDaemonNotRunning) {
 			fmt.Fprintln(os.Stderr, err)
 		} else {
@@ -103,110 +74,14 @@ func main() {
 	}
 }
 
-type commandFlags struct {
-	*flag.FlagSet
-	aliases  map[string]string
-	showHelp func()
-	operands int
-}
+type serveCmd struct{}
 
-func newFlags(name, purpose, example string) *commandFlags {
-	fs := &commandFlags{FlagSet: flag.NewFlagSet(name, flag.ContinueOnError), aliases: map[string]string{}}
-	fs.SetOutput(io.Discard)
-	fs.showHelp = func() {
-		fmt.Printf("%s\nExample: coatcheck %s\n\n", purpose, example)
-		fs.VisitAll(func(f *flag.Flag) {
-			short, ok := fs.aliases[f.Name]
-			if !ok {
-				return
-			}
-			label := "-" + short + ", --" + f.Name
-			value, description := flag.UnquoteUsage(f)
-			if value != "" {
-				label += " " + value
-			}
-			fmt.Printf("  %-27s  %s\n", label, description)
-		})
-	}
-	return fs
-}
-func (fs *commandFlags) alias(name, short string) {
-	fs.Var(fs.Lookup(name).Value, short, "")
-	fs.aliases[name] = short
-}
-func (fs *commandFlags) parse(args []string) error {
-	help := fs.Bool("help", false, "Show help")
-	fs.alias("help", "h")
-	var flags, operands []string
-	// flag stops at the first operand; move options ahead of positional targets.
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			operands = append(operands, args[i+1:]...)
-			break
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			operands = append(operands, arg)
-			continue
-		}
-		flags = append(flags, arg)
-		if fs.takesValue(arg) {
-			i++
-			if i == len(args) {
-				return fs.Parse(flags)
-			}
-			flags = append(flags, args[i])
-		}
-	}
-	if err := fs.Parse(append(append(flags, "--"), operands...)); err != nil {
+func (serveCmd) Run() error {
+	path, err := config.Path()
+	if err != nil {
 		return err
-	}
-	if fs.NArg() > fs.operands {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(fs.operands))
-	}
-	if *help {
-		fs.showHelp()
-		return flag.ErrHelp
-	}
-	if fs.NArg() != fs.operands {
-		return fmt.Errorf("%s needs %d argument(s)", fs.Name(), fs.operands)
-	}
-	return nil
-}
-
-// takesValue reports an option, given without =value, that consumes the next argument.
-func (fs *commandFlags) takesValue(arg string) bool {
-	f := fs.Lookup(strings.TrimLeft(arg, "-"))
-	if f == nil || strings.Contains(arg, "=") {
-		return false
-	}
-	b, ok := f.Value.(interface{ IsBoolFlag() bool })
-	return !ok || !b.IsBoolFlag()
-}
-
-func loadConfig() (string, *config.Config, error) {
-	path, err := config.Path()
-	if err != nil {
-		return "", nil, err
-	}
-	cfg, err := config.Read(path)
-	return path, cfg, err
-}
-
-func loadServeConfig() (string, *config.Config, error) {
-	path, err := config.Path()
-	if err != nil {
-		return "", nil, err
 	}
 	cfg, err := config.Load(path)
-	return path, cfg, err
-}
-func serve(args []string) error {
-	fs := newFlags("serve", "Run the router.", "serve")
-	if err := fs.parse(args); err != nil {
-		return err
-	}
-	path, cfg, err := loadServeConfig()
 	if err != nil {
 		return err
 	}
@@ -224,55 +99,97 @@ func serve(args []string) error {
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	return hs.ListenAndServe()
 }
-func dryRunFlag(fs *commandFlags) *bool {
-	dry := fs.Bool("dry-run", false, "Preview the change")
-	fs.alias("dry-run", "d")
-	return dry
+
+// daemon calls the running daemon's admin tools.
+type daemon struct {
+	listen  string
+	session *mcp.ClientSession
 }
-func status(args []string) error {
-	fs := newFlags("status", "Show servers, profiles, endpoints and sign-in state.", "status")
-	if err := fs.parse(args); err != nil {
-		return err
+
+// call runs one tool and decodes its structured result into out.
+func (d *daemon) call(name string, in, out any) error {
+	ctx := context.Background()
+	if d.session == nil {
+		path, err := config.Path()
+		if err != nil {
+			return err
+		}
+		cfg, err := config.Read(path)
+		if err != nil {
+			return err
+		}
+		d.listen = cfg.Listen
+		client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck", Version: version}, nil)
+		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + cfg.Listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
+		d.session, err = client.Connect(ctx, transport, nil)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return errDaemonNotRunning
+		}
+		if err != nil {
+			return err
+		}
 	}
-	_, cfg, err := loadConfig()
+	res, err := d.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
 	if err != nil {
 		return err
 	}
-	st, err := readStatus(cfg)
+	raw, err := json.Marshal(res.StructuredContent)
 	if err != nil {
 		return err
+	}
+	if res.IsError {
+		var failed auth.Error // a failed sign-in says why
+		if json.Unmarshal(raw, &failed) == nil && failed.Cause != "" {
+			if failed.Detail != "" {
+				return fmt.Errorf("sign-in failed: %s (%s)", failed.Cause, failed.Detail)
+			}
+			return errors.New("sign-in failed: " + failed.Cause)
+		}
+		var text []string
+		for _, c := range res.Content {
+			if t, ok := c.(*mcp.TextContent); ok {
+				text = append(text, t.Text)
+			}
+		}
+		return errors.New(strings.Join(text, " "))
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+type statusCmd struct {
+	JSON bool `help:"Print the status as JSON."`
+}
+
+func (c statusCmd) Run(d *daemon) error {
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
+		return err
+	}
+	if c.JSON {
+		return printJSON(os.Stdout, st)
 	}
 	if len(st.Servers) == 0 {
 		fmt.Println("no servers")
 		return nil
 	}
 	for _, s := range st.Servers {
-		fmt.Printf("%-16s %-16s %-14s %s\n", s.Name, st.profileNames(s.Profiles), s.state(), s.Endpoint)
+		fmt.Printf("%-16s %-16s %-14s %s\n", s.Name, profileNames(st, s.Profiles), state(s), s.Endpoint)
 	}
 	return nil
 }
 
-type statusOutput struct {
-	Profiles []struct {
-		ID, Name string
-		Servers  []string
-	}
-	Servers []serverOutput
-}
-
-type serverOutput struct {
-	ID, Name, Endpoint, Unavailable string
-	Profiles                        []string
-	SignedIn, Available             bool
-}
-
-func readStatus(cfg *config.Config) (*statusOutput, error) {
-	var st statusOutput
-	return &st, call(cfg, http.MethodGet, "/v1/status", "", &st)
+func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }
 
 // profileNames lists the named profiles, or a dash for none.
-func (st *statusOutput) profileNames(ids []string) string {
+func profileNames(st server.Status, ids []string) string {
 	var names []string
 	for _, p := range st.Profiles {
 		if slices.Contains(ids, p.ID) {
@@ -285,16 +202,7 @@ func (st *statusOutput) profileNames(ids []string) string {
 	return strings.Join(names, ",")
 }
 
-func (st *statusOutput) server(name string) *serverOutput {
-	for i := range st.Servers {
-		if st.Servers[i].Name == name {
-			return &st.Servers[i]
-		}
-	}
-	return nil
-}
-
-func (s serverOutput) state() string {
+func state(s server.ServerStatus) string {
 	switch {
 	case s.Unavailable != "":
 		return s.Unavailable
@@ -306,239 +214,173 @@ func (s serverOutput) state() string {
 	return "not signed in"
 }
 
-func add(args []string) error {
-	fs := newFlags("add", "Add a server, or set its URL and profiles.", "add linear https://mcp.linear.app/mcp -p work")
-	fs.operands = 2
-	var profiles listFlag
-	fs.Var(&profiles, "profile", "Set its profiles to `profile`, replacing the ones it has; repeat for more (default: keep them)")
-	fs.alias("profile", "p")
-	dry := dryRunFlag(fs)
-	if err := fs.parse(args); err != nil {
+// printServer shows where a new server is and what it needs next.
+func printServer(verb string, s server.ServerStatus) {
+	fmt.Printf("%s %s\n  %s\n", verb, s.Name, s.Endpoint)
+	switch {
+	case s.Unavailable != "":
+		fmt.Printf("    %s\n", s.Unavailable)
+	case !s.Available && !s.SignedIn:
+		fmt.Printf("    next: coatcheck sign-in --server %s\n", s.Name)
+	}
+}
+
+type serverAddCmd struct {
+	server.ServerSpec `embed:""`
+}
+
+func (c serverAddCmd) Validate() error {
+	return server.SetServerInput{ServerSpec: c.ServerSpec}.Validate()
+}
+
+func (c serverAddCmd) Run(d *daemon) error {
+	var s server.ServerStatus
+	if err := d.call("set_server", server.SetServerInput{ServerSpec: c.ServerSpec}, &s); err != nil {
 		return err
 	}
-	name, rawURL := fs.Arg(0), fs.Arg(1)
-	_, cfg, err := loadConfig()
-	if err != nil {
-		return err
-	}
-	var missing []string
-	for _, p := range profiles {
-		if cfg.Profile(p) == nil {
-			missing = append(missing, p)
-			if _, err := cfg.SetProfile(p, config.Profile{}); err != nil {
-				return err
-			}
-		}
-	}
-	icon := ""
-	if old := cfg.Server(name); old != nil {
-		icon = old.Icon
-	}
-	if _, err := cfg.ReplaceServer(name, &config.Server{URL: rawURL, Icon: icon}, profiles); err != nil {
-		return err
-	}
-	if *dry {
-		fmt.Printf("would add %s → %s\n", name, rawURL)
-		return nil
-	}
-	for _, p := range missing {
-		if err := call(cfg, http.MethodPut, "/v1/profiles/"+p, "{}", nil); err != nil {
-			return err
-		}
-	}
-	spec := map[string]any{"url": rawURL, "icon": icon}
-	if profiles != nil {
-		spec["profiles"] = profiles
-	}
-	body, err := json.Marshal(spec)
-	if err != nil {
-		return err
-	}
-	if err := call(cfg, http.MethodPut, "/v1/servers/"+name, string(body), nil); err != nil {
-		return err
-	}
-	st, err := readStatus(cfg)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("added %s\n", name)
-	if s := st.server(name); s != nil {
-		fmt.Printf("  %s\n", s.Endpoint)
-		switch {
-		case s.Unavailable != "":
-			fmt.Printf("    %s\n", s.Unavailable)
-		case !s.Available && !s.SignedIn:
-			fmt.Printf("    next: coatcheck login %s\n", name)
-		}
-	}
+	printServer("added", s)
 	return nil
 }
 
-func remove(args []string) error {
-	fs := newFlags("remove", "Remove a server and its sign-in.", "remove linear")
-	fs.operands = 1
-	dry := dryRunFlag(fs)
-	if err := fs.parse(args); err != nil {
+type serverEditCmd struct {
+	server.SetServerInput `embed:""`
+}
+
+func (c serverEditCmd) Run(d *daemon) error {
+	var s server.ServerStatus
+	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
 		return err
 	}
-	name := fs.Arg(0)
-	_, cfg, err := loadConfig()
-	if err != nil {
-		return err
-	}
-	if cfg.Server(name) == nil {
-		return fmt.Errorf("no server %q", name)
-	}
-	if *dry {
-		fmt.Printf("would remove %s and its sign-in\n", name)
-		return nil
-	}
-	if err := call(cfg, http.MethodDelete, "/v1/servers/"+name, "", nil); err != nil {
-		return err
-	}
-	fmt.Printf("removed %s\n", name)
+	fmt.Printf("changed %s\n", s.Name)
 	return nil
 }
 
-// target finds the server named by a command's one argument.
-func target(fs *commandFlags, args []string) (*config.Config, *config.Server, error) {
-	fs.operands = 1
-	if err := fs.parse(args); err != nil {
-		return nil, nil, err
-	}
-	_, cfg, err := loadConfig()
-	if err != nil {
-		return nil, nil, err
-	}
-	srv := cfg.Server(fs.Arg(0))
-	if srv == nil {
-		return nil, nil, fmt.Errorf("no server %q", fs.Arg(0))
-	}
-	return cfg, srv, nil
+type serverDuplicateCmd struct {
+	server.DuplicateServerInput `embed:""`
 }
 
-func login(args []string) error {
-	cfg, srv, err := target(newFlags("login", "Sign in to a server in your browser.", "login linear"), args)
-	if err != nil {
+func (c serverDuplicateCmd) Run(d *daemon) error {
+	var s server.ServerStatus
+	if err := d.call("duplicate_server", c.DuplicateServerInput, &s); err != nil {
 		return err
 	}
-	st, err := readStatus(cfg)
-	if err != nil {
-		return err
-	}
-	if s := st.server(srv.Name); s != nil && !s.Available && s.Unavailable == "" {
-		fmt.Fprintf(os.Stderr, "Opening the browser to sign in to %s…\n", srv.Name)
-	}
-	var out struct{ Result string }
-	if err := call(cfg, http.MethodPost, "/v1/sign-in/"+srv.Name, "", &out); err != nil {
-		return err
-	}
-	fmt.Printf("%s: %s\n", srv.Name, out.Result)
+	printServer("added", s)
 	return nil
 }
 
-func logout(args []string) error {
-	cfg, srv, err := target(newFlags("logout", "Forget the sign-in for a server.", "logout linear"), args)
-	if err != nil {
+type serverRemoveCmd struct {
+	server.ServerInput `embed:""`
+}
+
+func (c serverRemoveCmd) Run(d *daemon) error {
+	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
 		return err
 	}
-	if err := call(cfg, http.MethodPost, "/v1/sign-out/"+srv.Name, "", nil); err != nil {
-		return err
-	}
-	fmt.Printf("signed out of %s\n", srv.Name)
+	fmt.Printf("removed %s\n", c.Server)
 	return nil
 }
-func profileCommand(args []string) error {
-	sub := ""
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		sub, args = args[0], args[1:]
-	}
-	fs := newFlags("profile "+sub, "Manage profiles: add <name>, rename <name> <new-name>, remove <name>, list.", "profile rename work office")
-	fs.operands = map[string]int{"add": 1, "rename": 2, "remove": 1, "rm": 1, "list": 0, "ls": 0}[sub]
-	if err := fs.parse(args); err != nil {
+
+type serverLinkCmd struct {
+	server.LinkInput `embed:""`
+}
+
+func (c serverLinkCmd) Run(d *daemon) error {
+	if err := d.call("link", c.LinkInput, nil); err != nil {
 		return err
 	}
-	_, cfg, err := loadConfig()
+	fmt.Printf("put %s in %s\n", c.Server, c.Profile)
+	return nil
+}
+
+type serverUnlinkCmd struct {
+	server.LinkInput `embed:""`
+}
+
+func (c serverUnlinkCmd) Run(d *daemon) error {
+	c.Unlink = true
+	if err := d.call("link", c.LinkInput, nil); err != nil {
+		return err
+	}
+	fmt.Printf("took %s out of %s\n", c.Server, c.Profile)
+	return nil
+}
+
+type signInCmd struct {
+	server.ServerInput `embed:""`
+}
+
+func (c signInCmd) Run(d *daemon) error {
+	var out server.Result
+	if err := d.call("sign_in", c.ServerInput, &out); err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", c.Server, out.Result)
+	return nil
+}
+
+type signOutCmd struct {
+	server.ServerInput `embed:""`
+}
+
+func (c signOutCmd) Run(d *daemon) error {
+	if err := d.call("sign_out", c.ServerInput, nil); err != nil {
+		return err
+	}
+	fmt.Printf("signed out of %s\n", c.Server)
+	return nil
+}
+
+type profileAddCmd struct {
+	server.ProfileSpec `embed:""`
+}
+
+func (c profileAddCmd) Validate() error {
+	return server.SetProfileInput{ProfileSpec: c.ProfileSpec}.Validate()
+}
+
+func (c profileAddCmd) Run(d *daemon) error {
+	if err := d.call("set_profile", server.SetProfileInput{ProfileSpec: c.ProfileSpec}, nil); err != nil {
+		return err
+	}
+	fmt.Printf("added %s\n", c.Name)
+	return nil
+}
+
+type profileEditCmd struct {
+	server.SetProfileInput `embed:""`
+}
+
+func (c profileEditCmd) Run(d *daemon) error {
+	var p config.Profile
+	if err := d.call("set_profile", c.SetProfileInput, &p); err != nil {
+		return err
+	}
+	fmt.Printf("changed %s\n", p.Name)
+	return nil
+}
+
+type profileRemoveCmd struct {
+	server.ProfileInput `embed:""`
+}
+
+func (c profileRemoveCmd) Run(d *daemon) error {
+	if err := d.call("remove_profile", c.ProfileInput, nil); err != nil {
+		return err
+	}
+	fmt.Printf("removed %s\n", c.Profile)
+	return nil
+}
+
+type uiCmd struct{}
+
+func (uiCmd) Run() error {
+	path, err := config.Path()
 	if err != nil {
 		return err
 	}
-	name := fs.Arg(0)
-	switch sub {
-	case "add":
-		if cfg.Profile(name) != nil {
-			return fmt.Errorf("profile %q exists", name)
-		}
-		err = call(cfg, http.MethodPut, "/v1/profiles/"+name, "{}", nil)
-	case "rename":
-		p := cfg.Profile(name)
-		if p == nil {
-			return fmt.Errorf("no profile %q", name)
-		}
-		body, _ := json.Marshal(map[string]string{"name": fs.Arg(1), "icon": p.Icon})
-		err = call(cfg, http.MethodPut, "/v1/profiles/"+p.ID, string(body), nil)
-	case "remove", "rm":
-		err = call(cfg, http.MethodDelete, "/v1/profiles/"+name, "", nil)
-	case "list", "ls":
-		st, err := readStatus(cfg)
-		if err != nil {
-			return err
-		}
-		for _, p := range st.Profiles {
-			fmt.Println(p.Name)
-			for _, s := range st.Servers {
-				if slices.Contains(p.Servers, s.ID) {
-					fmt.Printf("  %-16s %s\n", s.Name, s.Endpoint)
-				}
-			}
-		}
-		return nil
-	default:
-		return errors.New("use: coatcheck profile add|rename|remove|list")
-	}
-	if err == nil {
-		fmt.Printf("%s %s\n", map[string]string{"add": "added", "rename": "renamed", "remove": "removed", "rm": "removed"}[sub], strings.Join(fs.Args(), " → "))
-	}
-	return err
-}
-func openUI(args []string) error {
-	fs := newFlags("ui", "Open the web UI.", "ui")
-	if err := fs.parse(args); err != nil {
-		return err
-	}
-	_, cfg, err := loadConfig()
+	cfg, err := config.Read(path)
 	if err != nil {
 		return err
 	}
 	return exec.Command("open", "http://"+cfg.Listen+"/").Run()
-}
-
-func call(cfg *config.Config, method, path, body string, out any) error {
-	req, err := http.NewRequest(method, "http://"+cfg.Listen+path, strings.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set(server.APIHeader, "1")
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := (&http.Client{Timeout: 6 * time.Minute}).Do(req)
-	if err != nil {
-		return errDaemonNotRunning
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(resp.Body)
-		var failed auth.Error // a failed sign-in says why as JSON
-		if json.Unmarshal(msg, &failed) == nil && failed.Cause != "" {
-			if failed.Detail != "" {
-				return fmt.Errorf("sign-in failed: %s (%s)", failed.Cause, failed.Detail)
-			}
-			return errors.New("sign-in failed: " + failed.Cause)
-		}
-		return errors.New(strings.TrimSpace(string(msg)))
-	}
-	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
 }

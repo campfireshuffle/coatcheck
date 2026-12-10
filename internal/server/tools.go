@@ -1,0 +1,150 @@
+package server
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+// Each admin tool takes one of these. Their tags make the tool's input
+// schema (json, and help as each property's description), the CLI's
+// options (Kong), and Validate runs on both sides of the call.
+
+type StatusInput struct{}
+
+// ServerSpec is what a server is. Fields left out keep what the server has.
+type ServerSpec struct {
+	Name     string   `json:"name,omitempty" help:"Name: lowercase letters, digits and dashes."`
+	URL      string   `json:"url,omitempty" xor:"source" help:"Upstream MCP server URL (https, or http on loopback)."`
+	Dir      string   `json:"dir,omitempty" xor:"source" type:"path" help:"Folder of skills to serve instead of a URL. Setting it reads the folder again."`
+	Icon     string   `json:"icon,omitempty" help:"Icon: auto, or a short label such as one emoji."`
+	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Profiles (names or ids) the server is in, in place of the ones it has. Repeat for more."`
+}
+
+func (in ServerSpec) Validate() error {
+	if in.Name != "" && !config.ValidName(in.Name) {
+		return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
+	}
+	if in.URL != "" && in.Dir != "" {
+		return errors.New("set url or dir, not both")
+	}
+	if in.URL != "" {
+		return config.ValidateURL(in.URL)
+	}
+	return nil
+}
+
+// SetServerInput adds a server, or changes the one Server names.
+type SetServerInput struct {
+	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id. Leave it out to add one."`
+	ServerSpec `embed:""`
+}
+
+func (in SetServerInput) Validate() error {
+	if in.Server == "" && (in.Name == "" || (in.URL == "" && in.Dir == "")) {
+		return errors.New("a new server needs a name and a url or dir")
+	}
+	return in.ServerSpec.Validate()
+}
+
+type ServerInput struct {
+	Server string `json:"server" required:"" help:"The server, by name or id."`
+}
+
+type DuplicateServerInput struct {
+	Server string `json:"server" required:"" help:"The server to copy, by name or id."`
+	Name   string `json:"name,omitempty" help:"Name of the copy. Default: the next free name, such as linear-2."`
+}
+
+func (in DuplicateServerInput) Validate() error {
+	return ServerSpec{Name: in.Name}.Validate()
+}
+
+// LinkInput puts a server in a profile, or with Unlink takes it out.
+type LinkInput struct {
+	Server  string `json:"server" required:"" help:"The server, by name or id."`
+	Profile string `json:"profile" required:"" help:"The profile, by name or id."`
+	Unlink  bool   `json:"unlink,omitempty" kong:"-" help:"Take the server out of the profile instead."`
+}
+
+// ProfileSpec is what a profile is. Fields left out keep what it has.
+type ProfileSpec struct {
+	Name string `json:"name,omitempty" help:"Name: lowercase letters, digits and dashes."`
+	Icon string `json:"icon,omitempty" help:"A short label, usually one emoji."`
+}
+
+// SetProfileInput adds a profile, or changes the one Profile names.
+type SetProfileInput struct {
+	Profile     string `json:"profile,omitempty" required:"" help:"The profile to change, by name or id. Leave it out to add one."`
+	ProfileSpec `embed:""`
+}
+
+func (in SetProfileInput) Validate() error {
+	if in.Profile == "" && in.Name == "" {
+		return errors.New("a new profile needs a name")
+	}
+	if in.Name != "" && !config.ValidName(in.Name) {
+		return errors.New("profile names must be unique lowercase letters, digits and dashes, not an ID")
+	}
+	if !config.ValidIcon(in.Icon) {
+		return fmt.Errorf("profile %s: icon must be at most 64 bytes of text without control characters", cmp.Or(in.Name, in.Profile))
+	}
+	return nil
+}
+
+type ProfileInput struct {
+	Profile string `json:"profile" required:"" help:"The profile, by name or id."`
+}
+
+type ExportInput struct {
+	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Only servers in this profile. Repeat for more."`
+}
+
+// ExportEntry is one server as harnesses read it from an mcpServers file.
+type ExportEntry struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
+type ExportResult struct {
+	MCPServers map[string]ExportEntry `json:"mcpServers"`
+}
+
+type Result struct {
+	Result string `json:"result"`
+}
+
+// inputSchema is In's schema with each property described by its help tag.
+func inputSchema[In any]() *jsonschema.Schema {
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(err)
+	}
+	describe(schema, reflect.TypeFor[In]())
+	return schema
+}
+
+func describe(schema *jsonschema.Schema, t reflect.Type) {
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if field.Anonymous {
+			describe(schema, field.Type)
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if property := schema.Properties[name]; property != nil {
+			property.Description = field.Tag.Get("help")
+		}
+	}
+}
+
+func (StatusInput) Validate() error  { return nil }
+func (ServerInput) Validate() error  { return nil }
+func (LinkInput) Validate() error    { return nil }
+func (ProfileInput) Validate() error { return nil }
+func (ExportInput) Validate() error  { return nil }

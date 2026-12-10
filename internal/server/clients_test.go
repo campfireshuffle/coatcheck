@@ -39,28 +39,23 @@ func TestInitializeClientObservation(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	w := credentialRequest(h, "GET", "/v1/activity", "")
-	var events []struct{ Method, Client, Server string }
-	if err := json.Unmarshal(w.Body.Bytes(), &events); err != nil {
-		t.Fatal(err)
-	}
+	events := s.log.Recent()
+	raw, _ := json.Marshal(events)
 	if len(events) != 2 || events[0].Method != "tools/list" || events[0].Client != "" || events[1].Client != "harness" || events[1].Server != "linear" {
-		t.Fatalf("initialize-only client attribution: %s", w.Body.String())
+		t.Fatalf("initialize-only client attribution: %s", raw)
 	}
-	if strings.Contains(w.Body.String(), "secret-version") {
+	if strings.Contains(string(raw), "secret-version") {
 		t.Fatal("client version leaked to activity")
 	}
-	w = credentialRequest(h, "GET", "/v1/status", "")
-	if !strings.Contains(w.Body.String(), `"clients":["harness"]`) {
-		t.Fatalf("missing client in status: %s", w.Body.String())
+	if out := mustTool(t, h, "status", `{}`); !strings.Contains(string(out), `"clients":["harness"]`) {
+		t.Fatalf("missing client in status: %s", out)
 	}
 	if got := s.log.Recent()[0].Time; !got.Equal(now) {
 		t.Fatalf("proxy did not use injected clock: %v", got)
 	}
 	now = now.Add(10*time.Minute + time.Nanosecond)
-	w = credentialRequest(h, "GET", "/v1/status", "")
-	if strings.Contains(w.Body.String(), `"clients"`) {
-		t.Fatalf("expired client retained without new activity: %s", w.Body.String())
+	if out := mustTool(t, h, "status", `{}`); strings.Contains(string(out), `"clients"`) {
+		t.Fatalf("expired client retained without new activity: %s", out)
 	}
 }
 
@@ -96,16 +91,7 @@ func TestRecentClientsFromActivity(t *testing.T) {
 		srv := cfg.Server(tc.server)
 		s.log.Add(activity.Event{Time: now.Add(-tc.age), ServerID: srv.ID, Client: tc.client, Method: tc.method, Status: tc.status})
 	}
-	w := credentialRequest(s.Handler(), "GET", "/v1/status", "")
-	var status struct {
-		Servers []struct {
-			Name    string
-			Clients []string
-		}
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
-		t.Fatal(err)
-	}
+	status := readStatus(t, s.Handler())
 	want := map[string]string{"alpha": "alpha,zeta", "alpha-home": "home-client", "beta": "beta-client"}
 	for _, srv := range status.Servers {
 		if got := strings.Join(srv.Clients, ","); got != want[srv.Name] {
@@ -121,8 +107,7 @@ func TestRecentClientsFromActivity(t *testing.T) {
 	srv := cfg.Server("alpha")
 	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, Client: "evicted", Method: "initialize", Status: 200})
 	s.log.Add(activity.Event{Time: now, ServerID: srv.ID, Method: "tools/list", Status: 200})
-	w = credentialRequest(s.Handler(), "GET", "/v1/status", "")
-	if strings.Contains(w.Body.String(), `"clients"`) {
-		t.Fatalf("client observation outlived activity: %s", w.Body.String())
+	if out := mustTool(t, s.Handler(), "status", `{}`); strings.Contains(string(out), `"clients"`) {
+		t.Fatalf("client observation outlived activity: %s", out)
 	}
 }

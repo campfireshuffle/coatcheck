@@ -49,23 +49,10 @@ func TestLogoutTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(path, cfg, nil).Handler()
-	request := func(method, path string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, "http://"+config.DefaultListen+path, nil)
-		r.Header.Set(APIHeader, "1")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		return w
+	_, remove := callTool(h, "remove_server", `{"server":"nope"}`)
+	_, logout := callTool(h, "sign_out", `{"server":"nope"}`)
+	if remove == nil || logout == nil || logout.Error() != remove.Error() {
+		t.Errorf("unknown target: remove %v, logout %v; want the same error", remove, logout)
 	}
-
-	remove := request(http.MethodDelete, "/v1/servers/nope")
-	if remove.Code != http.StatusBadRequest {
-		t.Fatalf("remove unknown target = %d, want 400", remove.Code)
-	}
-	logout := request(http.MethodPost, "/v1/sign-out/nope")
-	if logout.Code != http.StatusNotFound || logout.Body.String() != remove.Body.String() {
-		t.Errorf("logout unknown target = %d %q, want 404 %q", logout.Code, logout.Body.String(), remove.Body.String())
-	}
-	if w := request(http.MethodPost, "/v1/sign-out/work"); w.Code != http.StatusNoContent {
-		t.Errorf("logout configured target = %d %q, want 204", w.Code, w.Body.String())
-	}
+	mustTool(t, h, "sign_out", `{"server":"work"}`)
 }

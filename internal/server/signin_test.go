@@ -48,7 +48,7 @@ func settle(s *Server) {
 	}
 }
 
-func workServer(t *testing.T, s *Server) serverView {
+func workServer(t *testing.T, s *Server) ServerStatus {
 	t.Helper()
 	for _, srv := range s.statusData().Servers {
 		if srv.Name == "work" {
@@ -56,7 +56,7 @@ func workServer(t *testing.T, s *Server) serverView {
 		}
 	}
 	t.Fatal("server missing")
-	return serverView{}
+	return ServerStatus{}
 }
 
 func TestReadyWithoutSignIn(t *testing.T) {
@@ -76,8 +76,8 @@ func TestReadyWithoutSignIn(t *testing.T) {
 		}
 	}
 	s := New(path, cfg, nil)
-	if w := credentialRequest(s.Handler(), "POST", "/v1/sign-in/work", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "no sign-in needed") {
-		t.Fatal(w.Code, w.Body.String())
+	if out := mustTool(t, s.Handler(), "sign_in", `{"server":"work"}`); !strings.Contains(string(out), "no sign-in needed") {
+		t.Fatal(string(out))
 	}
 	if got := workServer(t, s); !got.Available {
 		t.Fatalf("server = %+v, want ready", got)
@@ -109,9 +109,7 @@ func TestAddChecksUpstream(t *testing.T) {
 		{oauth.URL + "/mcp", false, ""},
 		{open.URL + "/mcp", true, ""},
 	} {
-		if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+tc.url+`","profiles":["x"]}`); w.Code != 204 {
-			t.Fatal(w.Code, w.Body.String())
-		}
+		mustTool(t, h, "set_server", `{"server":"work","url":"`+tc.url+`","profiles":["x"]}`)
 		if got := workServer(t, s); got.Available != tc.ready || got.Unavailable != tc.unavailable || got.SignedIn {
 			t.Fatalf("%s: membership = %+v", tc.url, got)
 		}
@@ -142,11 +140,10 @@ func TestSignInToBrokenUpstream(t *testing.T) {
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			defer slog.SetDefault(previous)
-			w := credentialRequest(s.Handler(), "POST", "/v1/sign-in/work", "")
+			out, err := callTool(s.Handler(), "sign_in", `{"server":"work"}`)
 			var failed auth.Error
-			if w.Code != 502 || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &failed) != nil ||
-				failed.Cause != tc.cause || !strings.Contains(failed.Detail, tc.detail) {
-				t.Fatalf("sign-in = %d %q", w.Code, w.Body.String())
+			if err == nil || json.Unmarshal(out, &failed) != nil || failed.Cause != tc.cause || !strings.Contains(failed.Detail, tc.detail) {
+				t.Fatalf("sign-in = %v %s", err, out)
 			}
 			if !strings.Contains(logs.String(), tc.cause) || !strings.Contains(logs.String(), tc.detail) {
 				t.Fatalf("log = %s", &logs)
@@ -169,25 +166,23 @@ func TestSignInFailureLifetime(t *testing.T) {
 	s := New(path, cfg, nil)
 	h := s.Handler()
 	failed := func() bool { return workServer(t, s).SignInError != nil }
-	signIn := func() { credentialRequest(h, "POST", "/v1/sign-in/work", "") }
+	signIn := func() { callTool(h, "sign_in", `{"server":"work"}`) }
 	signIn()
 	if !failed() {
 		t.Fatal("failure not shown")
 	}
-	credentialRequest(h, "POST", "/v1/sign-out/work", "")
+	mustTool(t, h, "sign_out", `{"server":"work"}`)
 	if failed() {
 		t.Fatal("sign-out kept the failure")
 	}
 	signIn()
 	status.Store(0)
-	if w := credentialRequest(h, "POST", "/v1/sign-in/work", ""); w.Code != 200 || failed() {
-		t.Fatalf("sign-in = %d, failure shown %v", w.Code, failed())
+	if _, err := callTool(h, "sign_in", `{"server":"work"}`); err != nil || failed() {
+		t.Fatalf("sign-in = %v, failure shown %v", err, failed())
 	}
 	status.Store(404)
 	signIn()
-	if w := credentialRequest(h, "PUT", "/v1/servers/work", `{"url":"`+upstream.URL+`/other","profiles":["x"]}`); w.Code/100 != 2 {
-		t.Fatalf("retarget = %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "set_server", `{"server":"work","url":"`+upstream.URL+`/other"}`)
 	if failed() || len(s.failed) != 0 {
 		t.Fatalf("a new URL kept the failure: %v", s.failed)
 	}
@@ -231,7 +226,7 @@ func TestCheckOfRemovedUpstreamIsDropped(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	<-started
-	if err := s.setServer(setServerInput{Server: "work", URL: upstream.URL + "/other"}); err != nil {
+	if _, err := s.setServer(SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: upstream.URL + "/other"}}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -252,7 +247,7 @@ func TestRetargetForgetsCheck(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	settle(s)
-	if err := s.setServer(setServerInput{Server: "work", URL: upstream.URL + "/other"}); err != nil {
+	if _, err := s.setServer(SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: upstream.URL + "/other"}}); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.RLock()
@@ -270,7 +265,7 @@ func TestSignInCanceledCause(t *testing.T) {
 	cfg, path := credentialConfig(t, upstream.URL)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := New(path, cfg, nil).signIn(ctx, targetInput{Server: "work"})
+	_, err := New(path, cfg, nil).signIn(ctx, ServerInput{Server: "work"})
 	if err == nil || err.Error() != "sign-in failed: canceled" {
 		t.Fatalf("cause = %v", err)
 	}

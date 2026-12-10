@@ -57,36 +57,29 @@ func TestDirServer(t *testing.T) {
 			Clients             []string
 		}
 	}
-	json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status)
+	json.Unmarshal(mustTool(t, h, "status", `{}`), &status)
 	if p := status.Servers[0]; !p.Available || p.SignedIn || p.Unavailable != "" {
 		t.Errorf("%+v, want available without sign-in", p)
 	}
 	if status.Servers[0].Dir != folder || len(status.Servers[0].Clients) != 1 || status.Servers[0].Clients[0] != "claude-code" {
 		t.Errorf("status = %+v", status)
 	}
-	var events []struct{ Server, Method string }
-	json.Unmarshal(credentialRequest(h, "GET", "/v1/activity", "").Body.Bytes(), &events)
+	events := s.log.Recent()
 	if len(events) != 2 || events[0].Method != "skills/list" || events[0].Server != "team" || events[1].Method != "initialize" {
 		t.Errorf("activity = %+v", events)
 	}
-	if w := credentialRequest(h, "POST", "/v1/sign-in/team", ""); !strings.Contains(w.Body.String(), "no sign-in needed") {
-		t.Errorf("login = %d %s", w.Code, w.Body)
+	if out := mustTool(t, h, "sign_in", `{"server":"team"}`); !strings.Contains(string(out), "no sign-in needed") {
+		t.Errorf("sign-in = %s", out)
 	}
-	if w := credentialRequest(h, "POST", "/v1/sign-out/team", ""); w.Code != 204 {
-		t.Errorf("logout = %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "sign_out", `{"server":"team"}`)
 
 	os.WriteFile(skill, []byte("---\nname: review\ndescription: New.\n---\n"), 0o644)
 	if !strings.Contains(mcp(list), "Old.") {
-		t.Fatal("folder edits must not show before a reload")
+		t.Fatal("folder edits must not show before the server is saved")
 	}
-	if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
-		t.Fatalf("reload = %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "set_server", `{"server":"team","dir":"`+folder+`"}`)
 	if !strings.Contains(mcp(list), "New.") {
-		t.Fatal("reload did not reread the folder")
+		t.Fatal("saving did not reread the folder")
 	}
-	if w := credentialRequest(h, "DELETE", "/v1/servers/team", ""); w.Code != 204 {
-		t.Errorf("remove = %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "remove_server", `{"server":"team"}`)
 }

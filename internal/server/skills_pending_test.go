@@ -29,16 +29,12 @@ func TestMutationDoesNotLoadExternallyChangedFolder(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(body), folder, other, 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if w := credentialRequest(h, "PUT", "/v1/profiles/other", `{"icon":"O"}`); w.Code != 204 {
-		t.Fatalf("mutation = %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "set_profile", `{"name":"other","icon":"O"}`)
 	srv := s.config().Server("team")
-	if srv.Dir != other || srv.Skills != nil || srv.SkillsError != "reload to load folder" {
+	if srv.Dir != other || srv.Skills != nil || srv.SkillsError != "restart or save the server to read the folder" {
 		t.Fatalf("changed folder = %+v", srv)
 	}
-	if w := credentialRequest(h, "POST", "/v1/reload", ""); w.Code != 204 {
-		t.Fatalf("reload = %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "set_server", `{"server":"team","dir":"`+other+`"}`)
 	w := credentialRequest(h, "POST", endpointPath(s.config(), "team"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "New.") {
 		t.Fatalf("reloaded folder = %d %s", w.Code, w.Body)

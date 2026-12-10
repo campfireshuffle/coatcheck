@@ -23,7 +23,7 @@ func TestSignInsLeaveHandEdits(t *testing.T) {
 	t.Cleanup(func() { afterRead = func() {} })
 	for name, change := range map[string]func() error{
 		"sign-in":  func() error { return s.commitSignIn(context.Background(), cfg.Server("work"), strings.Repeat("e", 32)) },
-		"sign-out": func() error { return s.signOut(targetInput{Server: "work"}) },
+		"sign-out": func() error { _, err := s.signOut(ServerInput{Server: "work"}); return err },
 	} {
 		os.WriteFile(path, []byte(strings.Split(string(must(os.ReadFile(path))), "\n[[servers]]\nid = '01900000-0000-7000-8000-0000000000e1'")[0]), 0o600)
 		afterRead = edit
@@ -41,9 +41,9 @@ func TestSignInsLeaveHandEdits(t *testing.T) {
 func TestChangesKeepTheFilesListen(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
-	cfg.Listen = "127.0.0.1:18602" // as after a reload of a file naming another
+	cfg.Listen = "127.0.0.1:18602" // as after a restart with a file naming another
 	s := New(path, cfg, nil)
-	if err := s.setProfile(setProfileInput{Profile: "team"}); err != nil {
+	if _, err := s.setProfile(SetProfileInput{ProfileSpec: ProfileSpec{Name: "team"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := config.Read(path); err != nil || got.Listen != config.DefaultListen {

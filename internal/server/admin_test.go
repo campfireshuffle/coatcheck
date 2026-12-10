@@ -45,7 +45,7 @@ func adminCall(t *testing.T, h http.Handler, method, params string) map[string]a
 	return response["result"].(map[string]any)
 }
 
-func TestVersionedManagementRoutes(t *testing.T) {
+func TestManagementTools(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
 	h := New(path, cfg, fstest.MapFS{"index.html": {Data: []byte("UI")}}).Handler()
@@ -54,23 +54,33 @@ func TestVersionedManagementRoutes(t *testing.T) {
 			t.Errorf("removed %s = %d", path, w.Code)
 		}
 	}
-	if w := credentialRequest(h, "GET", "/v1/status", ""); w.Code != 200 {
-		t.Fatalf("status: %d %s", w.Code, w.Body)
-	}
+	readStatus(t, h)
 	for _, profile := range []string{"work", "home"} {
-		if w := credentialRequest(h, "PUT", "/v1/profiles/"+profile, `{}`); w.Code != 204 {
-			t.Fatalf("profile: %d %s", w.Code, w.Body)
+		mustTool(t, h, "set_profile", `{"name":"`+profile+`"}`)
+	}
+	mustTool(t, h, "set_server", `{"name":"new","url":"https://example.com/mcp","profiles":["home"]}`)
+	mustTool(t, h, "link", `{"server":"new","profile":"work"}`)
+	mustTool(t, h, "link", `{"server":"new","profile":"home","unlink":true}`)
+	if got := readStatus(t, h).Servers; len(got) != 2 || got[0].Name != "new" || len(got[0].Profiles) != 1 {
+		t.Fatalf("after link and unlink: %+v", got)
+	}
+	if _, err := callTool(h, "set_server", `{"name":"new","url":"https://example.com/other"}`); err == nil {
+		t.Fatal("adding over an existing name changed it")
+	}
+	for _, want := range []string{"new-2", "new-3"} {
+		var copied ServerStatus
+		json.Unmarshal(mustTool(t, h, "duplicate_server", `{"server":"new"}`), &copied)
+		if copied.Name != want || copied.URL != "https://example.com/mcp" || len(copied.Profiles) != 1 || copied.SignedIn {
+			t.Fatalf("duplicate = %+v, want %s in work, signed out", copied, want)
 		}
 	}
-	if w := credentialRequest(h, "PUT", "/v1/servers/new", `{"url":"https://example.com/mcp","profiles":["home"]}`); w.Code != 204 {
-		t.Fatalf("set: %d %s", w.Code, w.Body)
+	var exported ExportResult
+	json.Unmarshal(mustTool(t, h, "export", `{"profiles":["x"]}`), &exported)
+	if len(exported.MCPServers) != 1 || exported.MCPServers["work"].Type != "http" {
+		t.Fatalf("export of x = %+v", exported)
 	}
-	if w := credentialRequest(h, "POST", "/v1/sign-out/new", ""); w.Code != 204 {
-		t.Fatalf("sign-out: %d %s", w.Code, w.Body)
-	}
-	if w := credentialRequest(h, "DELETE", "/v1/servers/new", ""); w.Code != 204 {
-		t.Fatalf("remove: %d %s", w.Code, w.Body)
-	}
+	mustTool(t, h, "sign_out", `{"server":"new"}`)
+	mustTool(t, h, "remove_server", `{"server":"new"}`)
 }
 
 func TestAdminToolsAndSkill(t *testing.T) {
@@ -79,7 +89,7 @@ func TestAdminToolsAndSkill(t *testing.T) {
 	h := New(path, cfg, nil).Handler()
 	result := adminCall(t, h, "tools/list", `{}`)
 	tools := result["tools"].([]any)
-	if len(tools) != 7 {
+	if len(tools) != 10 {
 		t.Fatalf("tools = %v", tools)
 	}
 	expectedAnnotations := map[string]map[string]any{
@@ -89,23 +99,33 @@ func TestAdminToolsAndSkill(t *testing.T) {
 		"sign_in":       {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false},
 		"sign_out":      {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": true},
 		// Renaming changes endpoint names, so set_profile is destructive too.
-		"set_profile":    {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": true},
-		"remove_profile": {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": true},
+		"set_profile":      {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": true},
+		"remove_profile":   {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": true},
+		"duplicate_server": {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false},
+		"link":             {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false},
+		"export":           {"readOnlyHint": true, "idempotentHint": false},
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
 		name := tool["name"].(string)
 		names[name] = true
-		if tool["inputSchema"] == nil {
-			t.Errorf("%s has no schema", name)
+		schema, _ := tool["inputSchema"].(map[string]any)
+		if schema == nil || schema["additionalProperties"] == nil {
+			t.Errorf("%s schema = %v", name, schema)
+		}
+		properties, _ := schema["properties"].(map[string]any)
+		for property, raw := range properties {
+			if raw.(map[string]any)["description"] == "" || raw.(map[string]any)["description"] == nil {
+				t.Errorf("%s.%s has no description", name, property)
+			}
 		}
 		annotations, _ := tool["annotations"].(map[string]any)
 		if !reflect.DeepEqual(annotations, expectedAnnotations[name]) {
 			t.Errorf("%s annotations = %v, want %v", name, annotations, expectedAnnotations[name])
 		}
 	}
-	for _, name := range []string{"status", "set_server", "remove_server", "sign_in", "sign_out", "set_profile", "remove_profile"} {
+	for name := range expectedAnnotations {
 		if !names[name] {
 			t.Errorf("missing %s", name)
 		}
