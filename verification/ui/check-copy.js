@@ -1,4 +1,4 @@
-// Copy MCP JSON from the page header's ⋯ (every server), work's ⋯ and right-click menus (its
+// Copy MCP JSON from the page header (every server), work's ⋯ and right-click menus (its
 // servers) and the action bar (the selection, demo and relay). Then Delete in the bar moves
 // focus to Select all. The clipboard is recorded, so nothing leaves the page.
 (async () => {
@@ -25,7 +25,8 @@
     press(trigger, 'Enter')
     await pick('dropdown-menu-content', item)
   }
-  await fromMenu(document.querySelector('header [aria-label="Actions for All servers"]'), 1)
+  document.querySelector('header [aria-label="Copy MCP JSON"]').click()
+  await until(() => copied.length === 1)
   await fromMenu(document.querySelector('[aria-label="Actions for work"]'), 2)
   const work = document.querySelector('[data-profile="work"] [data-sidebar="menu-button"]')
   const {left, top} = work.getBoundingClientRect()

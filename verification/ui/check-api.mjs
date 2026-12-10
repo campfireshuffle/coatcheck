@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, serverProblem, source } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 
 // An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
@@ -215,9 +215,24 @@ await check('refused', 'a JSON-RPC error keeps its message', () =>
       assert.match(describe(error, 'load'), /unknown tool "nope"/)
       return true
     })))
+// The server form: an empty name asks for one; the daemon's reason shows under its own field.
+await check('server-empty', 'an empty name asks for one', () =>
+  assert.deepEqual(planServer(status, undefined, form({ name: '' })), { kind: 'invalid', field: 'name', message: 'Enter a name.' }))
+await check('server-error', 'a refused URL keeps its reason', () => {
+  assert.deepEqual(serverProblem('server q1: url must not contain a query'), { field: 'address', message: 'url must not contain a query' })
+  assert.deepEqual(serverProblem('folder /nope/x not found'), { field: 'address', message: 'folder /nope/x not found' })
+  assert.deepEqual(serverProblem('server q1: name already used'), { field: 'name', message: 'name already used' })
+})
+// A folder in a home folder shows as ~.
+await check('source', 'home folders read as ~', () => {
+  assert.equal(source(server({ dir: '/home/someone/skills' })), '~/skills')
+  assert.equal(source(server({ dir: '/home/someone' })), '~')
+  assert.equal(source(server({ dir: '/srv/skills' })), '/srv/skills')
+  assert.equal(source(server({ url: 'https://mcp.example.com/mcp', dir: '' })), 'mcp.example.com')
+})
 
 if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, gone, refused)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, gone, refused, server-empty, server-error, source)')

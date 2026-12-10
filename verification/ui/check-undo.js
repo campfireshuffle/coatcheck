@@ -18,10 +18,13 @@
     trigger.focus()
     trigger.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))
     const menu = await until(() => document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
-    ;[...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Delete server').click()
-    const toast = await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Removed relay')))
+    ;[...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Delete').click()
+    const toast = await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Deleted relay')))
     const hidden = Boolean(await until(() => !row()))
-    return {start: sent.length, toast, hidden}
+    // Focus moves to the next row's menu, never to the page.
+    await until(() => document.activeElement !== document.body && !document.querySelector('[data-slot="dropdown-menu-content"]'), 1000)
+    const focus = document.activeElement.getAttribute('aria-label') ?? document.activeElement.tagName
+    return {start: sent.length, toast, hidden, focus}
   }
   // 1. No Undo: the removal follows once the window ends.
   const first = await remove()
@@ -34,5 +37,5 @@
   undo?.click()
   const back = Boolean(await until(row))
   await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
-  return JSON.stringify({waited, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
+  return JSON.stringify({focus: first.focus, waited, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
 })()

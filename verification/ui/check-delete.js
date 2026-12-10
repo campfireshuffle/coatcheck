@@ -33,6 +33,9 @@
   // 1. Undo: work comes back, and nothing was sent.
   const {items, toast} = await deleteWork()
   const hidden = Boolean(await until(() => !button('work')))
+  // Focus moves to the profile above, never to the page.
+  await until(() => document.activeElement !== document.body && !document.querySelector('[data-slot="context-menu-content"]'), 1000)
+  const focus = document.activeElement.closest('[data-profile]')?.dataset.profile ?? document.activeElement.tagName
   const fellBack = title()
   const orphans = count(noProfile())
   ;[...(toast?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Undo')?.click()
@@ -42,5 +45,5 @@
   // 2. No Undo: the removal follows once the window ends.
   await deleteWork()
   await until(() => sent.length > undone.length, undoMs + 3000)
-  return JSON.stringify({items, before, hidden, fellBack, orphans, back, undone, waited: sent.slice(undone.length)})
+  return JSON.stringify({focus, items, before, hidden, fellBack, orphans, back, undone, waited: sent.slice(undone.length)})
 })()

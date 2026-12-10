@@ -64,10 +64,11 @@
 
   const start = sent.length
   barButton('Sign out')?.click()
+  const signOutGone = Boolean(await until(() => !barButton('Sign out'), 1000))
   barButton('Delete')?.click()
   const hidden = Boolean(await until(() => !['demo', 'relay', 'solo'].some(name => box(`Select ${name}`))))
   const cleared = Boolean(await until(() => !bar()))
   await until(() => sent.length >= start + 5, 9000)
   await new Promise(resolve => setTimeout(resolve, 300))
-  return JSON.stringify({selectAll, range, picked, ticks, tagged, hidden, cleared, after: sent.slice(start).sort()})
+  return JSON.stringify({signOutGone, selectAll, range, picked, ticks, tagged, hidden, cleared, after: sent.slice(start).sort()})
 })()

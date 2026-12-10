@@ -19,7 +19,9 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
-    nested-interactive folder-status autofill config-banner config-row config-profile config-bar fixed; do
+    nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
+    emoji-focus server-error server-empty edit-focus edit-gone edit-add profile-gone undo-hover bar-sign-out-hide \
+    delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -68,18 +70,23 @@ elif case == 'sidebar':
     mutate('AppSidebar.tsx', 'import { CircleDashedIcon, ', 'import { ')
 elif case == 'profile-menu':
     # A profile's menu has no Delete.
-    mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" disabled={locked} onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
+    path = src / 'AppSidebar.tsx'
+    text = path.read_text()
+    start = text.index('      <Item\n        variant="destructive"')
+    end = text.index('      </Item>\n', start) + len('      </Item>\n')
+    path.write_text(text[:start] + text[end:])
     mutate('AppSidebar.tsx', 'SettingsIcon, Trash2Icon }', 'SettingsIcon }')
     mutate('AppSidebar.tsx', "import { defer } from '@/store'\n", '')
+    mutate('AppSidebar.tsx', 'function ProfileActions({ profile, servers, leave, Item', 'function ProfileActions({ profile, servers, Item')
 elif case == 'context-menu':
     # A right-click on a profile opens an empty menu.
-    mutate('AppSidebar.tsx', '          <ProfileActions profile={profile} servers={servers} Item={ContextMenuItem} Separator={ContextMenuSeparator} />\n', '')
+    mutate('AppSidebar.tsx', '          <ProfileActions profile={profile} servers={servers} leave={focus.leave} Item={ContextMenuItem} Separator={ContextMenuSeparator} />\n', '')
     mutate('AppSidebar.tsx', 'ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger', 'ContextMenuContent, ContextMenuTrigger')
 elif case == 'row-menu':
     # A row's menu has no Duplicate.
     mutate('Grid.tsx', "          <DropdownMenuItem disabled={locked} onSelect={() => duplicate(server)}>\n            <CopyPlusIcon aria-hidden /> Duplicate\n          </DropdownMenuItem>\n", '')
     mutate('Grid.tsx', '  CopyPlusIcon,\n', '')
-    mutate('Grid.tsx', 'import { defer, duplicate, named, setProfiles }', 'import { defer, named, setProfiles }')
+    mutate('Grid.tsx', 'import { defer, duplicate, isSigningOut,', 'import { defer, isSigningOut,')
 elif case == 'tag-menu':
     # Profiles ticks none.
     mutate('Grid.tsx', 'checked={server.profiles.includes(p.id)}', 'checked={false}')
@@ -103,7 +110,7 @@ elif case == 'icon-clip':
     mutate('shared.tsx', 'place-items-center overflow-hidden rounded-lg', 'place-items-center rounded-lg')
 elif case == 'undo-cancel':
     # Undo hides the toast but the Remove is still sent.
-    mutate('store.ts', "        window.clearTimeout(p.timer)\n        pending = pending.filter((q) => q !== p)", "        pending = pending.filter((q) => q !== p)")
+    mutate('store.ts', "      onClick: () => {\n        pending = pending.filter((q) => q !== p)", "      onClick: () => {\n        void commit(p)\n        pending = pending.filter((q) => q !== p)")
 elif case == 'undo-hide':
     # The row stays on screen while its removal waits.
     mutate('App.tsx', '.filter((s) => !isRemoving(pending, s.id))', '.filter(() => isRemoving !== undefined)')
@@ -147,7 +154,7 @@ elif case == 'contrast-row':
 elif case == 'contrast-delete':
     mutate('Grid.tsx', 'variant="ghost"\n        aria-label="Delete"\n        disabled={locked}\n        className="text-destructive hover:bg-destructive/10 hover:text-destructive"', 'variant="destructive"\n        aria-label="Delete"\n        disabled={locked}')
 elif case == 'export-header':
-    mutate('App.tsx', 'copyMCP(listed)', 'copyMCP(listed.slice(1))')
+    mutate('App.tsx', 'mcpJSON(listed)', 'mcpJSON(listed.slice(1))')
 elif case == 'export-profile':
     mutate('AppSidebar.tsx', 'copyMCP(servers)', 'copyMCP(servers.slice(1))')
 elif case == 'export-bar':
@@ -182,8 +189,8 @@ elif case == 'config-banner':
     # The reason the config does not load never shows.
     mutate('App.tsx', '{status.configError && <ConfigError', '{false && <ConfigError')
 elif case == 'config-row':
-    # Delete server stays on while the config does not load.
-    mutate('Grid.tsx', 'variant="destructive" disabled={locked} onSelect', 'variant="destructive" onSelect')
+    # A row's Delete stays on while the config does not load.
+    mutate('Grid.tsx', '            variant="destructive"\n            disabled={locked}\n', '            variant="destructive"\n')
 elif case == 'config-profile':
     # A profile's Edit stays on while the config does not load.
     mutate('AppSidebar.tsx', '<Item disabled={locked} onSelect={() => profileDialog', '<Item onSelect={() => profileDialog')
@@ -259,6 +266,53 @@ elif case == 'nested-interactive':
     # A real control inside each profile option.
     mutate('ServerDialog.tsx', '            <span className="truncate">{p.name}</span>\n          </DropdownMenuCheckboxItem>',
            '            <button type="button" tabIndex={-1}>x</button>\n            <span className="truncate">{p.name}</span>\n          </DropdownMenuCheckboxItem>')
+elif case == 'emoji-focus':
+    # The search waits for a focus that went to the popover before the picker loaded.
+    mutate('components/ui/emoji-picker.tsx', '          autoFocus={!touch()}\n', '')
+    mutate('components/ui/emoji-picker.tsx', 'import { touch } from "@/dialogs"\n', '')
+elif case == 'server-error':
+    # Every refusal reads as a bad URL.
+    mutate('ServerDialog.tsx', 'setProblem(refused ? serverProblem(e.message)', "setProblem(refused ? { field: 'address', message: `Couldn't ${verb}. Check the URL.` }")
+    mutate('ServerDialog.tsx', 'planServer, serverProblem,', 'planServer,')
+elif case == 'server-empty':
+    mutate('api.ts', "    if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }\n", '')
+elif case == 'edit-focus':
+    # Edit opens on the first field, the name.
+    mutate('ServerDialog.tsx', 'if (e.defaultPrevented || !request?.server) return', 'if (e.defaultPrevented || request) return')
+elif case == 'edit-gone':
+    # The dialog stays open on a server that has gone.
+    mutate('ServerDialog.tsx', 'if (!changed || save.isPending', 'if (changed || !changed || save.isPending')
+elif case == 'edit-add':
+    # The form follows the live status, so a server gone elsewhere turns it into Add.
+    mutate('ServerDialog.tsx', 'const editing = current ?? opened', 'const editing = current ?? (opened && undefined)')
+elif case == 'profile-gone':
+    mutate('ProfileDialog.tsx', 'if (!changed || save.isPending', 'if (changed || !changed || save.isPending')
+elif case == 'undo-hover':
+    # The undo window runs on its own timer, whatever Sonner's toast does.
+    mutate('store.ts', '  emit()\n}\n\n// A closing tab', '  window.setTimeout(() => void commit(p), UNDO_MS)\n  emit()\n}\n\n// A closing tab')
+elif case == 'bar-sign-out-hide':
+    # The bar offers Sign out again during its own undo window.
+    mutate('Grid.tsx', "&& !isSigningOut(pending, s.id))", "&& (!isSigningOut(pending, s.id) || pending.length >= 0))")
+elif case == 'delete-focus':
+    # Focus follows the deleted item off the page.
+    mutate('shared.tsx', '      next.current.focus()\n', '      next.current.blur()\n')
+elif case == 'status-sort':
+    mutate('Grid.tsx', '      sortDescFirst: false,\n', '')
+elif case == 'drag-dim':
+    mutate('Grid.tsx', 'opacity: drag.isDragging ? 0.4 : 1', 'opacity: drag.isDragging ? 1 : 1')
+elif case == 'empty-copy':
+    mutate('AppSidebar.tsx', '<Item disabled={servers.length === 0} onSelect', '<Item onSelect')
+elif case == 'sidebar-expanded':
+    mutate('components/ui/sidebar.tsx', 'aria-expanded={isMobile ? openMobile : open}', 'aria-expanded={isMobile ? open : openMobile}')
+elif case == 'settings-list':
+    # The copy button sits in the list beside its term and value.
+    mutate('SettingsDialog.tsx', '        <CopyButton text={value} what={label.toLowerCase()} />\n      </dd>', '      </dd>\n      <CopyButton text={value} what={label.toLowerCase()} />')
+elif case == 'sidebar-region':
+    mutate('AppSidebar.tsx', ' role="navigation" aria-label="Sidebar"', '')
+elif case == 'actions-header':
+    mutate('Grid.tsx', "      header: () => <span className=\"sr-only\">Actions</span>,\n", '')
+elif case == 'source':
+    mutate('api.ts', "(?:Users|home)", "(?:Nobody)")
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -379,6 +433,13 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != nested-interactive ]] || property='axe [a-z]*/picker'
     [[ $case_name != folder-status ]] || property=status
     [[ $case_name != config-* ]] || property=config-error
+    [[ $case_name != edit-add ]] || property=edit-gone
+    [[ $case_name != sidebar-expanded ]] || property=header
+    [[ $case_name != settings-list ]] || property='axe settings'
+    [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
+    case $case_name in emoji-focus|server-error|server-empty|edit-focus|edit-gone|profile-gone|undo-hover|bar-sign-out-hide|delete-focus|status-sort|drag-dim|empty-copy|source)
+      property=$case_name ;;
+    esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
       cat "$scratch/$case_name.log"
       echo "Doctor expected a $property assertion failure, not an infrastructure failure" >&2

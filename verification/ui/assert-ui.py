@@ -19,7 +19,7 @@ def check(condition, message):
 REQUIRED = {
     'page': {'Add server', 'Sign in to demo', 'Actions for demo', 'Actions for relay', 'Actions for docs'},
     'sidebar': {'All servers', 'No profile', 'example', 'research', 'work', 'New profile', 'Actions for work', 'Settings'},
-    'menu': {'Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete server'},
+    'menu': {'Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete'},
     'tags': {'example', 'research', 'work'},
     'profile-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
     'context-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
@@ -79,7 +79,7 @@ for mode in ("normal", "reduced"):
           f"status {mode}: an unavailable folder showed {result['statuses']}")
     check(result["profileItems"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and result["contextItems"] == ['Edit…', 'Copy MCP JSON', 'Delete'],
           f"profile-menu {mode}: ⋯ holds {result['profileItems']}, right-click {result['contextItems']}")
-    check(result["rowItems"][-5:] == ['Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete server'],
+    check(result["rowItems"][-5:] == ['Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete'],
           f"row-menu {mode}: a row's menu holds {result['rowItems']}")
     check(result["tagItems"] == ['example', 'research', 'work ✓'], f"tag-menu {mode}: Profiles offers {result['tagItems']}")
     check(result["preselected"] == 'research' and result["picked"] == 'research work' and result["stays"] and result["editProfiles"] == 'work',
@@ -102,6 +102,8 @@ for mode in ("normal", "reduced"):
     axe = json.loads((scratch / f"{mode}-bar-axe.json").read_text())["data"]
     contrast = [n["html"] for v in axe["violations"] if v["id"] == "color-contrast" for n in v["nodes"]]
     check(axe["counts"]["passes"] > 0 and not contrast, f"axe {mode}/bar: color-contrast {contrast}")
+    rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"] if v["id"] != "color-contrast"}
+    check(not rules, f"axe {mode}/page: violations {rules}")
     check(result["rowStops"] == 0, f"drag-a11y {mode}: {result['rowStops']} rows became focusable controls")
     check(result["iconControls"] == 1, f"icon-control {mode}: the profile dialog has {result['iconControls']} icon controls")
     check(result["arrowKind"], f"radio {mode}: an arrow key did not select the server type")
@@ -112,8 +114,9 @@ for mode in ("normal", "reduced"):
     check(got == want, f"autofocus {mode}: Add server, Edit, New profile focused {got}, want {want}")
     check(result["iconLabel"] == 'Icon' and result["emptyName"] == 'name: Enter a name.',
           f"profile-fields {mode}: icon label {result['iconLabel']!r}, empty name {result['emptyName']!r}")
-    header = {k: v for k, v in result["header"].items() if k != 'Toggle Sidebar'}
-    check(list(header) == ['Actions for All servers', 'Add server'] and header['Add server']['text'] == 'Server',
+    header = result["header"]
+    check(sorted(header) == ['Add server', 'Copy MCP JSON', 'Toggle sidebar'] and header['Add server']['text'] == 'Server'
+          and header['Toggle sidebar']['expanded'] == ('false' if coarse else 'true'),
           f"header {mode}: the top bar shows {result['header']}")
     check(result["phone"] == coarse, f"phone {mode}: the sidebar is a sheet: {result['phone']}")
     check(result["sheetFocus"] == (['Escape', 'choice'] if coarse else []),
@@ -139,10 +142,11 @@ IDS = {'sid': '01900000-0000-7000-8000-00000000b001', 'lid': '01900000-0000-7000
        'pid': '01900000-0000-7000-8000-00000000a001', 'wid': '01900000-0000-7000-8000-00000000a002',
        'rid': '01900000-0000-7000-8000-00000000a003'}
 body = lambda call: json.loads(call.split(" ", 1)[1])
-# Delete server relay: hidden at once; remove_server waits out the undo window; Undo sends nothing.
+# Delete relay from its row: hidden at once; remove_server waits out the undo window; Undo sends nothing.
 undo = json.loads(json.loads((scratch / "undo.json").read_text()))
 check(undo["toast"] and undo["hidden"] and undo["waited"] == [f'remove_server {{"server":"{IDS["lid"]}"}}'],
       f"undo-remove: without Undo sent {undo['waited']}, hidden {undo['hidden']}")
+check(undo["focus"] == 'Actions for solo', f"delete-focus: after Delete in relay's menu focus is on {undo['focus']}")
 check(undo["undo"] and undo["back"] and undo["undone"] == [], f"undo-remove: after Undo sent {undo['undone']}, back {undo['back']}")
 # Profiles by keyboard: the count changes at once and one set_server sends the server's two profiles.
 tags = json.loads(json.loads((scratch / "tags.json").read_text()))
@@ -159,6 +163,7 @@ for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('move', [
                    ('multi', [(IDS['lid'], [IDS['wid'], IDS['rid']]), (IDS['sid'], [IDS['pid'], IDS['rid']])])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
+    check(over["dim"] and all(float(o) <= .5 for o in over["dim"]), f"drag-dim {drag}: the dragged row's opacity {over['dim']}")
     check(over["lifted"] and over["over"] == ['research'] and over["count"] == ('2' if drag == 'multi' else None), f"drag-{drag}: during the drag {over}")
     pointer, card = json.loads(json.loads((scratch / f"drag-{drag}-setup.json").read_text()))['to'], over["lifted"] or {}
     check(card.get('left', 1e9) <= pointer[0] <= card.get('right', -1) and card.get('top', 1e9) <= pointer[1] <= card.get('bottom', -1),
@@ -176,6 +181,7 @@ check(select["ticks"] == {'example': 'mixed', 'research': 'false', 'work': 'mixe
                                                        {'server': IDS['lid'], 'profiles': [IDS['wid'], IDS['rid']]},
                                                        {'server': oid, 'profiles': [IDS['rid']]}],
       f"bar-profiles: offered {select['ticks']}, sent {select['tagged']}")
+check(select["signOutGone"], "bar-sign-out-hide: Sign out stayed in the bar during its own undo window")
 check(select["hidden"] and select["cleared"] and select["after"] == sorted(
           [f'remove_server {{"server":"{s}"}}' for s in (IDS['sid'], IDS['lid'], oid)] +
           [f'sign_out {{"server":"{s}"}}' for s in (IDS['lid'], oid)]),
@@ -217,7 +223,30 @@ delete = json.loads(json.loads((scratch / "delete.json").read_text()))
 check(delete["items"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and delete["hidden"] and delete["fellBack"] == 'All servers'
       and delete["before"] == '1' and delete["orphans"] == '3' and delete["back"] and delete["undone"] == [],
       f"undo-delete: {delete}")
+check(delete["focus"] == 'research', f"delete-focus: after Delete in work's menu focus is on {delete['focus']}")
 check(delete["waited"] == [f'remove_profile {{"profile":"{IDS["wid"]}"}}'], f"undo-delete: without Undo sent {delete['waited']}")
+# The server dialog: Edit starts at the address, a server gone elsewhere closes its dialog without ever offering Add,
+# an empty name asks for one, and the daemon's reason shows under the URL.
+dialogs = json.loads(json.loads((scratch / "dialogs.json").read_text()))
+check(dialogs["editFocus"] == 'address', f"edit-focus: Edit from a row focused {dialogs['editFocus']}")
+check(dialogs["closedOnGone"] and not dialogs["offeredAdd"] and dialogs["toast"] == 'relay was deleted',
+      f"edit-gone: closed {dialogs['closedOnGone']}, offered Add {dialogs['offeredAdd']}, toast {dialogs['toast']!r}")
+check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed elsewhere left {dialogs['renamed']!r}")
+check(dialogs["emptyName"] == 'Enter a name.', f"server-empty: an empty name says {dialogs['emptyName']!r}")
+check(dialogs["refused"] == {'address': 'url must not contain a query', 'name': None}, f"server-error: a refused URL shows {dialogs['refused']}")
+check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
+check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")
+# Typing after the icon tile opens the picker on a fresh page searches, and never renames.
+emoji = json.loads(json.loads((scratch / "emoji.json").read_text()))
+check(emoji == {'name': 'work', 'search': 'pizza'}, f"emoji-focus: typed into the picker, got {emoji}")
+# The undo window holds while the pointer is on the toast, and runs out once it leaves.
+held = json.loads(json.loads((scratch / "undo-hover.json").read_text()))
+leave = json.loads(json.loads((scratch / "undo-leave.json").read_text()))
+check(held == {'sent': [], 'toast': True, 'hidden': True}, f"undo-hover: after 8 s on the toast {held}")
+check(leave["sent"] == [f'remove_profile {{"profile":"{IDS["rid"]}"}}'], f"undo-hover: after the pointer left {leave}")
+axe = json.loads((scratch / "settings-axe.json").read_text())["data"]
+rules = {v["id"]: [n["html"] for n in v["nodes"]] for v in axe["violations"]}
+check(axe["counts"]["passes"] > 0 and not rules, f"axe settings: violations {rules}")
 # A config file that does not load: a calm banner with the reason; every change to the config is
 # off and sends nothing, while Copy, Sign in and Sign out stay. Without the error there is no banner.
 check(json.loads((scratch / "unlocked.json").read_text()) == "false", "config-error: banner without an error")
@@ -225,7 +254,7 @@ locked = json.loads(json.loads((scratch / "locked.json").read_text()))
 check(locked.get("role") == "status" and "config.toml is missing; restore it first" in (locked.get("banner") or ""), f"config-error: banner {locked.get('banner')!r} ({locked.get('role')})")
 check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not locked["dialog"] and locked["sent"] == [],
       f"config-error: add {locked['add']}, new profile {locked['newProfile']}, sign in {locked['signIn']}, dialog {locked['dialog']}, sent {locked['sent']}")
-check(locked["row"] == {"Edit": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete server": True}, f"config-error: row menu {locked['row']}")
+check(locked["row"] == {"Edit": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")

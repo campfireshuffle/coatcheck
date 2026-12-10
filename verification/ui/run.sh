@@ -202,6 +202,7 @@ for mode in normal reduced; do
         ab mouse move $(python3 -c 'import json,sys; d=json.loads(json.load(open(sys.argv[1]))); a,b=d["from"],d["to"]; t=int(sys.argv[2])/8; print(round(a[0]+(b[0]-a[0])*t), round(a[1]+(b[1]-a[1])*t))' "$scratch/drag-$drag-setup.json" "$step") >/dev/null
       done
       ab eval 'JSON.stringify({lifted: document.querySelector("[data-lifted]")?.getBoundingClientRect(), count: document.querySelector("[data-lifted] [data-count]")?.textContent ?? null,
+        dim: [...document.querySelectorAll("[data-dragging]")].map(row => getComputedStyle(row).opacity),
         over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
       if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$drag.png" >/dev/null; fi
       if [[ $drag == move ]]; then ab keydown Alt >/dev/null; fi
@@ -215,6 +216,43 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-copy.js" > "$scratch/copy.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-dialogs.js" > "$scratch/dialogs.json"
+    # Edit… on work in a fresh page, then the icon tile and real keys: they search, they never rename.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval '(async () => { const t = document.querySelector("[aria-label=\"Actions for work\"]"); t.focus()
+      t.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}))
+      for (let i = 0; i < 120 && !document.querySelector("[data-slot=dropdown-menu-content][data-state=open]"); i++) await new Promise(requestAnimationFrame)
+      ;[...document.querySelectorAll("[role=menuitem]")].find(el => el.textContent.trim() === "Edit…").click() })()' >/dev/null
+    ab wait '#profile-icon' >/dev/null
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab click '#profile-icon' >/dev/null
+    ab wait '[aria-label="Search emoji"]' >/dev/null
+    ab keyboard type pizza >/dev/null
+    ab eval 'JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[aria-label=\"Search emoji\"]")?.value ?? null})' > "$scratch/emoji.json"
+    # Delete research, then hold the pointer on its toast for 8 s: nothing is sent. Off the toast, the undo window runs out.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval '(async () => { window.__mcp.sent = []; const b = document.querySelector("[data-profile=research] [data-sidebar=menu-button]"), {left, top} = b.getBoundingClientRect()
+      b.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10, button: 2}))
+      for (let i = 0; i < 120 && !document.querySelector("[data-slot=context-menu-content][data-state=open]"); i++) await new Promise(requestAnimationFrame)
+      ;[...document.querySelectorAll("[data-slot=context-menu-item]")].find(el => el.textContent.trim() === "Delete").click()
+      for (let i = 0; i < 120 && !document.querySelector("[data-sonner-toast]"); i++) await new Promise(requestAnimationFrame) })()' >/dev/null
+    ab hover '[data-sonner-toast]' >/dev/null
+    ab eval '(async () => { await new Promise(r => setTimeout(r, 8000))
+      return JSON.stringify({sent: window.__mcp.sent, toast: Boolean(document.querySelector("[data-sonner-toast]")), hidden: !document.querySelector("[data-profile=research]")}) })()' > "$scratch/undo-hover.json"
+    ab mouse move 2 2 >/dev/null
+    ab eval '(async () => { const start = performance.now(); while (performance.now() - start < 9000 && !window.__mcp.sent.length) await new Promise(r => setTimeout(r, 50))
+      return JSON.stringify({sent: window.__mcp.sent, ms: Math.round(performance.now() - start)}) })()' > "$scratch/undo-leave.json"
+    # Accessibility rules on Settings.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval '[...document.querySelectorAll("[data-sidebar=menu-button]")].find(b => b.textContent.trim() === "Settings").click()' >/dev/null
+    ab wait '[role="dialog"]' >/dev/null
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab a11y --json --selector '[role=dialog]' > "$scratch/settings-axe.json"
     # Sidebar rows at rest with work chosen, with the pointer on example's ⋯, then on work's.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null

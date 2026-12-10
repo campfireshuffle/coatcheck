@@ -1,0 +1,105 @@
+// The server dialog: Edit relay from its row starts at the address; relay deleted elsewhere
+// while its dialog is open closes the dialog, which never offers Add; so does work's when it is
+// renamed elsewhere; an empty name asks for one;
+// the daemon's reason for a refused URL shows under the URL. Then the first click on Status
+// puts what needs action first, and research, with no servers, offers no Copy MCP JSON.
+(async () => {
+  const until = (find, ms = 3000) => new Promise(resolve => {
+    const deadline = performance.now() + ms
+    const poll = () => {
+      const found = find()
+      if (found || performance.now() > deadline) resolve(found || null)
+      else requestAnimationFrame(poll)
+    }
+    poll()
+  })
+  const settle = async () => {
+    await new Promise(requestAnimationFrame)
+    await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
+  }
+  const press = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}))
+  const type = (el, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value)
+    el.dispatchEvent(new Event('input', {bubbles: true}))
+  }
+  const openMenu = async trigger => {
+    trigger.focus()
+    press(trigger, 'Enter')
+    const menu = await until(() => document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
+    await settle()
+    return menu
+  }
+  const item = (menu, text) => [...menu.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === text)
+  const dialog = () => document.querySelector('[data-slot="dialog-content"]')
+  const closed = async () => { await until(() => !dialog()); await settle() }
+  // Status changes elsewhere reach the page on its next read; a visibility change asks for one now.
+  const reread = () => document.dispatchEvent(new Event('visibilitychange', {bubbles: true}))
+  const errorOf = id => dialog()?.querySelector(`#${id}`)?.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"]')?.textContent.trim() ?? null
+
+  // 1. Edit from the row menu.
+  item(await openMenu(document.querySelector('[aria-label="Actions for relay"]')), 'Edit').click()
+  await until(() => dialog()?.querySelector('#address'))
+  await settle()
+  const editFocus = document.activeElement.id || document.activeElement.tagName
+
+  // 2. relay goes elsewhere.
+  let offeredAdd = false
+  const watch = new MutationObserver(() => {
+    const d = dialog()
+    if (d && (d.querySelector('h2')?.textContent === 'Add server' || [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Add'))) offeredAdd = true
+  })
+  watch.observe(document.body, {subtree: true, childList: true, characterData: true})
+  window.__mcp.edit = status => ({...status, servers: status.servers.filter(s => s.name !== 'relay')})
+  reread()
+  const closedOnGone = Boolean(await until(() => !dialog(), 8000))
+  watch.disconnect()
+  const toast = [...document.querySelectorAll('[data-sonner-toast]')].map(el => el.textContent.trim()).find(text => text.includes('relay')) ?? null
+  window.__mcp.edit = status => status
+  reread()
+  await until(() => document.querySelector('[aria-label="Actions for relay"]'), 8000)
+  await settle()
+
+  // 3. work renamed elsewhere while its dialog is open: the dialog closes and says so.
+  item(await openMenu(document.querySelector('[aria-label="Actions for work"]')), 'Edit…').click()
+  await until(() => dialog()?.querySelector('#profile-name'))
+  await settle()
+  window.__mcp.edit = status => ({...status, profiles: status.profiles.map(p => p.name === 'work' ? {...p, name: 'job'} : p)})
+  reread()
+  const renamed = Boolean(await until(() => !dialog(), 8000)) &&
+    ([...document.querySelectorAll('[data-sonner-toast]')].map(el => el.textContent.trim()).find(text => text.includes('job')) ?? null)
+  window.__mcp.edit = status => status
+  reread()
+  await until(() => document.querySelector('[aria-label="Actions for work"]'), 8000)
+  await settle()
+
+  // 4. Add server: no name, then a URL the daemon refuses.
+  document.querySelector('header [aria-label="Add server"]').click()
+  await until(() => dialog()?.querySelector('#name'))
+  await settle()
+  dialog().querySelector('button[type="submit"]').click()
+  await until(() => errorOf('name'))
+  const emptyName = errorOf('name')
+  type(dialog().querySelector('#name'), 'q1')
+  type(dialog().querySelector('#address'), 'https://example.com/mcp?x=1')
+  window.__mcp.fail = 'server q1: url must not contain a query'
+  dialog().querySelector('button[type="submit"]').click()
+  await until(() => errorOf('address'))
+  const refused = {address: errorOf('address'), name: errorOf('name')}
+  window.__mcp.fail = null
+  dialog().querySelector('[data-slot="dialog-close"]').click()
+  await closed()
+
+  // 5. Sort by Status.
+  ;[...document.querySelectorAll('th button')].find(b => b.textContent.trim() === 'Status').click()
+  await new Promise(requestAnimationFrame)
+  const statusSort = [...document.querySelectorAll('th')].find(th => th.textContent.trim() === 'Status')?.getAttribute('aria-sort') ?? null
+
+  // 6. An empty profile's menu.
+  const menu = await openMenu(document.querySelector('[aria-label="Actions for research"]'))
+  const copy = item(menu, 'Copy MCP JSON')
+  const emptyCopy = copy ? copy.hasAttribute('data-disabled') : null
+  press(menu, 'Escape')
+  await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
+
+  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, statusSort, emptyCopy})
+})()

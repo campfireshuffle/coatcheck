@@ -1,10 +1,11 @@
 // The admin MCP in the page, before the app loads. The status tool answers with the
 // fixture served at /fixture/status; every other tool call is recorded in
 // window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail.
-// window.__mcp.statusDelay() holds status answers for that many milliseconds.
+// window.__mcp.statusDelay() holds status answers for that many milliseconds; window.__mcp.edit(status)
+// returns the status to answer, as if it changed elsewhere.
 ;(() => {
   const fetch = window.fetch.bind(window)
-  window.__mcp = { sent: [], fail: null, statusDelay: () => 0 }
+  window.__mcp = { sent: [], fail: null, statusDelay: () => 0, edit: (status) => status }
   const reply = (id, result) =>
     new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   window.fetch = async (input, init = {}) => {
@@ -17,7 +18,7 @@
     if (name === 'status') {
       const delay = window.__mcp.statusDelay()
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
-      return reply(message.id, { content: [], structuredContent: await (await fetch('/fixture/status')).json() })
+      return reply(message.id, { content: [], structuredContent: window.__mcp.edit(await (await fetch('/fixture/status')).json()) })
     }
     window.__mcp.sent.push(`${name} ${JSON.stringify(args)}`)
     const fail = window.__mcp.fail

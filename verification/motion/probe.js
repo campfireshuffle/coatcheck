@@ -236,7 +236,7 @@
   await idle()
   await measure('remove and undo', async () => {
     const menu = await openMenu(row(alpha).querySelector('[aria-label^="Actions for alpha"]'))
-    menuItem(menu, 'Delete server').click()
+    menuItem(menu, 'Delete').click()
     await gone(() => row(alpha))
     const undo = await until(() => [...document.querySelectorAll('[data-sonner-toast] button')].find(b => b.textContent.trim() === 'Undo'))
     undo.click()
