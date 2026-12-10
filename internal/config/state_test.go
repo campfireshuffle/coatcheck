@@ -84,6 +84,29 @@ func TestConfigWrites(t *testing.T) {
 	}
 }
 
+// A save through a symlink whose target is gone is refused: the link stays
+// and nothing is written on either side of it.
+func TestSaveKeepsADanglingSymlink(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "coatcheck.toml")
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{Listen: DefaultListen}
+	if err := cfg.SetServer("beta", "", "https://example.com/beta"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Save(path); err == nil {
+		t.Fatal("saved through a dangling symlink")
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink replaced: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("target written: %v", err)
+	}
+}
+
 // onlyAdds reports whether after is before with lines inserted.
 func onlyAdds(before, after string) bool {
 	rest := strings.Split(after, "\n")

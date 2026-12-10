@@ -22,7 +22,11 @@ func TestOtherConfigKeepsSignIns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := server.New(other, cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler()
+	s := server.New(other, cfg, fstest.MapFS{"index.html": {Data: []byte("test")}})
+	if err := s.Watch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
 	for _, change := range [][2]string{
 		{"set_profile", `{"name":"default"}`},
 		{"set_server", `{"name":"work","url":"https://example.com/mcp"}`},

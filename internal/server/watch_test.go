@@ -173,3 +173,45 @@ func TestWatchKeepsConfigWhenTheFileGoes(t *testing.T) {
 		})
 	}
 }
+
+// While the file is missing, a symlink to nothing or invalid, a change is
+// refused and nothing is written: the running config, the file or link and
+// the sign-in all stay.
+func TestChangeRefusedWithoutAConfig(t *testing.T) {
+	for name, tc := range map[string]struct {
+		link bool
+		edit func(target string)
+		want string
+	}{
+		"missing":  {edit: func(target string) { os.Rename(target, target+".bak") }, want: "config.toml is missing; restore it first"},
+		"dangling": {link: true, edit: func(target string) { os.Rename(target, target+".bak") }, want: "config.toml is missing; restore it first"},
+		"invalid":  {edit: func(target string) { save(t, target, "[[servers]]\nname = 'Bad'\n") }, want: "config.toml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keyring.MockInit()
+			_, target := credentialConfig(t, "https://example.com/mcp")
+			path := target
+			if tc.link {
+				path = filepath.Join(t.TempDir(), "config.toml")
+				if err := os.Symlink(target, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			s, reloads := watched(t, path)
+			tc.edit(target)
+			reload(t, reloads)
+			before, _ := os.ReadFile(target)
+			_, err := callTool(s.Handler(), "set_server", `{"name":"other","url":"https://example.org/mcp"}`)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("change: %v, want %q", err, tc.want)
+			}
+			after, _ := os.ReadFile(target)
+			info, lerr := os.Lstat(path)
+			if s.config().Server("work") == nil || s.config().Server("other") != nil || !signedIn(t, path, workSrvID) ||
+				string(after) != string(before) || (lerr == nil) != (name != "missing") || tc.link && info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("written: running %v, file %q, lstat %v", s.config().Servers, after, lerr)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,10 +20,13 @@ var quietFor = 100 * time.Millisecond
 // Watch applies edits to the config file made outside CoatCheck, by hand, by
 // an editor or by a pull, until ctx ends. It watches the folders of the file
 // and of its symlink target, so a save that renames a new file over the old
-// one is seen too.
+// one is seen too. On first run, with nothing at the path, it writes the
+// running config there, so every change has a file to read.
 func (s *Server) Watch(ctx context.Context) error {
-	if err := os.MkdirAll(filepath.Dir(s.configPath), 0o700); err != nil {
-		return err
+	if _, err := os.Lstat(s.configPath); errors.Is(err, os.ErrNotExist) {
+		if err := s.config().Save(s.configPath); err != nil {
+			return err
+		}
 	}
 	w, err := fsnotify.NewWatcher()
 	if err != nil {

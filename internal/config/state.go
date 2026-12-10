@@ -30,10 +30,14 @@ func Sessions(path string) string {
 }
 
 // writeFile replaces path atomically, through a symlink to its target, keeping
-// the file's mode. Unchanged contents are not written.
+// the file's mode. Unchanged contents are not written. A symlink to nothing is
+// refused, never replaced.
 func writeFile(path string, data []byte) error {
-	if target, err := filepath.EvalSymlinks(path); err == nil {
+	target, err := filepath.EvalSymlinks(path)
+	if err == nil {
 		path = target
+	} else if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return err
 	}
 	mode := fs.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {

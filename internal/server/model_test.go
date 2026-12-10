@@ -40,11 +40,8 @@ func TestStatusShape(t *testing.T) {
 func TestStatusSortsNumbersByValue(t *testing.T) {
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := New(path, cfg, nil).Handler()
+	s, _ := watched(t, path) // first run: no file yet
+	h := s.Handler()
 	for _, name := range []string{"svc-10", "svc-2", "svc-3"} {
 		mustTool(t, h, "set_profile", `{"name":"`+name+`"}`)
 		mustTool(t, h, "set_server", `{"name":"`+name+`","url":"https://mcp.example.com/mcp"}`)
@@ -63,20 +60,17 @@ func TestStatusSortsNumbersByValue(t *testing.T) {
 func TestServerMutations(t *testing.T) {
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := New(path, cfg, nil).Handler()
+	s, _ := watched(t, path) // first run: no file yet
+	h := s.Handler()
 	mustTool(t, h, "set_profile", `{"name":"work"}`)
 	mustTool(t, h, "set_server", `{"name":"alpha","url":"https://mcp.example.com/mcp","profiles":["work"]}`)
 	mustTool(t, h, "set_server", `{"name":"beta","url":"https://mcp.example.com/mcp"}`)
-	cfg, _ = config.Load(path)
+	cfg, _ := config.Load(path)
 	alpha, beta := cfg.Server("alpha").ID, cfg.Server("beta").ID
 	signIn(t, path, alpha, "https://mcp.example.com")
 	signIn(t, path, beta, "https://mcp.example.com")
 	mustTool(t, h, "remove_server", `{"server":"alpha"}`)
-	cfg, err = config.Load(path)
+	cfg, err := config.Load(path)
 	if err != nil || cfg.Server("alpha") != nil || cfg.Server("beta") == nil || len(cfg.Profile("work").Servers) != 0 {
 		t.Fatalf("remove: %+v %v", cfg.Servers, err)
 	}

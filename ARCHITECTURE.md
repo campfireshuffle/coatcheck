@@ -52,7 +52,9 @@ servers = ["01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"]
 
 Only a change you make rewrites the file: adding, editing or removing a
 server, changing its profiles, or changing a profile. Signing in,
-refreshing, signing out and starting never do. Writes are atomic, go through a symlink to its target, keep
+refreshing and signing out never do; starting writes the file only when
+nothing is there yet. Writes are atomic, go through a symlink to its target
+and never replace the link (a symlink to nothing refuses the write), keep
 the file's mode, and give the same declarations the same bytes, so a dotfiles
 repo sees only what changed.
 
@@ -75,8 +77,9 @@ target, so an editor or git that renames a new file over the old one is seen
 too. A file that is missing (or a symlink to one), unreadable or invalid
 keeps the running config: the reason is logged once and shown as
 `configError` in `status` until a good edit applies. Only startup treats a
-missing file as an empty config. Every change also reads the file first, so
-it keeps hand edits.
+missing file as an empty config. Every change reads the file first, so it
+keeps hand edits, and is refused while the file is missing (`config.toml is
+missing; restore it first`) or does not load (the parse error).
 
 ```mermaid
 flowchart LR
@@ -165,11 +168,12 @@ to 45 seconds, for the code exchange and the saved session, then says
   `coatcheck`. Each file is bound to its id, so a file renamed to another id
   does not decrypt. Files have no size limit, which the Keychain's `security`
   command has (about 4 KB).
-- Sign-out removes the file. Removing a server, or moving it to another
-  origin, signs it out before the config is saved; if the file cannot be
+- Sign-out removes the file. `remove_server`, and `set_server` moving a
+  server to another origin (or to a skills folder), sign it out before the config is saved,
+  since a token is bound to the origin that issued it; if the file cannot be
   removed, the change is refused and nothing changes.
-- CoatCheck never deletes a sign-in on its own: only `sign_out` and
-  `remove_server` do. A file whose server the config no longer has, or has at
+- CoatCheck never deletes a sign-in on its own: only `sign_out`,
+  `remove_server` and that `set_server` do. A file whose server the config no longer has, or has at
   another origin, is never read or sent. It stays, so a server that comes
   back with the same id and origin (say, after a `git revert`) is signed in
   again.

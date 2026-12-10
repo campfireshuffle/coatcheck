@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -309,14 +312,18 @@ func proxied(cfg *config.Config, rawURL string) bool {
 }
 
 // mutate applies change to a copy of the config on disk and saves it, which
-// commits the change; only then is it swapped in. A server the change removes
+// commits the change; only then is it swapped in. A config file that is
+// missing or does not load refuses every change. A server the change removes
 // or moves to another origin is signed out first, so a sign-in that cannot be
 // deleted refuses the change.
 func (s *Server) mutate(change func(*config.Config) error) error {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
-	cfg, err := config.Read(s.configPath)
+	cfg, err := config.Reread(s.configPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s is missing; restore it first", filepath.Base(s.configPath))
+	}
 	if err != nil {
 		return err
 	}
