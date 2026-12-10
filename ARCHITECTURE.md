@@ -156,7 +156,8 @@ For a URL server the proxy:
 3. Adds the server's access token, refreshing it first if needed. If the
    upstream answers 401 anyway, as after a revoked token, it refreshes once
    and sends the request again with the same body. Requests that get the same
-   token rejected share that one refresh.
+   token rejected share that one refresh. A 401 to the refreshed token ends
+   the sign-in.
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin returns 502
@@ -169,10 +170,18 @@ For a URL server the proxy:
 
 A missing or rejected sign-in returns 503 with `coatcheck sign-in --server <server>`.
 It never returns 401, which would make the harness start its own OAuth flow.
-A refresh that the authorization server refuses (any 4xx but 429 or
-`temporarily_unavailable`) ends the sign-in until the next one: `status` shows
-the server signed out, with `signInError` "sign-in expired" and the error code,
-and the token endpoint is not asked again. The file stays.
+These end a sign-in until the next one:
+
+| What happened | `signInError` |
+|---|---|
+| The authorization server refused a refresh (any 4xx but 429 or `temporarily_unavailable`) | "sign-in expired", the error code |
+| The token expired and there is no refresh token | "sign-in expired", "no refresh token" |
+| The upstream answered 401 to a token just refreshed | "server rejected a fresh token" |
+| The session file does not decrypt or parse | "stored sign-in is damaged", "sign in again" |
+
+`status` shows the server signed out with that reason, and the 503 says it too.
+Neither the token endpoint nor the upstream is asked again. The file stays,
+marked with the reason, so a restart keeps it.
 
 Each call is recorded in a bounded in-memory activity log. On `initialize`
 it also records `clientInfo.name`, which `status` shows as recent clients.
@@ -189,7 +198,9 @@ to 45 seconds, for the code exchange and the saved session, then says
 - A failed sign-in is a tool error whose structured content is `{cause,
   detail}`: one plain line and the step that failed, never a body, query, token
   or the credential store's own error. A discovery request that failed before
-  a later one succeeded is not that step. The server's `signInError` in `status`
+  a later one succeeded is not that step. When every request succeeded but
+  the SDK refused an answer, as metadata with a `javascript:` endpoint, the
+  step is the last request, with "answer refused". The server's `signInError` in `status`
   keeps it until the next sign-in, a sign-out, or a change to the server's URL.
 - The session is saved only once the whole flow succeeds, with the
   `resource` that the authorization request and the code exchange named (the

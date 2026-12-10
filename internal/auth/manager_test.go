@@ -119,6 +119,24 @@ func TestUnboundSessionRequiresSignIn(t *testing.T) {
 	}
 }
 
+// A damaged file asks for a new sign-in; it is no credential store failure.
+func TestDamagedSessionNeedsSignIn(t *testing.T) {
+	keyring.MockInit()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, serverID), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager("http://127.0.0.1/v1/oauth/callback", vault.NewStore(dir))
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	signedIn, refused, err := m.State(serverID)
+	if signedIn || err != nil || refused == nil || refused.Cause != "stored sign-in is damaged" || refused.Detail != "sign in again" {
+		t.Fatalf("State = %v %#v %v", signedIn, refused, err)
+	}
+	if _, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp"); !errors.Is(err, ErrSignedOut) {
+		t.Fatalf("TokenSource = %v", err)
+	}
+}
+
 func TestSaveFailureRetriesBeforeUse(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

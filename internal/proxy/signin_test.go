@@ -271,3 +271,91 @@ func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
 		t.Fatalf("call = %d %q, events %+v", w.Code, w.Body, events)
 	}
 }
+
+// restart is the proxy after a restart: a new manager on the same files.
+func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
+	t.Helper()
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("work", "x", p.URL+"/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server("work").ID = s.id
+	m := auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", s.store)
+	m.Configure(map[string]string{s.id: p.URL + "/mcp"})
+	mux := http.NewServeMux()
+	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m, Log: s.log, Now: time.Now})
+	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), m, s.store, s.id, s.log}
+}
+
+// ended checks that calls get 503 with why the sign-in ended, as status
+// shows it, without asking the token endpoint, before and after a restart.
+func ended(t *testing.T, p *provider, s *signedIn, cause, detail string) {
+	t.Helper()
+	refreshes := p.refreshed()
+	for _, s := range []*signedIn{s, s.restart(t, p)} {
+		for range 3 {
+			if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), cause) || !strings.Contains(w.Body.String(), detail) {
+				t.Fatalf("call = %d %s", w.Code, w.Body)
+			}
+		}
+		signedIn, refused, err := s.auth.State(s.id)
+		if signedIn || err != nil || refused == nil || refused.Cause != cause || refused.Detail != detail {
+			t.Fatalf("State = %v %#v %v", signedIn, refused, err)
+		}
+	}
+	if n := p.refreshed(); n != refreshes {
+		t.Fatalf("%d more refreshes, want none", n-refreshes)
+	}
+}
+
+// A token that expires with no refresh token ends the sign-in.
+func TestExpiryWithoutRefreshTokenNeedsSignIn(t *testing.T) {
+	t.Run("at start", func(t *testing.T) {
+		p := newProvider(t, 3600, echo)
+		p.valid["once"] = true
+		s := signIn(t, p, &oauth2.Token{AccessToken: "once", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+		ended(t, p, s, "sign-in expired", "no refresh token")
+	})
+	t.Run("while running", func(t *testing.T) {
+		p := newProvider(t, 3600, echo)
+		p.valid["once"] = true
+		// oauth2 treats a token as expired 10 seconds early.
+		expiry := time.Now().Add(12 * time.Second)
+		s := signIn(t, p, &oauth2.Token{AccessToken: "once", TokenType: "Bearer", Expiry: expiry})
+		if w := s.call(`{}`, ""); w.Code != 200 {
+			t.Fatalf("call before expiry = %d %s", w.Code, w.Body)
+		}
+		for time.Until(expiry) > 10*time.Second {
+			time.Sleep(10 * time.Millisecond)
+		}
+		ended(t, p, s, "sign-in expired", "no refresh token")
+	})
+}
+
+// A server that rejects a token just renewed ends the sign-in after one
+// refresh, however many calls rejected it at once.
+func TestRejectedFreshTokenNeedsSignIn(t *testing.T) {
+	p := newProvider(t, 3600, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		w.WriteHeader(401)
+	})
+	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { s.call(`{}`, "") })
+	}
+	wg.Wait()
+	if n := p.refreshed(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+	ended(t, p, s, "server rejected a fresh token", "")
+}
+
+// A refused refresh stays refused after a restart.
+func TestRefusalSurvivesRestart(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	p.refuse = true
+	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	s.call(`{}`, "")
+	ended(t, p, s, "sign-in expired", "invalid_grant")
+}

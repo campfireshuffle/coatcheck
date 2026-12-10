@@ -23,6 +23,9 @@ const keyAccount = "key"
 // fileName is a server ID, the only name a session file has.
 var fileName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// ErrDamaged is a session file that cannot be read back: a new sign-in replaces it.
+var ErrDamaged = errors.New("stored session is damaged")
+
 // Store is a folder of session files, one per server ID.
 type Store struct {
 	dir string
@@ -60,18 +63,15 @@ func (s *Store) Load(id string) (*Session, error) {
 	}
 	size := a.NonceSize()
 	if len(sealed) < size {
-		return nil, errors.New("stored session is damaged")
+		return nil, ErrDamaged
 	}
 	plain, err := a.Open(nil, sealed[:size], sealed[size:], []byte(id))
 	if err != nil {
-		return nil, errors.New("stored session is damaged")
+		return nil, ErrDamaged
 	}
 	var session Session
-	if err := json.Unmarshal(plain, &session); err != nil {
-		return nil, err
-	}
-	if session.Token == nil || session.Token.AccessToken == "" {
-		return nil, errors.New("stored session has no access token")
+	if err := json.Unmarshal(plain, &session); err != nil || session.Token == nil || session.Token.AccessToken == "" {
+		return nil, ErrDamaged
 	}
 	return &session, nil
 }

@@ -31,6 +31,15 @@ type Session struct {
 	RedirectURL  string           `json:"redirect_url"`
 	Scopes       []string         `json:"scopes,omitempty"`
 	Token        *oauth2.Token    `json:"token"`
+	// Refused says why the sign-in ended, as when its refresh was refused.
+	// The token is not used again until a sign-in replaces the file.
+	Refused *Refusal `json:"refused,omitempty"`
+}
+
+// Refusal is why a saved sign-in ended: one plain line and the step.
+type Refusal struct {
+	Cause  string `json:"cause"`
+	Detail string `json:"detail,omitempty"`
 }
 
 func (s *Session) Config() *oauth2.Config {

@@ -119,6 +119,10 @@ func oauthUpstream(t *testing.T, metadata func(host string) string) *httptest.Se
 		case r.URL.Path == "/.well-known/oauth-protected-resource" && metadata != nil:
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, metadata(r.Host))
+		case r.URL.Path == "/.well-known/oauth-authorization-server/as" && metadata != nil:
+			w.Header().Set("Content-Type", "application/json")
+			base := "http://" + r.Host + "/as"
+			fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":"javascript:alert(1)","token_endpoint":%q,"response_types_supported":["code"],"code_challenge_methods_supported":["S256"]}`, base, base+"/token")
 		default:
 			http.Error(w, "private-provider-secret", 404)
 		}
@@ -144,6 +148,12 @@ func TestLoginFailure(t *testing.T) {
 		{"no authorization server", func() string {
 			return oauthUpstream(t, func(host string) string { return `{"resource":"http://` + host + `/mcp","authorization_servers":[]}` }).URL + "/mcp"
 		}, nil, "authorization failed", ""},
+		// The SDK refuses the metadata, which names no failed request.
+		{"script authorization endpoint", func() string {
+			return oauthUpstream(t, func(host string) string {
+				return `{"resource":"http://` + host + `/mcp","authorization_servers":["http://` + host + `/as"]}`
+			}).URL + "/mcp"
+		}, nil, "authorization failed", "/.well-known/oauth-authorization-server/as: answer refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := tc.upstream()

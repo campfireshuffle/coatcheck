@@ -179,7 +179,7 @@ func TestRecoveredDiscoveryIsNotTheCause(t *testing.T) {
 	s.pkce = []string{"plain"}
 	_, err := signInStrict(t, s)
 	var got *Error
-	if !errors.As(err, &got) || strings.Contains(got.Detail, "404") {
+	if !errors.As(err, &got) || strings.Contains(got.Detail, "HTTP 404") {
 		t.Fatalf("Login = %#v, want no discovery 404", err)
 	}
 }

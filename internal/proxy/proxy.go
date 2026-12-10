@@ -24,7 +24,7 @@ import (
 
 const maxBody = 16 << 20
 
-var errSignIn = errors.New("sign-in needed")
+var errSignIn = auth.ErrSignedOut
 
 // transport never asks for compression the harness did not, so the upstream's
 // encoding and Content-Length pass through as sent.
@@ -110,7 +110,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Not 401: that would make the harness start its own OAuth flow.
 				ev.Status = http.StatusServiceUnavailable
 				ev.Error = "sign-in needed"
-				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck sign-in --server %s", srv.Name), http.StatusServiceUnavailable)
+				advice := "sign in first"
+				if ended := (*auth.Ended)(nil); errors.As(err, &ended) {
+					advice = ended.Why.Line() + "; sign in again"
+				}
+				http.Error(w, fmt.Sprintf("coatcheck: %s: coatcheck sign-in --server %s", advice, srv.Name), http.StatusServiceUnavailable)
 				return
 			}
 			// The client's error names the request URL, and with it the harness's query.
@@ -183,7 +187,7 @@ type tokenTransport struct {
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	src, err := t.proxy.Auth.TokenSource(req.Context(), t.server, t.origin)
 	if errors.Is(err, auth.ErrSignedOut) {
-		return nil, errSignIn
+		return nil, err
 	}
 	if err != nil {
 		return nil, errors.New("credential store unavailable")
@@ -212,7 +216,12 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	return t.send(signed(again, tok))
+	resp, err = t.send(signed(again, tok))
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		return nil, src.Reject(tok)
+	}
+	return resp, err
 }
 
 func (t *tokenTransport) send(req *http.Request) (*http.Response, error) {
@@ -228,7 +237,7 @@ func signed(req *http.Request, tok *oauth2.Token) *http.Request {
 
 func refreshFailed(err error) error {
 	if errors.Is(err, auth.ErrSignedOut) {
-		return errSignIn
+		return err
 	}
 	// Token endpoint errors may echo credentials in their response bodies.
 	var rejected *oauth2.RetrieveError
