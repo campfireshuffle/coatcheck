@@ -67,10 +67,18 @@ func (s *Server) Watch(ctx context.Context) error {
 }
 
 // snapshot describes each link on the way from path to the config file and
-// the file itself, so that any change to them gives a different string.
+// the file itself, so that any change to them gives a different string. Each
+// link is read in the real folder it sits in, the way the kernel follows it,
+// so a relative link inside a linked folder points where the kernel goes.
 func snapshot(path string) string {
 	var b strings.Builder
 	for range 40 { // the kernel's own limit on links followed
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			fmt.Fprintln(&b, path, "missing")
+			return b.String()
+		}
+		path = filepath.Join(dir, filepath.Base(path))
 		info, err := os.Lstat(path)
 		if err != nil {
 			fmt.Fprintln(&b, path, "missing")
@@ -85,7 +93,7 @@ func snapshot(path string) string {
 			return b.String()
 		}
 		if !filepath.IsAbs(link) {
-			link = filepath.Join(filepath.Dir(path), link)
+			link = filepath.Join(dir, link)
 		}
 		path = filepath.Clean(link)
 	}

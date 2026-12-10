@@ -329,3 +329,34 @@ func TestWatchListenNeedsARestart(t *testing.T) {
 		t.Fatalf("back: %q", got)
 	}
 }
+
+// A relative link in a linked folder points from the folder's real place, as
+// the kernel resolves it, so edits of its target apply, in place and by rename.
+func TestWatchFollowsARelativeLinkInALinkedFolder(t *testing.T) {
+	keyring.MockInit()
+	root := t.TempDir()
+	real := filepath.Join(root, "dotfiles", "a", "b")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "dotfiles", "a", "t.toml")
+	servers(t, target, "a")
+	if err := os.Symlink(filepath.Join("..", "t.toml"), filepath.Join(real, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(root, "conf")
+	if err := os.Symlink(real, folder); err != nil {
+		t.Fatal(err)
+	}
+	s, reloads := watched(t, filepath.Join(folder, "config.toml"))
+	servers(t, target, "a", "b")
+	reload(t, reloads)
+	if got := names(s); got != "a,b" {
+		t.Fatalf("edited in place: %s", got)
+	}
+	save(t, target, "[[servers]]\nid = '01900000-0000-7000-8000-000000000003'\nname = 'c'\nurl = 'https://example.com/c'\n")
+	reload(t, reloads)
+	if got := names(s); got != "c" {
+		t.Fatalf("saved by rename: %s", got)
+	}
+}

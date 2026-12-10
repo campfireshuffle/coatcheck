@@ -84,18 +84,19 @@ listens, it writes that address into the file. The listener never moves: a
 `listen` changed in the file applies at the next start, and until then
 `status` shows `restart` and the log says so.
 
-The daemon polls the config file every 250 ms and applies an edit made
-outside CoatCheck (by hand, an editor or a `git pull`) once it has held for
-100 ms. Each poll follows the symlink chain, `lstat`s every link and `stat`s
-the file it reaches; a change to any of them applies the file. So an
-editor or git that renames a new file over the old one is seen, and so is a
-link (or any link in a chain) pointed at another file; edits of the old file
-are not. A file that is missing (or a symlink to one), unreadable or invalid
-keeps the running config: the reason is logged once and shown as
-`configError` in `status` until a good edit applies. Only startup treats a
-missing file as an empty config. Every change reads the file first, so it
-keeps hand edits, and is refused while the file is missing (`config.toml is
-missing; restore it first`) or does not load (the parse error).
+The daemon polls the config file every 250 ms and applies an edit made outside
+CoatCheck (by hand, an editor or a `git pull`) once it has held for 100 ms.
+Each poll follows the symlink chain as the kernel does, reading each link in
+the real folder it sits in, `lstat`s every link and `stat`s the file it
+reaches; a change to any of them applies the file. So an editor or git that
+renames a new file over the old one is seen, and so is a link (or any link in
+a chain) pointed at another file; edits of the old file are not. A file that
+is missing (or a symlink to one), unreadable or invalid keeps the running
+config: the reason is logged once and shown as `configError` in `status` until
+a good edit applies. Only startup treats a missing file as an empty config.
+Every change reads the file first, so it keeps hand edits, and is refused
+while the file is missing (`config.toml is missing; restore it first`) or does
+not load (the parse error).
 
 ```mermaid
 flowchart LR
