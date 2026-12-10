@@ -64,6 +64,9 @@ coatcheck profile add work
 coatcheck add linear https://mcp.linear.app/mcp -p work -p home
 ```
 
+On a server you already have, `-p` replaces its profiles; leave it out to keep
+them.
+
 In the UI, choose a profile in the sidebar to see its servers. Drop a row on
 a profile to add it there, or hold Option to move it out of the one you are
 in. Profiles in a row's menu does the same by keyboard. Deleting a profile

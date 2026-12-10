@@ -22,6 +22,8 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // APIHeader must be sent on mutating REST requests. Browsers cannot add it cross-origin
@@ -230,7 +232,9 @@ func (s *Server) statusData() statusView {
 	for _, profile := range cfg.Profiles {
 		out.Profiles = append(out.Profiles, *profile)
 	}
-	sort.Slice(out.Profiles, func(i, j int) bool { return out.Profiles[i].Name < out.Profiles[j].Name })
+	// Names sort as the UI sorts them, numbers by value: svc-2 before svc-10.
+	order := collate.New(language.Und, collate.Numeric)
+	sort.Slice(out.Profiles, func(i, j int) bool { return order.CompareString(out.Profiles[i].Name, out.Profiles[j].Name) < 0 })
 	for _, srv := range cfg.Servers {
 		names := clients[srv.ID]
 		sort.Strings(names)
@@ -260,7 +264,7 @@ func (s *Server) statusData() statusView {
 		}
 		out.Servers = append(out.Servers, view)
 	}
-	sort.Slice(out.Servers, func(i, j int) bool { return out.Servers[i].Name < out.Servers[j].Name })
+	sort.Slice(out.Servers, func(i, j int) bool { return order.CompareString(out.Servers[i].Name, out.Servers[j].Name) < 0 })
 	s.mu.Lock()
 	for _, rawURL := range recheck {
 		s.check(rawURL)

@@ -310,7 +310,7 @@ func add(args []string) error {
 	fs := newFlags("add", "Add a server, or set its URL and profiles.", "add linear https://mcp.linear.app/mcp -p work")
 	fs.operands = 2
 	var profiles listFlag
-	fs.Var(&profiles, "profile", "Put it in `profile`; repeat for more (default: keep its profiles)")
+	fs.Var(&profiles, "profile", "Set its profiles to `profile`, replacing the ones it has; repeat for more (default: keep them)")
 	fs.alias("profile", "p")
 	dry := dryRunFlag(fs)
 	if err := fs.parse(args); err != nil {

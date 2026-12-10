@@ -52,6 +52,38 @@ func TestStatusShape(t *testing.T) {
 	}
 }
 
+func TestStatusSortsNumbersByValue(t *testing.T) {
+	keyring.MockInit()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(path, cfg, nil).Handler()
+	for _, name := range []string{"svc-10", "svc-2", "svc-3"} {
+		if w := credentialRequest(h, "PUT", "/v1/profiles/"+name, `{}`); w.Code != 204 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if w := credentialRequest(h, "PUT", "/v1/servers/"+name, `{"url":"https://mcp.example.com/mcp"}`); w.Code != 204 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	var status struct{ Profiles, Servers []struct{ Name string } }
+	if err := json.Unmarshal(credentialRequest(h, "GET", "/v1/status", "").Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"svc-2", "svc-3", "svc-10"}
+	for what, list := range map[string][]struct{ Name string }{"profiles": status.Profiles, "servers": status.Servers} {
+		var got []string
+		for _, item := range list {
+			got = append(got, item.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s in order %v, want %v", what, got, want)
+		}
+	}
+}
+
 func TestServerMutations(t *testing.T) {
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")

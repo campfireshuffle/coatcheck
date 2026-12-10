@@ -192,6 +192,8 @@ cross-origin without a CORS preflight that CoatCheck never grants.
 
 `<ref>` is a name or an id. PUT replaces the whole definition.
 `/v1/status` also gives the `config` and `state` paths and whether `admin` is on.
+It lists profiles and servers by name, numbers by value (`svc-2` before
+`svc-10`), the order the CLI prints and the UI starts in.
 
 The admin MCP endpoint is built on the official Go SDK. Its seven tools
 (`status`, `set_server`, `remove_server`, `sign_in`, `sign_out`, `set_profile`,
