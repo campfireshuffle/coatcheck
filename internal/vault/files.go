@@ -29,8 +29,7 @@ var (
 
 var fileName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// UseFiles keeps sessions as encrypted files in dir from now on. A session
-// still stored as a Keychain item moves to a file the next time it is read.
+// UseFiles keeps sessions as encrypted files in dir from now on.
 func UseFiles(sessions string) error {
 	if err := os.MkdirAll(sessions, 0o700); err != nil {
 		return err
@@ -58,7 +57,7 @@ func get(key string) (string, error) {
 	}
 	sealed, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return migrate(dir, key)
+		return "", keyring.ErrNotFound
 	}
 	if err != nil {
 		return "", err
@@ -95,25 +94,11 @@ func remove(key string) error {
 	if err != nil {
 		return err
 	}
-	fileErr := os.Remove(path)
-	itemErr := keyring.Delete(service, key)
-	if errors.Is(fileErr, fs.ErrNotExist) {
-		return itemErr
+	err = os.Remove(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return keyring.ErrNotFound
 	}
-	return fileErr
-}
-
-// migrate moves a session saved as a Keychain item into a file.
-func migrate(dir, key string) (string, error) {
-	value, err := keyring.Get(service, key)
-	if err != nil {
-		return "", err
-	}
-	if err := write(dir, key, value); err != nil {
-		return "", err
-	}
-	keyring.Delete(service, key)
-	return value, nil
+	return err
 }
 
 func write(dir, key, value string) error {

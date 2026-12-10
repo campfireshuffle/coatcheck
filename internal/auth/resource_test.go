@@ -45,40 +45,31 @@ func expired(tokenURL string) *vault.Session {
 }
 
 func TestRefreshSendsResource(t *testing.T) {
+	// The resource the token was issued for, not the server's current URL.
 	const serverURL = "https://mcp.example.com/v2/profile/default/one/mcp"
-	for _, tc := range []struct {
-		name     string
-		resource string // what the stored session remembers
-		want     string
-	}{
-		{"older session falls back to the server URL", "", serverURL},
-		{"session remembers its resource", "https://mcp.example.com/issued/for", "https://mcp.example.com/issued/for"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			keyring.MockInit()
-			var got []string
-			tokens := strictRefresh(t, tc.want, &got)
-			id := vault.NewID()
-			session := expired(tokens.URL)
-			session.Resource = tc.resource
-			if err := vault.Save(id, session); err != nil {
-				t.Fatal(err)
-			}
-			m := NewManager("http://127.0.0.1/v1/oauth/callback")
-			m.Configure(map[string]string{id: serverURL})
-			src, err := m.TokenSource(context.Background(), id, serverURL)
-			if err != nil || src == nil {
-				t.Fatalf("TokenSource: %v, %v", src, err)
-			}
-			tok, err := src.Token()
-			if err != nil || tok.AccessToken != "fresh" {
-				t.Fatalf("refresh: %v (sent resource %q)", err, got)
-			}
-			saved, _ := vault.Load(id)
-			if saved == nil || saved.Resource != tc.want || saved.Token.RefreshToken != "next" {
-				t.Fatalf("saved session: %+v", saved)
-			}
-		})
+	const issued = "https://mcp.example.com/issued/for"
+	keyring.MockInit()
+	var got []string
+	tokens := strictRefresh(t, issued, &got)
+	id := vault.NewID()
+	session := expired(tokens.URL)
+	session.Resource = issued
+	if err := vault.Save(id, session); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager("http://127.0.0.1/v1/oauth/callback")
+	m.Configure(map[string]string{id: serverURL})
+	src, err := m.TokenSource(context.Background(), id, serverURL)
+	if err != nil || src == nil {
+		t.Fatalf("TokenSource: %v, %v", src, err)
+	}
+	tok, err := src.Token()
+	if err != nil || tok.AccessToken != "fresh" {
+		t.Fatalf("refresh: %v (sent resource %q)", err, got)
+	}
+	saved, _ := vault.Load(id)
+	if saved == nil || saved.Resource != issued || saved.Token.RefreshToken != "next" {
+		t.Fatalf("saved session: %+v", saved)
 	}
 }
 

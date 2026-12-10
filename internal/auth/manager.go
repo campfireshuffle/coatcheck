@@ -161,7 +161,7 @@ func (m *Manager) Configure(targets map[string]string) {
 	}
 	m.mu.Unlock()
 	for id := range loaded {
-		loaded[id] = m.load(id, origins[id], targets[id])
+		loaded[id] = m.load(id, origins[id])
 	}
 	m.mu.Lock()
 	m.targets = origins
@@ -202,7 +202,7 @@ func (m *Manager) Forget(ids []string) {
 
 // load reads id's session for origin. A session bound to another origin is
 // never handed out.
-func (m *Manager) load(id, origin, serverURL string) *profile {
+func (m *Manager) load(id, origin string) *profile {
 	l := m.lock(id)
 	l.RLock()
 	defer l.RUnlock()
@@ -213,9 +213,6 @@ func (m *Manager) load(id, origin, serverURL string) *profile {
 		return a
 	}
 	resource := a.session.Resource
-	if resource == "" {
-		resource = serverURL
-	}
 	cfg := a.session.Config()
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, withResource(m.client, resource))
 	a.source = m.saving(id, a, resource, cfg, a.session.Token, cfg.TokenSource(ctx, a.session.Token))

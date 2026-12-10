@@ -139,9 +139,7 @@ to 45 seconds, for the code exchange and the saved session, then says
   each file `0600`), encrypted with AES-256-GCM under one random key. That key
   is the only Keychain item, under the service `coatcheck`. Each file is bound
   to its id, so a file renamed to another id does not decrypt. Files have no
-  size limit, which the Keychain's `security` command has (about 4 KB). A
-  session from an older version, still a Keychain item, moves to a file the
-  first time it is read.
+  size limit, which the Keychain's `security` command has (about 4 KB).
 - Sign-out, removal and a change of origin drop the reference from the state,
   which signs out. Once the state is saved, coatcheck deletes exactly the
   sessions that change dropped. A delete the Keychain refuses is logged; it

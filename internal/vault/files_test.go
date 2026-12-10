@@ -117,24 +117,3 @@ func TestFilesRejectDamage(t *testing.T) {
 		t.Error("saved under a path, not a session ID")
 	}
 }
-
-func TestFilesMoveKeychainSessions(t *testing.T) {
-	keyring.MockInit()
-	id := NewID()
-	if err := Save(id, session(10)); err != nil {
-		t.Fatal(err)
-	}
-	sessions := useFiles(t)
-	// useFiles reset the mock; put the old item back.
-	keyring.Set(service, id, `{"client_id":"client","token":{"access_token":"old"}}`)
-	got, err := Load(id)
-	if err != nil || got == nil || got.Token.AccessToken != "old" {
-		t.Fatalf("Load=%+v,%v", got, err)
-	}
-	if _, err := keyring.Get(service, id); err != keyring.ErrNotFound {
-		t.Error("Keychain item kept after moving to a file")
-	}
-	if _, err := os.Stat(filepath.Join(sessions, id)); err != nil {
-		t.Error("no file after moving")
-	}
-}

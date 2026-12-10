@@ -28,8 +28,8 @@ const service = "coatcheck"
 type Session struct {
 	ResourceOrigin string `json:"resource_origin"`
 	// Resource is the server URL the token was issued for, sent again when
-	// the token is refreshed (RFC 8707). Older sessions leave it empty.
-	Resource     string           `json:"resource,omitempty"`
+	// the token is refreshed (RFC 8707).
+	Resource     string           `json:"resource"`
 	ClientID     string           `json:"client_id"`
 	ClientSecret string           `json:"client_secret,omitempty"`
 	AuthURL      string           `json:"auth_url"`
