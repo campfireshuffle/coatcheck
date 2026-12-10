@@ -273,12 +273,16 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
         <CopyIcon aria-hidden />
             <span className="max-sm:sr-only">Copy MCP JSON</span>
       </Button>
-      {signedIn.length > 0 && (
-        <Button variant="ghost" aria-label="Sign out" onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))}>
-          <LogOutIcon aria-hidden />
+      {/* Off rather than gone, so the bar keeps its width and nothing moves under the pointer. */}
+      <Button
+        variant="ghost"
+        aria-label="Sign out"
+        disabled={signedIn.length === 0}
+        onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))}
+      >
+        <LogOutIcon aria-hidden />
             <span className="max-sm:sr-only">Sign out</span>
-        </Button>
-      )}
+      </Button>
       <Button
         variant="ghost"
         aria-label="Delete"
@@ -366,7 +370,7 @@ function RowActions({ server }: { server: Server }) {
             <CopyIcon aria-hidden /> Copy URL
           </DropdownMenuItem>
           <DropdownMenuItem disabled={locked} onSelect={() => serverDialog.open({ server: server.id, profiles: server.profiles })}>
-            <PencilIcon aria-hidden /> Edit
+            <PencilIcon aria-hidden /> Edit…
           </DropdownMenuItem>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger disabled={locked || profiles.length === 0}>

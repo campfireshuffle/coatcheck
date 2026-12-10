@@ -272,7 +272,8 @@ function SidebarTrigger({
       data-slot="sidebar-trigger"
       variant="ghost"
       size="icon-sm"
-      className={cn(className)}
+      // The open sidebar shows its state; the toggle never looks pressed at rest.
+      className={cn("aria-expanded:bg-transparent", className)}
       onClick={(event) => {
         onClick?.(event)
         toggleSidebar()
