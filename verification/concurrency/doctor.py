@@ -19,7 +19,7 @@ mutants = [
     ("orphan-kept", [(manager, "\t\tif _, ok := targets[id]; !ok {\n\t\t\tm.remove(id)", "\t\tif false {\n\t\t\tm.remove(id)")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
-    ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "")]),
+    ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "\t_ = rewrite\n")]),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
 reference = subprocess.run(run, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
