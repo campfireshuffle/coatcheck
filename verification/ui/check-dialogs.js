@@ -19,17 +19,19 @@
   }
   const press = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}))
   const type = (el, value) => {
+    if (!el) return
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value)
     el.dispatchEvent(new Event('input', {bubbles: true}))
   }
   const openMenu = async trigger => {
+    if (!trigger) return null
     trigger.focus()
     press(trigger, 'Enter')
     const menu = await until(() => document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
     await settle()
     return menu
   }
-  const item = (menu, text) => [...menu.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === text)
+  const item = (menu, text) => [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])].find(el => el.textContent.trim() === text)
   const dialog = () => document.querySelector('[data-slot="dialog-content"]')
   const closed = async () => { await until(() => !dialog()); await settle() }
   // Status changes elsewhere reach the page on its next read; a visibility change asks for one now.
@@ -37,7 +39,7 @@
   const errorOf = id => dialog()?.querySelector(`#${id}`)?.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"]')?.textContent.trim() ?? null
 
   // 1. Edit from the row menu.
-  item(await openMenu(document.querySelector('[aria-label="Actions for relay"]')), 'Edit').click()
+  item(await openMenu(document.querySelector('[aria-label="Actions for relay"]')), 'Edit')?.click()
   await until(() => dialog()?.querySelector('#address'))
   await settle()
   const editFocus = document.activeElement.id || document.activeElement.tagName
@@ -60,7 +62,7 @@
   await settle()
 
   // 3. work renamed elsewhere while its dialog is open: the dialog closes and says so.
-  item(await openMenu(document.querySelector('[aria-label="Actions for work"]')), 'Edit…').click()
+  item(await openMenu(document.querySelector('[aria-label="Actions for work"]')), 'Edit…')?.click()
   await until(() => dialog()?.querySelector('#profile-name'))
   await settle()
   window.__mcp.edit = status => ({...status, profiles: status.profiles.map(p => p.name === 'work' ? {...p, name: 'job'} : p)})
@@ -73,24 +75,24 @@
   await settle()
 
   // 4. Add server: no name, then a URL the daemon refuses.
-  document.querySelector('header [aria-label="Add server"]').click()
+  document.querySelector('header [aria-label="Add server"]')?.click()
   await until(() => dialog()?.querySelector('#name'))
   await settle()
-  dialog().querySelector('button[type="submit"]').click()
+  dialog()?.querySelector('button[type="submit"]')?.click()
   await until(() => errorOf('name'))
   const emptyName = errorOf('name')
-  type(dialog().querySelector('#name'), 'q1')
-  type(dialog().querySelector('#address'), 'https://example.com/mcp?x=1')
+  type(dialog()?.querySelector('#name'), 'q1')
+  type(dialog()?.querySelector('#address'), 'https://example.com/mcp?x=1')
   window.__mcp.fail = 'server q1: url must not contain a query'
-  dialog().querySelector('button[type="submit"]').click()
+  dialog()?.querySelector('button[type="submit"]')?.click()
   await until(() => errorOf('address'))
   const refused = {address: errorOf('address'), name: errorOf('name')}
   window.__mcp.fail = null
-  dialog().querySelector('[data-slot="dialog-close"]').click()
+  dialog()?.querySelector('[data-slot="dialog-close"]')?.click()
   await closed()
 
   // 5. Sort by Status.
-  ;[...document.querySelectorAll('th button')].find(b => b.textContent.trim() === 'Status').click()
+  ;[...document.querySelectorAll('th button')].find(b => b.textContent.trim() === 'Status')?.click()
   await new Promise(requestAnimationFrame)
   const statusSort = [...document.querySelectorAll('th')].find(th => th.textContent.trim() === 'Status')?.getAttribute('aria-sort') ?? null
 
@@ -98,7 +100,7 @@
   const menu = await openMenu(document.querySelector('[aria-label="Actions for research"]'))
   const copy = item(menu, 'Copy MCP JSON')
   const emptyCopy = copy ? copy.hasAttribute('data-disabled') : null
-  press(menu, 'Escape')
+  if (menu) press(menu, 'Escape')
   await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
 
   return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, statusSort, emptyCopy})

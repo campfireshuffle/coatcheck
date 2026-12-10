@@ -225,11 +225,12 @@ for mode in normal reduced; do
     ab eval '(async () => { const t = document.querySelector("[aria-label=\"Actions for work\"]"); t.focus()
       t.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}))
       for (let i = 0; i < 120 && !document.querySelector("[data-slot=dropdown-menu-content][data-state=open]"); i++) await new Promise(requestAnimationFrame)
-      ;[...document.querySelectorAll("[role=menuitem]")].find(el => el.textContent.trim() === "Edit…").click() })()' >/dev/null
-    ab wait '#profile-icon' >/dev/null
+      ;[...document.querySelectorAll("[role=menuitem]")].find(el => el.textContent.trim() === "Edit…")?.click() })()' >/dev/null
+    # A variant without the dialog or the picker fails on the reading below, not here.
+    ab wait '#profile-icon' >/dev/null || true
     ab eval "(async () => { $settle })()" >/dev/null
-    ab click '#profile-icon' >/dev/null
-    ab wait '[aria-label="Search emoji"]' >/dev/null
+    ab click '#profile-icon' >/dev/null || true
+    ab wait '[aria-label="Search emoji"]' >/dev/null || true
     ab keyboard type pizza >/dev/null
     ab eval 'JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[aria-label=\"Search emoji\"]")?.value ?? null})' > "$scratch/emoji.json"
     # Delete research, then hold the pointer on its toast for 8 s: nothing is sent. Off the toast, the undo window runs out.
@@ -238,9 +239,9 @@ for mode in normal reduced; do
     ab eval '(async () => { window.__mcp.sent = []; const b = document.querySelector("[data-profile=research] [data-sidebar=menu-button]"), {left, top} = b.getBoundingClientRect()
       b.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10, button: 2}))
       for (let i = 0; i < 120 && !document.querySelector("[data-slot=context-menu-content][data-state=open]"); i++) await new Promise(requestAnimationFrame)
-      ;[...document.querySelectorAll("[data-slot=context-menu-item]")].find(el => el.textContent.trim() === "Delete").click()
+      ;[...document.querySelectorAll("[data-slot=context-menu-item]")].find(el => el.textContent.trim() === "Delete")?.click()
       for (let i = 0; i < 120 && !document.querySelector("[data-sonner-toast]"); i++) await new Promise(requestAnimationFrame) })()' >/dev/null
-    ab hover '[data-sonner-toast]' >/dev/null
+    ab hover '[data-sonner-toast]' >/dev/null || true
     ab eval '(async () => { await new Promise(r => setTimeout(r, 8000))
       return JSON.stringify({sent: window.__mcp.sent, toast: Boolean(document.querySelector("[data-sonner-toast]")), hidden: !document.querySelector("[data-profile=research]")}) })()' > "$scratch/undo-hover.json"
     ab mouse move 2 2 >/dev/null
@@ -249,8 +250,8 @@ for mode in normal reduced; do
     # Accessibility rules on Settings.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
-    ab eval '[...document.querySelectorAll("[data-sidebar=menu-button]")].find(b => b.textContent.trim() === "Settings").click()' >/dev/null
-    ab wait '[role="dialog"]' >/dev/null
+    ab eval '[...document.querySelectorAll("[data-sidebar=menu-button]")].find(b => b.textContent.trim() === "Settings")?.click()' >/dev/null
+    ab wait '[role="dialog"]' >/dev/null || true
     ab eval "(async () => { $settle })()" >/dev/null
     ab a11y --json --selector '[role=dialog]' > "$scratch/settings-axe.json"
     # Sidebar rows at rest with work chosen, with the pointer on example's ⋯, then on work's.
