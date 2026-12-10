@@ -93,7 +93,8 @@ Suffixes are unique; a clash when creating an id rolls a new one. Any other
 path under `/v1/mcp/` is not found.
 
 A config in any other shape, such as one from before profiles were tags, is
-refused with one line that names this one.
+refused with one line that names this one. A config that still has `admin`
+is refused with one line that says to remove it: the admin MCP is always on.
 
 ## Request path
 

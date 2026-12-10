@@ -106,6 +106,9 @@ in a dotfiles repo. Only a change you make rewrites it. Sign-ins live apart, in
 `~/.local/state/coatcheck`, which never syncs. Both follow the XDG variables;
 `COATCHECK_CONFIG` and `COATCHECK_STATE` override them.
 
+The admin MCP is always on. If your config still has an `admin` line, delete it;
+`serve` will not start until you do.
+
 ## Security
 
 CoatCheck listens on loopback only. It does not yet authenticate local

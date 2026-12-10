@@ -158,6 +158,8 @@ func readFile(path string) (*Config, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	case err != nil:
 		return nil, fmt.Errorf("%s: %s", path, shapeError)
+	case meta.IsDefined("admin"):
+		return nil, fmt.Errorf("%s: remove admin: the admin MCP is always on", path)
 	case len(meta.Undecoded()) > 0:
 		return nil, fmt.Errorf("%s: unknown key %s; %s", path, meta.Undecoded()[0], shapeError)
 	}

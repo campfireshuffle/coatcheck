@@ -35,6 +35,16 @@ func TestOtherShapesNameTheShape(t *testing.T) {
 	}
 }
 
+// The switch that turned the admin MCP off is gone; its key names the fix.
+func TestAdminKeyNamesTheFix(t *testing.T) {
+	for _, body := range []string{"admin = true\n", "admin = false\n"} {
+		_, _, err := load(t, body)
+		if err == nil || !strings.HasSuffix(err.Error(), ": remove admin: the admin MCP is always on") {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
+
 // The endpoint names the server alone, so profiles never change it.
 func TestEndpointIsTheServers(t *testing.T) {
 	cfg := &Config{}
