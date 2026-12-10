@@ -1,6 +1,5 @@
 // API failures identify the failing field, not whichever input happens to be first.
 (async () => {
-  const fetch = window.fetch
   const results = []
   const until = (find) => new Promise((resolve, reject) => {
     const deadline = performance.now() + 3000
@@ -17,14 +16,12 @@
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }
   try {
-    for (const [field, message, status] of [
-      ['icon', 'profile kiss: icon must be at most 64 bytes of text without control characters', 400],
-      ['name', 'profile names must be unique lowercase letters, digits and dashes, not an ID', 400],
-      [null, 'could not save config', 500],
+    for (const [field, message] of [
+      ['icon', 'profile kiss: icon must be at most 64 bytes of text without control characters'],
+      ['name', 'profile names must be unique lowercase letters, digits and dashes, not an ID'],
+      [null, 'could not save config'],
     ]) {
-      window.fetch = (path, options = {}) => (options.method ?? 'GET') === 'GET'
-        ? fetch(path, options)
-        : Promise.resolve(new Response(message + '\n', { status }))
+      window.__mcp.fail = message
       document.querySelector('[aria-label="New profile"]').click()
       const dialog = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
       const icon = dialog.querySelector('#profile-icon')
@@ -39,7 +36,7 @@
       await until(() => !document.querySelector('[data-slot="dialog-content"]'))
     }
   } finally {
-    window.fetch = fetch
+    window.__mcp.fail = null
   }
   for (const result of results) {
     if (result.actual !== (result.field ?? 'save') || result.iconInvalid !== (result.field === 'icon') || result.nameInvalid !== (result.field === 'name'))

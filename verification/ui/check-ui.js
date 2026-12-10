@@ -362,12 +362,11 @@
   await gone(() => document.querySelector('[data-mobile="true"]'))
   measure(settings, 'settings')
   const settingsText = [...settings.querySelectorAll('dd')].map(el => el.textContent.trim())
-  const adminSwitch = settings.querySelector('[role="switch"]')?.getAttribute('aria-checked')
   settings.querySelector('[data-slot="dialog-close"]').click()
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
 
   return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
-    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, adminSwitch, sheetFocus,
+    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, sheetFocus,
     openFocus, editFocus, profileFocus, renameReturned, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}
 })()

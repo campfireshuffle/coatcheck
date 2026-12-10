@@ -57,7 +57,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   }, [])
 
   const save = useMutation({
-    mutationFn: ({ target, spec }: { target: string; spec: ServerSpec }) => api.setServer(target, spec),
+    mutationFn: ({ target, spec }: { target: string | undefined; spec: ServerSpec }) => api.setServer(target, spec),
     onSuccess: () => {
       serverDialog.close()
       toast.success(editing ? `Saved ${name.trim()}` : `Added ${name}`)
@@ -66,7 +66,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     onError: (e) => {
       const server = editing?.name ?? name
       setProblem(
-        e instanceof ApiError && e.status === 400
+        e instanceof ApiError && e.kind === 'tool'
           ? { field: 'address', message: `Couldn't ${verb} ${server}. Check the ${kind === 'url' ? 'URL' : 'folder'}.` }
           : { field: 'address', message: describe(e, `${verb} ${server}`) },
       )

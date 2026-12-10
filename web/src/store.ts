@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { QueryClient } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
-import { api, describe, freeName, specOf, type Profile, type Server, type Status } from '@/api'
+import { api, describe, type Profile, type Server, type Status } from '@/api'
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
 
@@ -34,7 +34,7 @@ export async function setProfiles(server: Server, change: (profiles: string[]) =
   unsaved++
   saving = saving.then(async () => {
     try {
-      await api.setServer(server.id, specOf(server, profiles))
+      await api.setServer(server.id, { profiles })
       toast.success(done)
     } catch (e) {
       toast.error(describe(e, `change the profiles of ${server.name}`))
@@ -53,11 +53,9 @@ export function tag(server: Server, to: Profile, from?: Profile) {
 
 /** Adds a copy of the server in the same profiles, signed out, under the next free name. */
 export async function duplicate(server: Server) {
-  const status = queryClient.getQueryData<Status>(['status'])
-  const name = status ? freeName(status, server.name) : `${server.name}-2`
   try {
-    await api.setServer(name, specOf(server))
-    toast.success(`Added ${name}`)
+    const copy = await api.duplicateServer(server.id)
+    toast.success(`Added ${(copy as { name?: string } | undefined)?.name ?? 'a copy'}`)
   } catch (e) {
     toast.error(describe(e, `duplicate ${server.name}`))
   }

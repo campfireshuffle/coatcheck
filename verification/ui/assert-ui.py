@@ -84,8 +84,9 @@ for mode in ("normal", "reduced"):
     check(result["tagItems"] == ['example', 'research', 'work ✓'], f"tag-menu {mode}: Profiles offers {result['tagItems']}")
     check(result["preselected"] == 'research' and result["picked"] == 'research work' and result["stays"] and result["editProfiles"] == 'work',
           f"tag-picker {mode}: opened on {result['preselected']!r}, then {result['picked']!r} (stayed open {result['stays']}); edit relay shows {result['editProfiles']!r}")
-    check(result["settingsText"] == ['http://' + result_listen, '/home/me/.config/coatcheck/config.toml', '/home/me/.local/state/coatcheck'] and result["adminSwitch"] == 'true',
-          f"settings {mode}: shows {result['settingsText']}, admin {result['adminSwitch']}")
+    check(result["settingsText"] == ['http://' + result_listen, '/home/me/.config/coatcheck/config.toml', '/home/me/.local/state/coatcheck',
+                                     'http://' + result_listen + '/v1/admin/mcp'],
+          f"settings {mode}: shows {result['settingsText']}")
     check(result["rowStops"] == 0, f"drag-a11y {mode}: {result['rowStops']} rows became focusable controls")
     check(result["iconControls"] == 1, f"icon-control {mode}: the profile dialog has {result['iconControls']} icon controls")
     check(result["arrowKind"], f"radio {mode}: an arrow key did not select the server type")
@@ -122,23 +123,22 @@ for name in ("normal-autofill-server", "reduced-autofill-server", "autofill-prof
 IDS = {'sid': '01900000-0000-7000-8000-00000000b001', 'lid': '01900000-0000-7000-8000-00000000b004',
        'pid': '01900000-0000-7000-8000-00000000a001', 'wid': '01900000-0000-7000-8000-00000000a002',
        'rid': '01900000-0000-7000-8000-00000000a003'}
-body = lambda call: json.loads(call.split(" ", 2)[2])
-# Delete server relay: hidden at once; the DELETE waits out the undo window; Undo sends nothing.
+body = lambda call: json.loads(call.split(" ", 1)[1])
+# Delete server relay: hidden at once; remove_server waits out the undo window; Undo sends nothing.
 undo = json.loads(json.loads((scratch / "undo.json").read_text()))
-check(undo["toast"] and undo["hidden"] and undo["waited"] == [f"DELETE /v1/servers/{IDS['lid']}"],
+check(undo["toast"] and undo["hidden"] and undo["waited"] == [f'remove_server {{"server":"{IDS["lid"]}"}}'],
       f"undo-remove: without Undo sent {undo['waited']}, hidden {undo['hidden']}")
 check(undo["undo"] and undo["back"] and undo["undone"] == [], f"undo-remove: after Undo sent {undo['undone']}, back {undo['back']}")
-# Profiles by keyboard: the count changes at once and one PUT keeps the server as it is, in both profiles.
+# Profiles by keyboard: the count changes at once and one set_server sends the server's two profiles.
 tags = json.loads(json.loads((scratch / "tags.json").read_text()))
-want = {'url': 'https://example.com/mcp', 'icon': 'auto', 'profiles': [IDS['pid'], IDS['rid']]}
+want = {'server': IDS['sid'], 'profiles': [IDS['pid'], IDS['rid']]}
 check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'true' and tags["toast"] and len(tags["sent"]) == 1
-      and tags["sent"][0].startswith(f"PUT /v1/servers/{IDS['sid']} ") and body(tags["sent"][0]) == want,
+      and tags["sent"][0].startswith("set_server ") and body(tags["sent"][0]) == want,
       f"tag-keyboard: {tags}")
-check(len(tags["duplicated"]) == 1 and tags["duplicated"][0].startswith("PUT /v1/servers/demo-2 ")
-      and body(tags["duplicated"][0]) == {**want, 'profiles': [IDS['pid']]}, f"duplicate: sent {tags['duplicated']}")
+check(tags["duplicated"] == [f'duplicate_server {{"server":"{IDS["sid"]}"}}'], f"duplicate: sent {tags['duplicated']}")
 check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) == sorted([IDS['pid'], IDS['rid'], IDS['wid']]),
       f"tag-quick: two ticks at once sent {tags['quick']}")
-# Real pointer drags of relay onto research: a lifted card, research lit, one PUT that adds research; with ⌥ from work, one that moves it.
+# Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research; with ⌥ from work, one that moves it.
 for drag, profiles in (('add', [IDS['wid'], IDS['rid']]), ('move', [IDS['rid']])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
@@ -146,19 +146,19 @@ for drag, profiles in (('add', [IDS['wid'], IDS['rid']]), ('move', [IDS['rid']])
     pointer, card = json.loads(json.loads((scratch / f"drag-{drag}-setup.json").read_text()))['to'], over["lifted"] or {}
     check(card.get('left', 1e9) <= pointer[0] <= card.get('right', -1) and card.get('top', 1e9) <= pointer[1] <= card.get('bottom', -1),
           f"drag-follow {drag}: the lifted card {card} is not under the pointer at {pointer}")
-    check(len(sent) == 1 and sent[0].startswith(f"PUT /v1/servers/{IDS['lid']} ")
-          and body(sent[0]) == {'url': 'https://example.com/relay', 'icon': 'auto', 'profiles': profiles}, f"drag-{drag}: dropped and sent {sent}")
+    check(len(sent) == 1 and sent[0].startswith("set_server ")
+          and body(sent[0]) == {'server': IDS['lid'], 'profiles': profiles}, f"drag-{drag}: dropped and sent {sent}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.
 icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
       and len(icon["sent"]) == 1 and body(icon["sent"][0]).get("icon") == icon["pick"],
       f"icon-control: {icon}")
 # Deleting the chosen profile from its right-click menu: gone at once, the list falls back to all,
-# its servers count as in no profile; Undo sends nothing; without Undo the DELETE follows.
+# its servers count as in no profile; Undo sends nothing; without Undo remove_profile follows.
 delete = json.loads(json.loads((scratch / "delete.json").read_text()))
 check(delete["items"] == ['Rename', 'Icon', 'Delete'] and delete["hidden"] and delete["fellBack"] == 'All servers'
       and delete["before"] == '1' and delete["orphans"] == '3' and delete["back"] and delete["undone"] == [],
       f"undo-delete: {delete}")
-check(delete["waited"] == [f"DELETE /v1/profiles/{IDS['wid']}"], f"undo-delete: without Undo sent {delete['waited']}")
+check(delete["waited"] == [f'remove_profile {{"profile":"{IDS["wid"]}"}}'], f"undo-delete: without Undo sent {delete['waited']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

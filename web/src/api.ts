@@ -1,5 +1,6 @@
-// Client for the CoatCheck /v1 API.
+// Client for the admin MCP, the tools the CLI and agents call too.
 // No path aliases here: verification/ui/check-api.mjs imports this file directly.
+import type { Client } from '@modelcontextprotocol/client'
 
 /** A server: one endpoint, one sign-in, in any number of profiles. */
 export type Server = {
@@ -27,37 +28,14 @@ export type SignInError = { cause: string; detail: string }
 /** A tag: the IDs of the servers in it. */
 export type Profile = { id: string; name: string; icon: string; servers: string[] }
 
-export type Status = { listen: string; config: string; state: string; admin: boolean; profiles: Profile[]; servers: Server[] }
+export type Status = { listen: string; config: string; state: string; profiles: Profile[]; servers: Server[] }
 
-/** HTTP errors retain the daemon's validation message for field-level feedback. */
+/** A tool's error keeps the daemon's validation message for field-level feedback. */
 export class ApiError extends Error {
-  readonly kind: 'offline' | 'http' | 'shape'
-  readonly status: number
-  constructor(kind: 'offline' | 'http' | 'shape', status = 0, message: string = kind) {
+  readonly kind: 'offline' | 'tool' | 'shape'
+  constructor(kind: 'offline' | 'tool' | 'shape', message: string = kind) {
     super(message)
     this.kind = kind
-    this.status = status
-  }
-}
-
-async function request(method: string, path: string, body?: unknown, keepalive = false) {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      keepalive,
-      headers: { 'X-Coatcheck': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new ApiError('offline')
-  }
-  if (!res.ok) throw new ApiError('http', res.status, (await res.text()).trim())
-  if (res.status === 204) return undefined
-  try {
-    return (await res.json()) as unknown
-  } catch {
-    throw new ApiError('shape')
   }
 }
 
@@ -65,17 +43,51 @@ async function request(method: string, path: string, body?: unknown, keepalive =
 export class SignInFailed extends ApiError {
   readonly why: SignInError
   constructor(why: SignInError) {
-    super('http', 502, why.cause)
+    super('tool', why.cause)
     this.why = why
   }
 }
 
-const parseJSON = (s: string): unknown => {
+let session: Promise<Client> | undefined
+/** Set while the page hides, so the last calls outlive it. */
+let keepalive = false
+
+function connect() {
+  session ??= (async () => {
+    // Loaded apart from the page, so the SDK never delays the first paint.
+    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+    const client = new Client({ name: 'coatcheck-ui', version: '1' })
+    const endpoint = new URL('/v1/admin/mcp', globalThis.location?.href ?? 'http://127.0.0.1')
+    await client.connect(
+      new StreamableHTTPClientTransport(endpoint, {
+        requestInit: { headers: { 'X-Coatcheck': '1' } },
+        fetch: (url, init) => fetch(url, { ...init, keepalive }),
+      }),
+    )
+    return client
+  })().catch((e) => {
+    session = undefined
+    throw e
+  })
+  return session
+}
+
+async function call(name: string, args: Record<string, unknown> = {}, hiding = false) {
+  let result
   try {
-    return JSON.parse(s)
+    keepalive = hiding
+    result = await (await connect()).callTool({ name, arguments: args })
   } catch {
-    return undefined
+    session = undefined
+    throw new ApiError('offline')
   }
+  if (result.isError) {
+    const why = signInError(result.structuredContent)
+    if (why) throw new SignInFailed(why)
+    const text = (result.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join(' ')
+    throw new ApiError('tool', text.trim())
+  }
+  return result.structuredContent as unknown
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -123,36 +135,28 @@ export function parseStatus(raw: unknown): Status {
         ]
       : [],
   )
-  return { listen: text(raw.listen), config: text(raw.config), state: text(raw.state), admin: raw.admin !== false, profiles, servers }
+  return { listen: text(raw.listen), config: text(raw.config), state: text(raw.state), profiles, servers }
 }
 
-/** `profiles` replaces the server's profiles; leaving it out keeps them. */
+/** Fields left out keep what the server has; `profiles` replaces its profiles. */
 export type ServerSpec = { name?: string; url?: string; dir?: string; icon?: string; profiles?: string[] }
-export type ProfileSpec = { name?: string; icon: string }
+export type ProfileSpec = { name?: string; icon?: string }
 
-const seg = encodeURIComponent
-
-// Targets are IDs, so a rename elsewhere never redirects a request.
+// Targets are IDs, so a rename elsewhere never redirects a call.
 export const api = {
-  status: async () => parseStatus(await request('GET', '/v1/status')),
-  /** Creates or replaces a server: exactly one of url / dir, its icon and its profiles. */
-  setServer: (server: string, spec: ServerSpec) => request('PUT', `/v1/servers/${seg(server)}`, spec),
-  removeServer: (server: string, keepalive = false) => request('DELETE', `/v1/servers/${seg(server)}`, undefined, keepalive),
-  /** Creates or replaces a profile; `name` renames it. */
-  setProfile: (profile: string, spec: ProfileSpec) => request('PUT', `/v1/profiles/${seg(profile)}`, spec),
-  removeProfile: (profile: string, keepalive = false) =>
-    request('DELETE', `/v1/profiles/${seg(profile)}`, undefined, keepalive),
+  status: async () => parseStatus(await call('status')),
+  /** Adds a server named `spec.name`, or with `server` changes that one. */
+  setServer: (server: string | undefined, spec: ServerSpec) => call('set_server', { ...(server ? { server } : {}), ...spec }),
+  duplicateServer: (server: string) => call('duplicate_server', { server }),
+  removeServer: (server: string, hiding = false) => call('remove_server', { server }, hiding),
+  /** Adds a profile named `spec.name`, or with `profile` changes that one. */
+  setProfile: (profile: string | undefined, spec: ProfileSpec) => call('set_profile', { ...(profile ? { profile } : {}), ...spec }),
+  removeProfile: (profile: string, hiding = false) => call('remove_profile', { profile }, hiding),
   signIn: async (server: string) => {
-    try {
-      const r = await request('POST', `/v1/sign-in/${seg(server)}`)
-      return isObject(r) ? text(r.result) : ''
-    } catch (e) {
-      const why = e instanceof ApiError && e.status === 502 ? signInError(parseJSON(e.message)) : null
-      throw why ? new SignInFailed(why) : e
-    }
+    const r = await call('sign_in', { server })
+    return isObject(r) ? text(r.result) : ''
   },
-  signOut: (server: string, keepalive = false) => request('POST', `/v1/sign-out/${seg(server)}`, undefined, keepalive),
-  setSettings: (settings: { admin: boolean }) => request('PUT', '/v1/settings', settings),
+  signOut: (server: string, hiding = false) => call('sign_out', { server }, hiding),
 }
 
 /** The mcpServers JSON that `coatcheck export` prints, for these servers. */
@@ -178,21 +182,8 @@ export function origin(url: string) {
 export const clearsSignIn = (server: Server, spec: ServerSpec) =>
   !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
 
-/** The spec that recreates the server as it is, in `profiles`. */
-export const specOf = (server: Server, profiles = server.profiles): ServerSpec => ({
-  ...(server.dir ? { dir: server.dir } : { url: server.url }),
-  icon: server.icon,
-  profiles,
-})
-
-/** name-2, name-3 and so on: the first name no server has. */
-export function freeName(status: Status, name: string) {
-  const base = name.replace(/-\d+$/, '')
-  for (let n = 2; ; n++) if (!status.servers.some((s) => s.name === `${base}-${n}`)) return `${base}-${n}`
-}
-
 export type Plan =
-  | { kind: 'save'; target: string; spec: ServerSpec }
+  | { kind: 'save'; target: string | undefined; spec: ServerSpec }
   | { kind: 'exists'; server: Server }
   | { kind: 'invalid'; field: 'name' | 'address'; message: string }
 
@@ -222,8 +213,8 @@ export function planServer(
   const source = form.kind === 'url' ? { url: form.address } : { dir: form.address }
   return {
     kind: 'save',
-    target: editing?.id ?? form.name,
-    spec: { ...(renamed ? { name: form.name } : {}), ...source, ...(editing ? { icon: editing.icon } : {}), profiles: form.profiles },
+    target: editing?.id,
+    spec: { ...(!editing || renamed ? { name: form.name } : {}), ...source, profiles: form.profiles },
   }
 }
 
@@ -231,7 +222,7 @@ export function planServer(
 export function describe(e: unknown, action: string) {
   if (e instanceof ApiError && e.kind === 'offline')
     return `Couldn't ${action}: CoatCheck isn't running. Start it with \`coatcheck serve\`.`
-  if (e instanceof ApiError && e.status === 404) return `Couldn't ${action}: it no longer exists.`
+  if (e instanceof ApiError && /^no (server|profile) "/.test(e.message)) return `Couldn't ${action}: it no longer exists.`
   if (e instanceof SignInFailed) return `Couldn't ${action}: ${e.why.cause}.`
   return `Couldn't ${action}.`
 }

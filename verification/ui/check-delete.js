@@ -1,14 +1,8 @@
 // Deleting work, from its right-click menu, hides it at once and leaves its servers in no
-// profile; Undo sends nothing and brings it back; without Undo the DELETE follows.
+// profile; Undo sends nothing and brings it back; without Undo the removal follows.
 // Mutations are recorded and answered 204, so nothing reaches the daemon.
 (async () => {
-  const sent = []
-  const fetch = window.fetch
-  window.fetch = (path, options = {}) => {
-    if ((options.method ?? 'GET') === 'GET') return fetch(path, options)
-    sent.push(`${options.method} ${path}`)
-    return Promise.resolve(new Response(null, {status: 204}))
-  }
+  const sent = window.__mcp.sent = []
   const until = (find, ms = 3000) => new Promise(resolve => {
     const deadline = performance.now() + ms
     const poll = () => {
@@ -33,24 +27,20 @@
     const toast = await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Deleted work')))
     return {items, toast}
   }
-  try {
-    button('work').click()
-    await until(() => title() === 'work')
-    const before = count(noProfile())
-    // 1. Undo: work comes back, and nothing was sent.
-    const {items, toast} = await deleteWork()
-    const hidden = Boolean(await until(() => !button('work')))
-    const fellBack = title()
-    const orphans = count(noProfile())
-    ;[...(toast?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Undo')?.click()
-    const back = Boolean(await until(() => button('work')))
-    await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
-    const undone = [...sent]
-    // 2. No Undo: the DELETE follows once the window ends.
-    await deleteWork()
-    await until(() => sent.length > undone.length, undoMs + 3000)
-    return JSON.stringify({items, before, hidden, fellBack, orphans, back, undone, waited: sent.slice(undone.length)})
-  } finally {
-    window.fetch = fetch
-  }
+  button('work').click()
+  await until(() => title() === 'work')
+  const before = count(noProfile())
+  // 1. Undo: work comes back, and nothing was sent.
+  const {items, toast} = await deleteWork()
+  const hidden = Boolean(await until(() => !button('work')))
+  const fellBack = title()
+  const orphans = count(noProfile())
+  ;[...(toast?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Undo')?.click()
+  const back = Boolean(await until(() => button('work')))
+  await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
+  const undone = [...sent]
+  // 2. No Undo: the removal follows once the window ends.
+  await deleteWork()
+  await until(() => sent.length > undone.length, undoMs + 3000)
+  return JSON.stringify({items, before, hidden, fellBack, orphans, back, undone, waited: sent.slice(undone.length)})
 })()

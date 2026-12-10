@@ -3,12 +3,23 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIn, describe, freeName, mcpJSON, parseStatus, planServer, specOf } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+
+// An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
-globalThis.fetch = async (path, options) => {
-  calls.push({ path, ...options })
-  if (options.method === 'GET') return { ok: true, status: 200, json: async () => ({ id: 'p', servers: [] }) }
-  return { ok: true, status: 204 }
+let answer = () => ({ content: [], structuredContent: { result: 'ok' } })
+globalThis.fetch = async (url, init = {}) => {
+  const message = JSON.parse(init.body ?? 'null')
+  const headers = new Headers(init.headers)
+  if (!message || !('id' in message)) return new Response(null, { status: 202 })
+  let result
+  if (message.method === 'initialize')
+    result = { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'coatcheck', version: '1' } }
+  else {
+    calls.push({ url: String(url), method: init.method, header: headers.get('X-Coatcheck'), tool: message.params.name, args: message.params.arguments })
+    result = answer(message.params)
+  }
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
 
 let failed = 0
@@ -21,12 +32,13 @@ const check = async (property, label, run) => {
     console.log(`FAIL ${property} ${label}: ${e.message.split('\n')[0]}`)
   }
 }
-const mutation = () => {
-  const sent = calls.filter((call) => call.method !== 'GET')
-  assert.equal(sent.length, 1, 'one mutation')
-  assert.equal(sent[0].headers['X-Coatcheck'], '1')
-  assert.equal(sent[0].headers['Content-Type'], 'application/json')
-  return { ...sent[0], body: JSON.parse(sent[0].body) }
+// The one tool call made: its name and arguments, sent to the admin MCP with the browser header.
+const sent = () => {
+  assert.equal(calls.length, 1, 'one tool call')
+  assert.equal(new URL(calls[0].url).pathname, '/v1/admin/mcp')
+  assert.equal(calls[0].method, 'POST')
+  assert.equal(calls[0].header, '1')
+  return [calls[0].tool, calls[0].args]
 }
 
 const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', clients: [], ...over })
@@ -45,41 +57,34 @@ await check('set-server', 'add a new server', async () => {
   const plan = planServer(status, undefined, form({}))
   assert.equal(plan.kind, 'save')
   await api.setServer(plan.target, plan.spec)
-  const sent = mutation()
-  assert.equal(sent.method, 'PUT')
-  assert.equal(sent.path, '/v1/servers/new')
-  assert.deepEqual(sent.body, { url: 'https://example.com/mcp', profiles: ['pid-work'] })
+  assert.deepEqual(sent(), ['set_server', { name: 'new', url: 'https://example.com/mcp', profiles: ['pid-work'] }])
 })
-// Editing targets the ID and keeps what the form does not show (the icon); profiles replace its own.
-await check('set-server', 'edit keeps the icon, targets the ID and moves', async () => {
+// Editing targets the ID; what the form does not show, such as the icon, stays as it is.
+await check('set-server', 'edit targets the ID and moves', async () => {
   const plan = planServer(status, alpha, form({ name: 'alpha', address: 'https://mcp.example.com/v2', profiles: ['pid-home'] }))
   await api.setServer(plan.target, plan.spec)
-  const sent = mutation()
-  assert.equal(sent.path, '/v1/servers/sid-alpha')
-  assert.deepEqual(sent.body, { url: 'https://mcp.example.com/v2', icon: '🔷', profiles: ['pid-home'] })
+  assert.deepEqual(sent(), ['set_server', { server: 'sid-alpha', url: 'https://mcp.example.com/v2', profiles: ['pid-home'] }])
 })
 await check('set-server', 'edit a folder server', async () => {
   const plan = planServer(status, skills, form({ name: 'skills', kind: 'dir', address: '/other' }))
   await api.setServer(plan.target, plan.spec)
-  assert.deepEqual(mutation().body, { dir: '/other', icon: 'auto', profiles: ['pid-work'] })
+  assert.deepEqual(sent()[1], { server: 'sid-skills', dir: '/other', profiles: ['pid-work'] })
 })
 await check('set-server', 'edit renames by ID', async () => {
   const plan = planServer(status, skills, form({ name: 'team', kind: 'dir', address: '/skills' }))
   await api.setServer(plan.target, plan.spec)
-  const sent = mutation()
-  assert.equal(sent.path, '/v1/servers/sid-skills')
-  assert.deepEqual(sent.body, { name: 'team', dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
+  assert.deepEqual(sent()[1], { server: 'sid-skills', name: 'team', dir: '/skills', profiles: ['pid-work'] })
 })
 await check('existing-name', 'a rename onto another server stops', () =>
   assert.deepEqual(planServer(status, skills, form({ name: 'alpha', kind: 'dir', address: '/skills' })), { kind: 'exists', server: alpha }))
-// Tags and Duplicate resend the server as it is, in its profiles.
-await check('tags', 'a tag change keeps the source and icon', () => {
-  assert.deepEqual(specOf(alpha, ['pid-home']), { url: 'https://mcp.example.com/mcp', icon: '🔷', profiles: ['pid-home'] })
-  assert.deepEqual(specOf(skills), { dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
+// A tag change sends only the profiles; Duplicate leaves the name to the daemon.
+await check('tags', 'a tag change sends only the profiles', async () => {
+  await api.setServer('sid-alpha', { profiles: ['pid-home'] })
+  assert.deepEqual(sent(), ['set_server', { server: 'sid-alpha', profiles: ['pid-home'] }])
 })
-await check('duplicate', 'the next free name', () => {
-  assert.equal(freeName(status, 'alpha'), 'alpha-3')
-  assert.equal(freeName(status, 'skills'), 'skills-2')
+await check('duplicate', 'duplicate names the server alone', async () => {
+  await api.duplicateServer('sid-alpha')
+  assert.deepEqual(sent(), ['duplicate_server', { server: 'sid-alpha' }])
 })
 
 // A new origin clears the server's sign-in, so the form must say so first.
@@ -93,82 +98,86 @@ await check('origin-warning', 'nothing signed in', () =>
   assert.equal(clearsSignIn({ ...alpha, signedIn: false }, { url: 'https://x.example/mcp', profiles: [] }), false))
 
 await check('profile', 'create, rename and delete by ID', async () => {
-  await api.setProfile('research', { icon: '🧪' })
-  const created = mutation()
-  assert.deepEqual([created.method, created.path], ['PUT', '/v1/profiles/research'])
-  assert.deepEqual(created.body, { icon: '🧪' })
+  await api.setProfile(undefined, { name: 'research', icon: '🧪' })
+  assert.deepEqual(sent(), ['set_profile', { name: 'research', icon: '🧪' }])
   calls.length = 0
   await api.setProfile('pid-work', { name: 'job', icon: '💼' })
-  const renamed = mutation()
-  assert.deepEqual([renamed.path, renamed.body.name], ['/v1/profiles/pid-work', 'job'])
+  assert.deepEqual(sent(), ['set_profile', { profile: 'pid-work', name: 'job', icon: '💼' }])
   calls.length = 0
   await api.removeProfile('pid-work')
-  assert.deepEqual([calls[0].method, calls[0].path], ['DELETE', '/v1/profiles/pid-work'])
-  assert.equal(calls[0].headers['X-Coatcheck'], '1')
-})
-await check('settings', 'the admin switch', async () => {
-  await api.setSettings({ admin: false })
-  const sent = mutation()
-  assert.deepEqual([sent.method, sent.path, sent.body], ['PUT', '/v1/settings', { admin: false }])
+  assert.deepEqual(sent(), ['remove_profile', { profile: 'pid-work' }])
 })
 await check('export', 'MCP JSON as coatcheck export prints it', () =>
   assert.equal(mcpJSON([{ ...skills, endpoint: 'http://e/s' }, { ...alpha, endpoint: 'http://e/a' }]),
     '{\n  "mcpServers": {\n    "alpha": {\n      "type": "http",\n      "url": "http://e/a"\n    },\n    "skills": {\n      "type": "http",\n      "url": "http://e/s"\n    }\n  }\n}\n'))
 await check('remove', 'removing a row removes the server', async () => {
   await api.removeServer('sid-alpha')
-  assert.deepEqual([calls[0].method, calls[0].path], ['DELETE', '/v1/servers/sid-alpha'])
+  assert.deepEqual(sent(), ['remove_server', { server: 'sid-alpha' }])
 })
 await check('sign-in', 'sign-in and sign-out name the server alone', async () => {
   await api.signIn('sid-alpha')
   await api.signOut('sid-alpha')
-  assert.deepEqual(calls.map((c) => [c.method, c.path]), [['POST', '/v1/sign-in/sid-alpha'], ['POST', '/v1/sign-out/sid-alpha']])
+  assert.deepEqual(calls.map((c) => [c.tool, c.args]), [['sign_in', { server: 'sid-alpha' }], ['sign_out', { server: 'sid-alpha' }]])
 })
 
 // An unavailable server keeps its reason, never only a flag.
-await check('status', 'unavailable keeps the reason', () => {
+await check('status', 'unavailable keeps the reason', async () => {
   const reason = 'folder ~/team not found'
   const raw = { servers: [{ id: 's', name: 'team', dir: '~/team', profiles: ['p'], unavailable: reason, signedIn: true }], profiles: [] }
   const [team] = parseStatus(raw).servers
   assert.equal(team.unavailable, reason)
   assert.equal(team.signedIn, false)
   assert.deepEqual(team.profiles, ['p'])
+  answer = () => ({ content: [], structuredContent: raw })
+  try {
+    assert.equal((await api.status()).servers[0].unavailable, reason)
+    assert.deepEqual(sent(), ['status', {}])
+  } finally {
+    answer = () => ({ content: [], structuredContent: { result: 'ok' } })
+  }
 })
+
+const failing = async (result, run) => {
+  answer = () => ({ isError: true, ...result })
+  try {
+    await run()
+  } finally {
+    answer = () => ({ content: [], structuredContent: { result: 'ok' } })
+  }
+}
 
 // A failed sign-in says why, in the toast and on the row.
 await check('sign-in-error', 'a failed sign-in keeps its cause and detail', async () => {
   const why = { cause: 'authorization failed', detail: 'GET auth.example.com/.well-known/oauth-authorization-server: HTTP 404' }
   const raw = { servers: [{ id: 's', name: 'team', url: 'https://example.com/mcp', profiles: ['p'], signInError: why }], profiles: [] }
   assert.deepEqual(parseStatus(raw).servers[0].signInError, why)
-  const fetch = globalThis.fetch
-  globalThis.fetch = async () => new Response(JSON.stringify(why), { status: 502, headers: { 'Content-Type': 'application/json' } })
-  try {
-    await assert.rejects(api.signIn('s'), (error) => {
+  await failing({ content: [{ type: 'text', text: 'sign-in failed: authorization failed' }], structuredContent: why }, () =>
+    assert.rejects(api.signIn('s'), (error) => {
       assert.deepEqual(error.why, why)
       assert.equal(describe(error, 'sign in to team'), "Couldn't sign in to team: authorization failed.")
       return true
-    })
-  } finally {
-    globalThis.fetch = fetch
-  }
+    }))
 })
 
-await check('profile-error', 'preserve the API validation error', async () => {
-  const fetch = globalThis.fetch
+await check('profile-error', 'preserve the tool validation error', async () => {
   const message = 'profile research: icon must be at most 64 bytes of text without control characters'
-  globalThis.fetch = async () => new Response(message + '\n', { status: 400 })
-  try {
-    await assert.rejects(api.setProfile('research', { icon: '\t' }), (error) => {
-      assert.equal(error.status, 400)
+  await failing({ content: [{ type: 'text', text: message }] }, () =>
+    assert.rejects(api.setProfile('research', { icon: '\t' }), (error) => {
+      assert.equal(error.kind, 'tool')
       assert.equal(error.message, message)
       return true
-    })
-  } finally {
-    globalThis.fetch = fetch
-  }
+    }))
+})
+await check('gone', 'a target that no longer exists says so', async () => {
+  await failing({ content: [{ type: 'text', text: 'no server "sid-alpha"' }] }, () =>
+    assert.rejects(api.removeServer('sid-alpha'), (error) => {
+      assert.equal(describe(error, 'remove alpha'), "Couldn't remove alpha: it no longer exists.")
+      return true
+    }))
 })
 
 if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, settings, export, remove, sign-in, status, sign-in-error)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, sign-in-error, gone)')

@@ -95,7 +95,7 @@ profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [id
             {"id": ids["rid"], "name": "research", "icon": "🧪", "servers": []},
             {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]
 print(json.dumps({"listen": url[7:], "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
-                  "admin": True, "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
+                  "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -135,10 +135,10 @@ unguarded='JSON.stringify([...document.querySelectorAll("input:not([type=hidden]
   !el.hasAttribute("data-bwignore") || el.getAttribute("data-form-type") !== "other").map(el => el.id || el.getAttribute("aria-label") || el.placeholder))'
 for mode in normal reduced; do
   session="coatcheck-ui-$$-$mode"
-  ab() { agent-browser --session "$session" --executable-path "$chrome" --headed false "$@"; }
+  ab() { agent-browser --session "$session" --executable-path "$chrome" --headed false --init-script "$checks/mock-mcp.js" "$@"; }
   # Install the mocked status before the first application navigation.
   ab open >/dev/null
-  ab network route "$url/v1/status" --body "$fixture" >/dev/null
+  ab network route "$url/fixture/status" --body "$fixture" >/dev/null
   if [[ $mode == reduced ]]; then
     ab set device 'iPhone 14' >/dev/null
     ab set media light reduced-motion >/dev/null
@@ -191,7 +191,7 @@ for mode in normal reduced; do
       if [[ $drag == move ]]; then ab keydown Alt >/dev/null; fi
       ab mouse up >/dev/null
       if [[ $drag == move ]]; then ab keyup Alt >/dev/null; fi
-      ab eval "(async () => { $settle; await new Promise(r => setTimeout(r, 300)); return JSON.stringify(window.__sent ?? []) })()" > "$scratch/drag-$drag.json"
+      ab eval "(async () => { $settle; await new Promise(r => setTimeout(r, 300)); return JSON.stringify(window.__mcp.sent) })()" > "$scratch/drag-$drag.json"
     done
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -210,8 +210,8 @@ for mode in normal reduced; do
     ab eval --stdin < "$checks/check-delete.js" > "$scratch/delete.json"
   fi
   # The page must survive odd icon labels in the status JSON.
-  ab network unroute "$url/v1/status" >/dev/null
-  ab network route "$url/v1/status" --body "$fuzz" >/dev/null
+  ab network unroute "$url/fixture/status" >/dev/null
+  ab network route "$url/fixture/status" --body "$fuzz" >/dev/null
   ab open "$url" >/dev/null
   ab wait '[data-row], [data-error=grid]' >/dev/null || true
   ab eval "$sheet" >/dev/null

@@ -1,16 +1,10 @@
 // Tag demo with research from its row menu by keyboard alone, then Duplicate it. The sidebar
 // count changes at once, before the daemon answers. Last, tick research and work in one go: both land.
-// Mutations are recorded and answered 204, so nothing reaches the daemon.
+// Tool calls are recorded and answered by the page, so nothing reaches the daemon.
 (async () => {
-  const sent = []
-  const fetch = window.fetch
+  const sent = window.__mcp.sent = []
   // Status reads after a change wait a second, so the change shows before the mocked status undoes it.
-  window.fetch = (path, options = {}) => {
-    if ((options.method ?? 'GET') === 'GET')
-      return sent.length ? new Promise(resolve => setTimeout(resolve, 1000)).then(() => fetch(path, options)) : fetch(path, options)
-    sent.push(`${options.method} ${path}${options.body ? ' ' + options.body : ''}`)
-    return Promise.resolve(new Response(null, {status: 204}))
-  }
+  window.__mcp.statusDelay = () => sent.length ? 1000 : 0
   const until = (find, ms = 3000) => new Promise(resolve => {
     const deadline = performance.now() + ms
     const poll = () => {
@@ -69,6 +63,6 @@
     await until(() => sent.length >= afterDuplicate.length + 2)
     return JSON.stringify({before, after, checked, toast, sent: afterTag, duplicated: afterDuplicate.slice(afterTag.length), quick: sent.slice(afterDuplicate.length)})
   } finally {
-    window.fetch = fetch
+    window.__mcp.statusDelay = () => 0
   }
 })()

@@ -1,13 +1,7 @@
 // Remove relay twice: once letting the undo window end, once pressing Undo. The row hides at
 // once either way. Mutations are recorded and answered 204, so nothing reaches the daemon.
 (async () => {
-  const sent = []
-  const fetch = window.fetch
-  window.fetch = (path, options = {}) => {
-    if ((options.method ?? 'GET') === 'GET') return fetch(path, options)
-    sent.push(`${options.method} ${path}${options.body ? ' ' + options.body : ''}`)
-    return Promise.resolve(new Response(null, {status: 204}))
-  }
+  const sent = window.__mcp.sent = []
   const until = (find, ms = 3000) => new Promise(resolve => {
     const deadline = performance.now() + ms
     const poll = () => {
@@ -29,20 +23,16 @@
     const hidden = Boolean(await until(() => !row()))
     return {start: sent.length, toast, hidden}
   }
-  try {
-    // 1. No Undo: the DELETE follows once the window ends.
-    const first = await remove()
-    await until(() => sent.length > first.start, undoMs + 3000)
-    const waited = sent.slice(first.start)
-    await until(() => !document.querySelector('[data-sonner-toast]'), 3000)
-    // 2. Undo: the row comes back and nothing is sent.
-    const second = await remove()
-    const undo = second.toast && [...second.toast.querySelectorAll('button')].find(b => b.textContent.trim() === 'Undo')
-    undo?.click()
-    const back = Boolean(await until(row))
-    await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
-    return JSON.stringify({waited, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
-  } finally {
-    window.fetch = fetch
-  }
+  // 1. No Undo: the removal follows once the window ends.
+  const first = await remove()
+  await until(() => sent.length > first.start, undoMs + 3000)
+  const waited = sent.slice(first.start)
+  await until(() => !document.querySelector('[data-sonner-toast]'), 3000)
+  // 2. Undo: the row comes back and nothing is sent.
+  const second = await remove()
+  const undo = second.toast && [...second.toast.querySelectorAll('button')].find(b => b.textContent.trim() === 'Undo')
+  undo?.click()
+  const back = Boolean(await until(row))
+  await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
+  return JSON.stringify({waited, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
 })()

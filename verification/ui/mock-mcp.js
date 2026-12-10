@@ -1,0 +1,26 @@
+// The admin MCP in the page, before the app loads. The status tool answers with the
+// fixture served at /fixture/status; every other tool call is recorded in
+// window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail.
+// window.__mcp.statusDelay() holds status answers for that many milliseconds.
+;(() => {
+  const fetch = window.fetch.bind(window)
+  window.__mcp = { sent: [], fail: null, statusDelay: () => 0 }
+  const reply = (id, result) =>
+    new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  window.fetch = async (input, init = {}) => {
+    if (!String(input instanceof Request ? input.url : input).endsWith('/v1/admin/mcp')) return fetch(input, init)
+    const message = JSON.parse(init.body ?? 'null')
+    if (!message || !('id' in message)) return new Response(null, { status: 202 })
+    if (message.method === 'initialize')
+      return reply(message.id, { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'coatcheck', version: '1' } })
+    const { name, arguments: args } = message.params
+    if (name === 'status') {
+      const delay = window.__mcp.statusDelay()
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      return reply(message.id, { content: [], structuredContent: await (await fetch('/fixture/status')).json() })
+    }
+    window.__mcp.sent.push(`${name} ${JSON.stringify(args)}`)
+    const fail = window.__mcp.fail
+    return reply(message.id, fail ? { isError: true, content: [{ type: 'text', text: fail }] } : { content: [], structuredContent: { name: 'copy', result: 'ok' } })
+  }
+})()

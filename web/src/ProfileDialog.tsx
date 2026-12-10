@@ -57,8 +57,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
 
   const save = useMutation({
     mutationFn: async (next: string) => {
-      const spec = { icon }
-      await api.setProfile(editing?.id ?? next, editing && next !== editing.name ? { ...spec, name: next } : spec)
+      await api.setProfile(editing?.id, !editing || next !== editing.name ? { icon, name: next } : { icon })
       await refreshStatus()
       return queryClient.getQueryData<Status>(['status'])?.profiles.find((p) => p.name === next)
     },
@@ -67,7 +66,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
       toast.success(editing ? `Saved ${next}` : `Created ${next}`)
     },
     onError: (e, next) => {
-      const field = e instanceof ApiError && e.status === 400
+      const field = e instanceof ApiError && e.kind === 'tool'
         ? /^profile [^:]+: icon\b/.test(e.message) ? 'icon' : /^profile names\b/.test(e.message) ? 'name' : undefined
         : undefined
       setProblem({ field, message: field ? e.message : describe(e, `save ${next}`) })
