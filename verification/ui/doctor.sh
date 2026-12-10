@@ -122,8 +122,8 @@ elif case == 'drag-a11y':
     mutate('App.tsx', '      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}\n', '')
     mutate('App.tsx', 'import { Accessibility, PointerSensor }', 'import { PointerSensor }')
 elif case == 'duplicate':
-    # Duplicate reuses the name, which replaces the server instead of copying it.
-    mutate('store.ts', 'const name = status ? freeName(status, server.name) : `${server.name}-2`', 'const name = status ? server.name : freeName(status!, server.name)')
+    # Duplicate sends the server as a new one under its own name instead of copying it.
+    mutate('store.ts', 'const copy = await api.duplicateServer(server.id)', 'const copy = await api.setServer(undefined, { name: server.name, url: server.url })')
 elif case == 'icon-field':
     # A second icon control: the text field beside the tile is back.
     mutate('ProfileDialog.tsx', '            <IconPicker\n', '            <Input id="icon-text" aria-label="Icon text" value={icon} onChange={(e) => setIcon(e.target.value)} placeholder="🙂" {...noAutofill} className="w-14" />\n            <IconPicker\n')
@@ -134,8 +134,8 @@ elif case == 'icon-stays-open':
     # The profile menu hands focus back to its trigger behind the dialog, which closes the picker.
     mutate('AppSidebar.tsx', '<DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>', '<DropdownMenuContent align="start" className="min-w-44">')
 elif case == 'settings':
-    # The admin switch shows the opposite of the daemon's setting.
-    mutate('SettingsDialog.tsx', ': status.admin', ': !status.admin')
+    # Settings show the address where the admin MCP should be.
+    mutate('SettingsDialog.tsx', 'value={`http://${status.listen}/v1/admin/mcp`}', 'value={`http://${status.listen}`}')
 elif case == 'folder-status':
     # A folder that cannot load shows the sign-in text and no reason.
     mutate('shared.tsx', "(server.dir ? 'Folder unavailable' : 'Unavailable')", "'Unavailable'")
