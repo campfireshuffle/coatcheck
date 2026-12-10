@@ -120,7 +120,10 @@ only by signing out, removing its server, or changing the server's URL to
 another origin (a token works only where it was issued), so undoing a hand
 edit brings it back. Sign-ins live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
 never syncs. Both follow the XDG variables; `COATCHECK_CONFIG` and
-`COATCHECK_STATE` override them.
+`COATCHECK_STATE` override them. The CLI finds the daemon through the state
+folder, so give it the same `COATCHECK_STATE` as the daemon, or the same
+`COATCHECK_CONFIG` (any config other than the default keeps its state in a
+`state` folder beside it).
 
 The admin MCP is always on. If your config still has an `admin` line, delete it;
 `serve` will not start until you do.
