@@ -206,3 +206,59 @@ func TestRefusedRenewNeedsSignIn(t *testing.T) {
 		})
 	}
 }
+
+// A redirect on the upstream's origin is followed with the token and the
+// body. The harness never gets an upstream Location, and no token leaves
+// the upstream's origin.
+func TestRedirectsAreFollowed(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("another origin reached, Authorization %q", r.Header.Get("Authorization"))
+	}))
+	defer elsewhere.Close()
+	var p *provider
+	p = newProvider(t, 3600, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mcp":
+			w.Header().Set("Location", r.URL.Query().Get("to"))
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusTemporaryRedirect)
+		default:
+			fmt.Fprintf(w, "%s %s ", r.Method, r.URL.Path)
+			echo(w, r)
+		}
+	})
+	p.valid["good"] = true
+	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	for _, tc := range []struct{ to, code, body string }{
+		{"/moved", "200", `POST /moved {"id":1}`},
+		{"moved", "200", `POST /moved {"id":1}`},
+		{p.URL + "/moved", "200", `POST /moved {"id":1}`},
+		{elsewhere.URL + "/moved?key=private", "502", "server moved to /moved; update its URL"},
+		{"//" + config.DefaultListen + "/v1/admin/mcp", "502", "server moved to /v1/admin/mcp; update its URL"},
+		{"/loop", "502", "redirects"},
+		{"http://[::1", "502", "upstream error"},
+	} {
+		w := s.call(`{"id":1}`, "?to="+tc.to)
+		if fmt.Sprint(w.Code) != tc.code || !strings.Contains(w.Body.String(), tc.body) || w.Header().Get("Location") != "" {
+			t.Errorf("redirect to %s = %d %q, Location %q", tc.to, w.Code, w.Body, w.Header().Get("Location"))
+		}
+	}
+	for _, ev := range s.log.Recent() {
+		if strings.Contains(ev.Error, "private") || strings.Contains(ev.Error, p.URL) {
+			t.Errorf("activity error %q", ev.Error)
+		}
+	}
+}
+
+// An unreachable upstream's error names neither its URL nor the query.
+func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	p.Close()
+	w := s.call(`{}`, "?key=private")
+	events := s.log.Recent()
+	if w.Code != 502 || strings.Contains(w.Body.String(), "private") || len(events) != 1 || events[0].Error == "" || strings.Contains(events[0].Error, "private") || strings.Contains(events[0].Error, "://") {
+		t.Fatalf("call = %d %q, events %+v", w.Code, w.Body, events)
+	}
+}

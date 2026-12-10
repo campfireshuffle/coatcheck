@@ -1,6 +1,7 @@
 // Package proxy forwards /v1/mcp/{server} to the upstream server,
-// unchanged except for the Authorization header, redirects and two headers
-// that keep upstream content from running as a page on CoatCheck's origin.
+// unchanged except for the Authorization header and two headers that keep
+// upstream content from running as a page on CoatCheck's origin. Redirects
+// on the upstream's origin are followed; the harness never sees one.
 package proxy
 
 import (
@@ -76,21 +77,27 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.RawPath = upstream.RawPath
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = upstream.Host
+			pr.Out.RequestURI = "" // sent through a client, which follows redirects
 			// Never forward the harness's own credentials or browser context.
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Origin")
-			pr.Out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+			pr.Out.GetBody = func() (io.ReadCloser, error) {
+				if len(body) == 0 {
+					return http.NoBody, nil // sent with Content-Length: 0, not chunked
+				}
+				return io.NopCloser(bytes.NewReader(body)), nil
+			}
 			pr.Out.Body, _ = pr.Out.GetBody()
 			pr.Out.ContentLength = int64(len(body))
 		},
-		Transport: &tokenTransport{proxy: p, server: srv.ID, origin: upstream.Scheme + "://" + upstream.Host},
+		Transport: redirects(&tokenTransport{proxy: p, server: srv.ID, origin: upstream.Scheme + "://" + upstream.Host}, upstream),
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode == http.StatusUnauthorized {
 				resp.Body.Close()
 				return errSignIn
 			}
-			if err := rebase(resp, upstream); err != nil {
+			if err := rebase(resp); err != nil {
 				resp.Body.Close()
 				return err
 			}
@@ -106,6 +113,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck sign-in --server %s", srv.Name), http.StatusServiceUnavailable)
 				return
 			}
+			// The client's error names the request URL, and with it the harness's query.
+			if inner := (*url.Error)(nil); errors.As(err, &inner) {
+				err = inner.Err
+			}
 			ev.Status = http.StatusBadGateway
 			ev.Error = err.Error()
 			http.Error(w, "coatcheck: upstream error: "+err.Error(), http.StatusBadGateway)
@@ -118,19 +129,47 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slog.Info("call", "server", srv.Name, "http", r.Method, "method", method, "tool", tool, "status", ev.Status, "ms", ev.Duration)
 }
 
-// rebase makes Location absolute. A relative one would resolve against
-// CoatCheck's own API, so only targets on the upstream's origin are relayed.
-func rebase(resp *http.Response, upstream *url.URL) error {
+// redirects follows redirects on the upstream's origin through next, which
+// signs each hop in. Any other redirect is answered as it came, for rebase.
+func redirects(next http.RoundTripper, upstream *url.URL) http.RoundTripper {
+	client := &http.Client{
+		Transport: next,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != upstream.Scheme || req.URL.Host != upstream.Host {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		},
+	}
+	return roundTripper(func(req *http.Request) (*http.Response, error) {
+		return client.Do(req)
+	})
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// rebase keeps every upstream Location from the harness: one that follows
+// the harness would reach the upstream without CoatCheck's token. A redirect
+// that leaves the upstream's origin says where it points, without its query.
+func rebase(resp *http.Response) error {
 	location := resp.Header.Get("Location")
 	if location == "" {
 		return nil
 	}
-	target, err := resp.Request.URL.Parse(location)
-	if err != nil || target.Scheme != upstream.Scheme || target.Host != upstream.Host {
-		return errors.New("redirect leaves the upstream")
+	resp.Header.Del("Location")
+	if resp.StatusCode/100 != 3 {
+		return nil
 	}
-	resp.Header.Set("Location", target.String())
-	return nil
+	target, err := resp.Request.URL.Parse(location)
+	if err != nil {
+		return errors.New("server moved; update its URL")
+	}
+	return fmt.Errorf("server moved to %s; update its URL", target.Path)
 }
 
 type tokenTransport struct {

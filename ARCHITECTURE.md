@@ -135,10 +135,13 @@ For a URL server the proxy:
    upstream answers 401 anyway, as after a revoked token, it refreshes once
    and sends the request again with the same body. Requests that get the same
    token rejected share that one refresh.
-4. Streams the response back unbuffered, SSE included. It never asks for
+4. Follows redirects on the upstream's origin, with the token on each hop.
+   The harness never gets an upstream `Location`: one it followed would reach
+   the upstream without the token. A redirect to another origin returns 502
+   "server moved to <path>; update its URL".
+5. Streams the response back unbuffered, SSE included. It never asks for
    compression the harness did not, so encoding and `Content-Length` pass through.
-5. Makes `Location` absolute and relays it only if it stays on the upstream's
-   origin. Otherwise it returns 502, so a redirect never lands on CoatCheck's API.
+   A request with no body goes up with `Content-Length: 0`.
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
 
@@ -320,9 +323,10 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
   adds the one the sign-in used to refresh requests only.
-- **The proxy's policy** (`internal/proxy`). `ReverseProxy` moves the bytes;
-  ours picks the target, adds the server's token, refreshes it once on a 401
-  and turns a missing sign-in into a 503. `oauth2.Transport` has no per-request token source,
+- **The proxy's policy** (`internal/proxy`). `ReverseProxy` moves the bytes
+  and an `http.Client` follows same-origin redirects; ours picks the target,
+  adds the server's token, refreshes it once on a 401 and turns a missing
+  sign-in into a 503. `oauth2.Transport` has no per-request token source,
   forced refresh or error mapping.
 - **The sign-in probe** (`probe` in `internal/auth`). It reads the first answer
   to a bare `initialize`, including a 401 challenge that the SDK client would

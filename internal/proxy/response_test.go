@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
@@ -32,36 +31,6 @@ func call(t *testing.T, h http.HandlerFunc, header http.Header) (*httptest.Respo
 	w := httptest.NewRecorder()
 	server.New("", cfg, nil).Handler().ServeHTTP(w, r)
 	return w, upstream.URL
-}
-
-func TestRedirects(t *testing.T) {
-	const self = "http://" + config.DefaultListen
-	for _, tc := range []struct{ name, location, want string }{
-		{"absolute path", "/v1/admin/mcp", "UPSTREAM/v1/admin/mcp"},
-		{"relative path", "next?x=1", "UPSTREAM/next?x=1"},
-		{"upstream origin", "UPSTREAM/other", "UPSTREAM/other"},
-		{"scheme relative", "//" + config.DefaultListen + "/v1/admin/mcp", ""},
-		{"coatcheck origin", self + "/v1/admin/mcp", ""},
-		{"other origin", "https://elsewhere.example/mcp", ""},
-		{"unparsable", "http://[::1", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w, origin := call(t, func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Location", strings.Replace(tc.location, "UPSTREAM", "http://"+r.Host, 1))
-				w.WriteHeader(http.StatusTemporaryRedirect)
-			}, nil)
-			got := w.Header().Get("Location")
-			if tc.want == "" {
-				if w.Code != http.StatusBadGateway || got != "" {
-					t.Fatalf("status %d, Location %q: want 502 and no Location", w.Code, got)
-				}
-				return
-			}
-			if want := strings.Replace(tc.want, "UPSTREAM", origin, 1); w.Code != http.StatusTemporaryRedirect || got != want {
-				t.Fatalf("status %d, Location %q: want 307 to %q", w.Code, got, want)
-			}
-		})
-	}
 }
 
 func TestResponsesNeverRunAsPages(t *testing.T) {
@@ -123,5 +92,17 @@ func TestEncodingPassesThrough(t *testing.T) {
 				t.Error("body changed")
 			}
 		})
+	}
+}
+
+// A request with no body goes upstream with Content-Length: 0, as it came.
+func TestEmptyBodyHasALength(t *testing.T) {
+	w, _ := call(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Content-Length") != "0" {
+			t.Errorf("upstream got Content-Length %q, Transfer-Encoding %q", r.Header.Get("Content-Length"), r.TransferEncoding)
+		}
+	}, nil)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }
