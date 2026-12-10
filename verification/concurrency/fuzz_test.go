@@ -1,10 +1,11 @@
-// Package concurrency drives config changes, hand edits, sign-outs, reloads,
-// restarts and proxy requests against one in-process server while a scripted
-// Keychain holds, fails and refuses calls. After every step, the config and
-// state on disk, the config in memory, the Keychain and the status API must
-// agree: a server keeps its sign-in unless a saved change signed it out, every
-// sign-in the state refers to belongs to that server, no other sign-in is
-// reachable, and only a change to what the config declares rewrites its file.
+// Package concurrency drives config changes, sign-outs, hand edits, restarts
+// and proxy requests against one in-process server while a refresh is held in
+// flight and files or the Keychain fail. After every step the config on disk,
+// the config in memory, the session files and the status must agree with the
+// model: a server keeps its sign-in unless a saved change signed it out,
+// every file belongs to a server the config has and holds that server's
+// newest refresh token, and only a change to what the config declares
+// rewrites the config file.
 package concurrency
 
 import (
@@ -12,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"maps"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +25,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
@@ -37,71 +38,25 @@ var soak = flag.Duration("concurrency-soak", 0, "run fresh seeds for this long")
 
 var errLocked = errors.New("keychain locked")
 
-// keychain is an in-memory Keychain that can hold the nth call, fail the nth
-// call of one kind, and refuse to delete one item.
+// keychain is an in-memory Keychain that can be locked.
 type keychain struct {
-	mu       sync.Mutex
-	items    map[string]string
-	calls    map[string]int
-	failKind string
-	failAt   int
-	keep     string
-	stuck    string // refuses every Delete until changed
-	holdAt   int
-	held     chan struct{}
-	release  chan struct{}
-	released bool
-	failed   int
+	mu     sync.Mutex
+	items  map[string]string
+	locked bool
 }
 
-func newKeychain() *keychain {
-	k := &keychain{items: map[string]string{}}
-	k.arm("", 0, "", 0)
-	return k
-}
-
-// arm counts calls from now: call holdAt waits for unhold, the failAt-th call
-// of failKind fails, and every Delete of keep fails.
-func (k *keychain) arm(failKind string, failAt int, keep string, holdAt int) {
+func (k *keychain) lock(locked bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.calls, k.failKind, k.failAt, k.keep, k.holdAt, k.failed = map[string]int{}, failKind, failAt, keep, holdAt, 0
-	k.held, k.release, k.released = make(chan struct{}), make(chan struct{}), false
-}
-
-func (k *keychain) unhold() {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if !k.released {
-		k.released = true
-		close(k.release)
-	}
-}
-
-func (k *keychain) call(kind, user string) bool {
-	k.mu.Lock()
-	k.calls[""]++
-	k.calls[kind]++
-	fail := kind == k.failKind && k.calls[kind] == k.failAt || kind == "Delete" && (user == k.keep || user == k.stuck)
-	hold := k.calls[""] == k.holdAt
-	if fail {
-		k.failed++
-	}
-	held, release := k.held, k.release
-	k.mu.Unlock()
-	if hold {
-		close(held)
-		<-release
-	}
-	return fail
+	k.locked = locked
 }
 
 func (k *keychain) Get(_, user string) (string, error) {
-	if k.call("Get", user) {
-		return "", errLocked
-	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.locked {
+		return "", errLocked
+	}
 	v, ok := k.items[user]
 	if !ok {
 		return "", keyring.ErrNotFound
@@ -110,19 +65,16 @@ func (k *keychain) Get(_, user string) (string, error) {
 }
 
 func (k *keychain) Set(_, user, value string) error {
-	if k.call("Set", user) {
-		return errLocked
-	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.locked {
+		return errLocked
+	}
 	k.items[user] = value
 	return nil
 }
 
 func (k *keychain) Delete(_, user string) error {
-	if k.call("Delete", user) {
-		return errLocked
-	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if _, ok := k.items[user]; !ok {
@@ -147,15 +99,13 @@ func install(t *testing.T, k *keychain) {
 	}
 }
 
-func (k *keychain) snapshot() map[string]string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	out := map[string]string{}
-	for key, v := range k.items {
-		out[key] = v
-	}
-	return out
+// gate holds one token request until it is released.
+type gate struct {
+	held, release chan struct{}
+	once          sync.Once
 }
+
+func (g *gate) open() { g.once.Do(func() { close(g.release) }) }
 
 // authority issues one-use refresh tokens and one-second access tokens bound
 // to the upstream origin that issued them. Each sign-in is its own grant.
@@ -166,44 +116,68 @@ type authority struct {
 	owner  map[string]string // refresh token -> grant
 	access map[string]string // access token -> origin
 	reused []string
+	gate   *gate // the next token request waits on it
 }
 
-func (a *authority) issue(key, origin string) *oauth2.Token {
+func (a *authority) issue(grant, origin string) *oauth2.Token {
 	a.seq++
 	at, rt := fmt.Sprintf("access-%d", a.seq), fmt.Sprintf("refresh-%d", a.seq)
-	a.latest[key], a.owner[rt], a.access[at] = rt, key, origin
+	a.latest[grant], a.owner[rt], a.access[at] = rt, grant, origin
 	return &oauth2.Token{AccessToken: at, RefreshToken: rt, TokenType: "Bearer", Expiry: time.Now().Add(time.Second)}
 }
 
-// session signs client (a server ID) in to origin as grant.
-func (a *authority) session(grant, client, origin string) string {
+// session signs server id in to origin as a new grant, which it returns.
+func (a *authority) session(id, origin string) (*vault.Session, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := &vault.Session{ResourceOrigin: origin, ClientID: client, TokenURL: origin + "/token", AuthStyle: oauth2.AuthStyleInParams, Token: a.issue(grant, origin)}
-	raw, _ := json.Marshal(s)
-	return string(raw)
+	grant := fmt.Sprintf("grant-%d", a.seq)
+	return &vault.Session{ResourceOrigin: origin, ClientID: id, TokenURL: origin + "/token", AuthStyle: oauth2.AuthStyleInParams, Token: a.issue(grant, origin)}, grant
+}
+
+// hold makes the next token request wait until the gate opens.
+func (a *authority) hold() *gate {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.gate = &gate{held: make(chan struct{}), release: make(chan struct{})}
+	return a.gate
+}
+
+func (a *authority) unhold() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.gate = nil
 }
 
 func (a *authority) upstream(t *testing.T) string {
 	var origin string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.mu.Lock()
-		defer a.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/token":
+			a.mu.Lock()
+			g := a.gate
+			a.gate = nil
+			a.mu.Unlock()
+			if g != nil {
+				close(g.held)
+				<-g.release
+			}
+			a.mu.Lock()
+			defer a.mu.Unlock()
 			r.ParseForm()
 			rt := r.Form.Get("refresh_token")
-			key := a.owner[rt]
-			if key == "" || a.latest[key] != rt {
+			grant := a.owner[rt]
+			if grant == "" || a.latest[grant] != rt {
 				a.reused = append(a.reused, rt)
 				w.WriteHeader(http.StatusBadRequest)
 				fmt.Fprint(w, `{"error":"invalid_grant"}`)
 				return
 			}
-			tok := a.issue(key, origin)
+			tok := a.issue(grant, origin)
 			json.NewEncoder(w).Encode(map[string]any{"access_token": tok.AccessToken, "refresh_token": tok.RefreshToken, "token_type": "Bearer", "expires_in": 1})
 		case "/mcp":
+			a.mu.Lock()
+			defer a.mu.Unlock()
 			if a.access[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] != origin {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -226,7 +200,7 @@ type harness struct {
 	authority *authority
 	upstreams []string
 	handler   http.Handler
-	signedIn  map[string]string // the model: server ID -> credential
+	signedIn  map[string]string // the model: server ID -> grant
 	seq       int
 	log       []string
 }
@@ -236,7 +210,7 @@ func newHarness(t *testing.T, seed int64) *harness {
 		t:         t,
 		rng:       rand.New(rand.NewSource(seed)),
 		path:      filepath.Join(t.TempDir(), "config.toml"),
-		keychain:  newKeychain(),
+		keychain:  &keychain{items: map[string]string{}},
 		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}},
 		signedIn:  map[string]string{},
 	}
@@ -287,53 +261,18 @@ func (h *harness) load() *config.Config {
 	return cfg
 }
 
-// origins maps each server's ID to its origin.
-func origins(cfg *config.Config) map[string]string {
-	out := map[string]string{}
-	for _, srv := range cfg.Servers {
-		out[srv.ID] = vault.Origin(srv.URL)
-	}
-	return out
-}
+// store reads the session files as a fresh daemon would.
+func (h *harness) store() *vault.Store { return vault.NewStore(config.Sessions(h.path)) }
 
-// references maps each server's ID to the credential the state names for it.
-func references(cfg *config.Config) map[string]string {
-	out := map[string]string{}
-	for _, srv := range cfg.Servers {
-		if srv.Credential != "" {
-			out[srv.ID] = srv.Credential
-		}
-	}
-	return out
-}
+func (h *harness) sessions() string { return config.Sessions(h.path) }
 
-// store saves a session for key under a new credential, as sign-in does
-// before it commits.
-func (h *harness) store(key, origin string) string {
-	id := vault.NewID()
-	h.keychain.mu.Lock()
-	h.keychain.items[id] = h.authority.session(id, key, origin)
-	h.keychain.mu.Unlock()
-	return id
-}
-
-// entries is the saved state, including servers the config no longer has.
-func (h *harness) entries() map[string]string {
-	dir, err := config.StateDir(h.path)
-	if err != nil {
-		h.fail("state dir: %v", err)
+// signIn writes a sign-in for server id at origin, as sign-in does.
+func (h *harness) signIn(id, origin string) string {
+	session, grant := h.authority.session(id, origin)
+	if err := h.store().Save(id, session); err != nil {
+		h.fail("sign in: %v", err)
 	}
-	st, err := config.ReadState(dir)
-	if err != nil {
-		h.fail("read state: %v", err)
-	}
-	return st.Credentials
-}
-
-func (h *harness) stateFile() string {
-	dir, _ := config.StateDir(h.path)
-	raw, _ := os.ReadFile(filepath.Join(dir, "state.json"))
-	return string(raw)
+	return grant
 }
 
 func (h *harness) configFile() string {
@@ -350,8 +289,7 @@ func (h *harness) annotate() {
 }
 
 // dropByHand removes one server and its mentions in profiles from the config
-// file, as a hand edit or a pull would, and reloads. Its sign-in stays in the
-// state until the next save.
+// file, as a hand edit or a pull would, and restarts. Its sign-in is gone.
 func (h *harness) dropByHand(i int) {
 	cfg := h.load()
 	if len(cfg.Servers) < 2 {
@@ -370,16 +308,16 @@ func (h *harness) dropByHand(i int) {
 		body = strings.ReplaceAll(body, mention, "")
 	}
 	os.WriteFile(h.path, []byte(body), 0o600)
-	state := h.stateFile()
+	delete(h.signedIn, srv.ID)
 	h.reopen()
-	if h.stateFile() != state {
-		h.fail("a restart after a hand edit changed the state")
+	if h.configFile() != body {
+		h.fail("a restart after a hand edit rewrote the config")
 	}
 }
 
-// restart signs in every server, as a person would, sometimes leaves a
-// sign-in that never committed, then starts a new server. Neither writes
-// the config file.
+// restart signs in every server, as a person would, sometimes leaves the file
+// of a server no config has, then starts a new daemon. Neither writes the
+// config file.
 func (h *harness) restart() {
 	before := h.configFile()
 	defer func() {
@@ -387,24 +325,20 @@ func (h *harness) restart() {
 			h.fail("signing in and restarting rewrote the config:\n%s", after)
 		}
 	}()
-	cfg := h.load()
-	for _, srv := range cfg.Servers {
+	for _, srv := range h.load().Servers {
 		if h.signedIn[srv.ID] == "" {
-			srv.Credential = h.store(srv.ID, vault.Origin(srv.URL))
-			h.signedIn[srv.ID] = srv.Credential
+			h.signedIn[srv.ID] = h.signIn(srv.ID, vault.Origin(srv.URL))
 		}
 	}
-	if err := cfg.Save(h.path); err != nil {
-		h.fail("save: %v", err)
-	}
-	if keys := slices.Sorted(maps.Keys(origins(cfg))); len(keys) > 0 && h.rng.Intn(3) == 0 {
-		key := keys[h.rng.Intn(len(keys))]
-		h.note("  uncommitted sign-in %s", h.store(key, origins(cfg)[key]))
+	if h.rng.Intn(3) == 0 {
+		orphan := uuid.NewV7().String()
+		h.note("  orphan %s", orphan)
+		h.signIn(orphan, vault.Origin(h.upstreams[0]))
 	}
 	h.reopen()
 }
 
-// reopen starts a new server on the same config and Keychain.
+// reopen starts a new daemon on the same config, files and Keychain.
 func (h *harness) reopen() {
 	h.handler = server.New(h.path, h.load(), nil).Handler()
 }
@@ -439,142 +373,162 @@ func (h *harness) ping(path string) int {
 	return h.request("POST", path, `{"jsonrpc":"2.0","id":1,"method":"ping"}`).Code
 }
 
-// A change is one admin tool call.
-type change struct{ name, tool, args, server, key string }
+// A change is one admin tool call. key is the server it is about, if any.
+type change struct{ name, tool, args, server, key, url string }
 
 // next picks a change to the current config.
 func (h *harness) next(cfg *config.Config) change {
 	pick := func(n int) int { return h.rng.Intn(n) }
 	url := func() string { return h.upstreams[pick(2)] }
 	other := func(srv *config.Server) string { return h.upstreams[(slices.Index(h.upstreams, srv.URL)+1)%2] }
-	if len(cfg.Servers) == 0 {
+	add := func() change {
 		h.seq++
-		return change{"add", "set_server", fmt.Sprintf(`{"name":"n%d","url":%q,"profiles":%s}`, h.seq, url(), h.someProfilesJSON(cfg)), "", ""}
+		return change{"add", "set_server", fmt.Sprintf(`{"name":"n%d","url":%q,"profiles":%s}`, h.seq, url(), h.someProfilesJSON(cfg)), "", "", ""}
+	}
+	if len(cfg.Servers) == 0 {
+		return add()
 	}
 	srv := cfg.Servers[pick(len(cfg.Servers))]
 	profile := ""
 	if len(cfg.Profiles) > 0 {
 		profile = cfg.Profiles[pick(len(cfg.Profiles))].Name
 	}
+	remove := change{"remove", "remove_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID, ""}
+	signOut := change{"sign out", "sign_out", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID, ""}
 	switch pick(8) {
 	case 0:
 		if len(cfg.Servers) < 4 {
-			h.seq++
-			return change{"add", "set_server", fmt.Sprintf(`{"name":"n%d","url":%q,"profiles":%s}`, h.seq, url(), h.someProfilesJSON(cfg)), "", ""}
+			return add()
 		}
-		return change{"remove", "remove_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, ""}
+		return remove
 	case 1:
-		return change{"retarget", "set_server", fmt.Sprintf(`{"server":%q,"url":%q}`, srv.Name, other(srv)), srv.Name, ""}
+		to := other(srv)
+		return change{"retarget", "set_server", fmt.Sprintf(`{"server":%q,"url":%q}`, srv.Name, to), srv.Name, srv.ID, to}
 	case 2:
-		return change{"replace", "set_server", fmt.Sprintf(`{"server":%q,"url":%q,"profiles":%s}`, srv.Name, url(), h.someProfilesJSON(cfg)), srv.Name, ""}
+		to := url()
+		return change{"replace", "set_server", fmt.Sprintf(`{"server":%q,"url":%q,"profiles":%s}`, srv.Name, to, h.someProfilesJSON(cfg)), srv.Name, srv.ID, to}
 	case 3:
-		return change{"remove", "remove_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, ""}
+		return remove
 	case 4:
 		if profile != "" && pick(2) == 0 {
-			return change{"tag", "link", fmt.Sprintf(`{"server":%q,"profile":%q,"unlink":%t}`, srv.Name, profile, pick(2) == 0), srv.Name, srv.ID}
+			return change{"tag", "link", fmt.Sprintf(`{"server":%q,"profile":%q,"unlink":%t}`, srv.Name, profile, pick(2) == 0), srv.Name, srv.ID, ""}
 		}
-		return change{"tag", "set_server", fmt.Sprintf(`{"server":%q,"profiles":%s}`, srv.Name, h.someProfilesJSON(cfg)), srv.Name, srv.ID}
+		return change{"tag", "set_server", fmt.Sprintf(`{"server":%q,"profiles":%s}`, srv.Name, h.someProfilesJSON(cfg)), srv.Name, srv.ID, ""}
 	case 5:
 		if len(cfg.Profiles) < 4 || profile == "" {
 			h.seq++
-			return change{"new profile", "set_profile", fmt.Sprintf(`{"name":"q%d"}`, h.seq), "", ""}
+			return change{"new profile", "set_profile", fmt.Sprintf(`{"name":"q%d"}`, h.seq), "", "", ""}
 		}
-		return change{"drop profile", "remove_profile", fmt.Sprintf(`{"profile":%q}`, profile), profile, ""}
+		return change{"drop profile", "remove_profile", fmt.Sprintf(`{"profile":%q}`, profile), profile, "", ""}
 	case 6:
-		return change{"sign out", "sign_out", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID}
+		return signOut
 	default:
 		if len(cfg.Servers) < 4 {
-			return change{"duplicate", "duplicate_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, ""}
+			return change{"duplicate", "duplicate_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID, ""}
 		}
-		return change{"sign out", "sign_out", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID}
+		return signOut
 	}
 }
 
-// step applies one change, or a restart, while the Keychain holds and fails
-// seeded calls and refuses to delete one item for a while, and sends requests
-// and reloads while the call is held.
+// step applies one change, a restart or a hand edit. A change may run while
+// a refresh of its server is held in flight, while other requests run, and
+// while the config folder or the session files cannot be written.
 func (h *harness) step(i int) {
 	h.annotate()
-	items := h.keychain.snapshot()
 	if h.rng.Intn(12) == 0 {
 		h.dropByHand(i)
-		h.deletedOnly(items, nil)
 		h.check()
 		return
-	}
-	cfg := h.load()
-	before, state, entries := h.configFile(), h.stateFile(), h.entries()
-	if h.rng.Intn(10) == 0 {
-		h.keychain.mu.Lock()
-		h.keychain.stuck = ""
-		if ids := slices.Sorted(maps.Keys(h.keychain.items)); len(ids) > 0 && h.rng.Intn(2) == 0 {
-			h.keychain.stuck = ids[h.rng.Intn(len(ids))]
-		}
-		h.note("%d stuck=%s", i, h.keychain.stuck)
-		h.keychain.mu.Unlock()
 	}
 	if h.rng.Intn(4) == 0 {
 		if h.rng.Intn(2) == 0 {
 			h.note("%d restart", i)
 			h.restart()
 		} else {
-			// A restart without signing in shows what the new server makes reachable.
-			failKind, failAt := []string{"Get", "Delete", "Set"}[h.rng.Intn(3)], h.rng.Intn(3)
-			h.note("%d reopen fail=%s#%d", i, failKind, failAt)
-			h.keychain.arm(failKind, failAt, "", 0)
+			// A restart that cannot read the files shows them unavailable, never signed out.
+			h.note("%d reopen locked", i)
+			h.keychain.lock(true)
 			h.reopen()
-			h.keychain.arm("", 0, "", 0)
+			h.keychain.lock(false)
 		}
-		h.deletedOnly(items, nil)
 		h.check()
 		return
 	}
+	cfg := h.load()
+	before := h.configFile()
 	c := h.next(cfg)
-	failKind, failAt, holdAt := []string{"Get", "Set", "Delete"}[h.rng.Intn(3)], h.rng.Intn(4), 1+h.rng.Intn(4)
-	keep := ""
-	if ids := slices.Sorted(maps.Values(references(cfg))); len(ids) > 0 && h.rng.Intn(2) == 0 {
-		failAt, keep = 0, ids[h.rng.Intn(len(ids))]
+	readOnly, stuck := h.rng.Intn(10) == 0, h.rng.Intn(10) == 0
+	inFlight := c.key != "" && h.signedIn[c.key] != "" && h.rng.Intn(2) == 0
+	h.note("%d %s %s readonly=%v stuck=%v inflight=%v", i, c.tool, c.args, readOnly, stuck, inFlight)
+
+	var held *gate
+	var pinged chan int
+	if inFlight {
+		held = h.authority.hold()
+		defer held.open()
+		pinged = make(chan int, 1)
+		path := endpoint(cfg, cfg.Server(c.key))
+		go func() { pinged <- h.ping(path) }()
+		select {
+		case <-held.held:
+		case code := <-pinged:
+			pinged <- code // it never refreshed
+			h.authority.unhold()
+		}
 	}
-	readOnly := h.rng.Intn(10) == 0
-	h.note("%d %s %s fail=%s#%d keep=%s hold=%d readonly=%v", i, c.tool, c.args, failKind, failAt, keep, holdAt, readOnly)
 	if readOnly {
 		os.Chmod(filepath.Dir(h.path), 0o500)
 	}
-	h.keychain.arm(failKind, failAt, keep, holdAt)
-	done := make(chan int, 1)
-	go func() { done <- h.tool(c.tool, c.args) }()
+	if stuck {
+		os.Chmod(h.sessions(), 0o500)
+	}
 	var others sync.WaitGroup
-	var code int
-	select {
-	case code = <-done:
-	case <-h.keychain.held:
-		h.alongside(cfg, c.server, &others)
-		h.keychain.unhold()
-		code = h.within("the change", func() int { return <-done })
-	}
-	h.within("requests sent alongside", func() int { others.Wait(); return 0 })
-	failed := h.keychain.failed
-	h.keychain.arm("", 0, "", 0)
-	os.Chmod(filepath.Dir(h.path), 0o700)
-	h.note("  = %d", code)
-	if code >= 500 && !readOnly {
-		h.fail("the Keychain failed a change (%d); only saving the config or state may", code)
-	}
-	if code >= 300 && (h.configFile() != before || h.stateFile() != state) {
-		h.fail("a failed change (%d) changed the saved config or state", code)
-	}
-	if c.name == "sign out" && h.configFile() != before {
-		h.fail("%s rewrote the config:\n%s", c.name, h.configFile())
-	}
-	if code < 300 {
-		saved := h.load()
-		for id := range h.entries() {
-			if saved.Server(id) == nil {
-				h.fail("a saved change kept the sign-in of %s, which the config no longer has", id)
-			}
+	for _, srv := range cfg.Servers {
+		if h.rng.Intn(3) == 0 {
+			path := endpoint(cfg, srv)
+			others.Go(func() { h.ping(path) })
 		}
 	}
-	if c.name == "drop profile" && code < 300 {
+	others.Go(func() { h.tool("status", "{}") })
+	code := h.within("the change", func() int { return h.tool(c.tool, c.args) })
+	os.Chmod(filepath.Dir(h.path), 0o700)
+	os.Chmod(h.sessions(), 0o700)
+	if pinged != nil {
+		held.open()
+		h.within("the request in flight", func() int { return <-pinged })
+	}
+	h.within("requests sent alongside", func() int { others.Wait(); return 0 })
+	h.note("  = %d", code)
+
+	if code >= 500 && !readOnly && !stuck {
+		h.fail("a change failed (%d) with nothing refusing it", code)
+	}
+	if code >= 300 && h.configFile() != before {
+		h.fail("a failed change (%d) changed the config", code)
+	}
+	if c.name == "sign out" && h.configFile() != before {
+		h.fail("sign-out rewrote the config:\n%s", h.configFile())
+	}
+	if declared(h.load()) == declared(cfg) && h.configFile() != before {
+		h.fail("%s declared nothing new but rewrote the config:\n%s", c.name, h.configFile())
+	}
+	if code >= 300 {
+		// Removing a server or moving it to another origin signs it out
+		// first; a save that fails after that leaves it signed out.
+		if session, _ := h.store().Load(c.key); session == nil && (c.name == "remove" || c.url != "") {
+			delete(h.signedIn, c.key)
+		}
+		h.check()
+		return
+	}
+	switch c.name {
+	case "sign out", "remove":
+		delete(h.signedIn, c.key)
+	case "retarget", "replace":
+		if vault.Origin(c.url) != vault.Origin(cfg.Server(c.key).URL) {
+			delete(h.signedIn, c.key)
+		}
+	case "drop profile":
 		after := h.load()
 		for _, srv := range cfg.Servers {
 			if after.Server(srv.ID) == nil {
@@ -582,89 +536,20 @@ func (h *harness) step(i int) {
 			}
 		}
 	}
-	if c.name == "tag" && code < 300 {
-		if after := references(h.load())[c.key]; after != references(cfg)[c.key] {
-			h.fail("tagging %s changed its sign-in from %q to %q", c.server, references(cfg)[c.key], after)
-		}
-	}
-	if c.name == "sign out" && code < 300 {
-		if references(h.load())[c.key] != "" {
-			h.fail("sign-out kept the reference to %s", c.key)
-		}
-	}
-	var dropped []string
-	if code < 300 {
-		after := slices.Collect(maps.Values(h.entries()))
-		for _, id := range entries {
-			if !slices.Contains(after, id) {
-				dropped = append(dropped, id)
-			}
-		}
-	}
-	h.deletedOnly(items, dropped)
-	if failed == 0 {
-		h.keychain.mu.Lock()
-		stuck := h.keychain.stuck
-		h.keychain.mu.Unlock()
-		left := h.keychain.snapshot()
-		for _, id := range dropped {
-			if left[id] != "" && id != stuck {
-				h.fail("a saved change dropped %s but the Keychain keeps it", id)
-			}
-		}
-	}
 	h.check()
 }
 
-// deletedOnly asserts that the Keychain lost no item since items except the
-// ones a saved change dropped, so nothing deletes sign-ins it never referred to.
-func (h *harness) deletedOnly(items map[string]string, dropped []string) {
-	left := h.keychain.snapshot()
-	for id := range items {
-		if left[id] == "" && !slices.Contains(dropped, id) {
-			h.fail("the Keychain lost %s, which this change never referred to", id)
-		}
-	}
-}
-
-// alongside sends a request to one server and maybe to every server the
-// change names, and reads the status, while a Keychain call is held, and gives them a moment to reach the
-// Keychain or a lock.
-func (h *harness) alongside(cfg *config.Config, focus string, wg *sync.WaitGroup) {
-	var paths, focused []string
+// declared is what cfg declares, in order.
+func declared(cfg *config.Config) string {
+	var b strings.Builder
+	fmt.Fprintln(&b, cfg.Listen)
 	for _, srv := range cfg.Servers {
-		paths = append(paths, endpoint(cfg, srv))
-		if focus != "" && (srv.Name == focus || slices.ContainsFunc(cfg.ProfilesOf(srv), func(id string) bool { return cfg.Profile(id).Name == focus })) {
-			focused = append(focused, endpoint(cfg, srv))
-		}
+		fmt.Fprintln(&b, srv.ID, srv.Name, srv.URL, srv.Dir, srv.Icon)
 	}
-	finished := make(chan struct{}, len(paths)+3)
-	started := 0
-	run := func(f func()) {
-		started++
-		wg.Go(func() { f(); finished <- struct{}{} })
+	for _, p := range cfg.Profiles {
+		fmt.Fprintln(&b, p.ID, p.Name, p.Icon, p.Servers)
 	}
-	if h.rng.Intn(2) == 0 {
-		// In-flight refreshes save again, which would hide a lost sign-in.
-		focused = nil
-	}
-	if len(paths) > 0 {
-		focused = append(focused, paths[h.rng.Intn(len(paths))])
-	}
-	for _, path := range focused {
-		run(func() { h.ping(path) })
-	}
-	run(func() { h.tool("status", "{}") })
-	// A request blocked on a lock never reaches the Keychain; this bounded wait
-	// only decides when to release the held call, never what to assert.
-	settle := time.After(10 * time.Millisecond)
-	for range started {
-		select {
-		case <-finished:
-		case <-settle:
-			return
-		}
-	}
+	return b.String()
 }
 
 func (h *harness) within(what string, f func() int) int {
@@ -715,36 +600,34 @@ func unavailable(st Status) bool {
 	return slices.ContainsFunc(st.Servers, func(srv statusServer) bool { return srv.Unavailable != "" })
 }
 
-// check asserts that disk, memory, Keychain and status agree with the model.
+// check asserts that the config on disk and in memory, the files and the
+// status agree with the model.
 func (h *harness) check() {
 	cfg := h.load()
-	configured, refs := origins(cfg), references(cfg)
-	for key, id := range h.signedIn {
-		if refs[key] != id {
-			if refs[key] != "" {
-				h.fail("%s refers to %s; it signed in as %s", key, refs[key], id)
-			}
-			delete(h.signedIn, key) // a saved change signed it out
+	ids, err := h.store().IDs()
+	if err != nil {
+		h.fail("list files: %v", err)
+	}
+	for _, id := range ids {
+		if srv := cfg.Server(id); srv == nil || srv.ID != id || srv.Dir != "" {
+			h.fail("the file of %s, which the config does not have, is kept", id)
+		}
+		if h.signedIn[id] == "" {
+			h.fail("%s has a file but signed out", id)
 		}
 	}
-	for key, id := range refs {
-		if h.signedIn[key] != id {
-			h.fail("%s refers to %s, which it never signed in as", key, id)
+	for id := range h.signedIn {
+		srv := cfg.Server(id)
+		if srv == nil {
+			h.fail("model: %s signed in but gone", id)
 		}
-	}
-	// The Keychain is checked first: requests below may refresh and save again.
-	items := h.keychain.snapshot()
-	for key, id := range refs {
-		var s vault.Session
-		if err := json.Unmarshal([]byte(items[id]), &s); err != nil || s.ResourceOrigin != configured[key] {
-			h.fail("sign-in %s of %s is gone from the Keychain", id, key)
-		}
-		if s.ClientID != key {
-			h.fail("%s refers to %s, the sign-in of %s", key, id, s.ClientID)
+		session, err := h.store().Load(id)
+		if err != nil || session == nil || session.ClientID != id || session.ResourceOrigin != vault.Origin(srv.URL) {
+			h.fail("the sign-in of %s is lost or not its own: %+v %v", srv.Name, session, err)
 		}
 	}
 	if unavailable(h.status()) {
-		// A failed read is reported until the next change retries it.
+		// A failed read is reported until the next change reads again.
 		h.tool("set_profile", `{"name":"retry"}`)
 		h.tool("remove_profile", `{"profile":"retry"}`)
 	}
@@ -781,15 +664,13 @@ func (h *harness) check() {
 			h.fail("status of %s: signed in %v, unavailable %q; want signed in %v", srv.ID, srv.SignedIn, srv.Unavailable, h.signedIn[srv.ID] != "")
 		}
 	}
-	items = h.keychain.snapshot()
-	for key, id := range h.signedIn {
-		var s vault.Session
-		json.Unmarshal([]byte(items[id]), &s)
+	for id, grant := range h.signedIn {
+		session, _ := h.store().Load(id)
 		h.authority.mu.Lock()
-		latest := h.authority.latest[id]
+		latest := h.authority.latest[grant]
 		h.authority.mu.Unlock()
-		if s.Token == nil || s.Token.RefreshToken != latest {
-			h.fail("stored session for %s does not hold the newest refresh token %s", key, latest)
+		if session == nil || session.Token.RefreshToken != latest {
+			h.fail("the file of %s does not hold the newest refresh token %s", id, latest)
 		}
 	}
 	h.authority.mu.Lock()

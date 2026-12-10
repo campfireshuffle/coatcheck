@@ -5,8 +5,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
 // A token exchange already in flight must not recreate a logged-out session.
@@ -36,8 +34,8 @@ func TestLogoutDuringLogin(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("setup: login did not finish after release")
 	}
-	if id := r.key("work"); id != "" {
-		t.Fatalf("login restored session after logout: %s", id)
+	if stored, err := r.store().Load(r.key("work")); err != nil || stored != nil {
+		t.Fatalf("login restored session after logout: %v", err)
 	}
 }
 
@@ -62,8 +60,8 @@ func TestLogoutDuringRefresh(t *testing.T) {
 	}
 	id := r.key("work")
 	r.logout("work")
-	stored, err := vault.Load(id)
-	if err != nil || stored != nil || r.key("work") != "" {
+	stored, err := r.store().Load(id)
+	if err != nil || stored != nil {
 		t.Fatalf("setup: logout failed to delete session: %v", err)
 	}
 	unblock()
@@ -75,7 +73,7 @@ func TestLogoutDuringRefresh(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("setup: refresh did not finish after release")
 	}
-	stored, err = vault.Load(id)
+	stored, err = r.store().Load(id)
 	if err != nil {
 		t.Fatal(err)
 	}

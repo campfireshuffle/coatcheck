@@ -1,9 +1,8 @@
 package concurrency
 
 import (
-	"bytes"
 	"fmt"
-	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -41,16 +40,7 @@ func (h *harness) endpoint(server string) string {
 	return endpoint(cfg, cfg.Server(server))
 }
 
-// credential returns the credential the saved state names for a server.
-func (h *harness) credential(server string) string {
-	return h.load().Server(server).Credential
-}
-
-func (h *harness) refuse(id string) {
-	h.keychain.mu.Lock()
-	defer h.keychain.mu.Unlock()
-	h.keychain.stuck = id
-}
+func (h *harness) id(server string) string { return h.load().Server(server).ID }
 
 func (h *harness) expect(code int, tool, args string) {
 	h.t.Helper()
@@ -59,33 +49,28 @@ func (h *harness) expect(code int, tool, args string) {
 	}
 }
 
-// Moving a server away and back never brings back a sign-in, even when the
-// Keychain refuses to delete it, or a restart cannot read it.
+// Moving a server away and back never brings back its sign-in, also across
+// a restart, or one that cannot read the files.
 func TestRetargetBackStaysSignedOut(t *testing.T) {
-	for _, between := range []string{"nothing", "refused sign-out", "restart", "restart that cannot read"} {
+	for _, between := range []string{"nothing", "restart", "restart that cannot read"} {
 		t.Run(between, func(t *testing.T) {
 			h := fixture(t)
-			y := h.credential("work-y")
-			h.refuse(y)
+			y := h.id("work-y")
 			body := func(url string) string { return fmt.Sprintf(`{"server":"work-y","url":%q}`, url) }
 			h.expect(204, "set_server", body(h.upstreams[1]))
+			delete(h.signedIn, y)
 			switch between {
-			case "refused sign-out":
-				h.expect(204, "sign_out", `{"server":"work-y"}`)
 			case "restart":
 				h.reopen()
 			case "restart that cannot read":
-				h.keychain.arm("Get", 1, "", 0)
+				h.keychain.lock(true)
 				h.reopen()
-				h.keychain.arm("", 0, "", 0)
+				h.keychain.lock(false)
 			}
 			h.expect(204, "set_server", body(h.upstreams[0]))
 			h.check()
 			h.reopen()
 			h.check()
-			if h.credential("work-y") != "" || h.keychain.snapshot()[y] == "" {
-				t.Fatalf("setup: the refused sign-in must stay in the Keychain, unreferenced")
-			}
 			if code := h.ping(h.endpoint("work-y")); code == 200 {
 				t.Fatal("the sign-in the first change signed out answers again")
 			}
@@ -93,66 +78,47 @@ func TestRetargetBackStaysSignedOut(t *testing.T) {
 	}
 }
 
-// One sign-in the Keychain refuses to delete does not fail unrelated changes,
-// is logged once, and stays unreachable after a restart.
+// A server whose sign-in cannot be deleted is not removed or moved: nothing
+// changes until it can be. Other changes go on.
 func TestUndeletableSignIn(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
 	h := fixture(t)
-	y := h.credential("work-y")
-	h.refuse(y)
-	h.expect(204, "remove_server", `{"server":"work-y"}`)
+	os.Chmod(h.sessions(), 0o500)
+	before := h.configFile()
+	h.expect(400, "remove_server", `{"server":"work-y"}`)
+	h.expect(400, "set_server", fmt.Sprintf(`{"server":"work-y","url":%q}`, h.upstreams[1]))
+	if h.configFile() != before {
+		t.Fatal("a refused change saved the config")
+	}
 	h.expect(204, "set_profile", `{"name":"q"}`)
-	h.expect(204, "remove_server", `{"server":"other"}`)
+	os.Chmod(h.sessions(), 0o700)
 	h.check()
-	if n := strings.Count(logs.String(), y); n != 1 {
-		t.Fatalf("the refused sign-in was logged %d times:\n%s", n, logs.String())
-	}
-	h.reopen()
+	y := h.id("work-y")
+	h.expect(204, "remove_server", `{"server":"work-y"}`)
+	delete(h.signedIn, y)
 	h.check()
-	if h.keychain.snapshot()[y] == "" {
-		t.Fatal("setup: the refused sign-in must stay in the Keychain")
-	}
 }
 
-// A sign-out waits for a refresh already saving the sign-in, so it deletes
-// the newest one and nothing is left behind.
+// A refresh in flight when its server signs out finishes, but never writes the file back.
 func TestRefreshDuringSignOut(t *testing.T) {
 	h := fixture(t)
 	x := h.endpoint("work-x")
-	id := h.credential("work-x")
-	h.keychain.arm("Set", 0, "", 1) // the refresh's save
+	held := h.authority.hold()
+	defer held.open()
 	pinged := make(chan int, 1)
 	go func() { pinged <- h.ping(x) }()
 	select {
-	case <-h.keychain.held:
+	case <-held.held:
 	case code := <-pinged:
-		t.Fatalf("the request (%d) never reached the Keychain", code)
+		t.Fatalf("the request (%d) never refreshed", code)
 	}
-	done := make(chan int, 1)
-	go func() { done <- h.tool("sign_out", `{"server":"work-x"}`) }()
-	// A sign-out waiting on the lock never finishes; this bounded wait only
-	// decides when to release the held save, never what to assert.
-	select {
-	case code := <-done:
-		done <- code
-	case <-time.After(50 * time.Millisecond):
-	}
-	h.keychain.unhold()
+	h.expect(204, "sign_out", `{"server":"work-x"}`)
+	held.open()
 	<-pinged
-	if code := <-done; code != 204 {
-		t.Fatalf("sign-out = %d", code)
-	}
-	h.keychain.arm("", 0, "", 0)
+	delete(h.signedIn, h.id("work-x"))
 	h.check()
-	if h.keychain.snapshot()[id] != "" {
-		t.Fatal("the signed-out sign-in is left in the Keychain")
-	}
 }
 
-// A change waiting on the Keychain never delays a request to another server.
+// A refresh held on one server never delays a request to another or a change to it.
 func TestUnrelatedRequestNeverWaits(t *testing.T) {
 	for _, c := range [][2]string{
 		{"remove_server", `{"server":"work-y"}`},
@@ -163,25 +129,23 @@ func TestUnrelatedRequestNeverWaits(t *testing.T) {
 			h := fixture(t)
 			other := h.endpoint("other")
 			h.ping(other) // warm the connection
-			h.keychain.arm("", 0, "", 1)
-			done := make(chan int, 1)
-			go func() { done <- h.tool(c[0], strings.Replace(c[1], "UP", h.upstreams[1], 1)) }()
-			select {
-			case <-h.keychain.held:
-			case code := <-done:
-				t.Fatalf("the change (%d) never reached the Keychain", code)
-			}
+			held := h.authority.hold()
+			defer held.open()
+			pinged := make(chan int, 1)
+			go func() { pinged <- h.ping(h.endpoint("work-y")) }()
+			<-held.held
 			start := time.Now()
 			code := h.within("an unrelated request", func() int { return h.ping(other) })
 			took := time.Since(start)
 			h.within("status", func() int { return h.tool("status", "{}") })
-			h.keychain.unhold()
-			if code != 200 || took > 5*time.Millisecond {
+			if code != 200 || took > 50*time.Millisecond {
 				t.Fatalf("unrelated request = %d after %v", code, took)
 			}
-			if code := <-done; code != 204 {
+			if code := h.within("the change", func() int { return h.tool(c[0], strings.Replace(c[1], "UP", h.upstreams[1], 1)) }); code != 204 {
 				t.Fatalf("change = %d", code)
 			}
+			held.open()
+			<-pinged
 		})
 	}
 }

@@ -15,7 +15,6 @@ import (
 func TestRemoveProfileKeepsServer(t *testing.T) {
 	r := newRig(t, 1, false)
 	r.login("work")
-	credential := r.key("work")
 	pasted := r.endpoint("work")
 	if status, body := r.tool("remove_profile", `{"profile":"work"}`); status != http.StatusOK {
 		t.Fatalf("delete profile: %d %s", status, body)
@@ -29,7 +28,7 @@ func TestRemoveProfileKeepsServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := cfg.Server(serverName("work"))
-		if s == nil || len(cfg.ProfilesOf(s)) != 0 || s.Credential != credential || cfg.Endpoint(s) != "http://"+cfg.Listen+pasted {
+		if s == nil || len(cfg.ProfilesOf(s)) != 0 || cfg.Endpoint(s) != "http://"+cfg.Listen+pasted {
 			t.Fatalf("server after profile delete (restart=%t): %+v", restart, cfg.Servers)
 		}
 		for _, endpoint := range []string{pasted} {

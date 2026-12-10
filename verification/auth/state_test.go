@@ -8,7 +8,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
-// Sign-ins live in the state: signing in, refreshing, signing out and
+// Sign-ins are files in the state folder: signing in, refreshing, signing out and
 // restarting never change a byte of the config file.
 func TestSignInsNeverWriteConfig(t *testing.T) {
 	r := newRig(t, 1, false)
@@ -21,10 +21,6 @@ func TestSignInsNeverWriteConfig(t *testing.T) {
 	if err := os.WriteFile(r.path, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := config.StateDir(r.path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	same := func(when string) {
 		t.Helper()
 		if after, _ := os.ReadFile(r.path); string(after) != string(before) {
@@ -33,12 +29,9 @@ func TestSignInsNeverWriteConfig(t *testing.T) {
 	}
 	signedIn := func(when string, want bool) {
 		t.Helper()
-		st, err := config.ReadState(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if id := st.Credentials[r.cfg.Server(serverName("work")).ID]; (id != "") != want || id != r.key("work") {
-			t.Fatalf("%s: state = %v", when, st.Credentials)
+		_, err := os.Stat(filepath.Join(config.Sessions(r.path), r.key("work")))
+		if (err == nil) != want {
+			t.Fatalf("%s: session file %v", when, err)
 		}
 	}
 	r.login("work")
@@ -63,7 +56,4 @@ func TestSignInsNeverWriteConfig(t *testing.T) {
 	signedIn("sign-out", false)
 	r.restart()
 	same("restart after sign-out")
-	if _, err := os.Stat(filepath.Join(dir, "state.json")); err != nil {
-		t.Fatal(err)
-	}
 }

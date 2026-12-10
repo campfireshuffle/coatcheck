@@ -103,36 +103,35 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 64 source mutations through Go
-overlays (raw query passthrough, origin binding, persistence, logout fences,
-a new credential per sign-in, saving the session before the state refers to
-it, a sign-in or sign-out that rewrites the config over a hand edit, saving
-the running listen address instead of the file's, deleting a sign-in the state
-refused, cached status, refresh errors, routing by name, links to missing
+`python3 verification/auth/doctor.py` applies 65 source mutations through Go
+overlays (raw query passthrough, origin binding, persistence, a refresh after
+sign-out that writes the file back, a sign-in written in place instead of
+renamed, a sign-in saved after its server changed, an orphan file left
+reachable, a watcher that misses a save renamed over the config, a sign-out
+that rewrites the config, saving the running listen address instead of the
+file's, cached status, refresh errors, routing by name, links to missing
 servers, the registration metadata and more); each must fail its named test.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
 with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
 
 ### Config changes and sign-ins
 
-Proves that saving the state is the only commit point for a sign-in: a
-server is signed in exactly when the saved state names its credential,
-every credential named belongs to that server, and nothing else is
-reachable. A seeded fuzzer drives one in-process server through additions,
-removals, URL changes, profile changes and links (which must keep the sign-in), duplicates, sign-outs, profile removals, servers dropped from
-the file by hand, restarts with and
-without signing in again, sign-ins that never committed, and proxy requests
-that refresh tokens. A scripted Keychain holds one call while requests and
-status reads run alongside, fails one call, and refuses to delete one item for
-several steps. After every step, the config and state on disk, the config in
-memory, the Keychain, the status tool and a strict token server must agree; no
-Keychain failure may fail a change, a saved change deletes the sessions it
-dropped, including those of servers dropped by hand, nothing else is ever
-deleted, and only a change to what the config declares rewrites its file. Further tests point a server away and back
-while the Keychain refuses to delete its sign-in, keep one item undeletable
-across changes and restarts, sign out during a refresh, and check that a
-request to another server never waits on a change. A server test checks that
-another config sharing the Keychain never signs this one out.
+Proves that a sign-in is its file: a server is signed in exactly when
+`sessions/<server id>` exists, that file belongs to that server and holds its
+newest refresh token, and no other file is kept. A seeded fuzzer drives one
+in-process server through additions, removals, URL changes, profile changes
+and links (which must keep the sign-in), duplicates, sign-outs, profile
+removals, servers dropped from the file by hand, restarts that sign in again,
+leave an orphan file or cannot read the Keychain, and proxy requests that
+refresh tokens. A change may run while a refresh of its server is held at the
+token endpoint, while other requests and status reads run, and while the
+config folder or the session files cannot be written. After every step the
+config on disk and in memory, the files, the status tool and a strict token
+server must agree; a refused file write may fail a change but never leave it
+half done, and a change that declares nothing new never rewrites the config.
+Further tests point a server away and back across restarts, keep a file
+undeletable, sign out during a refresh, and check that a held refresh never
+delays another server or a change.
 
 ```sh
 verification/concurrency/run.sh -v
@@ -140,11 +139,11 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` keeps the reference on sign-out, signs out
-on a profile change, fails a change when a delete fails, deletes before the save,
-deletes sessions the change kept, deletes servers with their profile, rewrites
-the config on a sign-out, drops sign-ins from the saved state, and drops the
-per-item lock; each must fail. Run fresh seeds for a while with
+verification/concurrency/doctor.py` keeps the file on sign-out, lets a refresh
+write back after a sign-out or a removal, signs out on every change, keeps the
+sign-in of a server moved to another origin, skips the sign-out before a
+removal, keeps orphan and removed servers' files, deletes servers with their
+profile, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance

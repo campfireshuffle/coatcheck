@@ -294,14 +294,13 @@ func profileName(i int) string { return []string{"work", "personal", "third"}[i]
 // serverName names profile p's server; every one points at the same upstream.
 func serverName(p string) string { return "x-" + p }
 
-// key names the Keychain item the saved state refers to for profile p's server.
+// key is the ID of profile p's server, which names its sign-in.
 func (r *rig) key(p string) string {
-	cfg, err := config.Load(r.path)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return cfg.Server(serverName(p)).Credential
+	return r.cfg.Server(serverName(p)).ID
 }
+
+// store is the rig's sign-ins.
+func (r *rig) store() *vault.Store { return vault.NewStore(config.Sessions(r.path)) }
 
 // endpoint addresses profile p's server by ID, as the daemon does.
 func (r *rig) endpoint(p string) string {
@@ -461,18 +460,9 @@ func (r *rig) loginReference(p string) {
 	r.expectedLogins[p]++
 }
 
-// commit stores s under a new credential and refers p's server to it, as sign-in does.
+// commit saves s as p's server's sign-in, as sign-in does.
 func (r *rig) commit(p string, s *vault.Session) {
-	id := vault.NewID()
-	if err := vault.Save(id, s); err != nil {
-		r.t.Fatal(err)
-	}
-	cfg, err := config.Load(r.path)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	cfg.Server(serverName(p)).Credential = id
-	if err := cfg.Save(r.path); err != nil {
+	if err := r.store().Save(r.key(p), s); err != nil {
 		r.t.Fatal(err)
 	}
 	r.restart()
@@ -549,7 +539,7 @@ func (r *rig) direct(p string) (int, string) {
 			return resp.StatusCode, "reference refresh failed: " + tok.Error
 		}
 		s.Token = &oauth2.Token{AccessToken: tok.Access, RefreshToken: tok.Refresh, TokenType: "Bearer"}
-		_ = vault.Save(r.key(p), s)
+		_ = r.store().Save(r.key(p), s)
 		req.Header.Set("Authorization", "Bearer "+tok.Access)
 	}
 	resp, err := r.client.Do(req)
@@ -580,7 +570,7 @@ func (r *rig) check() []string {
 		if r.a.signins[p] != r.expectedLogins[p] {
 			issues = append(issues, "P1 unexpected second sign-in for "+p)
 		}
-		s, err := vault.Load(r.key(p))
+		s, err := r.store().Load(r.key(p))
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -679,16 +669,13 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 	r := newRig(t, 1, false)
 	var manager *auth.Manager
 	callback := listen(t, 18103, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { manager.Callback(w, q) }))
-	manager = auth.NewManager(callback.URL + "/v1/oauth/callback")
+	store := r.store()
+	manager = auth.NewManager(callback.URL+"/v1/oauth/callback", store)
 	ctx, cancel := context.WithCancel(context.Background())
 	upstream := r.up.URL + "/work/mcp"
-	var id string
-	commit := func(got string) error {
-		id = got
-		manager.Configure(map[string]string{id: upstream})
-		return nil
-	}
-	if err := manager.Login(ctx, upstream, commit); err != nil {
+	id := r.key("work")
+	manager.Configure(map[string]string{id: upstream})
+	if err := manager.Login(ctx, id, upstream); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
@@ -705,11 +692,11 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 		r.a.mu.Lock()
 		latest := r.a.latest["work"]
 		r.a.mu.Unlock()
-		stored, err := vault.Load(id)
+		stored, err := store.Load(id)
 		if err != nil || stored == nil || stored.Token.RefreshToken != latest || tok.RefreshToken != latest {
 			t.Fatalf("P3 refresh persistence step=%d err=%v", step, err)
 		}
-		manager = auth.NewManager(callback.URL + "/v1/oauth/callback")
+		manager = auth.NewManager(callback.URL+"/v1/oauth/callback", store)
 		manager.Configure(map[string]string{id: upstream})
 	}
 }
@@ -777,13 +764,13 @@ func TestOracleMutants(t *testing.T) {
 			switch mutant {
 			case "P1":
 				// Mutant drops a valid session without a user logout.
-				if err := vault.Delete(r.key("work")); err != nil {
+				if err := r.store().Delete(r.key("work")); err != nil {
 					t.Fatal(err)
 				}
 				r.restart()
 				issues = append(issues, r.requests([]string{"work"})...)
 			case "P2":
-				s, _ := vault.Load(r.key("work"))
+				s, _ := r.store().Load(r.key("work"))
 				for i := 0; i < 2; i++ {
 					resp, err := r.client.PostForm(s.TokenURL, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.Token.RefreshToken}, "client_id": {s.ClientID}})
 					if err != nil {
@@ -793,13 +780,13 @@ func TestOracleMutants(t *testing.T) {
 					resp.Body.Close()
 				}
 			case "P3":
-				stale, _ := vault.Load(r.key("work"))
+				stale, _ := r.store().Load(r.key("work"))
 				assertClean(t, "mutant refresh", r.requests([]string{"work"}))
-				if err := vault.Save(r.key("work"), stale); err != nil {
+				if err := r.store().Save(r.key("work"), stale); err != nil {
 					t.Fatal(err)
 				}
 			case "P4":
-				s, _ := vault.Load(r.key("work"))
+				s, _ := r.store().Load(r.key("work"))
 				r.observations = append(r.observations, "response Authorization: Bearer "+s.Token.AccessToken)
 			case "P4-header":
 				req, _ := http.NewRequest("POST", r.up.URL+"/work/mcp", nil)
@@ -810,7 +797,7 @@ func TestOracleMutants(t *testing.T) {
 				}
 				resp.Body.Close()
 			case "P5":
-				s, _ := vault.Load(r.key("personal"))
+				s, _ := r.store().Load(r.key("personal"))
 				req, _ := http.NewRequest("POST", r.up.URL+"/work/mcp", nil)
 				req.Header.Set("Authorization", "Bearer "+s.Token.AccessToken)
 				resp, err := r.client.Do(req)
