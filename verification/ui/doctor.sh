@@ -68,7 +68,7 @@ elif case == 'sidebar':
     mutate('AppSidebar.tsx', 'import { CircleDashedIcon, ', 'import { ')
 elif case == 'profile-menu':
     # A profile's menu has no Delete.
-    mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
+    mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" disabled={locked} onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
     mutate('AppSidebar.tsx', 'SettingsIcon, Trash2Icon }', 'SettingsIcon }')
     mutate('AppSidebar.tsx', "import { defer } from '@/store'\n", '')
 elif case == 'context-menu':
@@ -77,7 +77,7 @@ elif case == 'context-menu':
     mutate('AppSidebar.tsx', 'ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger', 'ContextMenuContent, ContextMenuTrigger')
 elif case == 'row-menu':
     # A row's menu has no Duplicate.
-    mutate('Grid.tsx', "          <DropdownMenuItem onSelect={() => duplicate(server)}>\n            <CopyPlusIcon aria-hidden /> Duplicate\n          </DropdownMenuItem>\n", '')
+    mutate('Grid.tsx', "          <DropdownMenuItem disabled={locked} onSelect={() => duplicate(server)}>\n            <CopyPlusIcon aria-hidden /> Duplicate\n          </DropdownMenuItem>\n", '')
     mutate('Grid.tsx', '  CopyPlusIcon,\n', '')
     mutate('Grid.tsx', 'import { defer, duplicate, named, setProfiles }', 'import { defer, named, setProfiles }')
 elif case == 'tag-menu':
@@ -145,7 +145,7 @@ elif case == 'contrast-row':
     # A selected row's secondary text keeps its colour on the darker row.
     mutate('index.css', '[data-slot="table-row"][data-state="selected"] .text-muted-foreground', '[data-slot="table-row"][data-state="gone"] .text-muted-foreground')
 elif case == 'contrast-delete':
-    mutate('Grid.tsx', 'variant="ghost"\n        aria-label="Delete"\n        className="text-destructive hover:bg-destructive/10 hover:text-destructive"', 'variant="destructive"\n        aria-label="Delete"')
+    mutate('Grid.tsx', 'variant="ghost"\n        aria-label="Delete"\n        disabled={locked}\n        className="text-destructive hover:bg-destructive/10 hover:text-destructive"', 'variant="destructive"\n        aria-label="Delete"\n        disabled={locked}')
 elif case == 'export-header':
     mutate('App.tsx', 'copyMCP(listed)', 'copyMCP(listed.slice(1))')
 elif case == 'export-profile':
