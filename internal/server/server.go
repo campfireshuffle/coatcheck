@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -319,9 +318,6 @@ func (s *Server) mutate(change func(*config.Config) error) error {
 	defer s.commit.Unlock()
 	current := s.config()
 	cfg, err := config.Reread(s.configPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return config.Missing(s.configPath)
-	}
 	if err != nil {
 		return err
 	}

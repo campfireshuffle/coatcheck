@@ -130,20 +130,22 @@ func Read(path string) (*Config, error) {
 	return cfg, err
 }
 
-// Missing is the refusal while the config file is missing or a symlink to nothing.
-func Missing(path string) error {
-	return fmt.Errorf("%s is missing; restore it first", filepath.Base(path))
-}
+// missing is the refusal while the config file is missing or a symlink to
+// nothing. It is an os.ErrNotExist.
+type missing struct{ path string }
+
+func (e missing) Error() string { return filepath.Base(e.path) + " is missing; restore it first" }
+func (e missing) Unwrap() error { return os.ErrNotExist }
 
 // Reread is Read for a running daemon: a missing file, or a symlink to one,
-// is an error, not an empty config.
+// is an error that says so, not an empty config.
 func Reread(path string) (*Config, error) {
 	cfg := &Config{Listen: DefaultListen}
 	meta, err := toml.DecodeFile(path, cfg)
 	var syntax toml.ParseError
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return nil, err
+		return nil, missing{path}
 	case errors.As(err, &syntax):
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	case err != nil:

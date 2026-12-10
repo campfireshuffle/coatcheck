@@ -167,7 +167,7 @@ func listen() (string, error) {
 	}
 	cfg, err := config.Reread(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", missing(path)
+		return "", missing(path, err)
 	}
 	if err != nil {
 		return "", err
@@ -177,7 +177,7 @@ func listen() (string, error) {
 
 // missing explains a config file that is not there: before the first serve
 // there is none, and nothing listens on the default address.
-func missing(path string) error {
+func missing(path string, refusal error) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		conn, err := net.DialTimeout("tcp", defaultListen, time.Second)
 		if err != nil {
@@ -185,7 +185,7 @@ func missing(path string) error {
 		}
 		conn.Close()
 	}
-	return config.Missing(path)
+	return refusal
 }
 
 // defaultListen is replaced in tests.

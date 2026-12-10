@@ -160,7 +160,7 @@ func TestWatchKeepsConfigWhenTheFileGoes(t *testing.T) {
 				t.Fatal(err)
 			}
 			reload(t, reloads)
-			if s.config().Server("work") == nil || s.statusData().ConfigError == "" || !signedIn(t, path, workSrvID) {
+			if s.config().Server("work") == nil || s.statusData().ConfigError != "config.toml is missing; restore it first" || !signedIn(t, path, workSrvID) {
 				t.Fatalf("gone: running %v, error %q", s.config().Servers, s.statusData().ConfigError)
 			}
 			if err := os.Rename(target+".bak", target); err != nil {
