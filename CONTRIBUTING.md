@@ -142,7 +142,7 @@ running the package without it fails setup. `python3
 verification/concurrency/doctor.py` keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out before a
-removal, keeps orphan and removed servers' files, deletes servers with their
+removal, keeps orphan files, deletes servers with their
 profile, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 

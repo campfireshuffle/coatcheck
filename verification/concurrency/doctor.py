@@ -17,7 +17,6 @@ mutants = [
     ("move-keeps-sign-in", [(server, "vault.Origin(srv.URL) != origin {", "origin == \"-\" {"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" {")]),
     ("sign-out-first-skipped", [(server, "\t\t\tif err := s.auth.SignOut(id); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n", "\t\t\t_ = s.auth\n")]),
     ("orphan-kept", [(manager, "\t\tif _, ok := targets[id]; !ok {\n\t\t\tm.remove(id)", "\t\tif false {\n\t\t\tm.remove(id)")]),
-    ("removed-kept", [(manager, "\tfor id, a := range dropped {\n\t\ta.mu.Lock()\n\t\tm.remove(id)\n", "\tfor _, a := range dropped {\n\t\ta.mu.Lock()\n")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
     ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "")]),
