@@ -335,7 +335,7 @@ same-name entry and says so, keeps everything else byte for byte, treats every n
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. The tests are in
-`cmd/coatcheck`; the doctor applies 22 source mutations to `export.go`, each
+`cmd/coatcheck`; the doctor applies 23 source mutations to `export.go`, each
 of which must fail its test.
 
 ```sh
