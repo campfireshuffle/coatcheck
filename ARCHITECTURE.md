@@ -165,7 +165,7 @@ For a URL server the proxy:
    without its `WWW-Authenticate` challenge. That token's next refresh waits
    30 seconds, doubling up to 30 minutes, and `status` shows "server
    rejected a renewed token" until the upstream takes a token. The sign-in
-   stays: a 401 never ends it.
+   stays: a 401 never ends it (see the states below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -190,6 +190,26 @@ Only these end a sign-in until the next one:
 `status` shows the server signed out with that reason, and the 503 says it too.
 Neither the token endpoint nor the upstream is asked again. The file stays,
 marked with the reason, so a restart keeps it.
+
+Each sign-in is in one of four states, and moves only along the
+`transitions` table in `internal/auth/health.go`:
+
+```mermaid
+stateDiagram-v2
+  working --> unproven: renewed after a 401
+  unproven --> working: upstream takes it
+  working --> backingOff: rejected, no refresh token, or token endpoint down
+  unproven --> backingOff: upstream rejects the renewed token
+  backingOff --> unproven: renewed after the wait
+  backingOff --> working: upstream takes a token
+  working --> ended: refresh refused
+  unproven --> ended: refresh refused
+  backingOff --> ended: refresh refused
+```
+
+A token refreshed on expiry puts any state but ended back to working.
+`status` shows working and unproven as signed in. Only ended is saved, and
+only a sign-in leaves it.
 
 Each call is recorded in a bounded in-memory activity log. On `initialize`
 it also records `clientInfo.name`, which `status` shows as recent clients.
@@ -228,7 +248,9 @@ to 45 seconds, for the code exchange and the saved session, then says
   server to an origin its file is not for (or to a skills folder), save the
   config first and then sign it out, since a token is bound to the origin
   that issued it. Moving a server back to its file's origin, after a hand
-  edit moved it away, keeps the sign-in.
+  edit moved it away, keeps the sign-in. What a change signs out follows
+  only from the config file as read and as saved, never from the running
+  config.
   If the config cannot be saved, the change is refused and nothing changes.
   If the file then cannot be removed, the change stands and its result says
   "the old sign-in could not be removed". That file is never read or sent:
@@ -412,8 +434,9 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 - **Locks.** `Server.commit` orders config changes and reloads; `Server.mu`
   guards the running config and its maps; `signInsMu` the running sign-ins.
   In `auth`, `Manager.mu` guards the accounts, each account's lock orders its
-  file writes against a sign-out, and `savingSource.mu` runs one refresh at
-  a time, so a forced refresh happens once for a rejected token. The vault's
+  file writes against a sign-out, and `savingSource.mu` runs one refresh and
+  one state change at a time, so a forced refresh happens once for a
+  rejected token. The vault's
   lock reads the Keychain key once but retries after a failure, which
   `sync.Once` cannot. The activity log's guards its ring.
 
