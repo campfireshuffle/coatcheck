@@ -19,9 +19,12 @@ mutants = [
     ("drop-deletes", [(manager, "\t\t\tdelete(m.accounts, id)", "\t\t\tdelete(m.accounts, id)\n\t\t\tm.store.Delete(id)")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
-    ("upstream-401-ends", [(health, "refused: ended, rejected: backingOff}", "refused: ended, rejected: ended}")]),
-    ("renewed-401-ends", [(health, "accepted: working, rejected: backingOff},", "accepted: working, rejected: ended},")]),
-    ("rejecting-never-recovers", [(health, "refused: ended, accepted: working},", "refused: ended},")]),
+    ("upstream-401-ends", [(health, "refused: {ended, same}, rejected: {backingOff, same},", "refused: {ended, same}, rejected: {ended, same},")]),
+    ("renewed-401-ends", [(health, "accepted: {working, resets}, rejected: {backingOff, same},", "accepted: {working, resets}, rejected: {ended, same},")]),
+    ("rejecting-never-recovers", [(health, "refused: {ended, same}, accepted: {working, same},", "refused: {ended, same},")]),
+    ("401-renews-every-time", [(source, "case time.Now().Before(s.retryAt):", "case false:")]),
+    ("accept-resets-wait", [(health, "\tcase resets:\n\t\ts.wait = 0", "\tcase resets:\n\t\ts.wait, s.retryAt = 0, time.Time{}")]),
+    ("wait-only-backing-off", [(source, "case time.Now().Before(s.retryAt):", "case s.health.phase == backingOff && time.Now().Before(s.retryAt):")]),
     ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "\t_ = rewrite\n")]),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]

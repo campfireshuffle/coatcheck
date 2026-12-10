@@ -113,11 +113,13 @@ func (g *gate) open() { g.once.Do(func() { close(g.release) }) }
 type authority struct {
 	mu     sync.Mutex
 	seq    int
-	latest map[string]string // grant -> newest refresh token
-	owner  map[string]string // refresh token -> grant
-	access map[string]string // access token -> origin
-	grant  map[string]string // access token -> grant
-	reject map[string]int    // grant -> how many more calls the upstream rejects
+	latest map[string]string      // grant -> newest refresh token
+	owner  map[string]string      // refresh token -> grant
+	access map[string]string      // access token -> origin
+	grant  map[string]string      // access token -> grant
+	reject map[string]int         // grant -> how many more calls the upstream rejects
+	expiry map[string]time.Time   // grant -> when its newest access token expires
+	renews map[string][]time.Time // grant -> refreshes of a token that had not expired, since the daemon started
 	reused []string
 	gate   *gate // the next token request waits on it
 	mixed  bool
@@ -131,7 +133,8 @@ func (a *authority) issue(grant, origin string) *oauth2.Token {
 	if a.mixed && a.seq%2 == 0 {
 		life = time.Hour
 	}
-	return &oauth2.Token{AccessToken: at, RefreshToken: rt, TokenType: "Bearer", Expiry: time.Now().Add(life)}
+	a.expiry[grant] = time.Now().Add(life)
+	return &oauth2.Token{AccessToken: at, RefreshToken: rt, TokenType: "Bearer", Expiry: a.expiry[grant]}
 }
 
 // session signs server id in to origin as a new grant, which it returns.
@@ -181,6 +184,9 @@ func (a *authority) upstream(t *testing.T) string {
 				fmt.Fprint(w, `{"error":"invalid_grant"}`)
 				return
 			}
+			if time.Until(a.expiry[grant]) > time.Minute {
+				a.renews[grant] = append(a.renews[grant], time.Now()) // only a 401 renews such a token
+			}
 			tok := a.issue(grant, origin)
 			json.NewEncoder(w).Encode(map[string]any{"access_token": tok.AccessToken, "refresh_token": tok.RefreshToken, "token_type": "Bearer", "expires_in": int(time.Until(tok.Expiry).Round(time.Second).Seconds())})
 		case "/mcp":
@@ -227,7 +233,7 @@ func newHarness(t *testing.T, seed int64) *harness {
 		rng:       rand.New(rand.NewSource(seed)),
 		path:      filepath.Join(t.TempDir(), "config.toml"),
 		keychain:  &keychain{items: map[string]string{}},
-		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}, grant: map[string]string{}, reject: map[string]int{}},
+		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}, grant: map[string]string{}, reject: map[string]int{}, expiry: map[string]time.Time{}, renews: map[string][]time.Time{}},
 		signedIn:  map[string]string{},
 		kept:      map[string]bool{},
 	}
@@ -368,6 +374,9 @@ func (h *harness) restart() {
 
 // reopen starts a new daemon on the same config, files and Keychain.
 func (h *harness) reopen() {
+	h.authority.mu.Lock()
+	clear(h.authority.renews)
+	h.authority.mu.Unlock()
 	h.handler = server.New(h.path, h.load(), nil).Handler()
 }
 
@@ -579,11 +588,12 @@ func (h *harness) step(i int) {
 	h.check()
 }
 
-// upstream401 has the upstream answer 401 to a signed-in server. A revoked
-// token is renewed and the call answered. A server that rejects the renewed
-// token too gets its 401 passed on, without its challenge, and status shows
-// the server not signed in until a token works again, which check asserts.
-// Neither ends the sign-in.
+// upstream401 has the upstream answer 401 to a signed-in server, then to
+// some of many calls at once. A revoked token is renewed and the call
+// answered. A server that rejects the renewed token too gets its 401 passed
+// on, without its challenge, and status shows the server not signed in
+// until a token works again, which check asserts. Neither ends the sign-in,
+// and a 401 renews at most once per wait, whatever other calls answer.
 func (h *harness) upstream401(i int) {
 	cfg := h.load()
 	var signed []*config.Server
@@ -598,7 +608,13 @@ func (h *harness) upstream401(i int) {
 	srv := signed[h.rng.Intn(len(signed))]
 	grant, path := h.signedIn[srv.ID], endpoint(cfg, srv)
 	a := h.authority
-	if h.rng.Intn(2) == 0 {
+	a.mu.Lock()
+	renews := a.renews[grant]
+	waiting := len(renews) > 0 && time.Since(renews[len(renews)-1]) < firstWait
+	a.mu.Unlock()
+	switch {
+	case waiting:
+	case h.rng.Intn(2) == 0:
 		h.note("%d revoke %s", i, srv.Name)
 		a.mu.Lock()
 		for at, g := range a.grant {
@@ -610,19 +626,56 @@ func (h *harness) upstream401(i int) {
 		if code := h.ping(path); code != http.StatusOK {
 			h.fail("%s answered %d after its token was revoked", srv.Name, code)
 		}
-		return
+	default:
+		h.note("%d upstream rejects %s", i, srv.Name)
+		a.mu.Lock()
+		a.reject[grant] = 2 // the call and its retry with the renewed token
+		a.mu.Unlock()
+		w := h.request("POST", path, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "" {
+			h.fail("%s answered %d, challenge %q, while the upstream rejects it", srv.Name, w.Code, w.Header().Get("WWW-Authenticate"))
+		}
+		for _, st := range h.status().Servers {
+			if st.ID == srv.ID && st.SignedIn {
+				h.fail("status shows %s signed in while the upstream rejects it", srv.Name)
+			}
+		}
 	}
-	h.note("%d upstream rejects %s", i, srv.Name)
+	calls := 2 + h.rng.Intn(20)
+	rejects := 1 + h.rng.Intn(calls) // every rejection meets a call
+	h.note("%d upstream rejects %d of %d calls to %s", i, rejects, calls, srv.Name)
 	a.mu.Lock()
-	a.reject[grant] = 2 // the call and its retry with the renewed token
+	a.reject[grant] = rejects
 	a.mu.Unlock()
-	w := h.request("POST", path, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
-	if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "" {
-		h.fail("%s answered %d, challenge %q, while the upstream rejects it", srv.Name, w.Code, w.Header().Get("WWW-Authenticate"))
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Go(func() {
+			w := h.request("POST", path, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+			if w.Code != http.StatusOK && (w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "") {
+				h.t.Errorf("%s answered %d, challenge %q", srv.Name, w.Code, w.Header().Get("WWW-Authenticate"))
+			}
+		})
 	}
-	for _, st := range h.status().Servers {
-		if st.ID == srv.ID && st.SignedIn {
-			h.fail("status shows %s signed in while the upstream rejects it", srv.Name)
+	h.within("calls the upstream rejects some of", func() int { wg.Wait(); return 0 })
+	if h.t.Failed() {
+		h.fail("a call failed")
+	}
+	h.renewedOncePerWait()
+}
+
+// firstWait is CoatCheck's shortest wait between renewals after a 401.
+const firstWait = 30 * time.Second
+
+// renewedOncePerWait asserts that no two renewals of a sign-in since the
+// daemon started are closer than the shortest wait.
+func (h *harness) renewedOncePerWait() {
+	h.authority.mu.Lock()
+	defer h.authority.mu.Unlock()
+	for grant, times := range h.authority.renews {
+		for i := 1; i < len(times); i++ {
+			if gap := times[i].Sub(times[i-1]); gap < firstWait {
+				h.fail("%s renewed %d times, %v apart", grant, len(times), gap)
+			}
 		}
 	}
 }
