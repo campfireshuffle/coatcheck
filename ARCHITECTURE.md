@@ -117,8 +117,9 @@ Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or its URL changes, coatcheck sends it an `initialize` without
 credentials: an MCP answer means Ready, an OAuth challenge means it needs a
 sign-in, and anything else marks it unavailable with the reason. Reading the
-status checks unavailable servers again. `set_server` waits up to 3 seconds for
-its check, then answers with `checking` set; the change is saved either way.
+status checks unavailable servers again. A `set_server` that adds a server or
+sets its URL waits up to 3 seconds for the check, then answers with `checking`
+set; the change is saved either way. Other changes don't wait.
 
 Each server has one endpoint:
 

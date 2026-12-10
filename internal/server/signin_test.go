@@ -136,6 +136,23 @@ func TestAddToHungUpstreamReplies(t *testing.T) {
 	if got.Name != "slow" || !got.Checking || got.Unavailable != "" {
 		t.Fatalf("set_server = %s", out)
 	}
+
+	// A change that keeps the URL has nothing to wait for.
+	checkWait = time.Hour
+	edited := make(chan json.RawMessage)
+	go func() {
+		out, _ := callTool(s.Handler(), "set_server", `{"server":"slow","profiles":["x"]}`)
+		edited <- out
+	}()
+	select {
+	case out = <-edited:
+	// The check itself gives up after 10 seconds.
+	case <-time.After(5 * time.Second):
+		t.Fatal("a profile change waited for the check")
+	}
+	if json.Unmarshal(out, &got); len(got.Profiles) != 1 {
+		t.Fatalf("set_server = %s", out)
+	}
 }
 
 // Only an upstream that answers as MCP needs no sign-in.

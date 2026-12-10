@@ -75,11 +75,15 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 	if err != nil {
 		return ServerStatus{}, err
 	}
-	// Status right after an add says whether the server needs a sign-in,
-	// unless the server is slow to say; the change is saved either way.
-	s.mu.RLock()
-	done := s.checking[rawURL]
-	s.mu.RUnlock()
+	// Status right after an add or a new URL says whether the server needs a
+	// sign-in, unless the server is slow to say; the change is saved either
+	// way. Other changes have nothing to wait for.
+	var done chan struct{}
+	if in.Server == "" || in.URL != "" {
+		s.mu.RLock()
+		done = s.checking[rawURL]
+		s.mu.RUnlock()
+	}
 	if done != nil {
 		wait := time.NewTimer(checkWait)
 		defer wait.Stop()
