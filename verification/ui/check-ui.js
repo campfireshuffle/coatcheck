@@ -142,9 +142,9 @@
     await focusReturned(trigger)
   }
 
-  // The sidebar: open as a sheet on a phone, always there on a desktop.
+  // The sidebar: a sheet on a phone, a panel the trigger hides on a desktop.
   const trigger = document.querySelector('[data-sidebar="trigger"]')
-  const phone = trigger && getComputedStyle(trigger).display !== 'none'
+  const phone = !document.querySelector('[data-slot="resizable-panel-group"]')
   const openSidebar = async () => {
     if (!phone || document.querySelector('[data-mobile="true"]')) return
     trigger.click()

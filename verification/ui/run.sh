@@ -126,7 +126,7 @@ layout='JSON.stringify({boundary: Boolean(document.querySelector("[data-error=gr
     return {name: row.dataset.profile, height: row.getBoundingClientRect().height, nameLeft: tile.nextElementSibling.getBoundingClientRect().left, inside}
   })})'
 # On a phone the sidebar is a sheet: open it before reading it.
-sheet='(async () => { const t = document.querySelector("[data-sidebar=trigger]"); if (t && getComputedStyle(t).display !== "none") { t.click();
+sheet='(async () => { const t = document.querySelector("[data-sidebar=trigger]"); if (t && !document.querySelector("[data-slot=resizable-panel-group]")) { t.click();
   for (let i = 0; i < 120 && !document.querySelector("[data-mobile=true] [data-profile]"); i++) await new Promise(requestAnimationFrame) }
   await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))) })()'
 # Text fields that a password manager would still fill: each must carry every opt-out.
@@ -175,18 +175,24 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-tags.js" > "$scratch/tags.json"
-    # Real pointer drags of relay: onto research adds the tag; from work with ⌥ held moves it.
-    for drag in add move; do
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-select.js" > "$scratch/select.json"
+    # Real pointer drags of relay: onto research adds the tag; from work with ⌥ held moves it;
+    # with demo selected too, both go.
+    for drag in add move multi; do
       ab open "$url" >/dev/null
       ab wait --text 'Sign in' >/dev/null
       if [[ $drag == move ]]; then ab click '[data-profile="work"] [data-sidebar="menu-button"]' >/dev/null; ab wait '[data-title]' >/dev/null; fi
+      if [[ $drag == multi ]]; then ab click '[aria-label="Select demo"]' >/dev/null; ab click '[aria-label="Select relay"]' >/dev/null; ab wait '[data-bar]' >/dev/null; fi
       ab eval --stdin < "$checks/check-drag.js" > "$scratch/drag-$drag-setup.json"
       ab mouse move $(python3 -c 'import json,sys; b=json.loads(json.load(open(sys.argv[1])))["from"]; print(b[0], b[1])' "$scratch/drag-$drag-setup.json") >/dev/null
       ab mouse down >/dev/null
       for step in 1 2 3 4 5 6 7 8; do
         ab mouse move $(python3 -c 'import json,sys; d=json.loads(json.load(open(sys.argv[1]))); a,b=d["from"],d["to"]; t=int(sys.argv[2])/8; print(round(a[0]+(b[0]-a[0])*t), round(a[1]+(b[1]-a[1])*t))' "$scratch/drag-$drag-setup.json" "$step") >/dev/null
       done
-      ab eval 'JSON.stringify({lifted: document.querySelector("[data-lifted]")?.getBoundingClientRect(), over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
+      ab eval 'JSON.stringify({lifted: document.querySelector("[data-lifted]")?.getBoundingClientRect(), count: document.querySelector("[data-lifted] [data-count]")?.textContent ?? null,
+        over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
       if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$drag.png" >/dev/null; fi
       if [[ $drag == move ]]; then ab keydown Alt >/dev/null; fi
       ab mouse up >/dev/null
@@ -196,6 +202,35 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-icon.js" > "$scratch/icon.json"
+    # Drag the sidebar's edge 80 px right with a real pointer, reload, hide it, reload, hide and show it.
+    # Each step reads the sidebar's width and whether it can take focus.
+    sidebar='JSON.stringify({width: document.querySelector("[data-slot=resizable-panel]#sidebar")?.getBoundingClientRect().width,
+      inert: document.querySelector("[data-slot=resizable-panel]#sidebar")?.inert, handle: (r => r && [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)])(document.querySelector("[data-slot=resizable-handle]")?.getBoundingClientRect())})'
+    # A toggle resizes the panel first; the sidebar turns inert on the render after.
+    agree='for (let i = 0, p = document.querySelector("#sidebar"); i < 60 && (p.getBoundingClientRect().width === 0) !== p.inert; i++) await new Promise(requestAnimationFrame)'
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval "$sidebar" > "$scratch/resize-0.json"
+    read -r x y < <(python3 -c 'import json,sys; print(*json.loads(json.load(open(sys.argv[1])))["handle"])' "$scratch/resize-0.json")
+    ab mouse move "$x" "$y" >/dev/null
+    ab mouse down >/dev/null
+    for step in 1 2 3 4; do ab mouse move "$((x + step * 20))" "$y" >/dev/null; done
+    ab mouse up >/dev/null
+    ab eval "$sidebar" > "$scratch/resize-1.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/resized.png" >/dev/null; fi
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval "$sidebar" > "$scratch/resize-2.json"
+    ab click 'header [data-sidebar="trigger"]' >/dev/null
+    ab eval "(async () => { $settle; $agree; return $sidebar })()" > "$scratch/resize-3.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval "$sidebar" > "$scratch/resize-4.json"
+    ab click 'header [data-sidebar="trigger"]' >/dev/null
+    ab eval "(async () => { $settle; $agree; return $sidebar })()" > "$scratch/resize-5.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/hidden.png" >/dev/null; fi
+    ab click 'header [data-sidebar="trigger"]' >/dev/null
+    ab eval "(async () => { $settle; $agree; return $sidebar })()" > "$scratch/resize-6.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab click '[aria-label="New profile"]' >/dev/null

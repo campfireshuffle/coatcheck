@@ -19,7 +19,7 @@
     await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
   }
   const key = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}))
-  const count = name => document.querySelector(`[data-profile="${name}"] [data-sidebar="menu-button"] span:last-child`)?.textContent
+  const count = name => document.querySelector(`[data-profile="${name}"] [data-sidebar="menu-badge"]`)?.textContent
   const openMenu = async name => {
     const trigger = await until(() => document.querySelector(`[aria-label="Actions for ${name}"]`))
     trigger.focus()

@@ -15,7 +15,7 @@
   const undoMs = 5000
   const button = name => document.querySelector(`[data-profile="${name}"] [data-sidebar="menu-button"]`)
   const noProfile = () => [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => b.textContent.includes('No profile'))
-  const count = el => el?.querySelector('span:last-child')?.textContent
+  const count = el => el?.querySelector('[data-sidebar="menu-badge"]')?.textContent
   const title = () => document.querySelector('[data-title]')?.textContent.trim()
   const deleteWork = async () => {
     const target = await until(() => button('work'))

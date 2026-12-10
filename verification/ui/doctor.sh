@@ -14,7 +14,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
-    drag-follow drag-a11y duplicate icon-field icon-open icon-stays-open settings \
+    drag-follow drag-a11y drag-multi select-all bar-profiles bar-sign-out bar-delete resize hide duplicate icon-field icon-open icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill fixed; do
@@ -89,7 +89,7 @@ elif case == 'tag-optimistic':
     mutate('store.ts', "queryClient.setQueryData<Status>(['status'], (status) =>", "queryClient.setQueryData<Status>(['later'], (status) =>")
 elif case == 'tag-quick':
     # Each tick starts from the profiles the row was drawn with, so a second quick tick drops the first.
-    mutate('store.ts', 'change(shown?.profiles ?? server.profiles)', 'change(server.profiles ?? shown?.profiles)')
+    mutate('store.ts', 'change(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)', 'change(server.profiles ?? shown?.find((s) => s.id === server.id)?.profiles)')
 elif case == 'tag-picker':
     # The dialog's picker ignores ticks.
     mutate('ServerDialog.tsx', 'onCheckedChange={(on) => onChange(on ? [...value, p.id] : value.filter((id) => id !== p.id))}', 'onCheckedChange={() => onChange(value)}')
@@ -110,7 +110,7 @@ elif case == 'undo-delete':
     mutate('App.tsx', 'status.profiles.filter((p) => !isDeleting(pending, p.id))', 'status.profiles.filter(() => isDeleting !== undefined)')
 elif case == 'drag-add':
     # A drop onto a profile does nothing.
-    mutate('App.tsx', 'if (!server.profiles.includes(to.id) || (from && from.id !== to.id)) void tag(server, to, from)', 'if (from === to) void tag(server, to, from)')
+    mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to, from)', 'if (from === to) void tag(changed, to, from)')
 elif case == 'drag-move':
     # Option is ignored: every drop adds.
     mutate('App.tsx', 'const from = alt.current ? profile : undefined', 'const from = alt.current && !alt ? profile : undefined')
@@ -121,6 +121,27 @@ elif case == 'drag-a11y':
     # dnd-kit's own accessibility makes every row a focusable button around its controls.
     mutate('App.tsx', '      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}\n', '')
     mutate('App.tsx', 'import { Accessibility, PointerSensor }', 'import { PointerSensor }')
+elif case == 'drag-multi':
+    # Dragging a selected row takes only that row.
+    mutate('App.tsx', 'setDrag({ servers: picked[server.id] ? chosen : [server] })', 'setDrag({ servers: picked[server.id] && !chosen ? chosen : [server] })')
+elif case == 'select-all':
+    # The header checkbox only ever clears.
+    mutate('Grid.tsx', 'onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}', 'onCheckedChange={() => table.toggleAllPageRowsSelected(false)}')
+elif case == 'bar-profiles':
+    # The bar's Profiles changes only the first selected server.
+    mutate('Grid.tsx', '    setProfiles(\n      servers,\n', '    setProfiles(\n      servers.slice(0, 1),\n')
+elif case == 'bar-sign-out':
+    # Sign out reaches one of the signed-in servers.
+    mutate('Grid.tsx', "defer('signOut', signedIn.map((s) => s.id), named(signedIn))", "defer('signOut', signedIn.slice(1).map((s) => s.id), named(signedIn))")
+elif case == 'bar-delete':
+    # Delete leaves the last selected server.
+    mutate('Grid.tsx', "defer('remove', servers.map((s) => s.id), label)", "defer('remove', servers.slice(0, -1).map((s) => s.id), label)")
+elif case == 'resize':
+    # The saved widths are never read back.
+    mutate('App.tsx', 'defaultLayout={layout.defaultLayout}', 'defaultLayout={undefined}')
+elif case == 'hide':
+    # The trigger only ever shows the sidebar.
+    mutate('App.tsx', 'onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}', 'onOpenChange={() => panel.current?.expand()}')
 elif case == 'duplicate':
     # Duplicate sends the server as a new one under its own name instead of copying it.
     mutate('store.ts', 'const copy = await api.duplicateServer(server.id)', 'const copy = await api.setServer(undefined, { name: server.name, url: server.url })')
@@ -263,6 +284,12 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != drag-move ]] || property=drag-move
     [[ $case_name != drag-follow ]] || property=drag-follow
     [[ $case_name != drag-a11y ]] || property=drag-a11y
+    [[ $case_name != drag-multi ]] || property=drag-multi
+    [[ $case_name != select-all ]] || property=select-all
+    [[ $case_name != bar-profiles ]] || property=bar-profiles
+    [[ $case_name != bar-sign-out && $case_name != bar-delete ]] || property=bar-actions
+    [[ $case_name != resize ]] || property=resize
+    [[ $case_name != hide ]] || property=hide
     [[ $case_name != duplicate ]] || property=duplicate
     [[ $case_name != icon-field && $case_name != icon-open && $case_name != icon-stays-open ]] || property=icon-control
     [[ $case_name != settings ]] || property=settings

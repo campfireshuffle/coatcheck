@@ -138,16 +138,40 @@ check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'tru
 check(tags["duplicated"] == [f'duplicate_server {{"server":"{IDS["sid"]}"}}'], f"duplicate: sent {tags['duplicated']}")
 check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) == sorted([IDS['pid'], IDS['rid'], IDS['wid']]),
       f"tag-quick: two ticks at once sent {tags['quick']}")
-# Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research; with ⌥ from work, one that moves it.
-for drag, profiles in (('add', [IDS['wid'], IDS['rid']]), ('move', [IDS['rid']])):
+# Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research; with ⌥ from work,
+# one that moves it; with demo selected too, a card counting two and one set_server for each.
+for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('move', [(IDS['lid'], [IDS['rid']])]),
+                   ('multi', [(IDS['sid'], [IDS['pid'], IDS['rid']]), (IDS['lid'], [IDS['wid'], IDS['rid']])])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
-    check(over["lifted"] and over["over"] == ['research'], f"drag-{drag}: during the drag {over}")
+    check(over["lifted"] and over["over"] == ['research'] and over["count"] == ('2' if drag == 'multi' else None), f"drag-{drag}: during the drag {over}")
     pointer, card = json.loads(json.loads((scratch / f"drag-{drag}-setup.json").read_text()))['to'], over["lifted"] or {}
     check(card.get('left', 1e9) <= pointer[0] <= card.get('right', -1) and card.get('top', 1e9) <= pointer[1] <= card.get('bottom', -1),
           f"drag-follow {drag}: the lifted card {card} is not under the pointer at {pointer}")
-    check(len(sent) == 1 and sent[0].startswith("set_server ")
-          and body(sent[0]) == {'server': IDS['lid'], 'profiles': profiles}, f"drag-{drag}: dropped and sent {sent}")
+    check(all(call.startswith("set_server ") for call in sent)
+          and [body(call) for call in sent] == [{'server': s, 'profiles': p} for s, p in want], f"drag-{drag}: dropped and sent {sent}")
+# Select all, a Shift range, and the action bar on demo, relay and solo.
+select = json.loads(json.loads((scratch / "select.json").read_text()))
+check(select["selectAll"] == {'rows': ['demo', 'docs', 'relay', 'solo'], 'header': 'true', 'bar': '4 selected', 'some': 'mixed', 'none': True},
+      f"select-all: {select['selectAll']}")
+check(select["range"] == ['demo', 'docs', 'relay'] and select["picked"] == ['demo', 'relay', 'solo'], f"select-range: {select['range']}, then {select['picked']}")
+oid = '01900000-0000-7000-8000-00000000b003'
+check(select["ticks"] == {'example': 'mixed', 'research': 'false', 'work': 'mixed'}
+      and [body(call) for call in select["tagged"]] == [{'server': IDS['sid'], 'profiles': [IDS['pid'], IDS['rid']]},
+                                                       {'server': IDS['lid'], 'profiles': [IDS['wid'], IDS['rid']]},
+                                                       {'server': oid, 'profiles': [IDS['rid']]}],
+      f"bar-profiles: offered {select['ticks']}, sent {select['tagged']}")
+check(select["hidden"] and select["cleared"] and select["after"] == sorted(
+          [f'remove_server {{"server":"{s}"}}' for s in (IDS['sid'], IDS['lid'], oid)] +
+          [f'sign_out {{"server":"{s}"}}' for s in (IDS['lid'], oid)]),
+      f"bar-actions: hidden {select['hidden']}, bar gone {select['cleared']}, then sent {select['after']}")
+# The sidebar's width survives a reload. Hidden, it takes no focus; it hides for the visit, and comes back at its width.
+resize = [json.loads(json.loads((scratch / f"resize-{step}.json").read_text())) for step in range(7)]
+widths = [round(r['width'] or 0) for r in resize]
+check(widths[1] - widths[0] >= 60 and abs(widths[2] - widths[1]) <= 1, f"resize: widths {widths}")
+shown = [r['width'] > 0 and not r['inert'] for r in resize]
+check(widths[3] == widths[5] == 0 and resize[3]['inert'] and resize[5]['inert'] and abs(widths[4] - widths[1]) <= 1
+      and abs(widths[6] - widths[1]) <= 1 and shown[4] and shown[6], f"hide: widths {widths}, inert {[r['inert'] for r in resize]}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.
 icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
