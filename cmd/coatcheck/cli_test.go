@@ -552,6 +552,8 @@ func TestMessagesNameTheServer(t *testing.T) {
 		{"sign-out --server skills", "skills: no sign-in needed\n"},
 		{"server edit --server " + id + " --url https://other.example/mcp", "changed linear\n  signed out: the URL is on another origin\n    next: coatcheck sign-in --server linear\n"},
 		{"server edit --server " + id + " --icon L", "changed linear\n"},
+		{"server edit --server " + id + " --icon L", "nothing to change\n"},
+		{"profile edit --profile " + profile, "nothing to change\n"},
 		{"sign-out --server " + id, "signed out of linear\n"},
 		{"server remove --server " + id, "removed linear\n"},
 		{"profile remove --profile " + profile, "removed work\n"},
@@ -559,6 +561,11 @@ func TestMessagesNameTheServer(t *testing.T) {
 		if out := mustCLI(t, strings.Fields(tc.args)...); out != tc.want {
 			t.Errorf("%s = %q, want %q", tc.args, out, tc.want)
 		}
+	}
+	// Saving a folder that lost its skills says it is unavailable.
+	os.RemoveAll(filepath.Join(folder, "hello"))
+	if out := mustCLI(t, "server", "edit", "--server", "skills", "--dir", folder); !strings.HasPrefix(out, "changed skills\n    no valid skill in ") {
+		t.Errorf("edit to an emptied folder = %q", out)
 	}
 }
 

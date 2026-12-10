@@ -165,6 +165,7 @@ type ServerStatus struct {
 	SignedIn    bool     `json:"signedIn"`
 	Available   bool     `json:"available,omitempty"` // usable without sign-in
 	Unavailable string   `json:"unavailable,omitempty"`
+	Checking    bool     `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in
 	// Skills the folder holds but does not serve, each as "folder: reason".
 	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
@@ -214,6 +215,7 @@ func (s *Server) statusData() Status {
 		view := ServerStatus{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv), Clients: names}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
+		view.Checking = !checked && s.checking[srv.URL] != nil
 		if failed, ok := s.failed[srv.ID]; ok && failed.url == srv.URL {
 			view.SignInError = failed.err
 		}

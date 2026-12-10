@@ -75,15 +75,25 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 	if err != nil {
 		return ServerStatus{}, err
 	}
-	// Status right after an add says whether the server needs a sign-in.
+	// Status right after an add says whether the server needs a sign-in,
+	// unless the server is slow to say; the change is saved either way.
 	s.mu.RLock()
 	done := s.checking[rawURL]
 	s.mu.RUnlock()
 	if done != nil {
-		<-done
+		wait := time.NewTimer(checkWait)
+		defer wait.Stop()
+		select {
+		case <-done:
+		case <-wait.C:
+		}
 	}
 	return s.view(id), nil
 }
+
+// checkWait bounds how long set_server waits for its check, well inside
+// the CLI's timeout. Tests shorten it.
+var checkWait = 3 * time.Second
 
 // duplicateServer copies a server, signed out, into the same profiles.
 func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) {

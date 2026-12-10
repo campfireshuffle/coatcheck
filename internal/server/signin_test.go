@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
@@ -113,6 +114,27 @@ func TestAddChecksUpstream(t *testing.T) {
 		if got := workServer(t, s); got.Available != tc.ready || got.Unavailable != tc.unavailable || got.SignedIn {
 			t.Fatalf("%s: membership = %+v", tc.url, got)
 		}
+	}
+}
+
+// Saving a server to an upstream that never answers replies before the
+// check ends, and says it is still checking.
+func TestAddToHungUpstreamReplies(t *testing.T) {
+	keyring.MockInit()
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer hung.Close()
+	defer close(release)
+	saved := checkWait
+	checkWait = 50 * time.Millisecond
+	t.Cleanup(func() { checkWait = saved })
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	s := New(path, cfg, nil)
+	out := mustTool(t, s.Handler(), "set_server", `{"name":"slow","url":"`+hung.URL+`/mcp"}`)
+	var got ServerStatus
+	json.Unmarshal(out, &got)
+	if got.Name != "slow" || !got.Checking || got.Unavailable != "" {
+		t.Fatalf("set_server = %s", out)
 	}
 }
 

@@ -427,6 +427,8 @@ func printServer(verb string, s server.ServerStatus) {
 	switch {
 	case s.Unavailable != "":
 		fmt.Printf("    %s\n", s.Unavailable)
+	case s.Checking:
+		fmt.Printf("    checking the server; see coatcheck status\n")
 	case !s.Available && !s.SignedIn:
 		fmt.Printf("    next: coatcheck sign-in --server %s\n", s.Name)
 	}
@@ -475,9 +477,17 @@ func (c serverEditCmd) Run(d *admin) error {
 	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
 		return err
 	}
+	before := find(st, c.Server)
+	if c.Dir == "" && before != nil && before.Name == s.Name && before.URL == s.URL && before.Dir == s.Dir && before.Icon == s.Icon && slices.Equal(before.Profiles, s.Profiles) {
+		fmt.Println("nothing to change")
+		return nil
+	}
 	fmt.Printf("changed %s\n", s.Name)
-	if before := find(st, c.Server); before != nil && before.SignedIn && !s.SignedIn && s.Dir == "" {
+	switch {
+	case before != nil && before.SignedIn && !s.SignedIn && s.Dir == "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
+	case s.Unavailable != "":
+		fmt.Printf("    %s\n", s.Unavailable)
 	}
 	return nil
 }
@@ -646,9 +656,17 @@ func (c profileEditCmd) Validate() error {
 }
 
 func (c profileEditCmd) Run(d *admin) error {
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
+		return err
+	}
 	var p config.Profile
 	if err := d.call("set_profile", c.SetProfileInput, &p); err != nil {
 		return err
+	}
+	if i := slices.IndexFunc(st.Profiles, func(q config.Profile) bool { return q.ID == c.Profile || q.Name == c.Profile }); i >= 0 && st.Profiles[i].Name == p.Name && st.Profiles[i].Icon == p.Icon {
+		fmt.Println("nothing to change")
+		return nil
 	}
 	fmt.Printf("changed %s\n", p.Name)
 	return nil
