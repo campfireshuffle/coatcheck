@@ -1,5 +1,5 @@
 // Tag demo with research from its row menu by keyboard alone, then Duplicate it. The sidebar
-// count changes at once, before the daemon answers.
+// count changes at once, before the daemon answers. Last, tick research and work in one go: both land.
 // Mutations are recorded and answered 204, so nothing reaches the daemon.
 (async () => {
   const sent = []
@@ -57,7 +57,17 @@
     const again = await openMenu('demo')
     ;[...again.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Duplicate')?.click()
     await until(() => sent.length > afterTag.length)
-    return JSON.stringify({before, after, checked, toast, sent: afterTag, duplicated: sent.slice(afterTag.length)})
+    const afterDuplicate = [...sent]
+    await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
+    const last = await openMenu('demo')
+    const lastSub = last.querySelector('[data-slot="dropdown-menu-sub-trigger"]')
+    lastSub.focus()
+    key(lastSub, 'ArrowRight')
+    const quick = await until(() => document.querySelector('[data-slot="dropdown-menu-sub-content"][data-state="open"]'))
+    await settle()
+    for (const name of ['research', 'work']) [...quick.querySelectorAll('[role="menuitemcheckbox"]')].find(el => el.textContent.trim().endsWith(name)).click()
+    await until(() => sent.length >= afterDuplicate.length + 2)
+    return JSON.stringify({before, after, checked, toast, sent: afterTag, duplicated: afterDuplicate.slice(afterTag.length), quick: sent.slice(afterDuplicate.length)})
   } finally {
     window.fetch = fetch
   }

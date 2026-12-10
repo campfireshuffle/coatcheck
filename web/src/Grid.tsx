@@ -210,7 +210,7 @@ function RowActions({ server }: { server: Server }) {
   const toggle = (p: Profile, on: boolean) =>
     setProfiles(
       server,
-      on ? [...server.profiles, p.id] : server.profiles.filter((id) => id !== p.id),
+      (profiles) => (on ? [...new Set([...profiles, p.id])] : profiles.filter((id) => id !== p.id)),
       on ? `Added ${server.name} to ${p.name}` : `Took ${server.name} out of ${p.name}`,
     )
   return (

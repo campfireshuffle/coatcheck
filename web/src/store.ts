@@ -8,12 +8,19 @@ export const queryClient = new QueryClient({ defaultOptions: { queries: { retry:
 
 export const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ['status'] })
 
+/** Profile changes reach the daemon one at a time, in the order they were made. */
+let saving = Promise.resolve()
+let unsaved = 0
+
 /**
- * Sets the server's profiles. The sidebar and the list change at once; a failed request puts
- * them back. `done` is the toast for success.
+ * Changes the server's profiles, starting from the latest ones shown, so quick changes build
+ * on each other. The sidebar and the list change at once; a failed request puts them back.
+ * `done` is the toast for success.
  */
-export async function setProfiles(server: Server, profiles: string[], done: string) {
+export async function setProfiles(server: Server, change: (profiles: string[]) => string[], done: string) {
   await queryClient.cancelQueries({ queryKey: ['status'] })
+  const shown = queryClient.getQueryData<Status>(['status'])?.servers.find((s) => s.id === server.id)
+  const profiles = change(shown?.profiles ?? server.profiles)
   queryClient.setQueryData<Status>(['status'], (status) =>
     status && {
       ...status,
@@ -24,20 +31,24 @@ export async function setProfiles(server: Server, profiles: string[], done: stri
       })),
     },
   )
-  try {
-    await api.setServer(server.id, specOf(server, profiles))
-    toast.success(done)
-  } catch (e) {
-    toast.error(describe(e, `change the profiles of ${server.name}`))
-  }
-  await refreshStatus()
+  unsaved++
+  saving = saving.then(async () => {
+    try {
+      await api.setServer(server.id, specOf(server, profiles))
+      toast.success(done)
+    } catch (e) {
+      toast.error(describe(e, `change the profiles of ${server.name}`))
+    }
+  })
+  await saving
+  // A status read between two saves would show the first without the second.
+  if (--unsaved === 0) await refreshStatus()
 }
 
 /** Adds the server to `to`; with `from`, takes it out of that one too, so it moves. */
 export function tag(server: Server, to: Profile, from?: Profile) {
-  const kept = server.profiles.filter((id) => id !== from?.id && id !== to.id)
   const verb = from && server.profiles.includes(from.id) ? `Moved ${server.name} to` : `Added ${server.name} to`
-  return setProfiles(server, [...kept, to.id], `${verb} ${to.name}`)
+  return setProfiles(server, (profiles) => [...profiles.filter((id) => id !== from?.id && id !== to.id), to.id], `${verb} ${to.name}`)
 }
 
 /** Adds a copy of the server in the same profiles, signed out, under the next free name. */

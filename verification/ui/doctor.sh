@@ -12,7 +12,7 @@ trap 'exit 1' HUP INT TERM
 start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit sub-hit \
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
-    selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic \
+    selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
     drag-follow drag-a11y duplicate icon-field icon-open icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
@@ -87,6 +87,9 @@ elif case == 'tag-keyboard':
 elif case == 'tag-optimistic':
     # The sidebar waits for the daemon before it counts the tag.
     mutate('store.ts', "queryClient.setQueryData<Status>(['status'], (status) =>", "queryClient.setQueryData<Status>(['later'], (status) =>")
+elif case == 'tag-quick':
+    # Each tick starts from the profiles the row was drawn with, so a second quick tick drops the first.
+    mutate('store.ts', 'change(shown?.profiles ?? server.profiles)', 'change(server.profiles ?? shown?.profiles)')
 elif case == 'tag-picker':
     # The dialog's picker ignores ticks.
     mutate('ServerDialog.tsx', 'onCheckedChange={(on) => onChange(on ? [...value, p.id] : value.filter((id) => id !== p.id))}', 'onCheckedChange={() => onChange(value)}')
@@ -113,7 +116,7 @@ elif case == 'drag-move':
     mutate('App.tsx', 'const from = alt.current ? profile : undefined', 'const from = alt.current && !alt ? profile : undefined')
 elif case == 'drag-follow':
     # The lifted card keeps its place in the row, so a row grabbed mid-way drags a card the pointer has left.
-    mutate('App.tsx', 'if (!shape) return transform', 'if (!shape || transform) return transform')
+    mutate('App.tsx', 'modifiers={[FollowPointer]}', 'modifiers={[FollowPointer].slice(1)}')
 elif case == 'drag-a11y':
     # dnd-kit's own accessibility makes every row a focusable button around its controls.
     mutate('App.tsx', '      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}\n', '')
@@ -251,6 +254,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != row-menu ]] || property=row-menu
     [[ $case_name != tag-menu ]] || property=tag-menu
     [[ $case_name != tag-keyboard && $case_name != tag-optimistic ]] || property=tag-keyboard
+    [[ $case_name != tag-quick ]] || property=tag-quick
     [[ $case_name != tag-picker* ]] || property=tag-picker
     [[ $case_name != icon-clip ]] || property='icon-clip [a-z]*/'
     [[ $case_name != undo-cancel && $case_name != undo-hide ]] || property=undo-remove

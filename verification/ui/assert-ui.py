@@ -136,6 +136,8 @@ check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'tru
       f"tag-keyboard: {tags}")
 check(len(tags["duplicated"]) == 1 and tags["duplicated"][0].startswith("PUT /v1/servers/demo-2 ")
       and body(tags["duplicated"][0]) == {**want, 'profiles': [IDS['pid']]}, f"duplicate: sent {tags['duplicated']}")
+check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) == sorted([IDS['pid'], IDS['rid'], IDS['wid']]),
+      f"tag-quick: two ticks at once sent {tags['quick']}")
 # Real pointer drags of relay onto research: a lifted card, research lit, one PUT that adds research; with ⌥ from work, one that moves it.
 for drag, profiles in (('add', [IDS['wid'], IDS['rid']]), ('move', [IDS['rid']])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
