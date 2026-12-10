@@ -18,6 +18,8 @@ globalThis.fetch = async (url, init = {}) => {
   else {
     calls.push({ url: String(url), method: init.method, header: headers.get('X-Coatcheck'), tool: message.params.name, args: message.params.arguments })
     result = answer(message.params)
+    if (result instanceof Response) return result
+    if (result.rpcError) return new Response(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: result.rpcError }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
@@ -176,8 +178,39 @@ await check('gone', 'a target that no longer exists says so', async () => {
     }))
 })
 
+// Only a request that got no answer reads as "not running"; a refusal keeps the daemon's words.
+const answering = async (reply, run) => {
+  answer = reply
+  try {
+    await run()
+  } finally {
+    answer = () => ({ content: [], structuredContent: { result: 'ok' } })
+  }
+}
+await check('refused', 'no answer is offline', () =>
+  answering(() => { throw new TypeError('fetch failed') }, () =>
+    assert.rejects(api.status(), (error) => {
+      assert.equal(error.kind, 'offline')
+      assert.match(describe(error, 'load'), /isn't running/)
+      return true
+    })))
+await check('refused', 'an HTTP 403 keeps its message', () =>
+  answering(() => new Response('forbidden origin', { status: 403 }), () =>
+    assert.rejects(api.status(), (error) => {
+      assert.equal(error.kind, 'refused')
+      assert.match(describe(error, 'load'), /^Couldn't load: .*forbidden origin$/)
+      return true
+    })))
+await check('refused', 'a JSON-RPC error keeps its message', () =>
+  answering(() => ({ rpcError: { code: -32602, message: 'unknown tool "nope"' } }), () =>
+    assert.rejects(api.status(), (error) => {
+      assert.equal(error.kind, 'refused')
+      assert.match(describe(error, 'load'), /unknown tool "nope"/)
+      return true
+    })))
+
 if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, sign-in-error, gone)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, sign-in-error, gone, refused)')

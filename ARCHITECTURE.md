@@ -228,7 +228,9 @@ arguments.
 
 The UI is a React app in `web/`, built by Vite and embedded with `go:embed`.
 It calls the admin tools through the official MCP TypeScript client, loaded
-apart from the page so it never delays the first paint.
+apart from the page so it never delays the first paint. A request that gets no
+answer reads as "CoatCheck isn't running"; an HTTP or JSON-RPC refusal shows
+the daemon's message.
 
 ```
 ┌───────────────┬──────────────────────────────────────┐

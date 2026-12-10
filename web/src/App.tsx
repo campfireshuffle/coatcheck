@@ -173,6 +173,7 @@ class GridBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 
 function Offline({ error, retrying }: { error: unknown; retrying: boolean }) {
   const offline = error instanceof ApiError && error.kind === 'offline'
+  const refused = error instanceof ApiError && error.kind === 'refused'
   return (
     <Empty className="border" role="alert">
       <EmptyHeader>
@@ -185,6 +186,8 @@ function Offline({ error, retrying }: { error: unknown; retrying: boolean }) {
             <>
               Start it with <code className="bg-muted rounded px-1 py-0.5 text-xs">coatcheck serve</code>, then retry.
             </>
+          ) : refused ? (
+            error.message
           ) : (
             'This page and the running CoatCheck may be different versions. Reload the page, or restart it.'
           )}

@@ -30,10 +30,13 @@ export type Profile = { id: string; name: string; icon: string; servers: string[
 
 export type Status = { listen: string; config: string; state: string; profiles: Profile[]; servers: Server[] }
 
-/** A tool's error keeps the daemon's validation message for field-level feedback. */
+/**
+ * offline: nothing answered. refused: the daemon turned the request away (an HTTP or
+ * JSON-RPC error). tool: a tool's error, with the daemon's validation message.
+ */
 export class ApiError extends Error {
-  readonly kind: 'offline' | 'tool' | 'shape'
-  constructor(kind: 'offline' | 'tool' | 'shape', message: string = kind) {
+  readonly kind: 'offline' | 'refused' | 'tool' | 'shape'
+  constructor(kind: ApiError['kind'], message: string = kind) {
     super(message)
     this.kind = kind
   }
@@ -77,9 +80,10 @@ async function call(name: string, args: Record<string, unknown> = {}, hiding = f
   try {
     keepalive = hiding
     result = await (await connect()).callTool({ name, arguments: args })
-  } catch {
+  } catch (e) {
     session = undefined
-    throw new ApiError('offline')
+    // fetch rejects with a TypeError only when the request never got an answer.
+    throw e instanceof TypeError ? new ApiError('offline') : new ApiError('refused', e instanceof Error ? e.message.trim() : String(e))
   }
   if (result.isError) {
     const why = signInError(result.structuredContent)
@@ -218,10 +222,11 @@ export function planServer(
   }
 }
 
-/** One sentence for any failure; never the daemon's raw text. */
+/** One sentence for any failure; the daemon's own words only when it refused the request. */
 export function describe(e: unknown, action: string) {
   if (e instanceof ApiError && e.kind === 'offline')
     return `Couldn't ${action}: CoatCheck isn't running. Start it with \`coatcheck serve\`.`
+  if (e instanceof ApiError && e.kind === 'refused') return `Couldn't ${action}: ${e.message}`
   if (e instanceof ApiError && /^no (server|profile) "/.test(e.message)) return `Couldn't ${action}: it no longer exists.`
   if (e instanceof SignInFailed) return `Couldn't ${action}: ${e.why.cause}.`
   return `Couldn't ${action}.`
