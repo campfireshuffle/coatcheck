@@ -292,7 +292,7 @@ func TestRenewalBacksOff(t *testing.T) {
 	defer func(first, last time.Duration) { firstWait, lastWait = first, last }(firstWait, lastWait)
 	firstWait, lastWait = -time.Hour, -time.Hour // every wait is over at once
 	renew(nil)
-	src.Reject(tok)
+	renew(ErrRenewLater) // another call's 401 to the renewed token
 	renew(nil)
 	firstWait, lastWait = time.Hour, 4*time.Hour
 	src.Reject(tok)

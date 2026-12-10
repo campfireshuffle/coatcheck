@@ -105,11 +105,14 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 112 source mutations through Go
+`python3 verification/auth/doctor.py` applies 125 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, a refresh that
 names the server's URL instead of the granted resource, a session saved before
 the sign-in succeeds, no refresh on an upstream 401 or one per request, a
-refused refresh that is asked again or shown as signed in, an upstream
+refused refresh that is asked again or shown as signed in, an upstream 401
+that ends or is saved with the sign-in, renewals that never back off or never
+recover, a sign-in deleted when a change moves its server back to its origin,
+a Keychain failure never retried or logged on every call, an upstream
 `Location` relayed to the harness, an empty body sent chunked, a sign-in
 deleted before the change that drops it is saved, a sign-in left behind
 without saying so, a refresh after
@@ -140,8 +143,12 @@ newest refresh token, and no file is deleted but by a sign-out or a removal. A s
 in-process server through additions, removals, URL changes, profile changes
 and links (which must keep the sign-in), duplicates, sign-outs, profile
 removals, servers dropped from the file by hand, restarts that sign in again,
-leave a file no server has or cannot read the Keychain, and proxy requests that
-refresh tokens. A change may run while a refresh of its server is held at the
+leave a file no server has or cannot read the Keychain, proxy requests that
+refresh tokens, and upstream 401s: a revoked token, which must be renewed and
+answered, and an upstream that rejects the renewed token too, which must
+answer 401 and show the server not signed in until a token works, never
+ending the sign-in. Every other token lives an hour, so a renewed token is
+sometimes used before it expires. A change may run while a refresh of its server is held at the
 token endpoint, while other requests and status reads run, and while the
 config folder or the session files cannot be written. After every step the
 config on disk and in memory, the files, the status tool and a strict token
@@ -161,7 +168,8 @@ verification/concurrency/doctor.py` keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
-profile, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
+profile, lets an upstream 401 end a sign-in, never recovers from one, and
+rewrites an unchanged config; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance

@@ -107,23 +107,31 @@ type gate struct {
 
 func (g *gate) open() { g.once.Do(func() { close(g.release) }) }
 
-// authority issues one-use refresh tokens and one-second access tokens bound
-// to the upstream origin that issued them. Each sign-in is its own grant.
+// authority issues one-use refresh tokens and one-second access tokens, which
+// oauth2 counts as expired, bound to the upstream origin that issued them.
+// When mixed, every other token lives an hour. Each sign-in is its own grant.
 type authority struct {
 	mu     sync.Mutex
 	seq    int
 	latest map[string]string // grant -> newest refresh token
 	owner  map[string]string // refresh token -> grant
 	access map[string]string // access token -> origin
+	grant  map[string]string // access token -> grant
+	reject map[string]int    // grant -> how many more calls the upstream rejects
 	reused []string
 	gate   *gate // the next token request waits on it
+	mixed  bool
 }
 
 func (a *authority) issue(grant, origin string) *oauth2.Token {
 	a.seq++
 	at, rt := fmt.Sprintf("access-%d", a.seq), fmt.Sprintf("refresh-%d", a.seq)
-	a.latest[grant], a.owner[rt], a.access[at] = rt, grant, origin
-	return &oauth2.Token{AccessToken: at, RefreshToken: rt, TokenType: "Bearer", Expiry: time.Now().Add(time.Second)}
+	a.latest[grant], a.owner[rt], a.access[at], a.grant[at] = rt, grant, origin, grant
+	life := time.Second
+	if a.mixed && a.seq%2 == 0 {
+		life = time.Hour
+	}
+	return &oauth2.Token{AccessToken: at, RefreshToken: rt, TokenType: "Bearer", Expiry: time.Now().Add(life)}
 }
 
 // session signs server id in to origin as a new grant, which it returns.
@@ -174,11 +182,18 @@ func (a *authority) upstream(t *testing.T) string {
 				return
 			}
 			tok := a.issue(grant, origin)
-			json.NewEncoder(w).Encode(map[string]any{"access_token": tok.AccessToken, "refresh_token": tok.RefreshToken, "token_type": "Bearer", "expires_in": 1})
+			json.NewEncoder(w).Encode(map[string]any{"access_token": tok.AccessToken, "refresh_token": tok.RefreshToken, "token_type": "Bearer", "expires_in": int(time.Until(tok.Expiry).Round(time.Second).Seconds())})
 		case "/mcp":
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if a.access[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] != origin {
+			at := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if grant := a.grant[at]; a.reject[grant] > 0 {
+				a.reject[grant]--
+				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if a.access[at] != origin {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -212,7 +227,7 @@ func newHarness(t *testing.T, seed int64) *harness {
 		rng:       rand.New(rand.NewSource(seed)),
 		path:      filepath.Join(t.TempDir(), "config.toml"),
 		keychain:  &keychain{items: map[string]string{}},
-		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}},
+		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}, grant: map[string]string{}, reject: map[string]int{}},
 		signedIn:  map[string]string{},
 		kept:      map[string]bool{},
 	}
@@ -448,6 +463,11 @@ func (h *harness) next(cfg *config.Config) change {
 // while the config folder or the session files cannot be written.
 func (h *harness) step(i int) {
 	h.annotate()
+	if h.rng.Intn(10) == 0 {
+		h.upstream401(i)
+		h.check()
+		return
+	}
 	if h.rng.Intn(12) == 0 {
 		h.dropByHand(i)
 		h.check()
@@ -557,6 +577,54 @@ func (h *harness) step(i int) {
 		}
 	}
 	h.check()
+}
+
+// upstream401 has the upstream answer 401 to a signed-in server. A revoked
+// token is renewed and the call answered. A server that rejects the renewed
+// token too gets its 401 passed on, without its challenge, and status shows
+// the server not signed in until a token works again, which check asserts.
+// Neither ends the sign-in.
+func (h *harness) upstream401(i int) {
+	cfg := h.load()
+	var signed []*config.Server
+	for _, srv := range cfg.Servers {
+		if h.signedIn[srv.ID] != "" {
+			signed = append(signed, srv)
+		}
+	}
+	if len(signed) == 0 {
+		return
+	}
+	srv := signed[h.rng.Intn(len(signed))]
+	grant, path := h.signedIn[srv.ID], endpoint(cfg, srv)
+	a := h.authority
+	if h.rng.Intn(2) == 0 {
+		h.note("%d revoke %s", i, srv.Name)
+		a.mu.Lock()
+		for at, g := range a.grant {
+			if g == grant {
+				delete(a.access, at)
+			}
+		}
+		a.mu.Unlock()
+		if code := h.ping(path); code != http.StatusOK {
+			h.fail("%s answered %d after its token was revoked", srv.Name, code)
+		}
+		return
+	}
+	h.note("%d upstream rejects %s", i, srv.Name)
+	a.mu.Lock()
+	a.reject[grant] = 2 // the call and its retry with the renewed token
+	a.mu.Unlock()
+	w := h.request("POST", path, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "" {
+		h.fail("%s answered %d, challenge %q, while the upstream rejects it", srv.Name, w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+	for _, st := range h.status().Servers {
+		if st.ID == srv.ID && st.SignedIn {
+			h.fail("status shows %s signed in while the upstream rejects it", srv.Name)
+		}
+	}
 }
 
 // declared is what cfg declares, in order.
@@ -722,6 +790,7 @@ func (h *harness) fail(format string, args ...any) {
 
 func run(t *testing.T, seed int64, steps int) {
 	h := newHarness(t, seed)
+	h.authority.mixed = true
 	for i := range steps {
 		h.step(i)
 	}
