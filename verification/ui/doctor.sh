@@ -14,7 +14,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
-    drag-a11y duplicate icon-field icon-open icon-stays-open settings \
+    drag-follow drag-a11y duplicate icon-field icon-open icon-stays-open settings \
     focus-return radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill fixed; do
@@ -111,6 +111,9 @@ elif case == 'drag-add':
 elif case == 'drag-move':
     # Option is ignored: every drop adds.
     mutate('App.tsx', 'const from = alt.current ? profile : undefined', 'const from = alt.current && !alt ? profile : undefined')
+elif case == 'drag-follow':
+    # The lifted card keeps its place in the row, so a row grabbed mid-way drags a card the pointer has left.
+    mutate('App.tsx', 'if (!shape) return transform', 'if (shape) return transform')
 elif case == 'drag-a11y':
     # dnd-kit's own accessibility makes every row a focusable button around its controls.
     mutate('App.tsx', '      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}\n', '')
@@ -251,6 +254,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != undo-delete ]] || property=undo-delete
     [[ $case_name != drag-add ]] || property=drag-add
     [[ $case_name != drag-move ]] || property=drag-move
+    [[ $case_name != drag-follow ]] || property=drag-follow
     [[ $case_name != drag-a11y ]] || property=drag-a11y
     [[ $case_name != duplicate ]] || property=duplicate
     [[ $case_name != icon-field && $case_name != icon-open && $case_name != icon-stays-open ]] || property=icon-control

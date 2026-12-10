@@ -139,6 +139,9 @@ for drag, profiles in (('add', [IDS['wid'], IDS['rid']]), ('move', [IDS['rid']])
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
     check(over["lifted"] and over["over"] == ['research'], f"drag-{drag}: during the drag {over}")
+    pointer, card = json.loads(json.loads((scratch / f"drag-{drag}-setup.json").read_text()))['to'], over["lifted"] or {}
+    check(card.get('left', 1e9) <= pointer[0] <= card.get('right', -1) and card.get('top', 1e9) <= pointer[1] <= card.get('bottom', -1),
+          f"drag-follow {drag}: the lifted card {card} is not under the pointer at {pointer}")
     check(len(sent) == 1 and sent[0].startswith(f"PUT /v1/servers/{IDS['lid']} ")
           and body(sent[0]) == {'url': 'https://example.com/relay', 'icon': 'auto', 'profiles': profiles}, f"drag-{drag}: dropped and sent {sent}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.

@@ -186,7 +186,7 @@ for mode in normal reduced; do
       for step in 1 2 3 4 5 6 7 8; do
         ab mouse move $(python3 -c 'import json,sys; d=json.loads(json.load(open(sys.argv[1]))); a,b=d["from"],d["to"]; t=int(sys.argv[2])/8; print(round(a[0]+(b[0]-a[0])*t), round(a[1]+(b[1]-a[1])*t))' "$scratch/drag-$drag-setup.json" "$step") >/dev/null
       done
-      ab eval 'JSON.stringify({lifted: Boolean(document.querySelector("[data-lifted]")), over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
+      ab eval 'JSON.stringify({lifted: document.querySelector("[data-lifted]")?.getBoundingClientRect(), over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
       if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$drag.png" >/dev/null; fi
       if [[ $drag == move ]]; then ab keydown Alt >/dev/null; fi
       ab mouse up >/dev/null

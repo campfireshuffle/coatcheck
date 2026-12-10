@@ -2,6 +2,7 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import { useQuery } from '@tanstack/react-query'
 import { PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { MotionConfig, useReducedMotion } from 'motion/react'
+import { Modifier, type DragOperation } from '@dnd-kit/abstract'
 import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
 import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
@@ -61,6 +62,19 @@ function useAltKey() {
   return alt
 }
 
+/**
+ * The lifted card is narrower than its row. Without this it sits at the row's left edge plus the pointer's
+ * movement, so a row grabbed far from that edge drags a card the pointer has left. This holds the card's
+ * left edge just behind the pointer, its middle level with it.
+ */
+class FollowPointer extends Modifier {
+  apply({ transform, position, shape }: DragOperation) {
+    if (!shape) return transform
+    const { left, top } = shape.initial.boundingRectangle
+    return { x: transform.x + position.initial.x - left - 24, y: transform.y + position.initial.y - top - 22 }
+  }
+}
+
 function Workspace({ status }: { status: Status }) {
   const [selected, setSelected] = useState<Selection>('all')
   const pending = usePending()
@@ -88,6 +102,7 @@ function Workspace({ status }: { status: Status }) {
     <DragDropProvider
       // Pointer only, and rows stay rows: the keyboard path is Profiles in the row's menu.
       sensors={[PointerSensor]}
+      modifiers={[FollowPointer]}
       plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}
       onDragStart={({ operation }) => setDrag({ server: operation.source?.data.server as Server })}
       onDragOver={({ operation }) => setDrag((d) => ({ ...d, over: operation.target?.data.profile as string | undefined }))}
