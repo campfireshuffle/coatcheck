@@ -301,6 +301,27 @@ func TestStatusShowsUnavailableReason(t *testing.T) {
 	}
 }
 
+func TestStatusListsSkippedSkills(t *testing.T) {
+	folder := t.TempDir()
+	for name, front := range map[string]string{"good": "", "old": "version: 1\n"} {
+		os.Mkdir(filepath.Join(folder, name), 0o755)
+		os.WriteFile(filepath.Join(folder, name, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: d\n"+front+"---\n"), 0o644)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := "[[servers]]\nid = '01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f'\nname = 'team'\ndir = '" + folder + "'\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon(t, cfg)
+	if out := mustCLI(t, "status"); !strings.Contains(out, "\nteam skipped old: unexpected frontmatter field version\n") {
+		t.Errorf("status:\n%s", out)
+	}
+}
+
 // Without a config file that loads, the CLI still reaches the daemon at the
 // address it wrote: reads, export and sign-ins work, and changes are refused
 // with the reason.

@@ -165,6 +165,8 @@ type ServerStatus struct {
 	SignedIn    bool     `json:"signedIn"`
 	Available   bool     `json:"available,omitempty"` // usable without sign-in
 	Unavailable string   `json:"unavailable,omitempty"`
+	// Skills the folder holds but does not serve, each as "folder: reason".
+	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	Clients     []string    `json:"clients,omitempty"`
@@ -224,6 +226,9 @@ func (s *Server) statusData() Status {
 		case srv.Dir != "":
 			view.Available = srv.Skills != nil
 			view.Unavailable = srv.SkillsError
+			if srv.Skills != nil {
+				view.Skipped = srv.Skills.Skipped()
+			}
 		case cfg.Self(srv.URL):
 			view.Unavailable = config.ErrSelf.Error()
 		case err != nil:

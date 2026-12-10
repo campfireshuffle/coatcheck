@@ -17,6 +17,8 @@ export type Server = {
   available: boolean
   /** Why the server cannot be used now, such as a missing skills folder; empty when it can. */
   unavailable: string
+  /** Skills a folder holds but does not serve, each as "folder: reason". */
+  skipped: string[]
   /** Why the last sign-in failed, until the next one. */
   signInError: SignInError | null
   clients: string[]
@@ -123,6 +125,7 @@ export function parseStatus(raw: unknown): Status {
         signedIn: s.signedIn === true && !unavailable,
         available: s.available === true,
         unavailable,
+        skipped: strings(s.skipped),
         signInError: signInError(s.signInError),
         clients: strings(s.clients),
       },

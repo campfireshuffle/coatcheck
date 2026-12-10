@@ -20,6 +20,8 @@ func TestDirServer(t *testing.T) {
 	skill := filepath.Join(folder, "review", "SKILL.md")
 	os.MkdirAll(filepath.Dir(skill), 0o755)
 	os.WriteFile(skill, []byte("---\nname: review\ndescription: Old.\n---\n"), 0o644)
+	os.MkdirAll(filepath.Join(folder, "old"), 0o755)
+	os.WriteFile(filepath.Join(folder, "old", "SKILL.md"), []byte("---\nname: old\ndescription: d\nversion: 1\n---\n"), 0o644)
 	path := filepath.Join(t.TempDir(), "config.toml")
 	os.WriteFile(path, []byte("[[profiles]]\nid = '"+workID+"'\nname = 'work'\n[[profiles]]\nid = '"+personalID+"'\nname = 'home'\nservers = ['"+alphaID+"']\n"+
 		"[[servers]]\nid = '"+alphaID+"'\nname = 'team'\ndir = \""+folder+"\"\n"), 0o600)
@@ -56,12 +58,15 @@ func TestDirServer(t *testing.T) {
 		Servers []struct {
 			Dir, Unavailable    string
 			SignedIn, Available bool
-			Clients             []string
+			Clients, Skipped    []string
 		}
 	}
 	json.Unmarshal(mustTool(t, h, "status", `{}`), &status)
 	if p := status.Servers[0]; !p.Available || p.SignedIn || p.Unavailable != "" {
 		t.Errorf("%+v, want available without sign-in", p)
+	}
+	if p := status.Servers[0]; len(p.Skipped) != 1 || p.Skipped[0] != "old: unexpected frontmatter field version" {
+		t.Errorf("skipped = %q", p.Skipped)
 	}
 	if status.Servers[0].Dir != folder || len(status.Servers[0].Clients) != 1 || status.Servers[0].Clients[0] != "claude-code" {
 		t.Errorf("status = %+v", status)

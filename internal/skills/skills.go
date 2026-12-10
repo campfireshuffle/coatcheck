@@ -35,6 +35,7 @@ const (
 // Set is an immutable snapshot of every valid skill in one folder.
 type Set struct {
 	skills  []*skill
+	skipped []string         // "folder: reason", in folder order
 	files   map[string]*file // by URI
 	handler http.Handler
 }
@@ -57,14 +58,18 @@ type file struct {
 }
 
 // Load reads dir ("~" expands to the home folder) and fails unless it holds
-// at least one valid skill. Invalid skills are skipped and logged.
+// at least one valid skill. Invalid skills are skipped; Skipped says why.
 func Load(dir string) (*Set, error) {
 	root, err := expand(dir)
 	if err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+	info, err := os.Stat(root)
+	if err != nil {
 		return nil, fmt.Errorf("folder %s not found", dir)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is a file, not a folder", dir)
 	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -88,6 +93,7 @@ func Load(dir string) (*Set, error) {
 		}
 		if err != nil {
 			slog.Warn("skipping skill", "folder", dir, "skill", e.Name(), "reason", err)
+			set.skipped = append(set.skipped, e.Name()+": "+err.Error())
 			continue
 		}
 		set.skills = append(set.skills, s)
@@ -96,10 +102,16 @@ func Load(dir string) (*Set, error) {
 		}
 	}
 	if len(set.skills) == 0 {
-		return nil, fmt.Errorf("no valid skill in %s", dir)
+		if len(set.skipped) == 0 {
+			return nil, fmt.Errorf("no valid skill in %s", dir)
+		}
+		return nil, fmt.Errorf("no valid skill in %s (%s)", dir, strings.Join(set.skipped[:min(2, len(set.skipped))], "; "))
 	}
 	return set, set.serve()
 }
+
+// Skipped lists the skills Load left out, each as "folder: reason".
+func (s *Set) Skipped() []string { return s.skipped }
 
 func expand(dir string) (string, error) {
 	if dir == "~" || strings.HasPrefix(dir, "~/") {

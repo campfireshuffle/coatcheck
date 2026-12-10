@@ -203,7 +203,7 @@ func TestLoadFailsWithOneLine(t *testing.T) {
 	}
 	for dir, want := range map[string]string{
 		"~/missing":                    "folder ~/missing not found",
-		"~/file":                       "folder ~/file not found",
+		"~/file":                       "~/file is a file, not a folder",
 		"~/empty":                      "no valid skill in ~/empty",
 		"team":                         "folder team must be absolute or start with ~/",
 		filepath.Join(home, "missing"): "folder " + filepath.Join(home, "missing") + " not found",
@@ -211,6 +211,28 @@ func TestLoadFailsWithOneLine(t *testing.T) {
 		if _, err := Load(dir); err == nil || err.Error() != want {
 			t.Errorf("Load(%q) = %v, want %q", dir, err, want)
 		}
+	}
+}
+
+func TestSaysWhichSkillsItSkipped(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"good/SKILL.md":      "---\nname: good\ndescription: d\n---\n",
+		"claude/SKILL.md":    "---\nname: claude\ndescription: d\nargument-hint: x\n---\n",
+		"versioned/SKILL.md": "---\nname: versioned\ndescription: d\nversion: 1\n---\n",
+	})
+	set, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"claude: unexpected frontmatter field argument-hint", "versioned: unexpected frontmatter field version"}
+	if !slices.Equal(set.Skipped(), want) {
+		t.Errorf("Skipped() = %q, want %q", set.Skipped(), want)
+	}
+	os.RemoveAll(filepath.Join(root, "good"))
+	_, err = Load(root)
+	if err == nil || err.Error() != "no valid skill in "+root+" ("+strings.Join(want, "; ")+")" {
+		t.Errorf("all skipped: %v", err)
 	}
 }
 

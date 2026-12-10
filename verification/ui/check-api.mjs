@@ -43,7 +43,7 @@ const sent = () => {
   return [calls[0].tool, calls[0].args]
 }
 
-const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', clients: [], ...over })
+const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], clients: [], ...over })
 const alpha = server({ id: 'sid-alpha', name: 'alpha', url: 'https://mcp.example.com/mcp', dir: '', icon: '🔷', profiles: ['pid-work'], signedIn: true })
 const skills = server({ id: 'sid-skills', name: 'skills', url: '', dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
 const status = { listen: '', config: '', profiles: [], servers: [alpha, skills, server({ id: 'sid-alpha-2', name: 'alpha-2', profiles: ['pid-home'] })] }
@@ -148,6 +148,13 @@ const failing = async (result, run) => {
   }
 }
 
+// A folder keeps the reason for each skill it skipped.
+await check('skipped', 'skipped skills keep their reasons', () => {
+  const skipped = ['old: unexpected frontmatter field version']
+  const raw = { servers: [{ id: 's', name: 'team', dir: '~/team', profiles: [], available: true, skipped }], profiles: [] }
+  assert.deepEqual(parseStatus(raw).servers[0].skipped, skipped)
+})
+
 // A failed sign-in says why, in the toast and on the row.
 await check('sign-in-error', 'a failed sign-in keeps its cause and detail', async () => {
   const why = { cause: 'authorization failed', detail: 'GET auth.example.com/.well-known/oauth-authorization-server: HTTP 404' }
@@ -213,4 +220,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, sign-in-error, gone, refused)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, gone, refused)')

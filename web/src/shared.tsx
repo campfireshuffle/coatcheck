@@ -158,13 +158,14 @@ export function StatusCell({ server }: { server: Server }) {
   }
   const reason = shown === 'unavailable' ? server.unavailable : ''
   const name = shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : shown === 'available' ? 'Ready' : 'Signed in'
+  const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           role="img"
           aria-label={name}
-          aria-description={reason || undefined}
+          aria-description={reason || skipped.join('. ') || undefined}
           data-status={shown}
           className="inline-flex h-10 max-w-full items-center gap-2 text-sm"
         >
@@ -172,7 +173,12 @@ export function StatusCell({ server }: { server: Server }) {
           {reason && <span className="text-muted-foreground truncate">{name}</span>}
         </span>
       </TooltipTrigger>
-      <TooltipContent>{reason || name}</TooltipContent>
+      <TooltipContent>
+        {reason || name}
+        {skipped.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </TooltipContent>
     </Tooltip>
   )
 }

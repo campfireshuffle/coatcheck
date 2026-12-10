@@ -269,7 +269,16 @@ func (c statusCmd) Run(d *admin) error {
 		}
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	// Skipped skills follow the table so its columns stay aligned.
+	for _, s := range st.Servers {
+		for _, skip := range s.Skipped {
+			fmt.Printf("%s skipped %s\n", s.Name, skip)
+		}
+	}
+	return nil
 }
 
 func printJSON(w io.Writer, v any) error {
