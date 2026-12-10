@@ -222,7 +222,7 @@ check(delete["waited"] == [f'remove_profile {{"profile":"{IDS["wid"]}"}}'], f"un
 # off and sends nothing, while Copy, Sign in and Sign out stay. Without the error there is no banner.
 check(json.loads((scratch / "unlocked.json").read_text()) == "false", "config-error: banner without an error")
 locked = json.loads(json.loads((scratch / "locked.json").read_text()))
-check(locked["role"] == "status" and "config.toml is missing; restore it first" in (locked["banner"] or ""), f"config-error: banner {locked['banner']!r} ({locked['role']})")
+check(locked.get("role") == "status" and "config.toml is missing; restore it first" in (locked.get("banner") or ""), f"config-error: banner {locked.get('banner')!r} ({locked.get('role')})")
 check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not locked["dialog"] and locked["sent"] == [],
       f"config-error: add {locked['add']}, new profile {locked['newProfile']}, sign in {locked['signIn']}, dialog {locked['dialog']}, sent {locked['sent']}")
 check(locked["row"] == {"Edit": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete server": True}, f"config-error: row menu {locked['row']}")
