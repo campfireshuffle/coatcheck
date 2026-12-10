@@ -483,6 +483,9 @@ func (c serverEditCmd) Run(d *admin) error {
 		return nil
 	}
 	fmt.Printf("changed %s\n", s.Name)
+	if s.Warning != "" {
+		fmt.Printf("  %s\n", s.Warning)
+	}
 	switch {
 	case before != nil && before.SignedIn && !s.SignedIn && s.Dir == "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
@@ -543,10 +546,14 @@ func (c serverRemoveCmd) Run(d *admin) error {
 	if err != nil {
 		return err
 	}
-	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
+	var r server.Result
+	if err := d.call("remove_server", c.ServerInput, &r); err != nil {
 		return err
 	}
 	fmt.Printf("removed %s\n", name)
+	if _, warning, ok := strings.Cut(r.Result, "; "); ok {
+		fmt.Printf("  %s\n", warning)
+	}
 	return nil
 }
 

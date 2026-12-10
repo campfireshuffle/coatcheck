@@ -273,49 +273,22 @@ func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
 // SignOut deletes the server's file. A refresh already running finishes but
 // never writes it back.
 func (m *Manager) SignOut(id string) error {
-	done, err := m.Withdraw(id)
-	if err == nil {
-		done(true)
-	}
-	return err
-}
-
-// Withdraw deletes the server's file for a change that may still be
-// refused, and holds the sign-in until done runs: done(true) signs it out,
-// done(false) puts the file back as it was. A refresh that ends meanwhile
-// waits, then saves only if the sign-in was kept.
-func (m *Manager) Withdraw(id string) (done func(commit bool), err error) {
 	m.mu.Lock()
 	a := m.accounts[id]
 	m.mu.Unlock()
 	if a == nil {
-		return func(bool) {}, nil
+		return nil
 	}
 	a.mu.Lock()
-	sealed, err := m.store.Sealed(id)
-	if err == nil {
-		err = m.store.Delete(id)
+	defer a.mu.Unlock()
+	if err := m.store.Delete(id); err != nil {
+		return storeUnavailable(err)
 	}
-	if err != nil {
-		a.mu.Unlock()
-		return nil, storeUnavailable(err)
-	}
-	return func(commit bool) {
-		defer a.mu.Unlock()
-		if !commit {
-			if sealed == nil {
-				return
-			}
-			if err := m.store.Restore(id, sealed); err != nil {
-				slog.Warn("could not put a sign-in back", "server", id, "error", err)
-			}
-			return
-		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		a.gen++
-		a.source, a.err, a.refused = nil, nil, nil
-	}, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a.gen++
+	a.source, a.err, a.refused = nil, nil, nil
+	return nil
 }
 
 // Login runs the browser sign-in flow for server id against serverURL. The

@@ -29,7 +29,7 @@ type failedSignIn struct {
 
 func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 	var id, rawURL string
-	err := s.mutate(func(c *config.Config) error {
+	stranded, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Server, &config.Server{Name: in.Name}
 		if ref == "" {
 			if c.Server(in.Name) != nil {
@@ -88,8 +88,16 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 		case <-wait.C:
 		}
 	}
-	return s.view(id), nil
+	view := s.view(id)
+	if stranded {
+		view.Warning = oldSignIn
+	}
+	return view, nil
 }
+
+// oldSignIn is why a change that signed a server out left its file. The
+// file is never read again: its server is gone or on another origin.
+const oldSignIn = "the old sign-in could not be removed"
 
 // checkWait bounds how long set_server waits for its check, well inside
 // the CLI's timeout. Tests shorten it.
@@ -98,7 +106,7 @@ var checkWait = 3 * time.Second
 // duplicateServer copies a server, signed out, into the same profiles.
 func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) {
 	var id string
-	err := s.mutate(func(c *config.Config) error {
+	_, err := s.mutate(func(c *config.Config) error {
 		from := c.Server(in.Server)
 		if from == nil {
 			return fmt.Errorf("no server %q", in.Server)
@@ -144,12 +152,16 @@ func (s *Server) view(id string) ServerStatus {
 }
 
 func (s *Server) removeServer(in ServerInput) (Result, error) {
-	return Result{"removed"}, s.mutate(func(c *config.Config) error { return c.RemoveServer(in.Server) })
+	stranded, err := s.mutate(func(c *config.Config) error { return c.RemoveServer(in.Server) })
+	if stranded {
+		return Result{"removed; " + oldSignIn}, err
+	}
+	return Result{"removed"}, err
 }
 
 // link puts a server in a profile or takes it out; nothing else about it changes.
 func (s *Server) link(in LinkInput) (Result, error) {
-	err := s.mutate(func(c *config.Config) error {
+	_, err := s.mutate(func(c *config.Config) error {
 		srv, p := c.Server(in.Server), c.Profile(in.Profile)
 		if srv == nil {
 			return fmt.Errorf("no server %q", in.Server)
@@ -168,7 +180,7 @@ func (s *Server) link(in LinkInput) (Result, error) {
 
 func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 	var out config.Profile
-	err := s.mutate(func(c *config.Config) error {
+	_, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Profile, config.Profile{Name: in.Name, Icon: in.Icon}
 		if ref == "" {
 			if c.Profile(in.Name) != nil {
@@ -191,10 +203,11 @@ func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 
 // removeProfile deletes a profile; its servers stay, with their sign-ins.
 func (s *Server) removeProfile(in ProfileInput) (Result, error) {
-	return Result{"removed"}, s.mutate(func(c *config.Config) error {
+	_, err := s.mutate(func(c *config.Config) error {
 		_, err := c.RemoveProfile(in.Profile)
 		return err
 	})
+	return Result{"removed"}, err
 }
 
 // export lists the servers in the chosen profiles, or all of them, as mcpServers entries.

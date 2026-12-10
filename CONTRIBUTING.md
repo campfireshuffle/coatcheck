@@ -105,12 +105,14 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 111 source mutations through Go
+`python3 verification/auth/doctor.py` applies 112 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, a refresh that
 names the server's URL instead of the granted resource, a session saved before
 the sign-in succeeds, no refresh on an upstream 401 or one per request, a
 refused refresh that is asked again or shown as signed in, an upstream
-`Location` relayed to the harness, an empty body sent chunked, a refresh after
+`Location` relayed to the harness, an empty body sent chunked, a sign-in
+deleted before the change that drops it is saved, a sign-in left behind
+without saying so, a refresh after
 sign-out that writes the file back, a sign-in written in place instead of
 renamed, a sign-in saved after its server changed, a reload or a file at another
 origin that deletes a sign-in, a missing config read as empty by the watcher
@@ -143,10 +145,10 @@ refresh tokens. A change may run while a refresh of its server is held at the
 token endpoint, while other requests and status reads run, and while the
 config folder or the session files cannot be written. After every step the
 config on disk and in memory, the files, the status tool and a strict token
-server must agree; a refused file write may fail a change but never leave it
-half done, and a change that declares nothing new never rewrites the config.
-Further tests point a server away and back across restarts, keep a file
-undeletable, sign out during a refresh, and check that a held refresh never
+server must agree; a refused change keeps every sign-in, a file a saved
+change could not delete is never used, and a change that declares nothing
+new never rewrites the config. Further tests point a server away and back
+across restarts, keep a file undeletable, sign out during a refresh, and check that a held refresh never
 delays another server or a change.
 
 ```sh
@@ -157,7 +159,7 @@ verification/concurrency/run.sh -v
 running the package without it fails setup. `python3
 verification/concurrency/doctor.py` keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
-sign-in of a server moved to another origin, skips the sign-out before a
+sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
 profile, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.

@@ -171,6 +171,7 @@ type ServerStatus struct {
 	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	Clients     []string    `json:"clients,omitempty"`
+	Warning     string      `json:"warning,omitempty"` // what a change that was saved left undone
 }
 
 type Status struct {
@@ -325,15 +326,15 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // mutate applies change to a copy of the config on disk and saves it, which
 // commits the change; only then is it swapped in. A config file that is
 // missing or does not load refuses every change. A server the change removes
-// or moves to another origin is signed out first, so a sign-in that cannot be
-// deleted refuses the change; a save that fails puts the sign-ins back.
-func (s *Server) mutate(change func(*config.Config) error) error {
+// or moves to another origin is signed out once the save succeeds; stranded
+// says a sign-in could not be deleted, and is then never read again.
+func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
 	cfg, err := config.Reread(s.configPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	afterRead()
 	listen := cfg.Listen
@@ -344,32 +345,21 @@ func (s *Server) mutate(change func(*config.Config) error) error {
 		origins[srv.ID] = vault.Origin(srv.URL)
 	}
 	if err := change(cfg); err != nil {
-		return err
-	}
-	var withdrawn []func(commit bool)
-	finish := func(err error) error {
-		for _, done := range withdrawn {
-			done(err == nil)
-		}
-		return err
-	}
-	for id, origin := range origins {
-		if srv := cfg.Server(id); srv == nil || srv.Dir != "" || vault.Origin(srv.URL) != origin {
-			done, err := s.auth.Withdraw(id)
-			if err != nil {
-				return finish(err)
-			}
-			withdrawn = append(withdrawn, done)
-		}
+		return false, err
 	}
 	cfg.Listen = listen // the file keeps its own, even while the listener cannot move
 	err = cfg.Save(s.configPath)
 	cfg.Listen = current.Listen
-	if err := finish(err); err != nil {
-		return err
+	if err != nil {
+		return false, err
+	}
+	for id, origin := range origins {
+		if srv := cfg.Server(id); srv == nil || srv.Dir != "" || vault.Origin(srv.URL) != origin {
+			stranded = s.auth.SignOut(id) != nil || stranded
+		}
 	}
 	s.apply(cfg)
-	return nil
+	return stranded, nil
 }
 
 // afterRead runs between reading the config and saving a change; tests edit the file there.

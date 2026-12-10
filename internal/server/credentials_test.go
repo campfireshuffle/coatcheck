@@ -104,16 +104,54 @@ func TestRefusedChangeKeepsTheSignIn(t *testing.T) {
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			keyring.MockInit()
-			cfg, path := credentialConfig(t, "https://example.com/mcp")
-			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			upstream := signedInUpstream(t)
+			cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+			credentialSession(t, path, upstream.URL, "", time.Now().Add(time.Hour))
 			h := New(path, cfg, nil).Handler()
 			os.Chmod(filepath.Dir(path), 0o555)
 			t.Cleanup(func() { os.Chmod(filepath.Dir(path), 0o755) })
 			if _, err := callTool(h, tc.tool, tc.args); err == nil || !strings.Contains(err.Error(), "config.toml") {
 				t.Fatalf("change saved or not named: %v", err)
 			}
-			if !signedIn(t, path, workSrvID) || !readStatus(t, h).Servers[0].SignedIn {
+			if !signedIn(t, path, workSrvID) || !readStatus(t, h).Servers[0].SignedIn || mcpCall(h, xWorkPath) != http.StatusOK {
 				t.Fatal("a refused change signed out")
+			}
+		})
+	}
+}
+
+// A saved change whose sign-in file cannot be deleted says so. The file is
+// never read again.
+func TestUndeletableSignInIsReported(t *testing.T) {
+	for _, tc := range []struct{ tool, args string }{
+		{"remove_server", `{"server":"work"}`},
+		{"set_server", `{"server":"work","url":"https://other.example.com/mcp"}`},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			keyring.MockInit()
+			cfg, path := credentialConfig(t, "https://example.com/mcp")
+			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			h := New(path, cfg, nil).Handler()
+			os.Chmod(config.Sessions(path), 0o500)
+			t.Cleanup(func() { os.Chmod(config.Sessions(path), 0o700) })
+			out := mustTool(t, h, tc.tool, tc.args)
+			if !strings.Contains(string(out), oldSignIn) {
+				t.Fatalf("result does not say the sign-in is left: %s", out)
+			}
+			if !signedIn(t, path, workSrvID) {
+				t.Fatal("the file was deleted")
+			}
+			saved, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if srv := saved.Server(workSrvID); srv != nil && srv.URL == "https://example.com/mcp" {
+				t.Fatal("the change was not saved")
+			}
+			for _, srv := range readStatus(t, h).Servers {
+				if srv.SignedIn {
+					t.Fatal("the left sign-in is used")
+				}
 			}
 		})
 	}

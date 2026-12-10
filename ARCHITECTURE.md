@@ -221,10 +221,12 @@ to 45 seconds, for the code exchange and the saved session, then says
   does not decrypt. Files have no size limit, which the Keychain's `security`
   command has (about 4 KB).
 - Sign-out removes the file. `remove_server`, and `set_server` moving a
-  server to another origin (or to a skills folder), sign it out before the config is saved,
-  since a token is bound to the origin that issued it. If the file cannot be
-  removed, or the config then cannot be saved, the change is refused, the
-  file is put back and nothing changes.
+  server to another origin (or to a skills folder), save the config first
+  and then sign it out, since a token is bound to the origin that issued it.
+  If the config cannot be saved, the change is refused and nothing changes.
+  If the file then cannot be removed, the change stands and its result says
+  "the old sign-in could not be removed". That file is never read or sent:
+  its server is gone or on another origin.
 - CoatCheck never deletes a sign-in on its own: only `sign_out`,
   `remove_server` and that `set_server` do. A file whose server the config no longer has, or has at
   another origin, is never read or sent. It stays, so a server that comes
