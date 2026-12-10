@@ -206,8 +206,13 @@ hover that covers the ⋯ and stays lighter than the chosen row, a resized
 sidebar that keeps its width in pixels after a reload in a wider window, the
 sidebar hidden and shown, Duplicate, the profile picker in the dialog, the
 single icon control, Settings, the taken-name stop, the origin-change
-warning, undoable deletes of servers and profiles, field-specific save
-errors, a config file that does not load (its reason in a banner, every change to the
+warning, undoable deletes of servers and profiles with focus moving to a
+neighbour, an undo window that holds while the pointer is on its toast, Sign
+out leaving the bar during its own undo window, field-specific save errors in
+the daemon's words, Edit starting at the address, Edit dialogs that close when
+their server or profile changes elsewhere, real keys into the emoji search on a
+fresh page, the first Status sort, a dimmed dragged row, axe on the page and on
+Settings, a config file that does not load (its reason in a banner, every change to the
 config off while Copy and sign-in stay), and fuzzed profile icon labels that must stay inside their tile
 (`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
 official client, against an admin MCP in memory. The daemon has no servers, so the run never touches the
@@ -226,9 +231,9 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 77 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 95 broken
 variants from `git archive HEAD` and requires each to fail on its own property. It
-runs five at a time on ports 17991–17995 (about fifteen minutes).
+runs five at a time on ports 17991–17995 (about twenty minutes).
 
 ### Motion
 

@@ -303,7 +303,7 @@ the daemon's message.
 
 ```
 ┌───────────────┬──────────────────────────────────────┐
-│ All servers   │ work                      ⋯ + Server │
+│ All servers   │ work                      ⧉ + Server │
 │ No profile    │ ┌──────────────────────────────────┐ │
 │ Profiles   +  │ │ ☑ linear   ● ready       ⧉  ⋯   │ │
 │ 💼 work    2  │ │ ☐ sentry   [Sign in]     ⧉  ⋯   │ │
@@ -331,9 +331,13 @@ holding Option moves them out of the chosen profile. Drags start from a mouse
 or pen only; on touch, selection and the bar do the same. Profile changes are
 one admin call per server, sent one after another. Changes show at once and
 the request follows. Deleting a server, signing out and deleting a profile are
-undoable for a few seconds; then the calls for all their targets go at once,
-and the list is read again whether or not they all succeed. Copy MCP JSON (the
-header's ⋯, a profile's menu, the bar) builds the JSON `coatcheck export`
+undoable until their toast closes. Sonner's timer is the undo window: it pauses
+while the toast is hovered or focused and while the tab is hidden. Then the
+calls for all their targets go at once, and the list is read again whether or
+not they all succeed. A Delete from a menu moves focus to the next item. An
+Edit dialog whose server or profile is deleted or renamed elsewhere closes and
+says so; the server dialog shows a refusal in the daemon's words under its
+field. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`
 prints from the status the page already has, for the servers in view, in the
 profile, or selected. Settings show the address, the config and state paths and
 the admin MCP endpoint. While `status` has a `configError`, a banner above the list
