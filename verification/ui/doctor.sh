@@ -174,7 +174,7 @@ elif case == 'action-hit':
 elif case == 'resize-px':
     # Widths are kept as a share of the window.
     mutate('App.tsx', 'panel.current?.getSize().inPixels', 'panel.current?.getSize().asPercentage')
-    mutate('App.tsx', 'defaultSize={`${width}px`}', 'defaultSize={`${width}%`}')
+    mutate('App.tsx', 'defaultSize={`${width}px`}', "defaultSize={localStorage.getItem(widthKey) ? `${width}%` : '256px'}")
 elif case == 'select-all':
     # The header checkbox only ever clears.
     mutate('Grid.tsx', 'onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}', 'onCheckedChange={() => table.toggleAllPageRowsSelected(false)}')
