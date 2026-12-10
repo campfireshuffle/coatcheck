@@ -257,34 +257,40 @@ the daemon's message.
 
 ```
 ┌───────────────┬──────────────────────────────────────┐
-│ All servers   │ work                        + Server │
+│ All servers   │ work                      ⋯ + Server │
 │ No profile    │ ┌──────────────────────────────────┐ │
 │ Profiles   +  │ │ ☑ linear   ● ready       ⧉  ⋯   │ │
-│ 💼 work  2 ⋯  │ │ ☐ sentry   [Sign in]     ⧉  ⋯   │ │
-│ 🏡 home  1 ⋯  │ └──────────────────────────────────┘ │
-│               │  [1 selected  Profiles  Delete  ×]   │
+│ 💼 work    2  │ │ ☐ sentry   [Sign in]     ⧉  ⋯   │ │
+│ 🏡 home    ⋯  │ └──────────────────────────────────┘ │
+│               │ [1 selected│Profiles Copy Delete│×]  │
 │ Settings      │                                      │
 └───────────────┴──────────────────────────────────────┘
-        ↔ drag to resize (width kept); the trigger hides the sidebar
+   ↔ drag to resize (width kept in px); the trigger hides the sidebar
 ```
 
 The sidebar chooses what the list shows: every server, those in no profile,
-or one profile's. A profile's menu (right-click or ⋯) renames it, sets its
-icon or deletes it. On a desktop the sidebar and the list are two
-`react-resizable-panels` panels; the layout is saved in `localStorage` after a
-drag, and the trigger collapses the sidebar for the visit. On a phone the
-sidebar is a sheet. The list is one TanStack Table sorted by name or status,
+or one profile's. A profile's menu (right-click, or the ⋯ that takes the
+count's place on hover) edits its name and icon, copies its MCP JSON or deletes
+it. On a desktop the sidebar and the list are two `react-resizable-panels`
+panels; the sidebar's width in pixels is saved in `localStorage` after a drag,
+so a wider window shows it as wide. The trigger, or a drag to the edge,
+collapses it for the visit. On a phone the sidebar is a sheet. The list is one TanStack Table sorted by name or status,
 with a checkbox column for selection (select all, Shift for a range). A row's
 menu edits the server, ticks its profiles, duplicates it, signs it out or
 deletes it. While rows are selected a bar below the list does the same to all
-of them: Profiles, Sign out, Delete. Dropping a row (`@dnd-kit/react`) on a
-profile adds it there, and a selected row carries the whole selection;
+of them: Profiles, Copy MCP JSON, Sign out, Delete; on a phone it shows only
+icons. Dropping a row (`@dnd-kit/react`) on a
+profile adds it there, and a selected row carries the whole selection, itself first;
 holding Option moves them out of the chosen profile. Drags start from a mouse
-or pen only; on touch, selection and the bar do the same. Each server change
-is its own admin call, sent one after another. Changes show at once and the request follows. Deleting a server,
-signing out and deleting a profile are undoable for a few seconds before the
-request is sent. Settings show the address, the config and state paths, the
-admin MCP endpoint and Copy MCP JSON, which is what `coatcheck export` prints.
+or pen only; on touch, selection and the bar do the same. Profile changes are
+one admin call per server, sent one after another. Changes show at once and
+the request follows. Deleting a server, signing out and deleting a profile are
+undoable for a few seconds; then the calls for all their targets go at once,
+and the list is read again whether or not they all succeed. Copy MCP JSON (the
+header's ⋯, a profile's menu, the bar) builds the JSON `coatcheck export`
+prints from the status the page already has, for the servers in view, in the
+profile, or selected. Settings show the address, the config and state paths and
+the admin MCP endpoint.
 
 ## Not done on purpose
 

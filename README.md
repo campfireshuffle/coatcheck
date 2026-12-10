@@ -77,9 +77,10 @@ In the UI, choose a profile in the sidebar to see its servers. Drop a row on
 a profile to add it there, or hold Option to move it out of the one you are
 in. Profiles in a row's menu does the same by keyboard. Tick rows (Shift-click
 for a range) to change several at once: drag them together, or use the bar
-below the list to set their profiles, sign out or delete. Deleting a profile
-keeps its servers. Drag the sidebar's edge to resize it; the button beside the
-title hides it.
+below the list to set their profiles, copy their MCP JSON, sign out or delete.
+Deleting a profile keeps its servers. Copy MCP JSON, in the ⋯ beside the title
+or in a profile's menu, copies what `coatcheck export` prints for those servers.
+Drag the sidebar's edge to resize it; the button beside the title hides it.
 
 To use two accounts on the same MCP server, duplicate it and sign in to the
 copy: Duplicate in the UI, or `coatcheck server duplicate --server linear`.

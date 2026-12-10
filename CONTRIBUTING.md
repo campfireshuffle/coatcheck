@@ -189,10 +189,13 @@ trigger when it closes, a profile's menu from ⋯ and from a right-click, real
 pointer drags from mid-row onto a profile that add it and, with Option, move
 it, with the lifted card under the pointer, a drag of two selected rows that
 tags both, select all and Shift ranges, the action bar's Profiles, Sign out and
-Delete, a resized sidebar that keeps its width after a reload, the sidebar
-hidden and shown,
-Duplicate, the profile picker in the dialog, the single icon control (and
-Icon opening its picker), Settings, the taken-name stop, the origin-change
+Delete with focus moving to Select all, the bar inside a 390 px screen with its
+dividers as tall as its buttons, color contrast with rows selected, Copy MCP
+JSON from the header, a profile's menus and the bar, sidebar rows apart with a
+hover that covers the ⋯ and stays lighter than the chosen row, a resized
+sidebar that keeps its width in pixels after a reload in a wider window, the
+sidebar hidden and shown, Duplicate, the profile picker in the dialog, the
+single icon control, Settings, the taken-name stop, the origin-change
 warning, undoable deletes of servers and profiles, field-specific save
 errors, and fuzzed profile icon labels that must stay inside their tile
 (`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
