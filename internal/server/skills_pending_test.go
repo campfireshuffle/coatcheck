@@ -37,6 +37,6 @@ func TestMutationDoesNotLoadExternallyChangedFolder(t *testing.T) {
 	mustTool(t, h, "set_server", `{"server":"team","dir":"`+other+`"}`)
 	w := credentialRequest(h, "POST", endpointPath(s.config(), "team"), `{"jsonrpc":"2.0","id":1,"method":"skills/list"}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "New.") {
-		t.Fatalf("reloaded folder = %d %s", w.Code, w.Body)
+		t.Fatalf("saved folder = %d %s", w.Code, w.Body)
 	}
 }

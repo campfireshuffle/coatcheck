@@ -188,7 +188,7 @@ func TestSignIn(t *testing.T) {
 	if out := mustCLI(t, "status"); !strings.Contains(out, "echo             -                ready") {
 		t.Errorf("status = %q", out)
 	}
-	if _, err := runCLI(t, "sign-in", "--server", "oauth"); err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: ") {
+	if _, err := runCLI(t, "sign-in", "--server", "oauth"); err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
 		t.Errorf("failed sign-in = %v", err)
 	}
 }

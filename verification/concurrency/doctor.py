@@ -18,7 +18,7 @@ mutants = [
         (manager, "func (m *Manager) Forget(ids []string) {", "func (m *Manager) Forget(ids []string) error {"),
         (manager, "\t\tif err != nil {\n\t\t\tslog.Warn(\"could not delete an unused sign-in\", \"item\", id, \"error\", err)\n\t\t}\n\t}\n}", "\t\tif err != nil {\n\t\t\tslog.Warn(\"could not delete an unused sign-in\", \"item\", id, \"error\", err)\n\t\t\treturn err\n\t\t}\n\t}\n\treturn nil\n}"),
         (manager, "\t\t\tm.Forget([]string{id})\n", "\t\t\t_ = m.Forget([]string{id})\n"),
-        (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\treturn nil\n", "\tif err := s.auth.Forget(slices.Collect(maps.Values(before.Credentials))); err != nil {\n\t\treturn &operationError{http.StatusInternalServerError, \"could not forget sign-in\"}\n\t}\n\treturn nil\n"),
+        (server, "\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\treturn nil\n", "\tif err := s.auth.Forget(slices.Collect(maps.Values(before.Credentials))); err != nil {\n\t\treturn errors.New(\"could not forget sign-in\")\n\t}\n\treturn nil\n"),
     ]),
     ("delete-before-save", [
         (server, "\t\t\terr = save(cfg, s.configPath)\n", "\t\t\ts.configureAuth(cfg)\n\t\t\ts.auth.Forget(slices.Collect(maps.Values(before.Credentials)))\n\t\t\terr = save(cfg, s.configPath)\n"),

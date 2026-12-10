@@ -18,9 +18,9 @@ import (
 
 type exportCmd struct {
 	server.ExportInput `embed:""`
-	File      string `short:"f" type:"path" help:"Merge into the mcpServers in this file."`
-	Overwrite bool   `short:"o" help:"Replace the whole file with CoatCheck's servers."`
-	DryRun    bool   `short:"d" help:"Show the change to the file without writing it."`
+	File               string `short:"f" type:"path" help:"Merge into the mcpServers in this file."`
+	Overwrite          bool   `short:"o" help:"Replace the whole file with CoatCheck's servers."`
+	DryRun             bool   `short:"d" help:"Show the change to the file without writing it."`
 }
 
 func (c exportCmd) Validate() error {

@@ -55,7 +55,7 @@ type Server struct {
 	Icon       string `toml:"icon"`
 	Credential string `toml:"-"`
 
-	// Skills is the folder snapshot taken by Load; edits show after a reload.
+	// Skills is the folder snapshot taken by Load; edits show after a restart or a save of the folder.
 	Skills      *skills.Set `toml:"-"`
 	SkillsError string      `toml:"-"`
 }

@@ -101,7 +101,7 @@ func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 	h, _ := entityFixture(t, upstream.URL)
 	// Sign-ins are keyed by IDs before the handler loads them.
 	storeSession(t, alphaID, upstream.URL)
-	h, _ = reload(t, h)
+	h, _ = restart(t, h)
 	pasted := "/v1/mcp/alpha-00000000b001"
 	if code := mcpCall(h, pasted); code != 200 {
 		t.Fatalf("endpoint before rename: %d", code)
@@ -126,8 +126,8 @@ func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 	}
 }
 
-// reload rebuilds the handler from the saved config so stored sessions load.
-func reload(t *testing.T, h http.Handler) (http.Handler, string) {
+// restart rebuilds the handler from the saved config so stored sessions load.
+func restart(t *testing.T, h http.Handler) (http.Handler, string) {
 	t.Helper()
 	status := readStatus(t, h)
 	cfg, err := config.Load(status.Config)
@@ -142,7 +142,7 @@ func TestEndpointsResolveBySuffix(t *testing.T) {
 	upstream := signedInUpstream(t)
 	h, _ := entityFixture(t, upstream.URL)
 	storeSession(t, alphaID, upstream.URL)
-	h, _ = reload(t, h)
+	h, _ = restart(t, h)
 	for path, want := range map[string]int{
 		"/v1/mcp/alpha-00000000b001":                   200,
 		"/v1/mcp/x-y-z-00000000b001":                   200,

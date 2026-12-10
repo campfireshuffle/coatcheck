@@ -29,7 +29,7 @@ type Server struct {
 	configPath string
 	ui         fs.FS
 
-	commit sync.Mutex // serialises config changes, sign-ins and reloads
+	commit sync.Mutex // serialises config changes and sign-ins
 	mu     sync.RWMutex
 	cfg    *config.Config
 	// By URL of a server in cfg: what an unauthenticated initialize got, as
