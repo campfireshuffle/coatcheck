@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -256,5 +257,58 @@ func TestConfigureKeepsDroppedFiles(t *testing.T) {
 		if signedIn, _, err := m.State(serverID); !signedIn || err != nil {
 			t.Fatalf("back from %v: signed in %v, %v", drop, signedIn, err)
 		}
+	}
+}
+
+// A renewal the server rejects waits before the next, and the wait doubles.
+func TestRenewalBacksOff(t *testing.T) {
+	refreshes := 0
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshes++
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "access-" + strconv.Itoa(refreshes), "refresh_token": "refresh", "token_type": "Bearer", "expires_in": 3600})
+	}))
+	defer endpoint.Close()
+	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
+	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := src.(*savingSource)
+	tok, _ := src.Token()
+	renew := func(want error) {
+		t.Helper()
+		renewed, err := src.Renew(tok)
+		if !errors.Is(err, want) {
+			t.Fatalf("Renew = %v, want %v", err, want)
+		}
+		if err == nil {
+			tok = renewed
+		}
+	}
+	defer func(first, last time.Duration) { firstWait, lastWait = first, last }(firstWait, lastWait)
+	firstWait, lastWait = -time.Hour, -time.Hour // every wait is over at once
+	renew(nil)
+	src.Reject(tok)
+	renew(nil)
+	firstWait, lastWait = time.Hour, 4*time.Hour
+	src.Reject(tok)
+	renew(ErrRenewLater)
+	if signedIn, why, _ := m.State(serverID); signedIn || why == nil || refreshes != 2 || s.wait != time.Hour {
+		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	}
+	s.retryAt = time.Now()
+	renew(nil)
+	src.Reject(tok)
+	renew(ErrRenewLater)
+	if refreshes != 3 || s.wait != 2*time.Hour {
+		t.Fatalf("%d refreshes, wait %v", refreshes, s.wait)
+	}
+	src.Accept(tok)
+	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || s.wait != 0 {
+		t.Fatalf("after a taken token: %v %#v, wait %v", signedIn, why, s.wait)
 	}
 }

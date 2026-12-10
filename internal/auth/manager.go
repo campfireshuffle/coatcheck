@@ -79,22 +79,31 @@ type account struct {
 	gen    int
 	source Source // nil: signed out
 	err    error  // why the file could not be read or saved
-	// refused says why the sign-in ended: a refresh was refused, the server
-	// rejected a fresh token, or the file is damaged. The file is kept, but
-	// no token is handed out until a sign-in.
+	// refused says why the sign-in ended: a refresh was refused or the file
+	// is damaged. The file is kept, but no token is handed out until a sign-in.
 	refused *Error
+	// failing says why the last renewal did not work. It clears once the
+	// server takes the token, and is never saved.
+	failing *Error
 }
 
 // Source hands out a sign-in's access token, refreshing it when it expires.
 type Source interface {
 	oauth2.TokenSource
 	// Renew refreshes stale, a token the server rejected before it expired.
-	// Calls for the same stale token refresh once.
+	// Calls for the same stale token refresh once. ErrRenewLater means the
+	// server's answer stands: the last renewal did not help, and the next
+	// is backed off.
 	Renew(stale *oauth2.Token) (*oauth2.Token, error)
-	// Reject ends the sign-in because the server rejected fresh, a token
-	// just renewed: refreshing again would not help.
-	Reject(fresh *oauth2.Token) error
+	// Reject says the server rejected fresh, a token just renewed. Its
+	// renewal waits, longer each time, until the server takes a token.
+	Reject(fresh *oauth2.Token)
+	// Accept says the server took tok.
+	Accept(tok *oauth2.Token)
 }
+
+// ErrRenewLater is Renew's answer while renewals are backed off.
+var ErrRenewLater = errors.New("renewal backed off")
 
 // Manager keeps one sign-in per server ID, as a file in the store. Configure
 // names the servers the config has; no other file is read or kept.
@@ -218,7 +227,10 @@ func (m *Manager) load(id string, a *account) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	a.err, a.refused = err, nil
+	if err != nil && a.err == nil && !errors.Is(err, vault.ErrDamaged) {
+		slog.Warn("credential store failed", "server", id, "error", err)
+	}
+	a.err, a.refused, a.failing = err, nil, nil
 	switch {
 	case errors.Is(err, vault.ErrDamaged):
 		slog.Warn("stored sign-in is damaged", "server", id)
@@ -239,6 +251,7 @@ var noRefreshToken = &Error{Cause: "sign-in expired", Detail: "no refresh token"
 // TokenSource returns the source of the server's sign-in, if it has one for
 // this resource origin, and none if it is signed out.
 func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (Source, error) {
+	m.reread(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[id]
@@ -258,16 +271,34 @@ func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (Source
 	return a.source, nil
 }
 
-// State reports the server's sign-in as last read or saved, without I/O.
-// refused says why a sign-in that has a file needs a new one.
+// reread reads the server's file again if the credential store failed to
+// give it out, so a store that comes back needs no restart.
+func (m *Manager) reread(id string) {
+	m.mu.Lock()
+	a := m.accounts[id]
+	failed := a != nil && a.source == nil && a.err != nil
+	m.mu.Unlock()
+	if failed {
+		m.load(id, a)
+	}
+}
+
+// State reports the server's sign-in as last read or saved. It reads the
+// file only if the credential store failed to give it out. refused says
+// why a sign-in that has a file needs a new one, or why its last renewal
+// did not work.
 func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
+	m.reread(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[id]
 	if a == nil {
 		return false, nil, nil
 	}
-	return a.source != nil && a.refused == nil, a.refused, a.err
+	if a.refused != nil {
+		return false, a.refused, a.err
+	}
+	return a.source != nil && a.failing == nil, a.failing, a.err
 }
 
 // SignOut deletes the server's file. A refresh already running finishes but
@@ -287,8 +318,27 @@ func (m *Manager) SignOut(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.source, a.err, a.refused = nil, nil, nil
+	a.source, a.err, a.refused, a.failing = nil, nil, nil, nil
 	return nil
+}
+
+// Moved deletes the server's file unless it signs in to rawURL's origin,
+// where a change moves the server. A server moved back to its sign-in's
+// origin keeps it.
+func (m *Manager) Moved(id, rawURL string) error {
+	m.mu.Lock()
+	a := m.accounts[id]
+	m.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	session, err := m.store.Load(id)
+	a.mu.Unlock()
+	if err == nil && session != nil && session.ResourceOrigin == vault.Origin(rawURL) {
+		return nil
+	}
+	return m.SignOut(id)
 }
 
 // Login runs the browser sign-in flow for server id against serverURL. The
@@ -423,7 +473,7 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, resource st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.err, a.refused = nil, nil
+	a.err, a.refused, a.failing = nil, nil, nil
 	// The flow's context ends with the sign-in request; refreshes outlive it.
 	a.source = m.refreshing(id, a, session, context.WithoutCancel(ctx), client)
 	return nil
@@ -674,11 +724,16 @@ type savingSource struct {
 	mu       sync.Mutex
 	src      oauth2.TokenSource
 	tok      *oauth2.Token // the newest token
-	// renewed is the access token Renew last got, at renewedAt.
-	renewed   string
-	renewedAt time.Time
-	last      string
-	refused   error // why the sign-in ended, answered from then on
+	last     string
+	refused  error // why the sign-in ended, answered from then on
+	// renewed is the access token Renew last got, until the server takes it.
+	renewed string
+	// rejected is the access token whose renewal waits until retryAt; wait
+	// doubles with each renewal that does not help.
+	rejected string
+	retryAt  time.Time
+	wait     time.Duration
+	unsure   atomic.Bool // renewed or rejected is set
 }
 
 func (s *savingSource) Token() (*oauth2.Token, error) {
@@ -695,37 +750,83 @@ func (s *savingSource) Renew(stale *oauth2.Token) (*oauth2.Token, error) {
 		return tok, err // refreshed since, or refused
 	}
 	switch {
+	case tok.AccessToken == s.rejected:
+		if time.Now().Before(s.retryAt) {
+			return nil, ErrRenewLater
+		}
+	case tok.AccessToken == s.renewed:
+		// Renewed, and rejected before the server took it.
+		s.backOff(tok, rejectedRenewed)
+		return nil, ErrRenewLater
 	case tok.RefreshToken == "":
-		return nil, s.refuse(noRefreshToken)
-	case tok.AccessToken == s.renewed && time.Since(s.renewedAt) < freshFor:
-		return nil, s.refuse(rejectedFresh)
+		s.backOff(tok, noRefreshToken)
+		return nil, ErrRenewLater
 	}
 	expired := *tok
 	expired.Expiry = time.Unix(1, 0)
 	s.src = s.cfg.TokenSource(s.ctx, &expired)
-	tok, err = s.token()
-	if err == nil {
-		s.renewed, s.renewedAt = tok.AccessToken, time.Now()
+	renewed, err := s.token()
+	if ended := (*Ended)(nil); err != nil && !errors.As(err, &ended) {
+		if s.tok.AccessToken == tok.AccessToken {
+			// Nothing was issued: keep the token, so the next call does not refresh.
+			s.src = s.cfg.TokenSource(s.ctx, tok)
+		}
+		s.backOff(tok, &Error{Cause: "sign-in renewal failed", Detail: refreshDetail(err)})
 	}
-	return tok, err
+	if err == nil {
+		s.renewed = renewed.AccessToken
+		s.unsure.Store(true)
+	}
+	return renewed, err
 }
 
-// freshFor is how long a renewed token counts as fresh: a 401 to it then
-// means the server will not take this sign-in, so it is not renewed again.
-const freshFor = time.Minute
+// firstWait and lastWait bound the wait between renewals that do not help.
+var firstWait, lastWait = 30 * time.Second, 30 * time.Minute
 
-var rejectedFresh = &Error{Cause: "server rejected a fresh token"}
+var rejectedRenewed = &Error{Cause: "server rejected a renewed token"}
 
-func (s *savingSource) Reject(fresh *oauth2.Token) error {
+func (s *savingSource) Reject(fresh *oauth2.Token) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case s.refused != nil:
-		return s.refused
-	case s.tok.AccessToken != fresh.AccessToken:
-		return ErrSignedOut // renewed since; the next call tries that token
+	if s.refused == nil && s.tok.AccessToken == fresh.AccessToken && s.rejected != fresh.AccessToken {
+		s.backOff(fresh, rejectedRenewed)
 	}
-	return s.refuse(rejectedFresh)
+}
+
+func (s *savingSource) Accept(tok *oauth2.Token) {
+	if !s.unsure.Load() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tok.AccessToken != tok.AccessToken {
+		return
+	}
+	if s.rejected != "" {
+		s.mark(nil)
+	}
+	s.renewed, s.rejected, s.retryAt, s.wait = "", "", time.Time{}, 0
+	s.unsure.Store(false)
+}
+
+// backOff waits before renewing tok again, and says why in status, without
+// saving it: the sign-in still holds a refresh token. The caller holds s.mu.
+func (s *savingSource) backOff(tok *oauth2.Token, why *Error) {
+	s.wait = min(max(2*s.wait, firstWait), lastWait)
+	s.rejected, s.retryAt = tok.AccessToken, time.Now().Add(s.wait)
+	s.unsure.Store(true)
+	s.mark(why)
+}
+
+// mark sets why the last renewal did not work, if this is still the
+// account's source. The caller holds s.mu.
+func (s *savingSource) mark(why *Error) {
+	m, a := s.manager, s.account
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.accounts[s.id] == a && a.gen == s.gen {
+		a.failing = why
+	}
 }
 
 // refuse answers every later call with why and, if this is still the

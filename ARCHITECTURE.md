@@ -160,8 +160,12 @@ For a URL server the proxy:
 3. Adds the server's access token, refreshing it first if needed. If the
    upstream answers 401 anyway, as after a revoked token, it refreshes once
    and sends the request again with the same body. Requests that get the same
-   token rejected share that one refresh. A 401 to the refreshed token ends
-   the sign-in.
+   token rejected share that one refresh. If the upstream rejects the
+   refreshed token too, before it took it once, the harness gets that 401
+   without its `WWW-Authenticate` challenge. That token's next refresh waits
+   30 seconds, doubling up to 30 minutes, and `status` shows "server
+   rejected a renewed token" until the upstream takes a token. The sign-in
+   stays: a 401 never ends it.
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -173,15 +177,14 @@ For a URL server the proxy:
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
 
-A missing or rejected sign-in returns 503 with `coatcheck sign-in --server <server>`.
-It never returns 401, which would make the harness start its own OAuth flow.
-These end a sign-in until the next one:
+A missing or ended sign-in returns 503 with `coatcheck sign-in --server <server>`,
+not 401, which would make the harness start its own OAuth flow.
+Only these end a sign-in until the next one:
 
 | What happened | `signInError` |
 |---|---|
 | The authorization server refused a refresh (any 4xx but 429 or `temporarily_unavailable`) | "sign-in expired", the error code |
 | The token expired and there is no refresh token | "sign-in expired", "no refresh token" |
-| The upstream answered 401 to a token just refreshed | "server rejected a fresh token" |
 | The session file does not decrypt or parse | "stored sign-in is damaged", "sign in again" |
 
 `status` shows the server signed out with that reason, and the 503 says it too.
@@ -222,8 +225,10 @@ to 45 seconds, for the code exchange and the saved session, then says
   does not decrypt. Files have no size limit, which the Keychain's `security`
   command has (about 4 KB).
 - Sign-out removes the file. `remove_server`, and `set_server` moving a
-  server to another origin (or to a skills folder), save the config first
-  and then sign it out, since a token is bound to the origin that issued it.
+  server to an origin its file is not for (or to a skills folder), save the
+  config first and then sign it out, since a token is bound to the origin
+  that issued it. Moving a server back to its file's origin, after a hand
+  edit moved it away, keeps the sign-in.
   If the config cannot be saved, the change is refused and nothing changes.
   If the file then cannot be removed, the change stands and its result says
   "the old sign-in could not be removed". That file is never read or sent:
@@ -240,9 +245,11 @@ to 45 seconds, for the code exchange and the saved session, then says
   cancels a sign-in in progress.
 - A session is bound to the upstream origin (scheme and host) it was issued
   for. A token is never sent to a different origin, even after a hand edit.
-- The daemon reads every file once at startup, and a file it could not read
-  again on the next change. `status` answers from what it read and touches no
-  file or Keychain item per request.
+- The daemon reads every file once at startup. If the Keychain was
+  unavailable, it logs that once and reads the file again on the server's
+  next call or `status`, so an unlocked Keychain needs no restart. Otherwise
+  `status` answers from what it read and touches no file or Keychain item
+  per request.
 
 ## Skills folders
 

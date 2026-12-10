@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -293,5 +294,67 @@ func TestRefreshFailureCause(t *testing.T) {
 				t.Fatalf("transient cause lost: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+// A change that moves a server back to the origin its sign-in is for keeps
+// the sign-in, after a hand edit moved it away. A move anywhere else deletes it.
+func TestMoveBackKeepsTheSignIn(t *testing.T) {
+	keyring.MockInit()
+	var origins [3]string
+	for i := range origins {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
+		defer upstream.Close()
+		origins[i] = upstream.URL
+	}
+	signedTo, movedTo, elsewhere := origins[0], origins[1], origins[2]
+	cfg, path := credentialConfig(t, movedTo+"/mcp")
+	credentialSession(t, path, signedTo, "", time.Now().Add(time.Hour))
+	h := New(path, cfg, nil).Handler()
+	mustTool(t, h, "set_server", `{"server":"work","url":"`+signedTo+`/mcp"}`)
+	if !signedIn(t, path, workSrvID) || !readStatus(t, h).Servers[0].SignedIn {
+		t.Fatal("moving back signed out")
+	}
+	mustTool(t, h, "set_server", `{"server":"work","url":"`+elsewhere+`/mcp"}`)
+	if signedIn(t, path, workSrvID) {
+		t.Fatal("moving away kept the sign-in")
+	}
+}
+
+// A credential store that fails at start gives out the sign-in once it
+// works again, with no change or restart, and the failure is logged once.
+func TestCredentialStoreComesBack(t *testing.T) {
+	keyring.MockInit()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			w.WriteHeader(401)
+		}
+	}))
+	defer upstream.Close()
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	credentialSession(t, path, upstream.URL, "", time.Now().Add(time.Hour))
+	key, _ := keyring.Get("coatcheck", "key")
+	var logged strings.Builder
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	keyring.MockInitWithError(errors.New("keychain locked"))
+	defer keyring.MockInit()
+	h := New(path, cfg, nil).Handler()
+	for range 2 {
+		if w := credentialRequest(h, "POST", xWorkPath, ""); w.Code != 502 {
+			t.Fatalf("call while locked = %d %s", w.Code, w.Body)
+		}
+		readStatus(t, h)
+	}
+	if n := strings.Count(logged.String(), "credential store failed"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, logged.String())
+	}
+	keyring.MockInit()
+	keyring.Set("coatcheck", "key", key)
+	if w := credentialRequest(h, "POST", xWorkPath, ""); w.Code != 200 {
+		t.Fatalf("call once unlocked = %d %s", w.Code, w.Body)
+	}
+	if !readStatus(t, h).Servers[0].SignedIn {
+		t.Fatal("status not signed in")
 	}
 }

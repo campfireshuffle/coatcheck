@@ -28,6 +28,7 @@ type provider struct {
 	*httptest.Server
 	expiresIn int // 0: no expires_in
 	refuse    bool
+	down      bool // the token endpoint answers 503
 
 	mu        sync.Mutex
 	seq       int
@@ -65,6 +66,11 @@ func (p *provider) token(w http.ResponseWriter, r *http.Request) {
 	p.refreshes++
 	w.Header().Set("Content-Type", "application/json")
 	rt := r.PostForm.Get("refresh_token")
+	if p.down {
+		w.WriteHeader(503)
+		fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
+		return
+	}
 	if p.refuse || !p.refresh[rt] {
 		w.WriteHeader(400)
 		fmt.Fprint(w, `{"error":"invalid_grant"}`)
@@ -332,9 +338,10 @@ func TestExpiryWithoutRefreshTokenNeedsSignIn(t *testing.T) {
 	})
 }
 
-// A server that rejects a token just renewed ends the sign-in after one
-// refresh, however many calls rejected it at once.
-func TestRejectedFreshTokenNeedsSignIn(t *testing.T) {
+// A server that rejects a token just renewed has its 401 passed on, after
+// one refresh however many calls it rejects at once, and no more until the
+// backoff ends. The sign-in is kept, and nothing about it is saved.
+func TestRejectedRenewedTokenIsBackedOff(t *testing.T) {
 	p := newProvider(t, 3600, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		w.WriteHeader(401)
@@ -342,13 +349,132 @@ func TestRejectedFreshTokenNeedsSignIn(t *testing.T) {
 	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
 	var wg sync.WaitGroup
 	for range 20 {
-		wg.Go(func() { s.call(`{}`, "") })
+		wg.Go(func() {
+			if w := s.call(`{}`, ""); w.Code != 401 || w.Header().Get("WWW-Authenticate") != "" {
+				t.Errorf("call = %d, challenge %q", w.Code, w.Header().Get("WWW-Authenticate"))
+			}
+		})
 	}
 	wg.Wait()
+	for range 3 {
+		if w := s.call(`{}`, ""); w.Code != 401 {
+			t.Fatalf("call = %d %s", w.Code, w.Body)
+		}
+	}
 	if n := p.refreshed(); n != 1 {
 		t.Fatalf("%d refreshes, want 1", n)
 	}
-	ended(t, p, s, "server rejected a fresh token", "")
+	if signedIn, why, err := s.auth.State(s.id); signedIn || err != nil || why == nil || why.Cause != "server rejected a renewed token" {
+		t.Fatalf("State = %v %#v %v", signedIn, why, err)
+	}
+	if saved, _ := s.store.Load(s.id); saved == nil || saved.Refused != nil || saved.Token.RefreshToken != "refresh-1" {
+		t.Fatalf("saved %+v", saved)
+	}
+	if signedIn, _, _ := s.restart(t, p).auth.State(s.id); !signedIn {
+		t.Fatal("not signed in after a restart")
+	}
+}
+
+// One call the server answers 401 whatever the token leaves the sign-in
+// working for the others, with or without a refresh token.
+func TestOneRejectedCallKeepsTheSignIn(t *testing.T) {
+	for refreshToken, refreshes := range map[string]int{"refresh-0": 1, "": 0} {
+		t.Run(fmt.Sprintf("%d refreshes", refreshes), func(t *testing.T) {
+			p := newProvider(t, 3600, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Has("refuse") {
+					w.WriteHeader(401)
+					return
+				}
+				echo(w, r)
+			})
+			p.valid["good"] = true
+			s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: refreshToken, TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+			if w := s.call(`{}`, "?refuse"); w.Code != 401 {
+				t.Fatalf("refused call = %d %s", w.Code, w.Body)
+			}
+			for _, s := range []*signedIn{s, s.restart(t, p)} {
+				for range 2 {
+					if w := s.call(`{}`, ""); w.Code != 200 {
+						t.Fatalf("call = %d %s", w.Code, w.Body)
+					}
+				}
+				if signedIn, why, _ := s.auth.State(s.id); !signedIn || why != nil {
+					t.Fatalf("State = %v %#v", signedIn, why)
+				}
+			}
+			if n := p.refreshed(); n != refreshes {
+				t.Fatalf("%d refreshes, want %d", n, refreshes)
+			}
+		})
+	}
+}
+
+// A renewal the token endpoint fails keeps the token, and the calls after
+// it get the server's 401 without asking the token endpoint again.
+func TestFailedRenewalBacksOff(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	p.down = true
+	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	for i, want := range []int{502, 401, 401} {
+		if w := s.call(`{}`, ""); w.Code != want {
+			t.Fatalf("call %d = %d %s, want %d", i, w.Code, w.Body, want)
+		}
+	}
+	if signedIn, why, _ := s.auth.State(s.id); signedIn || why == nil || why.Cause != "sign-in renewal failed" {
+		t.Fatalf("State = %v %#v", signedIn, why)
+	}
+	if n := p.refreshed(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+}
+
+// A renewed token the server took is renewed again when it is revoked.
+func TestRevokedTwiceIsRenewedTwice(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	for revoke := range 2 {
+		if revoke == 1 {
+			p.mu.Lock()
+			delete(p.valid, "access-1")
+			p.mu.Unlock()
+		}
+		if w := s.call(`{}`, ""); w.Code != 200 {
+			t.Fatalf("call after revocation %d = %d %s", revoke+1, w.Code, w.Body)
+		}
+	}
+	if n := p.refreshed(); n != 2 {
+		t.Fatalf("%d refreshes, want 2", n)
+	}
+}
+
+// A server slow to take a renewed token answers the first call with 401
+// and the next with 200, after one refresh.
+func TestLateServerKeepsTheSignIn(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	p := newProvider(t, 3600, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		first := !seen[r.Header.Get("Authorization")]
+		seen[r.Header.Get("Authorization")] = true
+		mu.Unlock()
+		if first {
+			w.WriteHeader(401)
+			return
+		}
+		echo(w, r)
+	})
+	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	for i, want := range []int{401, 200, 200} {
+		if w := s.call(`{}`, ""); w.Code != want {
+			t.Fatalf("call %d = %d %s, want %d", i, w.Code, w.Body, want)
+		}
+	}
+	if signedIn, why, _ := s.auth.State(s.id); !signedIn || why != nil {
+		t.Fatalf("State = %v %#v", signedIn, why)
+	}
+	if n := p.refreshed(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
 }
 
 // A refused refresh stays refused after a restart.

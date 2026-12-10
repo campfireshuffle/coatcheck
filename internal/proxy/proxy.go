@@ -93,10 +93,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 		Transport: redirects(&tokenTransport{proxy: p, server: srv.ID, origin: upstream.Scheme + "://" + upstream.Host}, upstream),
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode == http.StatusUnauthorized {
-				resp.Body.Close()
-				return errSignIn
-			}
 			if err := rebase(resp); err != nil {
 				resp.Body.Close()
 				return err
@@ -193,20 +189,32 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("credential store unavailable")
 	}
 	if src == nil {
-		return t.send(req)
+		resp, err := t.send(req)
+		if err == nil && resp.StatusCode == http.StatusUnauthorized {
+			resp.Body.Close()
+			return nil, errSignIn
+		}
+		return resp, err
 	}
 	tok, err := src.Token()
 	if err != nil {
 		return nil, refreshFailed(err)
 	}
 	resp, err := t.send(signed(req, tok))
-	if err != nil || resp.StatusCode != http.StatusUnauthorized {
-		return resp, err
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		src.Accept(tok)
+		return resp, nil
 	}
 	// The server rejected a token before it expired, as when it was revoked.
 	// Refresh it and send the request once more.
+	renewed, err := src.Renew(tok)
+	if errors.Is(err, auth.ErrRenewLater) {
+		return unauthorized(resp), nil
+	}
 	resp.Body.Close()
-	tok, err = src.Renew(tok)
 	if err != nil {
 		return nil, refreshFailed(err)
 	}
@@ -216,12 +224,23 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	resp, err = t.send(signed(again, tok))
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
-		resp.Body.Close()
-		return nil, src.Reject(tok)
+	resp, err = t.send(signed(again, renewed))
+	if err != nil {
+		return nil, err
 	}
-	return resp, err
+	if resp.StatusCode == http.StatusUnauthorized {
+		src.Reject(renewed)
+		return unauthorized(resp), nil
+	}
+	src.Accept(renewed)
+	return resp, nil
+}
+
+// unauthorized is the server's 401 to a signed-in call, without its
+// challenge: the harness signs in through CoatCheck, never to the server.
+func unauthorized(resp *http.Response) *http.Response {
+	resp.Header.Del("WWW-Authenticate")
+	return resp
 }
 
 func (t *tokenTransport) send(req *http.Request) (*http.Response, error) {

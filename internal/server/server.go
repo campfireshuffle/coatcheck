@@ -325,9 +325,10 @@ func proxied(cfg *config.Config, rawURL string) bool {
 
 // mutate applies change to a copy of the config on disk and saves it, which
 // commits the change; only then is it swapped in. A config file that is
-// missing or does not load refuses every change. A server the change removes
-// or moves to another origin is signed out once the save succeeds; stranded
-// says a sign-in could not be deleted, and is then never read again.
+// missing or does not load refuses every change. A server the change removes,
+// or moves to an origin its sign-in is not for, is signed out once the save
+// succeeds; stranded says a sign-in could not be deleted, and is then never
+// read again.
 func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
@@ -354,8 +355,11 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 		return false, err
 	}
 	for id, origin := range origins {
-		if srv := cfg.Server(id); srv == nil || srv.Dir != "" || vault.Origin(srv.URL) != origin {
+		switch srv := cfg.Server(id); {
+		case srv == nil || srv.Dir != "":
 			stranded = s.auth.SignOut(id) != nil || stranded
+		case vault.Origin(srv.URL) != origin:
+			stranded = s.auth.Moved(id, srv.URL) != nil || stranded
 		}
 	}
 	s.apply(cfg)

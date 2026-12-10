@@ -26,8 +26,9 @@ coatcheck status
 
 `sign-in` prints "Signing in to linear…" and opens your browser.
 CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
-refreshes them, also when the server rejects one early. If the server ends the
-sign-in, the server shows as not signed in until you sign in again. `status`
+refreshes them, also when the server rejects one early. Only the server's
+sign-in service can end a sign-in; then the server shows as not signed in
+until you sign in again. `status`
 prints each server's profiles, sign-in state, endpoint and the harnesses that
 used it lately, after any reason the config is not applied. Before `sign-in`, it
 looks like this:
@@ -128,7 +129,7 @@ refuse changes until you restore it. A new `listen` applies when you restart
 the daemon; `status` says so until then. A sign-in is deleted
 only by signing out, removing its server, or changing the server's URL to
 another origin (a token works only where it was issued), so undoing a hand
-edit brings it back. Sign-ins live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
+edit, by hand or with `server edit`, brings it back. Sign-ins live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
 never syncs. Both follow the XDG variables; `COATCHECK_CONFIG` and
 `COATCHECK_STATE` override them. The CLI finds the daemon through the state
 folder and talks only to the daemon running on that state, so give it the
