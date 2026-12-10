@@ -40,7 +40,7 @@ type savingSource struct {
 	last     string
 	health   health
 	working  atomic.Bool // health.phase is working
-	retryAt  time.Time   // while backing off, when the next renewal may run
+	retryAt  time.Time   // when a 401 may renew again
 	wait     time.Duration
 }
 
@@ -58,15 +58,13 @@ func (s *savingSource) Renew(stale *oauth2.Token) (*oauth2.Token, error) {
 		return tok, err // refreshed since, or ended
 	}
 	switch {
-	case s.health.phase == unproven:
-		s.on(rejected, rejectedRenewed)
-		return nil, ErrRenewLater
-	case s.health.phase == backingOff && time.Now().Before(s.retryAt):
+	case time.Now().Before(s.retryAt):
 		return nil, ErrRenewLater
 	case tok.RefreshToken == "":
 		s.on(rejected, noRefreshToken)
 		return nil, ErrRenewLater
 	}
+	s.on(renewing, nil)
 	expired := *tok
 	expired.Expiry = time.Unix(1, 0)
 	s.src = s.cfg.TokenSource(s.ctx, &expired)

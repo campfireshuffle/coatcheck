@@ -160,12 +160,14 @@ For a URL server the proxy:
 3. Adds the server's access token, refreshing it first if needed. If the
    upstream answers 401 anyway, as after a revoked token, it refreshes once
    and sends the request again with the same body. Requests that get the same
-   token rejected share that one refresh. If the upstream rejects the
-   refreshed token too, before it took it once, the harness gets that 401
-   without its `WWW-Authenticate` challenge. That token's next refresh waits
-   30 seconds, doubling up to 30 minutes, and `status` shows "server
-   rejected a renewed token" until the upstream takes a token. The sign-in
-   stays: a 401 never ends it (see the states below).
+   token rejected share that one refresh. After it, a 401 does not refresh
+   again for 30 seconds, whatever other calls answer; the harness gets the
+   401 without its `WWW-Authenticate` challenge. If the upstream rejects the
+   refreshed token before it took it once, the next wait doubles, up to 30
+   minutes, and `status` shows "server rejected a renewed token" until the
+   upstream takes a token. Only a refreshed token the upstream takes makes
+   the next wait 30 seconds again. The sign-in stays: a 401 never ends it
+   (see the states below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -192,7 +194,8 @@ Neither the token endpoint nor the upstream is asked again. The file stays,
 marked with the reason, so a restart keeps it.
 
 Each sign-in is in one of four states, and moves only along the
-`transitions` table in `internal/auth/health.go`:
+`transitions` table in `internal/auth/health.go`, which also says which
+moves start or reset the wait between refreshes after a 401:
 
 ```mermaid
 stateDiagram-v2
@@ -201,6 +204,7 @@ stateDiagram-v2
   working --> backingOff: rejected, no refresh token, or token endpoint down
   unproven --> backingOff: upstream rejects the renewed token
   backingOff --> unproven: renewed after the wait
+  unproven --> unproven: renewed after the wait
   backingOff --> working: upstream takes a token
   working --> ended: refresh refused
   unproven --> ended: refresh refused

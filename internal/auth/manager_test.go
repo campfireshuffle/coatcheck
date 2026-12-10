@@ -260,7 +260,9 @@ func TestConfigureKeepsDroppedFiles(t *testing.T) {
 	}
 }
 
-// A renewal the server rejects waits before the next, and the wait doubles.
+// A 401 renews once per wait. The wait doubles while renewed tokens are
+// rejected, and a token that works meanwhile does not reset it; a renewed
+// token the server takes makes the next wait the first.
 func TestRenewalBacksOff(t *testing.T) {
 	refreshes := 0
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -289,26 +291,33 @@ func TestRenewalBacksOff(t *testing.T) {
 			tok = renewed
 		}
 	}
-	defer func(first, last time.Duration) { firstWait, lastWait = first, last }(firstWait, lastWait)
-	firstWait, lastWait = -time.Hour, -time.Hour // every wait is over at once
+	over := func() { s.retryAt = time.Now() }
 	renew(nil)
-	renew(ErrRenewLater) // another call's 401 to the renewed token
-	renew(nil)
-	firstWait, lastWait = time.Hour, 4*time.Hour
-	src.Reject(tok)
-	renew(ErrRenewLater)
-	if signedIn, why, _ := m.State(serverID); signedIn || why == nil || refreshes != 2 || s.wait != time.Hour {
-		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
-	}
-	s.retryAt = time.Now()
-	renew(nil)
-	src.Reject(tok)
-	renew(ErrRenewLater)
-	if refreshes != 3 || s.wait != 2*time.Hour {
+	src.Accept(tok)
+	renew(ErrRenewLater) // revoked again within the wait
+	if refreshes != 1 || s.wait != 0 {
 		t.Fatalf("%d refreshes, wait %v", refreshes, s.wait)
 	}
+	over()
+	renew(nil)
+	src.Reject(tok)
+	src.Accept(tok) // another call took the rejected token
+	renew(ErrRenewLater)
+	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || refreshes != 2 || s.wait != firstWait {
+		t.Fatalf("taken after a rejection: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	}
+	over()
+	renew(nil)
+	src.Reject(tok)
+	if signedIn, why, _ := m.State(serverID); signedIn || why == nil || refreshes != 3 || s.wait != 2*firstWait {
+		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	}
+	over()
+	renew(nil)
 	src.Accept(tok)
-	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || s.wait != 0 {
-		t.Fatalf("after a taken token: %v %#v, wait %v", signedIn, why, s.wait)
+	over()
+	renew(nil)
+	if refreshes != 5 || s.wait != firstWait {
+		t.Fatalf("after a renewal that helped: %d refreshes, wait %v", refreshes, s.wait)
 	}
 }

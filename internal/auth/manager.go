@@ -88,12 +88,11 @@ type account struct {
 type Source interface {
 	oauth2.TokenSource
 	// Renew refreshes stale, a token the server rejected before it expired.
-	// Calls for the same stale token refresh once. ErrRenewLater means the
-	// server's answer stands: the last renewal did not help, and the next
-	// is backed off.
+	// Calls for the same stale token refresh once, and a 401 renews at most
+	// once per wait. ErrRenewLater means the server's answer stands.
 	Renew(stale *oauth2.Token) (*oauth2.Token, error)
-	// Reject says the server rejected fresh, a token just renewed. Its
-	// renewal waits, longer each time, until the server takes a token.
+	// Reject says the server rejected fresh, a token just renewed, so each
+	// wait keeps doubling until the server takes a token just renewed.
 	Reject(fresh *oauth2.Token)
 	// Accept says the server took tok.
 	Accept(tok *oauth2.Token)

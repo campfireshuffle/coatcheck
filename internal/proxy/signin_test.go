@@ -380,13 +380,7 @@ func TestRejectedRenewedTokenIsBackedOff(t *testing.T) {
 func TestOneRejectedCallKeepsTheSignIn(t *testing.T) {
 	for refreshToken, refreshes := range map[string]int{"refresh-0": 1, "": 0} {
 		t.Run(fmt.Sprintf("%d refreshes", refreshes), func(t *testing.T) {
-			p := newProvider(t, 3600, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Has("refuse") {
-					w.WriteHeader(401)
-					return
-				}
-				echo(w, r)
-			})
+			p := newProvider(t, 3600, refuseOn("refuse"))
 			p.valid["good"] = true
 			s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: refreshToken, TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
 			if w := s.call(`{}`, "?refuse"); w.Code != 401 {
@@ -428,22 +422,84 @@ func TestFailedRenewalBacksOff(t *testing.T) {
 	}
 }
 
-// A renewed token the server took is renewed again when it is revoked.
-func TestRevokedTwiceIsRenewedTwice(t *testing.T) {
+// A renewed token the server took and then revoked is not renewed again
+// until the wait is over: its 401 is passed on.
+func TestRevokedAgainWaits(t *testing.T) {
 	p := newProvider(t, 3600, echo)
 	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-	for revoke := range 2 {
-		if revoke == 1 {
-			p.mu.Lock()
-			delete(p.valid, "access-1")
-			p.mu.Unlock()
-		}
+	if w := s.call(`{}`, ""); w.Code != 200 {
+		t.Fatalf("call after revocation = %d %s", w.Code, w.Body)
+	}
+	p.mu.Lock()
+	delete(p.valid, "access-1")
+	p.mu.Unlock()
+	if w := s.call(`{}`, ""); w.Code != 401 {
+		t.Fatalf("call after a second revocation = %d %s", w.Code, w.Body)
+	}
+	if n := p.refreshed(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+}
+
+// A tool the server always answers 401, called between calls that work,
+// renews once, and status settles: calls that work do not reset the wait.
+func TestMixedCallsRenewOnce(t *testing.T) {
+	p := newProvider(t, 3600, refuseOn("refuse"))
+	p.valid["good"] = true
+	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	var shown []bool
+	for range 10 {
 		if w := s.call(`{}`, ""); w.Code != 200 {
-			t.Fatalf("call after revocation %d = %d %s", revoke+1, w.Code, w.Body)
+			t.Fatalf("call = %d %s", w.Code, w.Body)
+		}
+		if w := s.call(`{}`, "?refuse"); w.Code != 401 {
+			t.Fatalf("refused call = %d %s", w.Code, w.Body)
+		}
+		signedIn, _, _ := s.auth.State(s.id)
+		shown = append(shown, signedIn)
+	}
+	for range 10 {
+		s.call(`{}`, "?refuse")
+	}
+	if n := p.refreshed(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+	for i, signedIn := range shown[1:] {
+		if !signedIn {
+			t.Fatalf("status after pair %d: not signed in, %v", i+2, shown)
 		}
 	}
-	if n := p.refreshed(); n != 2 {
-		t.Fatalf("%d refreshes, want 2", n)
+}
+
+// Calls at once, half to a tool the server always answers 401, renew once.
+func TestConcurrentMixedCallsRenewOnce(t *testing.T) {
+	p := newProvider(t, 3600, refuseOn("refuse"))
+	p.valid["good"] = true
+	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	for range 3 {
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() { s.call(`{}`, "") })
+			wg.Go(func() { s.call(`{}`, "?refuse") })
+		}
+		wg.Wait()
+	}
+	if n := p.refreshed(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+	if w := s.call(`{}`, ""); w.Code != 200 {
+		t.Fatalf("call = %d %s", w.Code, w.Body)
+	}
+}
+
+// refuseOn answers 401 to calls with query, and echoes the rest.
+func refuseOn(query string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has(query) {
+			w.WriteHeader(401)
+			return
+		}
+		echo(w, r)
 	}
 }
 
