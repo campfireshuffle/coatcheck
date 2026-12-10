@@ -180,36 +180,44 @@ func TestSignInAfterChangeIsRefused(t *testing.T) {
 	}
 }
 
-// A refresh that started before a sign-out finishes, but never writes the file back.
+// A refresh that started before a sign-out, or before its server was
+// removed, finishes but never writes the file back.
 func TestRefreshAfterSignOut(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(entered)
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
-	}))
-	defer endpoint.Close()
-	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
-	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
-	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	src, _ := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
-	refreshed := make(chan error, 1)
-	go func() { _, err := src.Token(); refreshed <- err }()
-	<-entered
-	if err := m.SignOut(serverID); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	if err := <-refreshed; err != nil {
-		t.Fatal(err)
-	}
-	if saved, _ := store.Load(serverID); saved != nil {
-		t.Fatal("the refresh wrote the signed-out session back")
-	}
-	if signedIn, _ := m.State(serverID); signedIn {
-		t.Fatal("signed in after sign-out")
+	for name, signOut := range map[string]func(*Manager) error{
+		"sign-out": func(m *Manager) error { return m.SignOut(serverID) },
+		"removed":  func(m *Manager) error { m.Configure(map[string]string{}); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				<-release
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
+			}))
+			defer endpoint.Close()
+			m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+			cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
+			storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
+			m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+			src, _ := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
+			refreshed := make(chan error, 1)
+			go func() { _, err := src.Token(); refreshed <- err }()
+			<-entered
+			if err := signOut(m); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			if err := <-refreshed; err != nil {
+				t.Fatal(err)
+			}
+			if saved, _ := store.Load(serverID); saved != nil {
+				t.Fatal("the refresh wrote the session back")
+			}
+			if signedIn, _ := m.State(serverID); signedIn {
+				t.Fatal("still signed in")
+			}
+		})
 	}
 }
 

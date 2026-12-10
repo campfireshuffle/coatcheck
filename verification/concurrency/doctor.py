@@ -13,9 +13,8 @@ manager, server, operations, config = "internal/auth/manager.go", "internal/serv
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tif err := m.store.Delete(id); err != nil {\n\t\treturn storeUnavailable(err)\n\t}\n", "\tif err := error(nil); err != nil {\n\t\treturn storeUnavailable(err)\n\t}\n")]),
     ("refresh-after-sign-out", [(manager, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
-    ("refresh-after-remove", [(manager, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := a.gen == s.gen")]),
     ("move-signs-out", [(server, "vault.Origin(srv.URL) != origin {", "vault.Origin(srv.URL) != origin || true {")]),
-    ("move-keeps-sign-in", [(server, "vault.Origin(srv.URL) != origin {", "false {"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok {")]),
+    ("move-keeps-sign-in", [(server, "vault.Origin(srv.URL) != origin {", "origin == \"-\" {"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" {")]),
     ("sign-out-first-skipped", [(server, "\t\t\tif err := s.auth.SignOut(id); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n", "\t\t\t_ = s.auth\n")]),
     ("orphan-kept", [(manager, "\t\tif _, ok := targets[id]; !ok {\n\t\t\tm.remove(id)", "\t\tif false {\n\t\t\tm.remove(id)")]),
     ("removed-kept", [(manager, "\tfor id, a := range dropped {\n\t\ta.mu.Lock()\n\t\tm.remove(id)\n", "\tfor _, a := range dropped {\n\t\ta.mu.Lock()\n")]),

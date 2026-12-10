@@ -18,6 +18,7 @@ mutants=[
 ('all-token-fields','internal/auth/manager.go','if string(raw) == s.last {','if strings.Contains(s.last, tok.AccessToken) {','./internal/auth','TestPersistEveryTokenField'),
 ('save-retry','internal/auth/manager.go','err = m.store.Save(s.id, session)','s.last = string(raw)\n\terr = m.store.Save(s.id, session)','./internal/auth','TestSaveFailureRetriesBeforeUse'),
 ('refresh-after-sign-out','internal/auth/manager.go','current := m.accounts[s.id] == a && a.gen == s.gen','current := m.accounts[s.id] == a','./internal/auth','TestRefreshAfterSignOut'),
+('refresh-after-remove','internal/auth/manager.go','current := m.accounts[s.id] == a && a.gen == s.gen','current := a.gen == s.gen','./internal/auth','TestRefreshAfterSignOut/removed'),
 ('refresh-after-sign-out-live','internal/auth/manager.go','current := m.accounts[s.id] == a && a.gen == s.gen','current := m.accounts[s.id] == a','authcheck','TestLogoutDuringRefresh'),
 ('sign-out-cancels-sign-in','internal/server/operations.go','\t\t(*cancel)()\n\t}\n\ts.signInsMu.Unlock()\n\treturn Result{"signed out"}','\t\t_ = cancel\n\t}\n\ts.signInsMu.Unlock()\n\treturn Result{"signed out"}','authcheck','TestLogoutDuringLogin'),
 ('sign-in-after-change','internal/auth/manager.go','\tcase !current:\n\t\treturn nil, errServerChanged','\tcase !current && false:\n\t\treturn nil, errServerChanged','./internal/auth','TestSignInAfterChangeIsRefused'),
