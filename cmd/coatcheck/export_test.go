@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +87,34 @@ func TestExportPrints(t *testing.T) {
 		if _, err := runExport(t, args...); err == nil {
 			t.Errorf("%v without --file must fail", args)
 		}
+	}
+}
+
+// The daemon's reply is unordered; with 40 servers a sorted print is never chance.
+func TestExportSorts(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	var names []string
+	for i := range 40 {
+		name := fmt.Sprintf("s%02d", (i*7)%40)
+		names = append(names, name)
+		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	daemon(t, cfg)
+	out, err := runExport(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	var got []string
+	for _, line := range strings.Split(out, "\n") {
+		if name, ok := strings.CutSuffix(strings.TrimSpace(line), `": {`); ok && name != `"mcpServers` {
+			got = append(got, strings.TrimPrefix(name, `"`))
+		}
+	}
+	if !slices.Equal(got, names) {
+		t.Fatalf("order = %v", got)
 	}
 }
 
