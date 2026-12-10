@@ -196,6 +196,20 @@
     await until(() => button.closest('th').getAttribute('aria-sort') === 'ascending')
   })
 
+  // The action bar comes in under the rows and leaves again; nothing above it moves.
+  await measure('select rows', async () => {
+    const all = document.querySelector('[aria-label="Select all"]')
+    if (!all) return false
+    all.click()
+    await until(() => document.querySelector('[data-bar]'))
+  })
+  await measure('clear selection', async () => {
+    const clear = document.querySelector('[aria-label="Clear selection"]')
+    if (!clear) return false
+    clear.click()
+    await gone(() => document.querySelector('[data-bar]'))
+  })
+
   await measure('dialog open', async () => {
     document.querySelector('header [aria-label="Add server"]').click()
     await until(dialog)

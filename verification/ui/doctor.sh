@@ -60,13 +60,13 @@ elif case == 'sidebar':
     # No profile is gone from the sidebar.
     path = src / 'AppSidebar.tsx'
     text = path.read_text()
-    start = text.index("              <SidebarMenuItem>\n                <SidebarMenuButton className={item} isActive={selected === 'none'}")
+    start = text.index("              <SidebarMenuItem>\n                <SidebarMenuButton isActive={selected === 'none'}")
     end = text.index('</SidebarMenuItem>\n', start) + len('</SidebarMenuItem>\n')
     path.write_text(text[:start] + text[end:])
     mutate('AppSidebar.tsx', 'import { CircleDashedIcon, LayersIcon,', 'import { LayersIcon,')
 elif case == 'profile-menu':
     # A profile's menu has no Delete.
-    mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" onSelect={() => defer('deleteProfile', profile.id, profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
+    mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
     mutate('AppSidebar.tsx', 'SmileIcon, Trash2Icon }', 'SmileIcon }')
     mutate('AppSidebar.tsx', "import { defer } from '@/store'\n", '')
 elif case == 'context-menu':
@@ -77,7 +77,7 @@ elif case == 'row-menu':
     # A row's menu has no Duplicate.
     mutate('Grid.tsx', "          <DropdownMenuItem onSelect={() => duplicate(server)}>\n            <CopyPlusIcon aria-hidden /> Duplicate\n          </DropdownMenuItem>\n", '')
     mutate('Grid.tsx', '  CopyPlusIcon,\n', '')
-    mutate('Grid.tsx', 'import { defer, duplicate, setProfiles }', 'import { defer, setProfiles }')
+    mutate('Grid.tsx', 'import { defer, duplicate, named, setProfiles }', 'import { defer, named, setProfiles }')
 elif case == 'tag-menu':
     # Profiles ticks none.
     mutate('Grid.tsx', 'checked={server.profiles.includes(p.id)}', 'checked={false}')

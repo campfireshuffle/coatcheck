@@ -20,9 +20,10 @@ expect() {
     slow-colour) echo 'colour-duration remove and undo' ;;
     theme-fade) echo 'transitions theme switch' ;;
     load-jank) echo 'long-frame first-load' ;;
+    bar-height) echo 'property select rows' ;;
   esac
 }
-cases=(fixed height rerender status-shift filter slow-colour theme-fade load-jank)
+cases=(fixed height rerender status-shift filter slow-colour theme-fade load-jank bar-height)
 for case_name in "${cases[@]}"; do
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD web | tar -x -C "$scratch/$case_name"
@@ -42,7 +43,7 @@ if case == 'height':
     mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, height: 0 } : false")
 elif case == 'rerender':
     # A new selection builds a new list, so no row can glide to its new place.
-    mutate('App.tsx', '<Grid servers={listed}', '<Grid key={shown} servers={listed}')
+    mutate('App.tsx', '<Grid\n              servers={listed}', '<Grid\n              key={shown}\n              servers={listed}')
 elif case == 'status-shift':
     # A ready row's status is taller than a Sign in button, so signing in pushes the rows below.
     mutate('shared.tsx', 'inline-flex h-10 max-w-full', 'inline-flex h-16 max-w-full')
@@ -58,6 +59,10 @@ elif case == 'load-jank':
     mutate('App.tsx', '  const reduced = useReducedMotion()\n',
            '  const reduced = useReducedMotion()\n'
            '  useEffect(() => { for (const end = performance.now() + 120; data && performance.now() < end; ); }, [data])\n')
+elif case == 'bar-height':
+    # The action bar grows open instead of rising into place.
+    mutate('App.tsx', 'initial={{ opacity: 0, y: 8 }}', 'initial={{ opacity: 0, height: 0 }}')
+    mutate('App.tsx', 'animate={{ opacity: 1, y: 0 }}', "animate={{ opacity: 1, height: 'auto' }}")
 elif case == 'theme-fade':
     # A system theme switch cross-fades every colour to the new theme.
     mutate('index.css', '    transition-duration: 0s;\n', '')

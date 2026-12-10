@@ -21,7 +21,7 @@ def read(name):
     return json.loads(value) if isinstance(value, str) else value
 
 
-INTERACTIONS = ['select example', 'select All servers', 'sort', 'sort back',
+INTERACTIONS = ['select example', 'select All servers', 'sort', 'sort back', 'select rows', 'clear selection',
                 'dialog open', 'dialog close', 'add row', 'remove and undo', 'sign-in state', 'untag']
 # Movement, enter, exit and scale use only these.
 MOTION = {'transform', 'translate', 'scale', 'rotate', 'opacity'}
