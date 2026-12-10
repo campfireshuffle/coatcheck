@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useIsMutating } from '@tanstack/react-query'
+import { toast } from '@/toast'
 
 /** A phone or tablet: focusing a text field there raises a keyboard over the content. */
 export const touch = () => matchMedia('(pointer: coarse)').matches
@@ -55,6 +57,27 @@ function slot<T>() {
       },
     },
   }
+}
+
+/** The key of an Edit dialog's save, so the dialog can tell its own change from one made elsewhere. */
+export const saveKey = (id: string | undefined) => ['save', id]
+
+/**
+ * What an Edit dialog edits: the item as the status shows it, or as it was when the dialog opened
+ * once it has gone, so the form never turns into Add. Deleted or renamed elsewhere, the dialog
+ * closes and says so: saving would bring it back or undo the rename.
+ */
+export function useEditing<T extends { id: string; name: string }>(items: T[], id: string | undefined, dialog: { isOpen: () => boolean; close: () => void }) {
+  const [opened] = useState(() => items.find((item) => item.id === id))
+  const current = id === undefined ? undefined : items.find((item) => item.id === id)
+  const saving = useIsMutating({ mutationKey: saveKey(id) }) > 0
+  const changed = id !== undefined && (!current || current.name !== opened?.name)
+  useEffect(() => {
+    if (!changed || saving || !dialog.isOpen()) return
+    dialog.close()
+    if (opened) toast(current ? `${opened.name} is now ${current.name}` : `${opened.name} was deleted`)
+  }, [changed, saving, current, opened, dialog])
+  return current ?? opened
 }
 
 /** Add a server in some profiles, or edit one by ID. */

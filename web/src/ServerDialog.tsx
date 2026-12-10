@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
-import { serverDialog, touch, type ServerRequest } from '@/dialogs'
+import { saveKey, serverDialog, touch, useEditing, type ServerRequest } from '@/dialogs'
 import { noAutofill, ProfileIcon } from '@/shared'
 import { isDeleting, refreshStatus, usePending } from '@/store'
 
@@ -51,10 +51,7 @@ export function ServerDialog({ status }: { status: Status }) {
 
 function ServerForm({ status, request }: { status: Status; request: ServerRequest }) {
   const pending = usePending()
-  // The server as it was when the dialog opened, so the form never turns into Add.
-  const [opened] = useState(() => status.servers.find((s) => s.id === request.server))
-  const current = request.server ? status.servers.find((s) => s.id === request.server) : undefined
-  const editing = current ?? opened
+  const editing = useEditing(status.servers, request.server, serverDialog)
   const [name, setName] = useState(editing?.name ?? '')
   const [kind, setKind] = useState<Kind>(editing?.dir ? 'dir' : 'url')
   const [address, setAddress] = useState(editing ? editing.dir || editing.url : '')
@@ -71,6 +68,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   }, [])
 
   const save = useMutation({
+    mutationKey: saveKey(request.server),
     mutationFn: ({ target, spec }: { target: string | undefined; spec: ServerSpec }) => api.setServer(target, spec),
     onSuccess: () => {
       serverDialog.close()
@@ -83,14 +81,6 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       setProblem(refused ? serverProblem(e.message) : { field: 'address', message: describe(e, `${verb} ${editing?.name ?? name}`) })
     },
   })
-
-  // Removed or renamed elsewhere: saving would bring it back or undo the rename.
-  const changed = request.server !== undefined && (!current || current.name !== opened?.name)
-  useEffect(() => {
-    if (!changed || save.isPending || !serverDialog.isOpen()) return
-    serverDialog.close()
-    toast(current ? `${opened?.name} is now ${current.name}` : `${opened?.name ?? 'The server'} was deleted`)
-  }, [changed, current, opened, save.isPending])
 
   const edit = (server: Server) => serverDialog.open({ server: server.id, profiles: server.profiles })
   const errorFor = (field: 'name' | 'address') =>
