@@ -317,7 +317,7 @@ func (m *Manager) SignOut(id string) error {
 
 // Moved deletes the server's file unless it signs in to rawURL's origin,
 // where a change moves the server. A server moved back to its sign-in's
-// origin keeps it.
+// origin keeps it, and a file the credential store cannot read is kept.
 func (m *Manager) Moved(id, rawURL string) error {
 	m.mu.Lock()
 	a := m.accounts[id]
@@ -328,7 +328,10 @@ func (m *Manager) Moved(id, rawURL string) error {
 	a.mu.Lock()
 	session, err := m.store.Load(id)
 	a.mu.Unlock()
-	if err == nil && session != nil && session.ResourceOrigin == vault.Origin(rawURL) {
+	switch {
+	case err != nil && !errors.Is(err, vault.ErrDamaged):
+		return storeUnavailable(err) // the file stays, for whichever origin it is
+	case err == nil && session != nil && session.ResourceOrigin == vault.Origin(rawURL):
 		return nil
 	}
 	return m.SignOut(id)

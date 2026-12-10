@@ -321,6 +321,25 @@ func TestMoveBackKeepsTheSignIn(t *testing.T) {
 	}
 }
 
+// A move while the credential store cannot read the file keeps the file.
+func TestMoveWithLockedStoreKeepsTheSignIn(t *testing.T) {
+	keyring.MockInit()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
+	defer upstream.Close()
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	credentialSession(t, path, upstream.URL, "", time.Now().Add(time.Hour))
+	key, _ := keyring.Get("coatcheck", "key")
+	keyring.MockInitWithError(errors.New("keychain locked"))
+	defer keyring.MockInit()
+	h := New(path, cfg, nil).Handler()
+	mustTool(t, h, "set_server", `{"server":"work","url":"`+upstream.URL+`/mcp"}`)
+	keyring.MockInit()
+	keyring.Set("coatcheck", "key", key)
+	if !signedIn(t, path, workSrvID) || !readStatus(t, h).Servers[0].SignedIn {
+		t.Fatal("a move with a locked store signed out")
+	}
+}
+
 // A credential store that fails at start gives out the sign-in once it
 // works again, with no change or restart, and the failure is logged once.
 func TestCredentialStoreComesBack(t *testing.T) {
