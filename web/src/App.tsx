@@ -1,19 +1,23 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
-import { MotionConfig, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Modifier, type DragOperation } from '@dnd-kit/abstract'
 import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
+import { type RowSelectionState } from '@tanstack/react-table'
+import { useDefaultLayout, usePanelRef } from 'react-resizable-panels'
 import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
 import { api, ApiError, type Server, type Status } from '@/api'
 import { AppSidebar, type Drag, type Selection } from '@/AppSidebar'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { serverDialog } from '@/dialogs'
-import { Grid, Lifted } from '@/Grid'
+import { Grid, Lifted, SelectionBar } from '@/Grid'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
 import { SettingsDialog } from '@/SettingsDialog'
@@ -33,15 +37,13 @@ export default function App() {
   const reduced = useReducedMotion()
   return (
     <MotionConfig reducedMotion="user" transition={reduced ? { duration: 0 } : transition}>
-      <SidebarProvider>
-        {data ? (
-          <Workspace status={data} />
-        ) : (
-          <main className="flex min-h-svh w-full flex-col gap-3 p-6">
-            {status.isError ? <Offline error={status.error} retrying={status.isFetching} /> : <Loading />}
-          </main>
-        )}
-      </SidebarProvider>
+      {data ? (
+        <Workspace status={data} />
+      ) : (
+        <main className="flex min-h-svh w-full flex-col gap-3 p-6">
+          {status.isError ? <Offline error={status.error} retrying={status.isFetching} /> : <Loading />}
+        </main>
+      )}
       {data && <ServerDialog status={data} />}
       {data && <ProfileDialog status={data} />}
       {data && <SettingsDialog status={data} />}
@@ -75,8 +77,52 @@ class FollowPointer extends Modifier {
   }
 }
 
+/** Pointer drags start from a mouse or pen only: on touch, rows are selected and changed from the action bar. */
+const sensors = [
+  PointerSensor.configure({
+    preventActivation: (event, source) => event.pointerType === 'touch' || PointerSensor.defaults.preventActivation!(event, source),
+  }),
+]
+
+/**
+ * Sidebar | list. On a desktop the two sit in resizable panels whose widths are kept across visits,
+ * and the sidebar hides for the visit by collapsing its panel; on a phone the sidebar is a sheet.
+ */
+function Shell({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
+  const isMobile = useIsMobile()
+  const panel = usePanelRef()
+  const [open, setOpen] = useState(true)
+  const layout = useDefaultLayout({ id: 'coatcheck-layout', storage: localStorage, onlySaveAfterUserInteractions: true })
+  return (
+    <SidebarProvider open={open} onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}>
+      {isMobile ? (
+        <>
+          {sidebar}
+          {children}
+        </>
+      ) : (
+        <ResizablePanelGroup orientation="horizontal" className="h-svh" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
+          <ResizablePanel id="sidebar" panelRef={panel} collapsible minSize="12rem" maxSize="24rem" defaultSize="16rem" groupResizeBehavior="preserve-pixel-size" onResize={(size) => setOpen(size.inPixels > 0)}
+            // A hidden sidebar takes no focus and draws nothing past its edge.
+            inert={!open}
+            className="overflow-hidden"
+          >
+            {sidebar}
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel id="list" className="min-w-0">
+            {children}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      )}
+    </SidebarProvider>
+  )
+}
+
 function Workspace({ status }: { status: Status }) {
   const [selected, setSelected] = useState<Selection>('all')
+  // Rows picked for the action bar; a new sidebar choice starts with none.
+  const [picked, setPicked] = useState<RowSelectionState>({})
   const pending = usePending()
   const profiles = useMemo(() => status.profiles.filter((p) => !isDeleting(pending, p.id)), [status, pending])
   const known = useMemo(() => new Set(profiles.map((p) => p.id)), [profiles])
@@ -95,30 +141,48 @@ function Workspace({ status }: { status: Status }) {
     [servers, shown],
   )
   const title = shown === 'all' ? 'All servers' : shown === 'none' ? 'No profile' : profile!.name
+  const chosen = useMemo(() => listed.filter((s) => picked[s.id]), [listed, picked])
   const [drag, setDrag] = useState<Drag>({})
   const alt = useAltKey()
 
   return (
     <DragDropProvider
-      // Pointer only, and rows stay rows: the keyboard path is Profiles in the row's menu.
-      sensors={[PointerSensor]}
+      // Pointer only, and rows stay rows: the keyboard path is Profiles in the row's menu or the action bar.
+      sensors={sensors}
       modifiers={[FollowPointer]}
       plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}
-      onDragStart={({ operation }) => setDrag({ server: operation.source?.data.server as Server })}
+      // A selected row carries the whole selection with it.
+      onDragStart={({ operation }) => {
+        const server = operation.source?.data.server as Server
+        setDrag({ servers: picked[server.id] ? chosen : [server] })
+      }}
       onDragOver={({ operation }) => setDrag((d) => ({ ...d, over: operation.target?.data.profile as string | undefined }))}
       onDragEnd={({ operation, canceled }) => {
         setDrag({})
-        const server = operation.source?.data.server as Server | undefined
         const to = profiles.find((p) => p.id === operation.target?.data.profile)
-        if (canceled || !server || !to) return
+        if (canceled || !drag.servers || !to) return
         const from = alt.current ? profile : undefined
-        if (!server.profiles.includes(to.id) || (from && from.id !== to.id)) void tag(server, to, from)
+        const changed = drag.servers.filter((s) => !s.profiles.includes(to.id) || (from && from.id !== to.id))
+        if (changed.length > 0) void tag(changed, to, from)
       }}
     >
-      <AppSidebar servers={servers} profiles={profiles} selected={shown} select={setSelected} drag={drag} />
-      <SidebarInset className="min-w-0">
+      <Shell
+        sidebar={
+          <AppSidebar
+            servers={servers}
+            profiles={profiles}
+            selected={shown}
+            select={(s) => {
+              setSelected(s)
+              setPicked({})
+            }}
+            drag={drag}
+          />
+        }
+      >
+      <SidebarInset className="h-svh min-w-0 overflow-y-auto">
         <header className="flex h-14 shrink-0 items-center gap-2 px-3 md:px-6">
-          <SidebarTrigger className="md:hidden" />
+          <SidebarTrigger />
           <h1 className="font-name mr-auto truncate font-semibold" data-title>
             {title}
           </h1>
@@ -129,11 +193,30 @@ function Workspace({ status }: { status: Status }) {
         </header>
         <div className="min-w-0 flex-1 px-3 pb-6 md:px-6">
           <GridBoundary>
-            <Grid servers={listed} profiles={profiles} empty={shown === 'all' ? 'No servers' : 'No servers here'} />
+            <Grid
+              servers={listed}
+              profiles={profiles}
+              empty={shown === 'all' ? 'No servers' : 'No servers here'}
+              selection={picked}
+              onSelectionChange={setPicked}
+            />
           </GridBoundary>
+          <AnimatePresence>
+            {chosen.length > 0 && (
+              <motion.div
+                className="sticky bottom-4 mt-4 flex justify-center"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+              >
+                <SelectionBar servers={chosen} profiles={profiles} clear={() => setPicked({})} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </SidebarInset>
-      <DragOverlay dropAnimation={null}>{(source) => <Lifted server={source.data.server as Server} />}</DragOverlay>
+      </Shell>
+      <DragOverlay dropAnimation={null}>{drag.servers && <Lifted servers={drag.servers} />}</DragOverlay>
     </DragDropProvider>
   )
 }

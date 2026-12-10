@@ -4,12 +4,14 @@ import { useDraggable } from '@dnd-kit/react'
 import {
   createColumnHelper,
   createSortedRowModel,
+  rowSelectionFeature,
   rowSortingFeature,
   sortFn_alphanumeric,
   sortFn_basic,
   tableFeatures,
   useTable,
   type Row as TableRowModel,
+  type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table'
 import {
@@ -24,10 +26,12 @@ import {
   PencilIcon,
   TagsIcon,
   Trash2Icon,
+  XIcon,
 } from 'lucide-react'
 
 import { type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -39,10 +43,11 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
 import { copyText, CopyButton, shownOf, source, StatusCell, useShown } from '@/shared'
-import { defer, duplicate, setProfiles } from '@/store'
+import { defer, duplicate, named, setProfiles } from '@/store'
 
 /**
  * Rows glide to a new place and fade in, with App's MotionConfig transition. A leaving row goes
@@ -61,6 +66,7 @@ function Arrivals({ children }: { children: ReactNode }) {
 }
 
 const features = tableFeatures({
+  rowSelectionFeature,
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
   sortFns: { alphanumeric: sortFn_alphanumeric, basic: sortFn_basic },
@@ -72,6 +78,27 @@ const statusRank = { signedOut: 0, unavailable: 1, signedIn: 2, available: 2 }
 
 /** Columns never change, so a new status never rebuilds a cell and closes its open menu. */
 const columns = helper.columns([
+    helper.display({
+      id: 'select',
+      header: ({ table }) => (
+        <Checkbox
+          aria-label="Select all"
+          className={hit}
+          checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+          onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}
+        />
+      ),
+      // Shift-click selects the range from the last row clicked. The handler reads the new value off an input's
+      // `checked`, which this button lacks.
+      cell: ({ row }) => (
+        <Checkbox
+          aria-label={`Select ${row.original.name}`}
+          className={hit}
+          checked={row.getIsSelected()}
+          onClick={(e) => row.getToggleSelectedHandler()({ shiftKey: e.shiftKey, target: { checked: !row.getIsSelected() } })}
+        />
+      ),
+    }),
     helper.accessor((r) => r.name, {
       id: 'name',
       header: 'Name',
@@ -92,22 +119,39 @@ const columns = helper.columns([
 
 const Profiles = createContext<Profile[]>([])
 
+/** A checkbox's target reaches the 40 px floor, 44 px on touch. */
+const hit = 'after:-inset-3 pointer-coarse:after:-inset-3.5'
+
 const cellClass: Record<string, string> = {
+  select: 'w-10 pr-0 pl-3 sm:pl-4',
   name: 'min-w-0',
   status: 'w-28 sm:w-36',
   actions: 'w-14 text-right sm:w-24',
 }
 
-/** The servers of the selected sidebar item, sorted by a column, in one list. */
-export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles: Profile[]; empty: ReactNode }) {
+/** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
+export function Grid({
+  servers,
+  profiles,
+  empty,
+  selection,
+  onSelectionChange,
+}: {
+  servers: Server[]
+  profiles: Profile[]
+  empty: ReactNode
+  selection: RowSelectionState
+  onSelectionChange: (update: (old: RowSelectionState) => RowSelectionState) => void
+}) {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'name', desc: false }])
   const table = useTable({
     features,
     columns,
     data: servers,
     getRowId: (r) => r.id,
-    state: { sorting },
+    state: { sorting, rowSelection: selection },
     onSortingChange: setSorting,
+    onRowSelectionChange: (update) => onSelectionChange((old) => (typeof update === 'function' ? update(old) : update)),
     enableSortingRemoval: false,
   })
   const rows = table.getRowModel().rows
@@ -126,6 +170,7 @@ export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles
                   className={cellClass[h.column.id]}
                   aria-sort={h.column.getCanSort() ? (sorted === 'desc' ? 'descending' : sorted ? 'ascending' : 'none') : undefined}
                 >
+                  {h.column.id === 'select' && <table.FlexRender header={h} />}
                   {h.column.getCanSort() && (
                     <Button variant="ghost" size="sm" className="-ml-1 text-muted-foreground" onClick={h.column.getToggleSortingHandler()}>
                       <table.FlexRender header={h} />
@@ -145,7 +190,7 @@ export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles
           </Arrivals>
           {rows.length === 0 && (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={3} className="text-muted-foreground h-(--row-height) text-center">
+              <TableCell colSpan={columns.length} className="text-muted-foreground h-(--row-height) text-center">
                 {empty}
               </TableCell>
             </TableRow>
@@ -157,13 +202,80 @@ export function Grid({ servers, profiles, empty }: { servers: Server[]; profiles
   )
 }
 
-/** The row as it follows the pointer: the server's name on a raised card. */
-export function Lifted({ server }: { server: Server }) {
-  const Icon = server.dir ? FolderIcon : GlobeIcon
+/** What follows the pointer: the first server's name on a raised card, with how many are dragged. */
+export function Lifted({ servers }: { servers: Server[] }) {
+  const [server] = servers
+  const Icon = server?.dir ? FolderIcon : GlobeIcon
   return (
     <div data-lifted className="bg-popover text-popover-foreground flex h-11 w-60 items-center gap-2 rounded-lg border px-3 shadow-lg">
       <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-      <span className="font-name truncate font-medium">{server.name}</span>
+      <span className="font-name truncate font-medium">{server?.name}</span>
+      {servers.length > 1 && (
+        <span data-count className="bg-primary text-primary-foreground ml-auto rounded-full px-1.5 text-xs font-medium tabular-nums">
+          {servers.length}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Shown while rows are selected: what can be done to all of them at once. */
+export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; profiles: Profile[]; clear: () => void }) {
+  const signedIn = servers.filter((s) => shownOf(s) === 'signedIn')
+  const label = named(servers)
+  const toggle = (p: Profile, on: boolean) =>
+    setProfiles(
+      servers,
+      (ids) => (on ? [...new Set([...ids, p.id])] : ids.filter((id) => id !== p.id)),
+      on ? `Added ${label} to ${p.name}` : `Took ${label} out of ${p.name}`,
+    )
+  return (
+    <div role="toolbar" aria-label="Selected servers" data-bar className="bg-popover text-popover-foreground flex items-center gap-1 rounded-xl border p-1 shadow-lg">
+      <span className="px-2 text-sm tabular-nums" data-selected>
+        {servers.length} selected
+      </span>
+      <Separator orientation="vertical" className="h-6" />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" disabled={profiles.length === 0}>
+            <TagsIcon aria-hidden /> Profiles
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center" side="top" className="min-w-40">
+          {profiles.map((p) => {
+            const tagged = servers.filter((s) => s.profiles.includes(p.id)).length
+            return (
+              <DropdownMenuCheckboxItem
+                key={p.id}
+                checked={tagged === servers.length || (tagged > 0 && 'indeterminate')}
+                onCheckedChange={() => void toggle(p, tagged < servers.length)}
+                onSelect={(e) => e.preventDefault()}
+              >
+                <span aria-hidden className="w-5 text-center">{p.icon}</span>
+                <span className="truncate">{p.name}</span>
+              </DropdownMenuCheckboxItem>
+            )
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {signedIn.length > 0 && (
+        <Button variant="ghost" onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))}>
+          <LogOutIcon aria-hidden /> Sign out
+        </Button>
+      )}
+      <Button
+        variant="destructive"
+        onClick={() => {
+          defer('remove', servers.map((s) => s.id), label)
+          clear()
+        }}
+      >
+        <Trash2Icon aria-hidden /> Delete
+      </Button>
+      <Separator orientation="vertical" className="h-6" />
+      <Button variant="ghost" size="icon" aria-label="Clear selection" onClick={clear}>
+        <XIcon aria-hidden />
+      </Button>
     </div>
   )
 }
@@ -180,6 +292,7 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
       ref={drag.ref}
       data-row={row.id}
       data-dragging={drag.isDragging || undefined}
+      data-state={row.getIsSelected() ? 'selected' : undefined}
       className="h-(--row-height) data-dragging:opacity-40"
     >
       {row.getAllCells().map((cell) => (
@@ -209,7 +322,7 @@ function RowActions({ server }: { server: Server }) {
   const shown = useShown(server)
   const toggle = (p: Profile, on: boolean) =>
     setProfiles(
-      server,
+      [server],
       (profiles) => (on ? [...new Set([...profiles, p.id])] : profiles.filter((id) => id !== p.id)),
       on ? `Added ${server.name} to ${p.name}` : `Took ${server.name} out of ${p.name}`,
     )
@@ -253,12 +366,12 @@ function RowActions({ server }: { server: Server }) {
             <CopyPlusIcon aria-hidden /> Duplicate
           </DropdownMenuItem>
           {shown === 'signedIn' && (
-            <DropdownMenuItem onSelect={() => defer('signOut', server.id, server.name)}>
+            <DropdownMenuItem onSelect={() => defer('signOut', [server.id], server.name)}>
               <LogOutIcon aria-hidden /> Sign out
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => defer('remove', server.id, server.name)}>
+          <DropdownMenuItem variant="destructive" onSelect={() => defer('remove', [server.id], server.name)}>
             <Trash2Icon aria-hidden /> Delete server
           </DropdownMenuItem>
         </DropdownMenuContent>

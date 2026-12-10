@@ -15,6 +15,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
@@ -26,10 +27,8 @@ import { defer } from '@/store'
 /** What the list shows: every server, those in no profile, or one profile's. */
 export type Selection = 'all' | 'none' | (string & {})
 
-/** The server being dragged, and the profile under it; set by App's drag provider. */
-export type Drag = { server?: Server; over?: string }
-
-const item = 'h-10 pointer-coarse:h-11 gap-3'
+/** The servers being dragged, and the profile under them; set by App's drag provider. */
+export type Drag = { servers?: Server[]; over?: string }
 
 export function AppSidebar({
   servers,
@@ -44,18 +43,15 @@ export function AppSidebar({
   select: (s: Selection) => void
   drag: Drag
 }) {
-  const { setOpenMobile } = useSidebar()
+  const { isMobile, setOpenMobile } = useSidebar()
   const pick = (s: Selection) => {
     select(s)
     setOpenMobile(false)
   }
-  const count = (list: Server[]) => (
-    <span aria-hidden className="text-muted-foreground ml-auto text-xs tabular-nums">
-      {list.length}
-    </span>
-  )
+  const count = (list: Server[]) => <SidebarMenuBadge aria-hidden>{list.length}</SidebarMenuBadge>
   return (
-    <Sidebar>
+    // On a desktop the sidebar sits in App's resizable panel, which also hides it.
+    <Sidebar collapsible={isMobile ? 'offcanvas' : 'none'} className="w-full">
       <SidebarHeader className="h-14 flex-row items-center gap-2 px-4">
         <img src="/favicon.svg" alt="" className="size-7" />
         <span className="font-semibold">CoatCheck</span>
@@ -65,14 +61,14 @@ export function AppSidebar({
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton className={item} isActive={selected === 'all'} onClick={() => pick('all')}>
+                <SidebarMenuButton isActive={selected === 'all'} onClick={() => pick('all')}>
                   <LayersIcon aria-hidden />
                   <span>All servers</span>
                   {count(servers)}
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton className={item} isActive={selected === 'none'} onClick={() => pick('none')}>
+                <SidebarMenuButton isActive={selected === 'none'} onClick={() => pick('none')}>
                   <CircleDashedIcon aria-hidden />
                   <span>No profile</span>
                   {count(servers.filter((s) => !s.profiles.some((id) => profiles.some((p) => p.id === id))))}
@@ -100,7 +96,7 @@ export function AppSidebar({
                   profile={p}
                   count={servers.filter((s) => s.profiles.includes(p.id)).length}
                   active={selected === p.id}
-                  over={drag.over === p.id && drag.server !== undefined && !drag.server.profiles.includes(p.id)}
+                  over={drag.over === p.id && drag.servers?.some((s) => !s.profiles.includes(p.id)) === true}
                   onSelect={() => pick(p.id)}
                 />
               ))}
@@ -111,7 +107,7 @@ export function AppSidebar({
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton className={item} onClick={() => {
+            <SidebarMenuButton onClick={() => {
                 setOpenMobile(false)
                 settingsDialog.open({})
               }}
@@ -130,15 +126,13 @@ export function AppSidebar({
 function ProfileItem({ profile, count, active, over, onSelect }: { profile: Profile; count: number; active: boolean; over: boolean; onSelect: () => void }) {
   const drop = useDroppable({ id: `profile:${profile.id}`, data: { profile: profile.id } })
   return (
-    <SidebarMenuItem ref={drop.ref} data-profile={profile.name} data-over={over || undefined} className="group/profile flex items-center rounded-md data-over:bg-sidebar-accent">
+    <SidebarMenuItem ref={drop.ref} data-profile={profile.name} data-over={over || undefined} className="flex items-center rounded-md data-over:ring-2 data-over:ring-sidebar-ring">
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <SidebarMenuButton className={`${item} min-w-0 flex-1`} isActive={active} onClick={onSelect}>
+          <SidebarMenuButton isActive={active} onClick={onSelect}>
             <ProfileIcon profile={profile} className="size-6 rounded-md text-sm" />
             <span className="font-name truncate">{profile.name}</span>
-            <span aria-hidden className="text-muted-foreground ml-auto text-xs tabular-nums">
-              {count}
-            </span>
+            <SidebarMenuBadge aria-hidden>{count}</SidebarMenuBadge>
           </SidebarMenuButton>
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>
@@ -173,7 +167,7 @@ function ProfileActions({ profile, Item, Separator }: { profile: Profile; Item: 
         <SmileIcon aria-hidden /> Icon
       </Item>
       <Separator />
-      <Item variant="destructive" onSelect={() => defer('deleteProfile', profile.id, profile.name)}>
+      <Item variant="destructive" onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>
         <Trash2Icon aria-hidden /> Delete
       </Item>
     </>

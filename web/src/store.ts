@@ -12,32 +12,35 @@ export const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ['s
 let saving = Promise.resolve()
 let unsaved = 0
 
+/** A server's name, or how many there are. */
+export const named = (servers: Pick<Server, 'name'>[]) => (servers.length === 1 ? servers[0]!.name : `${servers.length} servers`)
+
 /**
- * Changes the server's profiles, starting from the latest ones shown, so quick changes build
+ * Changes the servers' profiles, starting from the latest ones shown, so quick changes build
  * on each other. The sidebar and the list change at once; a failed request puts them back.
  * `done` is the toast for success.
  */
-export async function setProfiles(server: Server, change: (profiles: string[]) => string[], done: string) {
+export async function setProfiles(servers: Server[], change: (profiles: string[]) => string[], done: string) {
   await queryClient.cancelQueries({ queryKey: ['status'] })
-  const shown = queryClient.getQueryData<Status>(['status'])?.servers.find((s) => s.id === server.id)
-  const profiles = change(shown?.profiles ?? server.profiles)
+  const shown = queryClient.getQueryData<Status>(['status'])?.servers
+  const next = new Map(servers.map((server) => [server.id, change(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)]))
   queryClient.setQueryData<Status>(['status'], (status) =>
     status && {
       ...status,
-      servers: status.servers.map((s) => (s.id === server.id ? { ...s, profiles } : s)),
+      servers: status.servers.map((s) => ({ ...s, profiles: next.get(s.id) ?? s.profiles })),
       profiles: status.profiles.map((p) => ({
         ...p,
-        servers: profiles.includes(p.id) ? [...new Set([...p.servers, server.id])] : p.servers.filter((id) => id !== server.id),
+        servers: [...p.servers.filter((id) => !next.has(id)), ...[...next].filter(([, profiles]) => profiles.includes(p.id)).map(([id]) => id)],
       })),
     },
   )
   unsaved++
   saving = saving.then(async () => {
     try {
-      await api.setServer(server.id, { profiles })
+      for (const [server, profiles] of next) await api.setServer(server, { profiles })
       toast.success(done)
     } catch (e) {
-      toast.error(describe(e, `change the profiles of ${server.name}`))
+      toast.error(describe(e, `change the profiles of ${named(servers)}`))
     }
   })
   await saving
@@ -45,10 +48,10 @@ export async function setProfiles(server: Server, change: (profiles: string[]) =
   if (--unsaved === 0) await refreshStatus()
 }
 
-/** Adds the server to `to`; with `from`, takes it out of that one too, so it moves. */
-export function tag(server: Server, to: Profile, from?: Profile) {
-  const verb = from && server.profiles.includes(from.id) ? `Moved ${server.name} to` : `Added ${server.name} to`
-  return setProfiles(server, (profiles) => [...profiles.filter((id) => id !== from?.id && id !== to.id), to.id], `${verb} ${to.name}`)
+/** Adds the servers to `to`; with `from`, takes them out of that one too, so they move. */
+export function tag(servers: Server[], to: Profile, from?: Profile) {
+  const verb = from && servers.some((s) => s.profiles.includes(from.id)) ? 'Moved' : 'Added'
+  return setProfiles(servers, (profiles) => [...profiles.filter((id) => id !== from?.id && id !== to.id), to.id], `${verb} ${named(servers)} to ${to.name}`)
 }
 
 /** Adds a copy of the server in the same profiles, signed out, under the next free name. */
@@ -63,14 +66,14 @@ export async function duplicate(server: Server) {
 }
 
 /**
- * A destructive change waits here, undoable, until its toast times out. `target` is a server
- * ID, or a profile ID for deleteProfile; `label` is the name shown when the change was asked
- * for. An entry lives until it is undone or its request settles.
+ * A destructive change waits here, undoable, until its toast times out. `targets` are server
+ * IDs, or profile IDs for deleteProfile; `label` names them as they were when the change was
+ * asked for. An entry lives until it is undone or its requests settle.
  */
 type Pending = {
   id: number
   kind: 'remove' | 'signOut' | 'deleteProfile'
-  target: string
+  targets: string[]
   label: string
   timer?: number
 }
@@ -95,7 +98,7 @@ function subscribe(listener: () => void) {
 
 export const usePending = () => useSyncExternalStore(subscribe, () => pending)
 
-const has = (list: Pending[], kind: Pending['kind'], target: string) => list.some((p) => p.kind === kind && p.target === target)
+const has = (list: Pending[], kind: Pending['kind'], target: string) => list.some((p) => p.kind === kind && p.targets.includes(target))
 
 /** A profile hidden while its deletion waits to be sent. */
 export const isDeleting = (list: Pending[], profile: string) => has(list, 'deleteProfile', profile)
@@ -111,11 +114,9 @@ const words: Record<Pending['kind'], [done: string, failed: string]> = {
   deleteProfile: ['Deleted', 'delete'],
 }
 
-function run(p: Pending, keepalive = false) {
-  if (p.kind === 'signOut') return api.signOut(p.target, keepalive)
-  if (p.kind === 'remove') return api.removeServer(p.target, keepalive)
-  return api.removeProfile(p.target, keepalive)
-}
+const calls = { signOut: api.signOut, remove: api.removeServer, deleteProfile: api.removeProfile }
+
+const run = (p: Pending, keepalive = false) => Promise.all(p.targets.map((target) => calls[p.kind](target, keepalive)))
 
 function start(p: Pending) {
   window.clearTimeout(p.timer)
@@ -136,10 +137,11 @@ async function commit(p: Pending) {
   emit()
 }
 
-/** Hides the change's target at once and sends the request only after the undo window. */
-export function defer(kind: Pending['kind'], target: string, label: string) {
-  if (has(pending, kind, target)) return
-  const p: Pending = { id: nextId++, kind, target, label }
+/** Hides the change's targets at once and sends the requests only after the undo window. */
+export function defer(kind: Pending['kind'], targets: string[], label: string) {
+  targets = targets.filter((target) => !has(pending, kind, target))
+  if (targets.length === 0) return
+  const p: Pending = { id: nextId++, kind, targets, label }
   pending.push(p)
   toast(`${words[kind][0]} ${p.label}`, {
     id: toastId(p),
