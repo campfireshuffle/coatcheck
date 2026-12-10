@@ -12,11 +12,12 @@ print("Mutation logs:", scratch, flush=True)
 source = "cmd/coatcheck/export.go"
 mutants = [
     ("symlink-replaced", "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
-    ("foreign-dropped", "case overwrite || owned(m.value, base):", "case true:", "TestExportUpsert"),
-    ("stale-kept", "case overwrite || owned(m.value, base):", "case overwrite:", "TestExportUpsert"),
+    ("foreign-dropped", "case overwrite || owned(m.value, address):", "case true:", "TestExportUpsert"),
+    ("stale-kept", "case overwrite || owned(m.value, address):", "case overwrite:", "TestExportUpsert"),
     ("replace-unreported", '\t\t\tchanges = append(changes, change{"replace", m.name, " (not CoatCheck\'s)"})\n', "", "TestExportUpsert"),
-    ("any-coatcheck-owned", "strings.HasPrefix(entry.URL, base)", 'strings.Contains(entry.URL, "/v1/mcp/")', "TestExportUpsert"),
-    ("update-skipped", "case exported && sameJSON(m.value, value):", "case exported && owned(m.value, base):", "TestExportUpdatesItsOwnEntries"),
+    ("any-coatcheck-owned", "u.Port() == port && ", "port != \"\" && ", "TestExportUpsert"),
+    ("localhost-not-own", "(u.Hostname() == host || loopback(u.Hostname()) && loopback(host))", "u.Hostname() == host", "TestExportOnLocalhost"),
+    ("update-skipped", "case exported && sameJSON(m.value, value):", "case exported && owned(m.value, address):", "TestExportUpdatesItsOwnEntries"),
     ("overwrite-keeps-keys", "if raw, err = sjson.DeleteBytes(raw, key(m.name)); err != nil {", "if false {", "TestExportOverwrite"),
     ("names-as-paths", 'path := "mcpServers." + key(m.name)', 'path := "mcpServers." + m.name', "TestExportOddNames"),
     ("colon-as-modifier", 'if strings.HasPrefix(escaped, ":") {', "if false {", "TestExportColonNames"),
