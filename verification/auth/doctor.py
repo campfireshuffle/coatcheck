@@ -29,6 +29,7 @@ mutants=[
 ('change-on-missing-config','internal/server/server.go','cfg, err := config.Reread(s.configPath)','cfg, err := config.Read(s.configPath)','./internal/server','TestChangeRefusedWithoutAConfig'),
 ('save-replaces-symlink','internal/config/state.go','} else if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {','} else if false {','./internal/config','TestSaveKeepsADanglingSymlink'),
 ('no-file-on-first-run','internal/server/watch.go','if _, err := os.Lstat(s.configPath); errors.Is(err, os.ErrNotExist) {','if _, err := os.Lstat(s.configPath); false && errors.Is(err, os.ErrNotExist) {','./internal/server','TestServerMutations'),
+('cli-default-on-missing','cmd/coatcheck/main.go','cfg, err := config.Reread(path)','cfg, err := config.Read(path)','./cmd/coatcheck','TestConfigMissing'),
 ('missing-target-unwatched','internal/server/watch.go','\tfiles[filepath.Clean(s.configPath)] = true\n','\tfiles = map[string]bool{filepath.Clean(s.configPath): true}\n','./internal/server','TestWatchKeepsConfigWhenTheFileGoes/symlink'),
 ('watch-misses-rename','internal/server/watch.go','if files[filepath.Clean(ev.Name)] {','if files[filepath.Clean(ev.Name)] && ev.Has(fsnotify.Write) {','./internal/server','TestWatchAppliesEdits'),
 ('watch-bad-edit','internal/server/watch.go','\t\tif s.configError != err.Error() {','\t\tif true {','./internal/server','TestWatchKeepsConfigOnBadEdit'),

@@ -103,12 +103,12 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 72 source mutations through Go
+`python3 verification/auth/doctor.py` applies 73 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, a refresh after
 sign-out that writes the file back, a sign-in written in place instead of
 renamed, a sign-in saved after its server changed, a reload or a file at another
-origin that deletes a sign-in, a missing config read as empty by the watcher
-or by a change, a save that replaces a symlink to nothing, no file written on
+origin that deletes a sign-in, a missing config read as empty by the watcher,
+by a change or by the CLI, a save that replaces a symlink to nothing, no file written on
 first run, a watcher that
 misses a save renamed over the config or the return of a symlink target, a sign-out
 that rewrites the config, saving the running listen address instead of the
