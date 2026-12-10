@@ -80,7 +80,10 @@ and where it writes the address it listens on.
 
 `serve` locks `daemon` before it reads or binds anything, so a second `serve`
 on the same state refuses and names the running daemon's address. Once it
-listens, it writes that address into the file. The listener never moves: a
+listens, it writes that address into the file, and empties it when it stops.
+The lock, not the file, says a daemon is running: the CLI uses the address
+only while the file is locked, so an address left by a daemon that stopped
+never leads to whatever listens there now. The listener never moves: a
 `listen` changed in the file applies at the next start, and until then
 `status` shows `restart` and the log says so.
 
@@ -284,15 +287,22 @@ destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
 Every command but `serve`, `ui`, `help` and `version` calls a tool and prints
-the result; a command that names a server or profile in its message, or an edit
-that may sign one out, calls `status` first. `coatcheck`, or a group such as
-`coatcheck server`, with no command prints its help. The CLI finds the daemon at
-the address in the state's `daemon` file, never in the config, so while the
+the result; a command that names a server or profile in its message, or an
+edit that may sign one out, calls `status` first. `coatcheck`, or a group such
+as `coatcheck server`, with no command prints its help. The CLI finds the
+daemon at the address in the state's locked `daemon` file, never in the
+config, and checks that the daemon's `status` names the same state before the
+first call, so it never changes another state's config or sign-ins. While the
 config is missing or does not load, reads, export, sign-in and sign-out still
-work, and changes get the daemon's refusal (`config.toml is missing; restore it
-first`, or the parse error). With no `daemon` file, or nothing answering there,
-it says how to start the daemon. A call gives up after 10 seconds, a sign-in
-after 6 minutes. Options are named; there are no positional arguments.
+work, and changes get the daemon's refusal (`config.toml is missing; restore
+it first`, or the parse error). With no `daemon` file, an unlocked one, or
+nothing but another program answering there, it says how to start the daemon.
+`status` prints problems (`configError`, `restart`) to stderr and the table to
+stdout. `export --file` counts an entry as CoatCheck's when its URL is an
+endpoint on the daemon's port at a loopback host, so
+`listen = "localhost:PORT"` and the `127.0.0.1:PORT` it binds are one daemon.
+A call gives up after 10 seconds, a sign-in after 6 minutes. Options are
+named; there are no positional arguments.
 
 ## Web UI
 

@@ -105,7 +105,7 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 99 source mutations through Go
+`python3 verification/auth/doctor.py` applies 105 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, a refresh that
 names the server's URL instead of the granted resource, a session saved before
 the sign-in succeeds, no refresh on an upstream 401 or one per request, a
@@ -114,12 +114,15 @@ refused refresh that is asked again or shown as signed in, an upstream
 sign-out that writes the file back, a sign-in written in place instead of
 renamed, a sign-in saved after its server changed, a reload or a file at another
 origin that deletes a sign-in, a missing config read as empty by the watcher
-or by a change, a CLI that finds the daemon through the config, a second
-daemon on one state, a CLI call that never times out, a `listen` edit that
+or by a change, a CLI that finds the daemon through the config, a CLI that
+follows a stopped daemon's file or reaches another state's daemon, a daemon
+file left with an address, problems printed to stdout, a second daemon on one
+state, a CLI call that never times out, a `listen` edit that
 status does not show, a skills folder written as typed or rewritten when
 saved again, an unchecked server icon, a save that replaces a symlink to nothing, no file written on
 first run, a watcher that
-does not poll, misses a save renamed over the config, a link pointed at another file or the
+resolves a relative link from the link's path instead of its real folder, does
+not poll, misses a save renamed over the config, a link pointed at another file or the
 return of a symlink target, a sign-out
 that rewrites the config, saving the running listen address instead of the
 file's, cached status, refresh errors, routing by name, links to missing
@@ -325,8 +328,9 @@ removes CoatCheck's entries, replaces a same-name entry and says so, keeps
 everything else byte for byte, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
-fails. The tests are in `cmd/coatcheck`; the doctor applies 19 source
-mutations to `export.go`, each of which must fail its test.
+fails, and finds its own entries under any loopback name. The tests are in
+`cmd/coatcheck`; the doctor applies 20 source mutations to `export.go`, each
+of which must fail its test.
 
 ```sh
 python3 verification/export/doctor.py

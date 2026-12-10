@@ -409,3 +409,30 @@ func TestExportMissingFolder(t *testing.T) {
 		t.Fatalf("export = %v", err)
 	}
 }
+
+// With listen on localhost the daemon reports the loopback IP it bound, and
+// export still knows the entries it wrote: removed and renamed servers leave.
+func TestExportOnLocalhost(t *testing.T) {
+	cfg := &config.Config{Listen: "localhost:7777"}
+	for _, name := range []string{"one", "two"} {
+		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	daemon(t, cfg)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	mustCLI(t, "export", "-f", file)
+	if out := mustCLI(t, "server", "remove", "--server", "two"); out != "removed two\n" {
+		t.Fatalf("remove = %q", out)
+	}
+	if out := mustCLI(t, "export", "-f", file); out != "removed two\n" {
+		t.Errorf("after remove = %q", out)
+	}
+	mustCLI(t, "server", "edit", "--server", "one", "--name", "uno")
+	if out := mustCLI(t, "export", "-f", file); out != "removed one\nadded uno\n" {
+		t.Errorf("after rename = %q", out)
+	}
+	if servers, _ := parsed(t, file); len(servers) != 1 || servers["uno"] == nil {
+		t.Errorf("servers: %v", servers)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,7 +56,7 @@ func (c exportCmd) Run(d *admin) error {
 		_, err = os.Stdout.Write(document(doc))
 		return err
 	}
-	return exportFile(c.File, "http://"+d.listen+"/v1/mcp/", servers, c.Overwrite, c.DryRun)
+	return exportFile(c.File, d.listen, servers, c.Overwrite, c.DryRun)
 }
 
 // member is one key of a JSON object, in file order, with its value as written.
@@ -67,10 +69,10 @@ type change struct{ verb, name, note string }
 
 func (c change) String() string { return c.verb + " " + c.name + c.note }
 
-// exportFile puts servers into path's mcpServers. Entries whose url starts
-// with base are CoatCheck's: those not exported are removed. Everything else
-// stays as written unless an exported name takes its place.
-func exportFile(path, base string, servers []member, overwrite, dry bool) error {
+// exportFile puts servers into path's mcpServers. Entries with an endpoint
+// of the daemon at address are CoatCheck's: those not exported are removed.
+// Everything else stays as written unless an exported name takes its place.
+func exportFile(path, address string, servers []member, overwrite, dry bool) error {
 	target, mode, raw, err := readTarget(path)
 	if err != nil {
 		return err
@@ -102,7 +104,7 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 			return err
 		}
 	}
-	raw, changes, err := merge(raw, existing, servers, base, overwrite)
+	raw, changes, err := merge(raw, existing, servers, address, overwrite)
 	if err != nil {
 		return err
 	}
@@ -130,7 +132,7 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 
 // merge edits doc's mcpServers: existing entries keep their place and new
 // ones follow in order.
-func merge(doc []byte, existing, servers []member, base string, overwrite bool) ([]byte, []change, error) {
+func merge(doc []byte, existing, servers []member, address string, overwrite bool) ([]byte, []change, error) {
 	want := map[string]json.RawMessage{}
 	for _, s := range servers {
 		want[s.name] = s.value
@@ -143,13 +145,13 @@ func merge(doc []byte, existing, servers []member, base string, overwrite bool) 
 		path := "mcpServers." + key(m.name)
 		switch {
 		case exported && sameJSON(m.value, value):
-		case exported && owned(m.value, base):
+		case exported && owned(m.value, address):
 			changes = append(changes, change{"update", m.name, ""})
 			doc, err = setRaw(doc, path, value)
 		case exported:
 			changes = append(changes, change{"replace", m.name, " (not CoatCheck's)"})
 			doc, err = setRaw(doc, path, value)
-		case overwrite || owned(m.value, base):
+		case overwrite || owned(m.value, address):
 			changes = append(changes, change{"remove", m.name, ""})
 			doc, err = sjson.DeleteBytes(doc, path)
 		}
@@ -187,11 +189,27 @@ func setRaw(doc []byte, path string, value []byte) ([]byte, error) {
 	return sjson.SetRawBytes(doc, path, value)
 }
 
-func owned(value json.RawMessage, base string) bool {
+// owned says whether an entry is an endpoint of the daemon at address. The
+// daemon binds the address its config names, so localhost there is the
+// loopback IP here: any loopback host on the daemon's port is its own.
+func owned(value json.RawMessage, address string) bool {
 	var entry struct {
 		URL string `json:"url"`
 	}
-	return json.Unmarshal(value, &entry) == nil && strings.HasPrefix(entry.URL, base)
+	if json.Unmarshal(value, &entry) != nil {
+		return false
+	}
+	u, err := url.Parse(entry.URL)
+	if err != nil || u.Scheme != "http" || !strings.HasPrefix(u.Path, "/v1/mcp/") {
+		return false
+	}
+	host, port, err := net.SplitHostPort(address)
+	return err == nil && u.Port() == port && (u.Hostname() == host || loopback(u.Hostname()) && loopback(host))
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 func sameJSON(a, b json.RawMessage) bool {

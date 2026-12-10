@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,24 +32,30 @@ func (f routeTransport) RoundTrip(r *http.Request) (*http.Response, error) { ret
 // local test servers ask for a sign-in.
 func daemon(t *testing.T, cfg *config.Config) string {
 	t.Helper()
+	path, _ := served(t, cfg)
+	return path
+}
+
+// served is daemon, and gives the daemon too.
+func served(t *testing.T, cfg *config.Config) (string, *server.Server) {
+	t.Helper()
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("COATCHECK_CONFIG", path)
-	if err := os.MkdirAll(filepath.Dir(config.DaemonFile(path)), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config.DaemonFile(path), []byte(cfg.Listen+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := server.New(path, cfg, nil).Handler()
+	// Like serve: hold the lock and write the bound address, which for
+	// localhost is the loopback IP.
+	bound := strings.Replace(cfg.Listen, "localhost:", "127.0.0.1:", 1)
+	running(t, path, bound)
+	srv := server.New(path, cfg, nil)
+	h := srv.Handler()
 	previous := http.DefaultTransport
 	http.DefaultTransport = routeTransport(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		switch {
-		case r.URL.Host == cfg.Listen:
+		case r.URL.Host == cfg.Listen || r.URL.Host == bound:
 			h.ServeHTTP(w, r)
 		case strings.HasPrefix(r.URL.Host, "127.0.0.1:"):
 			return previous.RoundTrip(r)
@@ -58,7 +66,21 @@ func daemon(t *testing.T, cfg *config.Config) string {
 		return w.Result(), nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = previous })
-	return path
+	return path, srv
+}
+
+// running holds the lock on path's daemon file, as a running daemon does,
+// with address in it.
+func running(t *testing.T, path, address string) {
+	t.Helper()
+	f, err := lock(config.DaemonFile(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if _, err := f.WriteString(address + "\n"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // runCLI runs a command line in process and returns what it wrote to stdout and stderr.
@@ -405,6 +427,41 @@ func TestConfigDoesNotLoad(t *testing.T) {
 	}
 }
 
+// Status prints why the config is not applied to stderr, apart from the table.
+func TestStatusProblemsToStderr(t *testing.T) {
+	path, srv := served(t, &config.Config{Listen: config.DefaultListen})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(path)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var st server.Status
+		json.Unmarshal([]byte(mustCLI(t, "status", "--json")), &st)
+		if st.ConfigError != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the missing config never showed")
+		}
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	out, outW := must2(os.Pipe())
+	problems, problemsW := must2(os.Pipe())
+	os.Stdout, os.Stderr = outW, problemsW
+	err := run([]string{"status"})
+	os.Stdout, os.Stderr = stdout, stderr
+	outW.Close()
+	problemsW.Close()
+	if got, want := string(must(io.ReadAll(out))), "no servers\n"; err != nil || got != want {
+		t.Errorf("status = %v, stdout %q", err, got)
+	}
+	if got := string(must(io.ReadAll(problems))); !strings.HasPrefix(got, "config.toml is missing") {
+		t.Errorf("stderr %q", got)
+	}
+}
+
 // Before the first serve there is no daemon file; after the daemon stops its
 // address answers no more. Either way the CLI says to start it.
 func TestDaemonNotRunningAnywhere(t *testing.T) {
@@ -453,8 +510,7 @@ func TestCallTimesOut(t *testing.T) {
 	defer hung.Close()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	t.Setenv("COATCHECK_CONFIG", path)
-	os.MkdirAll(filepath.Dir(config.DaemonFile(path)), 0o700)
-	os.WriteFile(config.DaemonFile(path), []byte(hung.Addr().String()+"\n"), 0o600)
+	running(t, path, hung.Addr().String())
 	previous := timeout[""]
 	timeout[""] = 200 * time.Millisecond
 	t.Cleanup(func() { timeout[""] = previous })
@@ -569,4 +625,141 @@ func TestServerIconChecked(t *testing.T) {
 			t.Errorf("icon %q: %v", icon, err)
 		}
 	}
+}
+
+// A daemon file left by a daemon that stopped leads nowhere, even when
+// another state's daemon now listens at its address: this state's CLI
+// changes nothing there.
+func TestStoppedDaemonFile(t *testing.T) {
+	other := &config.Config{Listen: config.DefaultListen}
+	if err := other.SetServer("linear", "", "https://example.com/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	otherPath := daemon(t, other)
+	session := filepath.Join(config.StateDir(otherPath), "sessions", other.Servers[0].ID)
+	if err := os.MkdirAll(filepath.Dir(session), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(session, []byte("sealed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := must(os.ReadFile(otherPath))
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("COATCHECK_CONFIG", path)
+	stopped, err := lock(config.DaemonFile(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped.WriteString(other.Listen + "\n")
+	stopped.Close()
+	for _, args := range [][]string{{"profile", "add", "--name", "work"}, {"server", "remove", "--server", "linear"}, {"status"}} {
+		if _, err := runCLI(t, args...); !errors.Is(err, errDaemonNotRunning) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if after := must(os.ReadFile(otherPath)); string(after) != string(before) {
+		t.Errorf("other config changed:\n%s", after)
+	}
+	if _, err := os.Stat(session); err != nil {
+		t.Errorf("other sign-in: %v", err)
+	}
+}
+
+// A daemon that answers at this state's address but serves another state is
+// refused before any change.
+func TestDaemonOfAnotherState(t *testing.T) {
+	other := &config.Config{Listen: config.DefaultListen}
+	otherPath := daemon(t, other)
+	before := must(os.ReadFile(otherPath))
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("COATCHECK_CONFIG", path)
+	running(t, path, other.Listen)
+	want := "CoatCheck at http://" + other.Listen + " uses the state in " + config.StateDir(otherPath) + ", not " + config.StateDir(path)
+	if _, err := runCLI(t, "profile", "add", "--name", "work"); err == nil || err.Error() != want {
+		t.Errorf("profile add = %v, want %q", err, want)
+	}
+	if after := must(os.ReadFile(otherPath)); string(after) != string(before) {
+		t.Errorf("other config changed:\n%s", after)
+	}
+}
+
+// Something else listening at the address is not CoatCheck.
+func TestNotCoatCheck(t *testing.T) {
+	other := httptest.NewServer(http.NotFoundHandler())
+	defer other.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("COATCHECK_CONFIG", path)
+	running(t, path, strings.TrimPrefix(other.URL, "http://"))
+	if _, err := runCLI(t, "status"); !errors.Is(err, errDaemonNotRunning) {
+		t.Errorf("status = %v", err)
+	}
+}
+
+// A stopped daemon leaves an empty daemon file.
+func TestServeEmptiesTheDaemonFile(t *testing.T) {
+	keyring.MockInit()
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("listen = '"+free.Addr().String()+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COATCHECK_CONFIG", path)
+	listening := make(chan struct{}, 1)
+	previous := slog.Default()
+	slog.SetDefault(slog.New(logged{"coatcheck listening", listening}))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx) }()
+	select {
+	case <-listening:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	mustCLI(t, "status")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if raw := must(os.ReadFile(config.DaemonFile(path))); len(raw) != 0 {
+		t.Errorf("daemon file = %q", raw)
+	}
+	if _, err := runCLI(t, "status"); !errors.Is(err, errDaemonNotRunning) {
+		t.Errorf("status = %v", err)
+	}
+}
+
+// logged signals each record with message.
+type logged struct {
+	message string
+	seen    chan<- struct{}
+}
+
+func (h logged) Enabled(context.Context, slog.Level) bool { return true }
+func (h logged) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h logged) WithGroup(string) slog.Handler            { return h }
+func (h logged) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == h.message {
+		h.seen <- struct{}{}
+	}
+	return nil
+}
+
+func must2[T, U any](a T, b U, err error) (T, U) {
+	if err != nil {
+		panic(err)
+	}
+	return a, b
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

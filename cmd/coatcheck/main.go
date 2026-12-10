@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -123,6 +124,13 @@ func usage(err error) (group bool, printed error) {
 type serveCmd struct{}
 
 func (serveCmd) Run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx)
+}
+
+// serve runs the daemon until ctx ends, then empties the daemon file.
+func serve(ctx context.Context) error {
 	path, err := config.Path()
 	if err != nil {
 		return err
@@ -148,14 +156,22 @@ func (serveCmd) Run() error {
 		return err
 	}
 	auth.Version, server.Version = version, version
+	defer daemon.Truncate(0)
 	srv := server.New(path, cfg, web.Dist())
-	if err := srv.Watch(context.Background()); err != nil {
+	if err := srv.Watch(ctx); err != nil {
 		return err
 	}
 	srv.CheckUpstreams()
 	slog.Info("coatcheck listening", "addr", "http://"+address, "version", version)
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	return hs.Serve(l)
+	go func() {
+		<-ctx.Done()
+		hs.Close()
+	}()
+	if err := hs.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // lock opens the daemon file and locks it for as long as this process runs,
@@ -186,19 +202,55 @@ func lock(path string) (*os.File, error) {
 type admin struct {
 	listen  string
 	session *mcp.ClientSession
+	checked bool // the daemon there serves this state
 }
 
 // timeout bounds each call to the daemon; a sign-in waits for the browser.
 var timeout = map[string]time.Duration{"": 10 * time.Second, "sign_in": 6 * time.Minute}
 
-// call runs one tool and decodes its structured result into out.
+// call runs one tool on this state's daemon and decodes its structured
+// result into out.
 func (d *admin) call(name string, in, out any) error {
-	if d.listen == "" {
-		var err error
-		if d.listen, err = listen(); err != nil {
+	if !d.checked {
+		if err := d.check(); err != nil {
 			return err
 		}
+		d.checked = true
 	}
+	return d.send(name, in, out)
+}
+
+// check finds the daemon and makes sure it serves this state, so a call
+// never reaches another state's daemon that took over the address.
+func (d *admin) check() error {
+	path, err := config.Path()
+	if err != nil {
+		return err
+	}
+	if d.listen, err = listen(); err != nil {
+		return err
+	}
+	var st server.Status
+	if err := d.send("status", server.StatusInput{}, &st); err != nil {
+		return err
+	}
+	if !sameDir(st.State, config.StateDir(path)) {
+		return fmt.Errorf("CoatCheck at http://%s uses the state in %s, not %s", d.listen, st.State, config.StateDir(path))
+	}
+	return nil
+}
+
+func sameDir(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
+// send runs one tool and decodes its structured result into out.
+func (d *admin) send(name string, in, out any) error {
 	wait := cmp.Or(timeout[name], timeout[""])
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
@@ -221,8 +273,8 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 		var err error
 		client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck", Version: version}, nil)
 		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + d.listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
-		d.session, err = client.Connect(ctx, transport, nil)
-		if errors.Is(err, syscall.ECONNREFUSED) {
+		// Whatever else answers there is not CoatCheck.
+		if d.session, err = client.Connect(ctx, transport, nil); err != nil && ctx.Err() == nil {
 			return errDaemonNotRunning
 		}
 		if err != nil {
@@ -260,17 +312,37 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 }
 
 // listen is the running daemon's address, which it writes into its state,
-// so the CLI finds it whatever the config file holds.
+// so the CLI finds it whatever the config file holds. A daemon file nobody
+// holds locked was left by a daemon that stopped: its address may now be
+// another daemon's.
 func listen() (string, error) {
 	path, err := config.Path()
 	if err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(config.DaemonFile(path))
-	if errors.Is(err, os.ErrNotExist) || err == nil && strings.TrimSpace(string(raw)) == "" {
+	f, err := os.Open(config.DaemonFile(path))
+	if errors.Is(err, os.ErrNotExist) {
 		return "", errDaemonNotRunning
 	}
-	return strings.TrimSpace(string(raw)), err
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	err = unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+	if err == nil {
+		return "", errDaemonNotRunning
+	}
+	if !errors.Is(err, unix.EWOULDBLOCK) {
+		return "", err
+	}
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return "", err
+	}
+	if address := strings.TrimSpace(string(raw)); address != "" {
+		return address, nil
+	}
+	return "", errDaemonNotRunning
 }
 
 type statusCmd struct {
@@ -287,7 +359,7 @@ func (c statusCmd) Run(d *admin) error {
 	}
 	for _, problem := range []string{st.ConfigError, st.Restart} {
 		if problem != "" {
-			fmt.Println(problem)
+			fmt.Fprintln(os.Stderr, problem)
 		}
 	}
 	if len(st.Servers) == 0 {
