@@ -324,7 +324,9 @@ func proxied(cfg *config.Config, rawURL string) bool {
 }
 
 // mutate applies change to a copy of the config on disk and saves it, which
-// commits the change; only then is it swapped in. A config file that is
+// commits the change; only then is it swapped in. What it signs out follows
+// from the file as read and as saved, never from the running config. A
+// config file that is
 // missing or does not load refuses every change. A server the change removes,
 // or moves to an origin its sign-in is not for, is signed out once the save
 // succeeds; stranded says a sign-in could not be deleted, and is then never
@@ -341,10 +343,7 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	listen := cfg.Listen
 	cfg.Listen = current.Listen
 	keepSkills(cfg, current)
-	origins := map[string]string{}
-	for _, srv := range cfg.Servers {
-		origins[srv.ID] = vault.Origin(srv.URL)
-	}
+	before := proxiedURLs(cfg)
 	if err := change(cfg); err != nil {
 		return false, err
 	}
@@ -354,16 +353,29 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	if err != nil {
 		return false, err
 	}
-	for id, origin := range origins {
-		switch srv := cfg.Server(id); {
-		case srv == nil || srv.Dir != "":
+	after := proxiedURLs(cfg)
+	for id, was := range before {
+		switch now, ok := after[id]; {
+		case !ok:
 			stranded = s.auth.SignOut(id) != nil || stranded
-		case vault.Origin(srv.URL) != origin:
-			stranded = s.auth.Moved(id, srv.URL) != nil || stranded
+		case vault.Origin(now) != vault.Origin(was):
+			stranded = s.auth.Moved(id, now) != nil || stranded
 		}
 	}
 	s.apply(cfg)
 	return stranded, nil
+}
+
+// proxiedURLs is the URL of each server cfg proxies, by ID: the servers that
+// can have a sign-in.
+func proxiedURLs(cfg *config.Config) map[string]string {
+	urls := map[string]string{}
+	for _, srv := range cfg.Servers {
+		if srv.Dir == "" {
+			urls[srv.ID] = srv.URL
+		}
+	}
+	return urls
 }
 
 // afterRead runs between reading the config and saving a change; tests edit the file there.

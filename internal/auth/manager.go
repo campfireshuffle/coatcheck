@@ -79,12 +79,9 @@ type account struct {
 	gen    int
 	source Source // nil: signed out
 	err    error  // why the file could not be read or saved
-	// refused says why the sign-in ended: a refresh was refused or the file
-	// is damaged. The file is kept, but no token is handed out until a sign-in.
-	refused *Error
-	// failing says why the last renewal did not work. It clears once the
-	// server takes the token, and is never saved.
-	failing *Error
+	// health is the source's, or ended if the file is damaged. An ended
+	// sign-in's file is kept, but no token is handed out until a sign-in.
+	health health
 }
 
 // Source hands out a sign-in's access token, refreshing it when it expires.
@@ -230,16 +227,16 @@ func (m *Manager) load(id string, a *account) {
 	if err != nil && a.err == nil && !errors.Is(err, vault.ErrDamaged) {
 		slog.Warn("credential store failed", "server", id, "error", err)
 	}
-	a.err, a.refused, a.failing = err, nil, nil
+	a.err, a.health = err, health{}
 	switch {
 	case errors.Is(err, vault.ErrDamaged):
 		slog.Warn("stored sign-in is damaged", "server", id)
-		a.err, a.refused = nil, &Error{Cause: "stored sign-in is damaged", Detail: "sign in again"}
+		a.err, a.health = nil, health{ended, &Error{Cause: "stored sign-in is damaged", Detail: "sign in again"}}
 	case session == nil:
 	case session.Refused != nil:
-		a.refused = &Error{Cause: session.Refused.Cause, Detail: session.Refused.Detail}
+		a.health = health{ended, &Error{Cause: session.Refused.Cause, Detail: session.Refused.Detail}}
 	case !session.Token.Valid() && session.Token.RefreshToken == "":
-		a.refused = noRefreshToken
+		a.health = health{ended, noRefreshToken}
 	}
 	if session != nil {
 		a.source = m.refreshing(id, a, session, context.Background(), m.client)
@@ -258,8 +255,8 @@ func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (Source
 	if a == nil {
 		return nil, nil
 	}
-	if a.refused != nil {
-		return nil, &Ended{a.refused}
+	if a.health.phase == ended {
+		return nil, &Ended{a.health.why}
 	}
 	if a.origin == "" || a.origin != vault.Origin(serverURL) {
 		return nil, ErrSignedOut // an invalid URL matches no origin
@@ -295,10 +292,7 @@ func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
 	if a == nil {
 		return false, nil, nil
 	}
-	if a.refused != nil {
-		return false, a.refused, a.err
-	}
-	return a.source != nil && a.failing == nil, a.failing, a.err
+	return a.source != nil && a.health.signedIn(), a.health.why, a.err
 }
 
 // SignOut deletes the server's file. A refresh already running finishes but
@@ -318,7 +312,7 @@ func (m *Manager) SignOut(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.source, a.err, a.refused, a.failing = nil, nil, nil, nil
+	a.source, a.err, a.health = nil, nil, health{}
 	return nil
 }
 
@@ -473,7 +467,7 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, resource st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.err, a.refused, a.failing = nil, nil, nil
+	a.err, a.health = nil, health{}
 	// The flow's context ends with the sign-in request; refreshes outlive it.
 	a.source = m.refreshing(id, a, session, context.WithoutCancel(ctx), client)
 	return nil
@@ -702,204 +696,4 @@ func (t *trail) failed() string {
 		return *latest + ": answer refused"
 	}
 	return ""
-}
-
-// refreshing persists refreshed tokens so restarts keep the newest refresh
-// token. The caller holds m.mu.
-func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx context.Context, client *http.Client) Source {
-	cfg := session.Config()
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
-	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
-	return &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, ctx: ctx, src: cfg.TokenSource(ctx, session.Token), tok: session.Token, last: string(last)}
-}
-
-type savingSource struct {
-	manager  *Manager
-	id       string
-	account  *account
-	gen      int
-	resource string
-	cfg      *oauth2.Config
-	ctx      context.Context // refreshes run in it
-	mu       sync.Mutex
-	src      oauth2.TokenSource
-	tok      *oauth2.Token // the newest token
-	last     string
-	refused  error // why the sign-in ended, answered from then on
-	// renewed is the access token Renew last got, until the server takes it.
-	renewed string
-	// rejected is the access token whose renewal waits until retryAt; wait
-	// doubles with each renewal that does not help.
-	rejected string
-	retryAt  time.Time
-	wait     time.Duration
-	unsure   atomic.Bool // renewed or rejected is set
-}
-
-func (s *savingSource) Token() (*oauth2.Token, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.token()
-}
-
-func (s *savingSource) Renew(stale *oauth2.Token) (*oauth2.Token, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tok, err := s.token()
-	if err != nil || tok.AccessToken != stale.AccessToken {
-		return tok, err // refreshed since, or refused
-	}
-	switch {
-	case tok.AccessToken == s.rejected:
-		if time.Now().Before(s.retryAt) {
-			return nil, ErrRenewLater
-		}
-	case tok.AccessToken == s.renewed:
-		// Renewed, and rejected before the server took it.
-		s.backOff(tok, rejectedRenewed)
-		return nil, ErrRenewLater
-	case tok.RefreshToken == "":
-		s.backOff(tok, noRefreshToken)
-		return nil, ErrRenewLater
-	}
-	expired := *tok
-	expired.Expiry = time.Unix(1, 0)
-	s.src = s.cfg.TokenSource(s.ctx, &expired)
-	renewed, err := s.token()
-	if ended := (*Ended)(nil); err != nil && !errors.As(err, &ended) {
-		if s.tok.AccessToken == tok.AccessToken {
-			// Nothing was issued: keep the token, so the next call does not refresh.
-			s.src = s.cfg.TokenSource(s.ctx, tok)
-		}
-		s.backOff(tok, &Error{Cause: "sign-in renewal failed", Detail: refreshDetail(err)})
-	}
-	if err == nil {
-		s.renewed = renewed.AccessToken
-		s.unsure.Store(true)
-	}
-	return renewed, err
-}
-
-// firstWait and lastWait bound the wait between renewals that do not help.
-var firstWait, lastWait = 30 * time.Second, 30 * time.Minute
-
-var rejectedRenewed = &Error{Cause: "server rejected a renewed token"}
-
-func (s *savingSource) Reject(fresh *oauth2.Token) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.refused == nil && s.tok.AccessToken == fresh.AccessToken && s.rejected != fresh.AccessToken {
-		s.backOff(fresh, rejectedRenewed)
-	}
-}
-
-func (s *savingSource) Accept(tok *oauth2.Token) {
-	if !s.unsure.Load() {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.tok.AccessToken != tok.AccessToken {
-		return
-	}
-	if s.rejected != "" {
-		s.mark(nil)
-	}
-	s.renewed, s.rejected, s.retryAt, s.wait = "", "", time.Time{}, 0
-	s.unsure.Store(false)
-}
-
-// backOff waits before renewing tok again, and says why in status, without
-// saving it: the sign-in still holds a refresh token. The caller holds s.mu.
-func (s *savingSource) backOff(tok *oauth2.Token, why *Error) {
-	s.wait = min(max(2*s.wait, firstWait), lastWait)
-	s.rejected, s.retryAt = tok.AccessToken, time.Now().Add(s.wait)
-	s.unsure.Store(true)
-	s.mark(why)
-}
-
-// mark sets why the last renewal did not work, if this is still the
-// account's source. The caller holds s.mu.
-func (s *savingSource) mark(why *Error) {
-	m, a := s.manager, s.account
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.accounts[s.id] == a && a.gen == s.gen {
-		a.failing = why
-	}
-}
-
-// refuse answers every later call with why and, if this is still the
-// account's source, marks it as needing a sign-in, in its file too, so a
-// restart keeps it. The caller holds s.mu.
-func (s *savingSource) refuse(why *Error) error {
-	s.refused = &Ended{why}
-	m, a := s.manager, s.account
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	m.mu.Lock()
-	kept := m.accounts[s.id] == a && a.gen == s.gen
-	if kept {
-		a.refused = why
-	}
-	m.mu.Unlock()
-	if !kept {
-		return s.refused
-	}
-	session := vault.NewSession(s.cfg, s.tok)
-	session.ResourceOrigin, session.Resource = a.origin, s.resource
-	session.Refused = &vault.Refusal{Cause: why.Cause, Detail: why.Detail}
-	if err := m.store.Save(s.id, session); err != nil {
-		slog.Warn("credential store failed", "error", err)
-	}
-	return s.refused
-}
-
-// The caller holds s.mu.
-func (s *savingSource) token() (*oauth2.Token, error) {
-	if s.refused != nil {
-		return nil, s.refused
-	}
-	tok, err := s.src.Token()
-	if err != nil {
-		slog.Warn("refresh failed", "server", s.id, "detail", refreshDetail(err))
-		if s.tok.RefreshToken == "" {
-			return nil, s.refuse(noRefreshToken)
-		}
-		if why := refusal(err); why != nil {
-			return nil, s.refuse(why)
-		}
-		return nil, err
-	}
-	s.tok = tok
-	session := vault.NewSession(s.cfg, tok)
-	raw, err := json.Marshal(session)
-	if err != nil {
-		return nil, err
-	}
-	if string(raw) == s.last {
-		return tok, nil
-	}
-	m, a := s.manager, s.account
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	m.mu.Lock()
-	current := m.accounts[s.id] == a && a.gen == s.gen
-	m.mu.Unlock()
-	if !current {
-		// A request already in flight may finish, but cannot restore a session.
-		return tok, nil
-	}
-	session.ResourceOrigin = a.origin
-	session.Resource = s.resource
-	err = m.store.Save(s.id, session)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err != nil {
-		a.err = err
-		return nil, fmt.Errorf("save refreshed token: %w", err)
-	}
-	a.err = nil
-	s.last = string(raw)
-	return tok, nil
 }
