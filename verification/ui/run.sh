@@ -96,6 +96,10 @@ profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [id
             {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]
 print(json.dumps({"listen": url[7:], "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
                   "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
+locked=$(python3 -c 'import json, sys
+status = json.loads(sys.argv[1])
+status["configError"] = "config.toml is missing; restore it first"
+print(json.dumps(status))' "$fixture")
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -274,6 +278,14 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-delete.js" > "$scratch/delete.json"
+    ab eval 'JSON.stringify(Boolean(document.querySelector("[data-config-error]")))' > "$scratch/unlocked.json"
+    # A config file that does not load: its reason shows and no control offers a change.
+    ab network unroute "$url/fixture/status" >/dev/null
+    ab network route "$url/fixture/status" --body "$locked" >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-locked.js" > "$scratch/locked.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/locked.png" >/dev/null; fi
   fi
   # The page must survive odd icon labels in the status JSON.
   ab network unroute "$url/fixture/status" >/dev/null

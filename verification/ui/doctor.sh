@@ -19,7 +19,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
-    nested-interactive folder-status autofill fixed; do
+    nested-interactive folder-status autofill config-banner config-row config-profile config-bar fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -178,6 +178,18 @@ elif case == 'resize-px':
 elif case == 'select-all':
     # The header checkbox only ever clears.
     mutate('Grid.tsx', 'onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}', 'onCheckedChange={() => table.toggleAllPageRowsSelected(false)}')
+elif case == 'config-banner':
+    # The reason the config does not load never shows.
+    mutate('App.tsx', '          {status.configError && <ConfigError message={status.configError} />}\n', '')
+elif case == 'config-row':
+    # Delete server stays on while the config does not load.
+    mutate('Grid.tsx', 'variant="destructive" disabled={locked} onSelect', 'variant="destructive" onSelect')
+elif case == 'config-profile':
+    # A profile's Edit stays on while the config does not load.
+    mutate('AppSidebar.tsx', '<Item disabled={locked} onSelect={() => profileDialog', '<Item onSelect={() => profileDialog')
+elif case == 'config-bar':
+    # The bar's Delete stays on while the config does not load.
+    mutate('Grid.tsx', '        aria-label="Delete"\n        disabled={locked}\n', '        aria-label="Delete"\n')
 elif case == 'bar-profiles':
     # The bar's Profiles changes only the first selected server.
     mutate('Grid.tsx', '    setProfiles(\n      servers,\n', '    setProfiles(\n      servers.slice(0, 1),\n')
@@ -366,6 +378,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != profile-empty && $case_name != icon-label ]] || property=profile-fields
     [[ $case_name != nested-interactive ]] || property='axe [a-z]*/picker'
     [[ $case_name != folder-status ]] || property=status
+    [[ $case_name != config-* ]] || property=config-error
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
       cat "$scratch/$case_name.log"
       echo "Doctor expected a $property assertion failure, not an infrastructure failure" >&2

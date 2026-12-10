@@ -218,5 +218,15 @@ check(delete["items"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and delete["hidd
       and delete["before"] == '1' and delete["orphans"] == '3' and delete["back"] and delete["undone"] == [],
       f"undo-delete: {delete}")
 check(delete["waited"] == [f'remove_profile {{"profile":"{IDS["wid"]}"}}'], f"undo-delete: without Undo sent {delete['waited']}")
+# A config file that does not load: a calm banner with the reason; every change to the config is
+# off and sends nothing, while Copy, Sign in and Sign out stay. Without the error there is no banner.
+check(json.loads((scratch / "unlocked.json").read_text()) == "false", "config-error: banner without an error")
+locked = json.loads(json.loads((scratch / "locked.json").read_text()))
+check(locked["role"] == "status" and "config.toml is missing; restore it first" in (locked["banner"] or ""), f"config-error: banner {locked['banner']!r} ({locked['role']})")
+check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not locked["dialog"] and locked["sent"] == [],
+      f"config-error: add {locked['add']}, new profile {locked['newProfile']}, sign in {locked['signIn']}, dialog {locked['dialog']}, sent {locked['sent']}")
+check(locked["row"] == {"Edit": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete server": True}, f"config-error: row menu {locked['row']}")
+check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
+check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))
