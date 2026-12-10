@@ -176,6 +176,21 @@ func (w *watches) close() {
 	}
 }
 
+// wantListen records that the file sets listen while the daemon runs on
+// running, and logs it once, since only a restart can move the listener.
+func (s *Server) wantListen(listen, running string) {
+	restart := ""
+	if listen != running {
+		restart = "listen " + listen + ": restart to apply"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if restart != "" && restart != s.restart {
+		slog.Warn("restart to apply", "listen", listen)
+	}
+	s.restart = restart
+}
+
 // reload applies the config file. One that is missing or does not load leaves
 // the running config as it is; why is logged once and shown in the status.
 func (s *Server) reload() {
@@ -192,16 +207,7 @@ func (s *Server) reload() {
 		}
 		return
 	}
-	restart := ""
-	if cfg.Listen != current.Listen {
-		restart = "listen " + cfg.Listen + ": restart to apply"
-	}
-	s.mu.Lock()
-	if s.restart != restart && restart != "" {
-		slog.Warn("restart to apply", "listen", cfg.Listen)
-	}
-	s.restart = restart
-	s.mu.Unlock()
+	s.wantListen(cfg.Listen, current.Listen)
 	cfg.Listen = current.Listen // the listener cannot move
 	for _, srv := range keepSkills(cfg, current) {
 		srv.Skills, err = skills.Load(srv.Dir)

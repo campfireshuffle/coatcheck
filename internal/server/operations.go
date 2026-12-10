@@ -54,16 +54,11 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 			if err != nil {
 				return err
 			}
-			same := false
-			if definition.Dir != "" {
-				current, err := config.CanonicalDir(definition.Dir)
-				same = err == nil && current == dir
-			}
-			if same {
+			if current, _ := config.CanonicalDir(definition.Dir); definition.Dir != "" && current == dir {
 				dir = definition.Dir
 			}
 			set, err := skills.Load(dir)
-			if err != nil && !same {
+			if err != nil && definition.Dir != dir {
 				return err
 			}
 			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", dir, set, ""
