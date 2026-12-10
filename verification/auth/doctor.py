@@ -68,7 +68,7 @@ mutants=[
 ('cli-browser-line','cmd/coatcheck/main.go','fmt.Printf("Opening your browser to sign in to %s…\\n", s.Name)','_ = s','./cmd/coatcheck','TestSignIn'),
 ('typed-unreachable','internal/auth/manager.go','\tcase op != nil:','\tcase false:','./internal/auth','TestFailureCause'),
 ('typed-timeout','internal/auth/manager.go','errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout()','network != nil','./internal/auth','TestCheckTimesOut'),
-('failed-request-detail','internal/auth/manager.go','\tt.last = what','\tt.last = ""','./internal/auth','TestLoginFailure'),
+('failed-request-detail','internal/auth/manager.go','\tt.last.Store(&what)','\tt.last.Store(new(string))','./internal/auth','TestLoginFailure'),
 ('no-token-is-failure','internal/auth/manager.go','\tcase !saved:','\tcase saved && !saved:','./internal/auth','TestLoginWithoutTokenFails'),
 ('cli-add-next','cmd/coatcheck/main.go','case !s.Available && !s.SignedIn:','case !s.SignedIn:','./cmd/coatcheck','TestSignIn'),
 ('self-add','internal/config/config.go','if definition.Dir == "" && c.Self(definition.URL) {','if false {','./internal/server','TestSelfURLRefused'),
