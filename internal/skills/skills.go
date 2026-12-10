@@ -83,11 +83,19 @@ func Load(dir string) (*Set, error) {
 	}
 	set := &Set{files: map[string]*file{}}
 	for _, e := range entries {
-		// Symlinked folders are not skills, and hidden ones (.git) are not meant to be.
-		if !e.IsDir() || hidden(e.Name()) {
+		// Hidden folders (.git) are not meant to be skills, and loose files are not skills.
+		if hidden(e.Name()) || !e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
 			continue
 		}
-		s, files, err := loadSkill(fsys, e.Name())
+		var s *skill
+		var files []*file
+		var err error
+		if e.IsDir() {
+			s, files, err = loadSkill(fsys, e.Name())
+		} else {
+			// A link could name any folder, so it is skipped like an invalid skill.
+			err = errors.New("is a link, not a folder")
+		}
 		if err == nil && slices.ContainsFunc(set.skills, func(x *skill) bool { return x.URI == s.URI }) {
 			err = errors.New("another folder has the same normalized name")
 		}

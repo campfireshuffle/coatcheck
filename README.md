@@ -104,8 +104,9 @@ with its folder again (`coatcheck server edit --server skills --dir ~/skills`).
 Other changes keep the current snapshot.
 A missing folder or one with no valid skills shows as unavailable; other
 servers keep working. You can edit or remove the unavailable server. Skills
-that don't pass validation are left out; `coatcheck status` and the status
-tooltip in the UI list each one with its reason.
+that don't pass validation are left out, and so are symlinked skill folders;
+`coatcheck status` and the status tooltip in the UI list each one with its
+reason.
 
 ## Admin MCP
 

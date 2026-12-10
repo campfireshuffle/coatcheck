@@ -223,18 +223,23 @@ func TestSaysWhichSkillsItSkipped(t *testing.T) {
 		// Hidden folders are not skills and are not reported.
 		".git/HEAD":        "ref: refs/heads/main\n",
 		".github/SKILL.md": "---\nname: github\ndescription: d\n---\n",
+		"README.md":        "not a skill",
 	})
+	// A linked skill is not served, but is listed.
+	if err := os.Symlink(filepath.Join(root, "good"), filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
 	set, err := Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"claude: unexpected frontmatter field argument-hint", "versioned: unexpected frontmatter field version"}
+	want := []string{"claude: unexpected frontmatter field argument-hint", "linked: is a link, not a folder", "versioned: unexpected frontmatter field version"}
 	if !slices.Equal(set.Skipped(), want) {
 		t.Errorf("Skipped() = %q, want %q", set.Skipped(), want)
 	}
 	os.RemoveAll(filepath.Join(root, "good"))
 	_, err = Load(root)
-	if err == nil || err.Error() != "no valid skill in "+root+" ("+strings.Join(want, "; ")+")" {
+	if err == nil || err.Error() != "no valid skill in "+root+" ("+strings.Join(want[:2], "; ")+")" {
 		t.Errorf("all skipped: %v", err)
 	}
 }

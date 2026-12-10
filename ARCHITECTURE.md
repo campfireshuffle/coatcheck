@@ -259,8 +259,9 @@ handler, as for the admin MCP; nothing is proxied.
   conservative: rare valid shapes may be skipped. Each skipped skill is
   logged and listed with its reason in the server's `skipped` in `status`; a
   folder with none left gives the first two reasons.
-- Hidden files are skipped. Skills with symlinks, over 512 files or over 16 MiB
-  are skipped.
+- Hidden files and folders are skipped without a reason. Symlinked skill
+  folders, skills holding a symlink, and skills over 512 files or 16 MiB are
+  skipped with one.
 - Folder servers expose no tools and need no sign-in.
 - Every result with cache hints, such as `resources/read` and `skills/list`,
   says `ttlMs: 60000` and `cacheScope: private`: the snapshot changes only on
