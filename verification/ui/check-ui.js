@@ -323,8 +323,9 @@
   await new Promise(requestAnimationFrame)
   const originWarning = Boolean(open.dialog.querySelector('[data-warning="origin"]'))
   measure(open.dialog, 'edit')
-  const closing = onAnimation('closed')
-  open.dialog.querySelector('[data-slot="dialog-close"]').click()
+  // A save that went through has closed the dialog already.
+  const closing = open.dialog.isConnected ? onAnimation('closed') : Promise.resolve(open)
+  open.dialog.querySelector('[data-slot="dialog-close"]')?.click()
   const close = await closing
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
   await focusReturned(add)
