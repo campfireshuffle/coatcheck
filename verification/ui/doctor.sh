@@ -148,7 +148,7 @@ elif case == 'focus-return':
     mutate('dialogs.ts', "active?.closest('[role=\"menu\"]')", "active?.closest('[role=\"none\"]')")
 elif case == 'sheet-focus':
     # The sheet drops focus on the page when it closes.
-    mutate('components/ui/sidebar.tsx', '            e.preventDefault()\n            opener.current.focus()\n', '')
+    mutate('components/ui/sidebar.tsx', 'opener.current.focus()', 'opener.current.blur()')
 elif case == 'radio':
     # Only Radix selects on arrow keys, which needs the key still down when focus moves.
     mutate('components/ui/segmented-control.tsx', 'e.currentTarget.contains(from)) to.click()', 'false) to.click()')
