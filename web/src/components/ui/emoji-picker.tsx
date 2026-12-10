@@ -7,7 +7,17 @@ import { touch } from "@/dialogs"
 const EMOJIBASE_URL = "/emojibase"
 
 /** Frimousse (MIT), styled like the rest of the UI: search, categories, skin tone, keyboard. */
-function EmojiPicker({ onEmojiSelect, className }: { onEmojiSelect: (emoji: Emoji) => void; className?: string }) {
+function EmojiPicker({
+  search,
+  onSearch,
+  onEmojiSelect,
+  className,
+}: {
+  search: string
+  onSearch: (search: string) => void
+  onEmojiSelect: (emoji: Emoji) => void
+  className?: string
+}) {
   return (
     <Picker.Root
       emojibaseUrl={EMOJIBASE_URL}
@@ -19,8 +29,10 @@ function EmojiPicker({ onEmojiSelect, className }: { onEmojiSelect: (emoji: Emoj
         <Picker.Search
           aria-label="Search emoji"
           placeholder="Search"
+          value={search}
+          onChange={(e) => onSearch(e.target.value)}
           {...noAutofill}
-          // The picker loads after its popover has taken focus; typing must still reach the search. On touch no keyboard rises unasked.
+          // Takes focus from the field that stood in while the picker loaded, keeping what was typed. On touch no keyboard rises unasked.
           autoFocus={!touch()}
           className="h-10 min-w-0 flex-1 rounded-md bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
         />

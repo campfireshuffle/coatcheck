@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { SmileIcon } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
 import { toast } from '@/toast'
@@ -18,12 +18,13 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import { profileDialog, saveKey, useEditing, type ProfileRequest } from '@/dialogs'
+import { profileDialog, saveKey, touch, useEditing, type ProfileRequest } from '@/dialogs'
 import { noAutofill, ProfileIcon } from '@/shared'
 import { queryClient, refreshStatus } from '@/store'
 
-// The picker and its data load the first time it opens.
-const EmojiPicker = lazy(() => import('@/components/ui/emoji-picker').then((m) => ({ default: m.EmojiPicker })))
+// The picker's code loads with the dialog, not with the page.
+const loadPicker = () => import('@/components/ui/emoji-picker')
+const EmojiPicker = lazy(() => loadPicker().then((m) => ({ default: m.EmojiPicker })))
 
 type Problem = { message: string; field?: 'icon' | 'name'; profile?: Profile } | null
 
@@ -46,6 +47,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
   const [name, setName] = useState(editing?.name ?? '')
   const [icon, setIcon] = useState(editing?.icon ?? '')
   const [problem, setProblem] = useState<Problem>(null)
+  useEffect(() => void loadPicker(), [])
 
   const save = useMutation({
     mutationKey: saveKey(request.profile),
@@ -148,8 +150,15 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
 /** The one icon control: a tile showing the icon that opens an emoji picker grown from it. */
 function IconPicker({ icon, invalid, onPick }: { icon: string; invalid: boolean; onPick: (emoji: string) => void }) {
   const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        setSearch('')
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           id="profile-icon"
@@ -164,8 +173,27 @@ function IconPicker({ icon, invalid, onPick }: { icon: string; invalid: boolean;
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-fit p-0" aria-label="Emoji">
-        <Suspense fallback={<div className="h-80 w-76" />}>
+        {/* Until the picker loads, its search is a plain field: keys typed straight after the click land there. */}
+        <Suspense
+          fallback={
+            <div className="h-80 w-76">
+              <div className="border-b p-1">
+                <input
+                  aria-label="Search emoji"
+                  placeholder="Search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  {...noAutofill}
+                  autoFocus={!touch()}
+                  className="placeholder:text-muted-foreground h-10 w-full rounded-md bg-transparent px-2 text-sm outline-none"
+                />
+              </div>
+            </div>
+          }
+        >
           <EmojiPicker
+            search={search}
+            onSearch={setSearch}
             onEmojiSelect={({ emoji }) => {
               onPick(emoji)
               setOpen(false)
