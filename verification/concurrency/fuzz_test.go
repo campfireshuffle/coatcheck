@@ -527,7 +527,8 @@ func (h *harness) step(i int) {
 	}
 	if code >= 300 {
 		// Removing a server or moving it to another origin signs it out
-		// first; a save that fails after that leaves it signed out.
+		// first; a save that fails after that puts the file back, unless
+		// that fails too.
 		if session, _ := h.store().Load(c.key); session == nil && (c.name == "remove" || c.url != "") {
 			delete(h.signedIn, c.key)
 		}
