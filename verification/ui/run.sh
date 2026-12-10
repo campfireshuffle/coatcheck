@@ -337,7 +337,8 @@ for mode in normal reduced; do
     ab wait '#profile-icon' >/dev/null
     ab eval "(async () => { $settle })()" >/dev/null
     ab click '#profile-icon' >/dev/null
-    ab wait '[aria-label="Search emoji"]' >/dev/null
+    # The picker's own search, not the field that stands in while it loads.
+    ab wait '[frimousse-root] [aria-label="Search emoji"]' >/dev/null
     ab eval "$unguarded" > "$scratch/autofill-profile.json"
     ab press Escape >/dev/null
     ab open "$url" >/dev/null
