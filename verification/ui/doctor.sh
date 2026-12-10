@@ -288,7 +288,7 @@ elif case == 'edit-add':
     mutate('dialogs.ts', 'return current ?? opened', 'return current ?? (opened && undefined)')
 elif case == 'undo-hover':
     # The undo window runs on its own timer, whatever Sonner's toast does.
-    mutate('store.ts', '  emit()\n}\n\n// A closing tab', '  window.setTimeout(() => void commit(p), UNDO_MS)\n  emit()\n}\n\n// A closing tab')
+    mutate('store.ts', '    },\n  })\n  emit()\n}\n', '    },\n  })\n  window.setTimeout(() => void commit(p), UNDO_MS)\n  emit()\n}\n')
 elif case == 'bar-sign-out-off':
     # The bar offers Sign out again during its own undo window.
     mutate('Grid.tsx', "&& !isSigningOut(pending, s.id))", "&& (!isSigningOut(pending, s.id) || pending.length >= 0))")
