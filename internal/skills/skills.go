@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -33,8 +34,9 @@ const (
 
 // Set is an immutable snapshot of every valid skill in one folder.
 type Set struct {
-	skills []*skill
-	files  map[string]*file // by URI
+	skills  []*skill
+	files   map[string]*file // by URI
+	handler http.Handler
 }
 
 type skill struct {
@@ -96,7 +98,7 @@ func Load(dir string) (*Set, error) {
 	if len(set.skills) == 0 {
 		return nil, fmt.Errorf("no valid skill in %s", dir)
 	}
-	return set, nil
+	return set, set.serve()
 }
 
 func expand(dir string) (string, error) {

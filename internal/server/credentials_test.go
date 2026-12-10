@@ -20,6 +20,10 @@ import (
 
 func credentialRequest(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://"+config.DefaultListen+path, strings.NewReader(body))
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w

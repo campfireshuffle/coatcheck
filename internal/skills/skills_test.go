@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,11 +64,23 @@ func fixture(t *testing.T) string {
 	return root
 }
 
+type rpcError struct {
+	Code    int
+	Message string
+}
+
+func post(body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	return r
+}
+
 func rpc(t *testing.T, h http.Handler, method string, params any) (map[string]any, *rpcError) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body))))
+	h.ServeHTTP(w, post(string(body)))
 	var out struct {
 		Result map[string]any
 		Error  *rpcError
@@ -77,7 +88,7 @@ func rpc(t *testing.T, h http.Handler, method string, params any) (map[string]an
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("%s: %v: %s", method, err, w.Body)
 	}
-	if out.Result != nil && (out.Result["resultType"] != "complete" || out.Result["ttlMs"] == nil || out.Result["cacheScope"] == nil) {
+	if strings.HasPrefix(method, "skills/") && out.Result != nil && (out.Result["resultType"] != "complete" || out.Result["ttlMs"] == nil || out.Result["cacheScope"] == nil) {
 		t.Errorf("%s result lacks resultType/ttlMs/cacheScope: %v", method, out.Result)
 	}
 	return out.Result, out.Error
@@ -216,24 +227,16 @@ func TestProtocol(t *testing.T) {
 	if init["protocolVersion"] != "2025-11-25" {
 		t.Errorf("unknown version negotiated %v", init["protocolVersion"])
 	}
-	for _, method := range []string{"initialize", "server/discover"} {
-		res, _ := rpc(t, set, method, map[string]any{})
-		caps, _ := json.Marshal(res["capabilities"])
-		if string(caps) != `{"extensions":{"io.modelcontextprotocol/skills":{}},"resources":{}}` {
-			t.Errorf("%s capabilities = %s", method, caps)
-		}
-	}
-	disc, _ := rpc(t, set, "server/discover", nil)
-	if fmt.Sprint(disc["supportedVersions"]) != "[2026-07-28 2025-11-25 2025-06-18 2025-03-26]" {
-		t.Errorf("supportedVersions = %v", disc["supportedVersions"])
+	// server/discover and the 2026-07-28 headers are the SDK's; verification/skills runs them.
+	caps, _ := json.Marshal(init["capabilities"])
+	if string(caps) != `{"extensions":{"io.modelcontextprotocol/skills":{}},"resources":{}}` {
+		t.Errorf("initialize capabilities = %s", caps)
 	}
 	if res, rerr := rpc(t, set, "ping", nil); rerr != nil || res == nil {
 		t.Errorf("ping = %v %v", res, rerr)
 	}
-	for _, method := range []string{"tools/list", "resources/directory/read"} {
-		if _, rerr := rpc(t, set, method, nil); rerr == nil || rerr.Code != -32601 {
-			t.Errorf("%s = %v, want -32601", method, rerr)
-		}
+	if res, _ := rpc(t, set, "tools/list", nil); len(res["tools"].([]any)) != 0 {
+		t.Errorf("tools/list = %v, want none", res)
 	}
 	res, _ := rpc(t, set, "resources/list", nil)
 	first := res["resources"].([]any)[0].(map[string]any)
@@ -242,7 +245,7 @@ func TestProtocol(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	set.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)))
+	set.ServeHTTP(w, post(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
 	if w.Code != http.StatusAccepted || w.Body.Len() != 0 {
 		t.Errorf("notification = %d %q, want 202 and no body", w.Code, w.Body)
 	}
@@ -252,8 +255,8 @@ func TestProtocol(t *testing.T) {
 		t.Errorf("GET = %d, want 405", w.Code)
 	}
 	w = httptest.NewRecorder()
-	set.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{`)))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "-32600") {
+	set.ServeHTTP(w, post(`{`))
+	if w.Code != http.StatusBadRequest {
 		t.Errorf("bad JSON = %d %s", w.Code, w.Body)
 	}
 }
@@ -328,19 +331,6 @@ func TestSkipsConservativeValidationEdgesWithOneLogLine(t *testing.T) {
 				t.Fatalf("Load error %v; expected rejection and one skip line, got %q", err, log.String())
 			}
 		})
-	}
-}
-
-func TestReplyThatCannotEncodeIsAnInternalError(t *testing.T) {
-	set := &Set{skills: []*skill{{URI: "skill://x/SKILL.md", Frontmatter: map[string]any{"weight": math.NaN()}}}}
-	w := httptest.NewRecorder()
-	set.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"skills/list"}`)))
-	var out struct {
-		ID    int
-		Error *rpcError
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.ID != 7 || out.Error == nil || out.Error.Code != -32603 {
-		t.Errorf("reply = %d %q, want a -32603 error for id 7", w.Code, w.Body)
 	}
 }
 

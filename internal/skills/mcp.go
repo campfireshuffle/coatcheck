@@ -3,11 +3,34 @@ package skills
 import (
 	"context"
 	"io/fs"
+	"net/http"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// Extension is the MCP Skills extension identifier.
+const Extension = "io.modelcontextprotocol/skills"
+
+// The snapshot only changes on config reload.
+const ttlMs = 60_000
+
+// ServeHTTP answers MCP requests from the snapshot through the SDK's stateless
+// Streamable HTTP handler.
+func (s *Set) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+
+// serve makes the handler: resources and the Skills extension, no tools.
+func (s *Set) serve() error {
+	caps := &mcp.ServerCapabilities{Resources: &mcp.ResourceCapabilities{}}
+	caps.AddExtension(Extension, map[string]any{}) // directoryRead defaults to false
+	server := mcp.NewServer(&mcp.Implementation{Name: "coatcheck", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+	if err := s.AddTo(server); err != nil {
+		return err
+	}
+	s.handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	return nil
+}
 
 // FromFS snapshots one bundled skill using the same validation as folder servers.
 func FromFS(fsys fs.FS, name string) (*Set, error) {

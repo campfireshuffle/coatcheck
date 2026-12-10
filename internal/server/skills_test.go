@@ -34,6 +34,8 @@ func TestDirServer(t *testing.T) {
 	h := s.Handler()
 	mcp := func(body string) string {
 		r := httptest.NewRequest("POST", "http://"+config.DefaultListen+endpointPath(cfg, "team"), strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != 200 {

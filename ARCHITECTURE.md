@@ -192,7 +192,8 @@ to 45 seconds, for the code exchange and the saved session, then says
 
 A server with `dir` serves a folder of [Agent Skills](https://agentskills.io/specification)
 over the MCP Skills extension (`io.modelcontextprotocol/skills`). CoatCheck
-answers these requests itself; nothing is proxied.
+answers these requests itself, through the SDK's stateless Streamable HTTP
+handler, as for the admin MCP; nothing is proxied.
 
 - The folder is read at startup, and when `set_server` is given its `dir`,
   into an immutable snapshot, so the bytes served are the bytes hashed in the
