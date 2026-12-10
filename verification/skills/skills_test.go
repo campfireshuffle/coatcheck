@@ -111,6 +111,10 @@ func (h host) call(method string, params map[string]any) (map[string]any, map[st
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", method)
+	if uri, ok := params["uri"].(string); ok && method == "resources/read" {
+		req.Header.Set("Mcp-Name", uri)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
