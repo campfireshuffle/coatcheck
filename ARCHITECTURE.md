@@ -12,7 +12,10 @@ flowchart LR
   Agent[Agent] -->|tools/call| A
   A --> O[Operations]
   O --> C[(config.toml)]
-  O --> S[(state + sessions)]
+  O --> S[(sessions/)]
+  E[Editor or git] --> C
+  C -->|fsnotify| W[Watcher]
+  W --> O
 ```
 
 ## Model
@@ -49,7 +52,7 @@ servers = ["01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"]
 
 Only a change you make rewrites the file: adding, editing or removing a
 server, changing its profiles, or changing a profile. Signing in,
-refreshing, signing out and starting never do: they save only the state. Writes are atomic, go through a symlink to its target, keep
+refreshing, signing out and starting never do. Writes are atomic, go through a symlink to its target, keep
 the file's mode, and give the same declarations the same bytes, so a dotfiles
 repo sees only what changed.
 
@@ -57,22 +60,29 @@ The **state** is what CoatCheck records for itself and never syncs. It lives
 in `$XDG_STATE_HOME/coatcheck` (by default `~/.local/state/coatcheck`;
 `COATCHECK_STATE` overrides it). A config other than the default one keeps its
 state in a `state` folder beside it, so a throwaway `COATCHECK_CONFIG` never
-touches the real sign-ins. `state.json` maps each server id to its sign-in;
-without one, the server is signed out. `sessions/` holds the encrypted
-sessions.
+touches the real sign-ins. The state is `sessions/`: one encrypted file per
+signed-in server, named by its id. A server with a file is signed in; one
+without is signed out.
 
-```json
-{
-  "credentials": {
-    "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f": "5f0c7e2a9b8d4c6e1f3a5b7c9d0e2f41"
-  }
-}
+```
+~/.local/state/coatcheck/sessions/01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f
 ```
 
-Every change reads the file first, so it keeps hand edits. A running daemon
-picks up a hand edit on the next change or a restart. A server that
-disappears from the config, by a hand edit or a pull, keeps its entry until
-the next save of the state, which drops it and deletes its session.
+The daemon watches the config file with fsnotify and applies an edit made
+outside CoatCheck (by hand, an editor or a `git pull`) once the file has been
+quiet for 100 ms. It watches the folders of the file and of its symlink
+target, so an editor or git that renames a new file over the old one is seen
+too. An edit that does not load keeps the running config: the reason is logged
+once and shown as `configError` in `status` until a good edit applies. Every
+change also reads the file first, so it keeps hand edits.
+
+```mermaid
+flowchart LR
+  F[config.toml saved] --> Q{quiet 100 ms}
+  Q --> L{loads?}
+  L -->|yes| A[apply: swap config, sign out dropped servers, delete orphan files]
+  L -->|no| E[keep running config, show configError]
+```
 
 Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or its URL changes, coatcheck sends it an `initialize` without
@@ -107,7 +117,7 @@ flowchart LR
   G --> R[Route by id suffix]
   R -->|dir server| S[Skills snapshot]
   R -->|url server| P[Reverse proxy]
-  P -->|"token for the server's credential"| K[(Keychain)]
+  P -->|"token for the server's id"| K[(sessions/ + Keychain key)]
   P -->|"Authorization: Bearer …"| U[Upstream MCP server]
 ```
 
@@ -144,27 +154,31 @@ to 45 seconds, for the code exchange and the saved session, then says
   or the credential store's own error. The server's `signInError` in `status`
   keeps it until the next sign-in, a sign-out, or a change to the server's URL.
 
-- Each session is saved under a new random id. Saving the state with that id
-  for the server is what signs it in. Renames and profile changes never
-  touch the session.
-- The daemon keeps sessions as files in the state's `sessions/` (`0700`,
-  each file `0600`), encrypted with AES-256-GCM under one random key. That key
-  is the only Keychain item, under the service `coatcheck`. Each file is bound
-  to its id, so a file renamed to another id does not decrypt. Files have no
-  size limit, which the Keychain's `security` command has (about 4 KB).
-- Sign-out, removal and a change of origin drop the reference from the state,
-  which signs out. Once the state is saved, coatcheck deletes exactly the
-  sessions that change dropped. A delete the Keychain refuses is logged; it
-  never fails the change, and the session stays unreachable because nothing
-  refers to it. CoatCheck never deletes a session its own state was not referring
-  to, so configs sharing one Keychain never sign each other out.
-- Refreshed tokens are saved straight away, so a restart keeps the newest
-  refresh token. A logout during a refresh or a sign-in wins: the late result
-  is dropped.
+- A sign-in is the file `sessions/<server id>`. Sign-in writes a temporary
+  file and renames it over that path; the rename is the commit. Renames and
+  profile changes never touch it. Duplicate makes a new id, so a new server
+  starts signed out.
+- The files (`0700` folder, `0600` files) are encrypted with AES-256-GCM under
+  one random key. That key is the only Keychain item, under the service
+  `coatcheck`. Each file is bound to its id, so a file renamed to another id
+  does not decrypt. Files have no size limit, which the Keychain's `security`
+  command has (about 4 KB).
+- Sign-out removes the file. Removing a server, or moving it to another
+  origin, signs it out before the config is saved; if the file cannot be
+  removed, the change is refused and nothing changes.
+- A file whose server id is not in the config can never be reached. It is
+  deleted at startup and whenever a config applies, for this state only, so
+  configs with their own state never sign each other out.
+- Each server has one lock, held while its file is written or removed, and a
+  generation that each sign-in and sign-out bumps. Refreshed tokens are saved
+  straight away, so a restart keeps the newest refresh token, but a refresh
+  that started before a sign-out never writes the file back. A sign-out also
+  cancels a sign-in in progress.
 - A session is bound to the upstream origin (scheme and host) it was issued
   for. A token is never sent to a different origin, even after a hand edit.
-- The daemon reads every session once at startup. `status` answers from that
-  state and does not touch the Keychain per request.
+- The daemon reads every file once at startup, and a file it could not read
+  again on the next change. `status` answers from what it read and touches no
+  file or Keychain item per request.
 
 ## Skills folders
 

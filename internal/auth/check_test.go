@@ -52,7 +52,7 @@ func TestCheck(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer upstream.Close()
-			err := NewManager("http://127.0.0.1/cb").Check(context.Background(), upstream.URL)
+			err := NewManager("http://127.0.0.1/cb", nil).Check(context.Background(), upstream.URL)
 			if want, ok := tc.want.(*Error); ok {
 				if got, ok := err.(*Error); !ok || *got != *want {
 					t.Fatalf("Check = %#v, want %#v", err, want)
@@ -68,7 +68,7 @@ func TestCheckUnreachable(t *testing.T) {
 	upstream := httptest.NewServer(http.NotFoundHandler())
 	upstream.Close()
 	var got *Error
-	if !errors.As(NewManager("http://127.0.0.1/cb").Check(context.Background(), upstream.URL), &got) || got.Cause != "server unreachable" || !strings.Contains(got.Detail, "connection refused") {
+	if !errors.As(NewManager("http://127.0.0.1/cb", nil).Check(context.Background(), upstream.URL), &got) || got.Cause != "server unreachable" || !strings.Contains(got.Detail, "connection refused") {
 		t.Fatalf("Check = %#v", got)
 	}
 }
@@ -81,7 +81,7 @@ func TestCheckTimesOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	var got *Error
-	if !errors.As(NewManager("http://127.0.0.1/cb").Check(ctx, upstream.URL), &got) || got.Cause != "timed out" {
+	if !errors.As(NewManager("http://127.0.0.1/cb", nil).Check(ctx, upstream.URL), &got) || got.Cause != "timed out" {
 		t.Fatalf("Check = %#v", got)
 	}
 }
@@ -128,7 +128,6 @@ func oauthUpstream(t *testing.T, metadata func(host string) string) *httptest.Se
 }
 
 func TestLoginFailure(t *testing.T) {
-	never := func(string) error { t.Error("committed a failed sign-in"); return nil }
 	for _, tc := range []struct {
 		name          string
 		upstream      func() string
@@ -147,12 +146,17 @@ func TestLoginFailure(t *testing.T) {
 		}, nil, "authorization failed", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			keyring.MockInit()
+			upstream := tc.upstream()
+			m, store := newManager(t, "http://127.0.0.1/cb", upstream)
 			if tc.keychain != nil {
 				keyring.MockInitWithError(tc.keychain)
 			}
 			t.Cleanup(keyring.MockInit)
-			err := NewManager("http://127.0.0.1/cb").Login(context.Background(), tc.upstream(), never)
+			err := m.Login(context.Background(), serverID, upstream)
+			keyring.MockInit()
+			if saved, _ := store.Load(serverID); saved != nil {
+				t.Error("saved a failed sign-in")
+			}
 			var got *Error
 			if !errors.As(err, &got) || got.Cause != tc.cause || !strings.HasSuffix(got.Detail, tc.detail) || strings.Contains(got.Detail, "secret") {
 				t.Fatalf("Login = %#v, want %q %q", err, tc.cause, tc.detail)
@@ -180,7 +184,8 @@ func TestRegistrationMetadata(t *testing.T) {
 	previous := Version
 	Version = "1.2.3"
 	t.Cleanup(func() { Version = previous })
-	NewManager("http://127.0.0.1/cb").Login(context.Background(), upstream.URL+"/mcp", func(string) error { return nil })
+	m, _ := newManager(t, "http://127.0.0.1/cb", upstream.URL+"/mcp")
+	m.Login(context.Background(), serverID, upstream.URL+"/mcp")
 	got := <-registered
 	for key, want := range map[string]string{
 		"client_name":      "CoatCheck",
@@ -203,7 +208,8 @@ func TestLoginWithoutTokenFails(t *testing.T) {
 		w.WriteHeader(403)
 	}))
 	defer upstream.Close()
-	err := NewManager("http://127.0.0.1/cb").Login(context.Background(), upstream.URL, func(string) error { return nil })
+	m, _ := newManager(t, "http://127.0.0.1/cb", upstream.URL)
+	err := m.Login(context.Background(), serverID, upstream.URL)
 	var got *Error
 	if !errors.As(err, &got) || got.Cause != "authorization failed" {
 		t.Fatalf("Login = %v", err)
@@ -217,14 +223,15 @@ func TestCheckRefusesSelf(t *testing.T) {
 	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) }))
 	defer own.Close()
 	_, port, _ := net.SplitHostPort(own.Listener.Addr().String())
-	m := NewManager(own.URL + "/v1/oauth/callback")
+	m, _ := newManager(t, own.URL+"/v1/oauth/callback")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, host := range []string{"localhost", "127.0.0.1", "127.1.2.3"} {
 		serverURL := "http://" + host + ":" + port + "/mcp"
+		m.Configure(map[string]string{serverID: serverURL})
 		for name, err := range map[string]error{
 			"check":   m.Check(ctx, serverURL),
-			"sign-in": m.Login(ctx, serverURL, func(string) error { return nil }),
+			"sign-in": m.Login(ctx, serverID, serverURL),
 		} {
 			if got, ok := err.(*Error); !ok || got.Cause != config.ErrSelf.Error() {
 				t.Errorf("%s %s = %#v", name, serverURL, err)

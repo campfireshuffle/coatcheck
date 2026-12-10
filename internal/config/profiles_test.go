@@ -21,7 +21,7 @@ func TestOtherShapesNameTheShape(t *testing.T) {
 		fixture(linear + "profile = '" + workID + "'\n"),
 		fixture(linear + "profiles = [{ id = '" + workID + "' }]\n"),
 		fixture(linear + "aliases = [{ profile = '" + workID + "', server = '" + otherID + "' }]\n"),
-		fixture(linear + "credential = '" + credential + "'\n"),
+		fixture(linear + "credential = '0123456789abcdef0123456789abcdef'\n"),
 		"[[profiles]]\nid = '" + workID + "'\nname = 'work'\ncolor = 'blue'\n",
 		"[[profiles]]\nid = '" + workID + "'\nname = 'work'\nservers = '" + serverID + "'\n",
 	} {
@@ -162,7 +162,6 @@ func TestProfilesAreTags(t *testing.T) {
 	}
 	work, home := cfg.Profile("work"), cfg.Profile("home")
 	linear, beta := cfg.Server("linear"), cfg.Server("beta")
-	linear.Credential = credential
 	endpoint := cfg.Endpoint(linear)
 	if _, err := cfg.ReplaceServer("linear", &Server{URL: linear.URL}, []string{"work", home.ID}); err != nil {
 		t.Fatal(err)
@@ -179,7 +178,7 @@ func TestProfilesAreTags(t *testing.T) {
 	if _, err := cfg.SetProfile("work", Profile{Name: "office", Icon: "🏢"}); err != nil || work.ID != cfg.Profile("office").ID || cfg.Endpoint(linear) != endpoint {
 		t.Fatalf("rename: %v %+v", err, cfg.Profiles)
 	}
-	if _, err := cfg.RemoveProfile("office"); err != nil || cfg.Server("linear") != linear || linear.Credential != credential || !slices.Equal(cfg.ProfilesOf(linear), []string{home.ID}) {
+	if _, err := cfg.RemoveProfile("office"); err != nil || cfg.Server("linear") != linear || !slices.Equal(cfg.ProfilesOf(linear), []string{home.ID}) {
 		t.Fatalf("remove profile: %v %+v", err, linear)
 	}
 	if _, err := cfg.RemoveProfile("office"); err == nil {

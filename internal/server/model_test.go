@@ -71,16 +71,19 @@ func TestServerMutations(t *testing.T) {
 	mustTool(t, h, "set_profile", `{"name":"work"}`)
 	mustTool(t, h, "set_server", `{"name":"alpha","url":"https://mcp.example.com/mcp","profiles":["work"]}`)
 	mustTool(t, h, "set_server", `{"name":"beta","url":"https://mcp.example.com/mcp"}`)
-	alphaKey, betaKey := signIn(t, path, "alpha", "session"), signIn(t, path, "beta", "session")
+	cfg, _ = config.Load(path)
+	alpha, beta := cfg.Server("alpha").ID, cfg.Server("beta").ID
+	signIn(t, path, alpha, "https://mcp.example.com")
+	signIn(t, path, beta, "https://mcp.example.com")
 	mustTool(t, h, "remove_server", `{"server":"alpha"}`)
 	cfg, err = config.Load(path)
 	if err != nil || cfg.Server("alpha") != nil || cfg.Server("beta") == nil || len(cfg.Profile("work").Servers) != 0 {
 		t.Fatalf("remove: %+v %v", cfg.Servers, err)
 	}
-	if _, err := keyring.Get("coatcheck", item(betaKey)); err != nil {
-		t.Fatal("another server's sign-in deleted", err)
+	if !signedIn(t, path, beta) {
+		t.Fatal("another server's sign-in deleted")
 	}
-	if _, err := keyring.Get("coatcheck", item(alphaKey)); err == nil {
+	if signedIn(t, path, alpha) {
 		t.Fatal("removed server's sign-in retained")
 	}
 }

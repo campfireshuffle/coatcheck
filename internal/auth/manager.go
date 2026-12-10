@@ -53,30 +53,29 @@ func storeUnavailable(err error) *Error {
 	return &Error{Cause: "credential store unavailable"}
 }
 
-// profile is a stored session, read once and then refreshed in memory.
-type profile struct {
-	origin  string
-	session *vault.Session
-	err     error
-	source  oauth2.TokenSource
+// account is one server's sign-in: its session file and what was read from
+// it. Its fields are guarded by Manager.mu; mu is held while its file is
+// written or removed, so a write never lands after a sign-out.
+type account struct {
+	mu     sync.Mutex
+	origin string // the only resource origin its token may reach
+	// gen counts sign-ins and sign-outs, so a refresh that started before
+	// one never writes its file back.
+	gen    int
+	source oauth2.TokenSource // nil: signed out
+	err    error              // why the file could not be read or saved
 }
 
-// Manager keys sessions by credential ID. Configure names the IDs the saved
-// state refers to; no other session is ever handed out, so a session the
-// Keychain fails to delete stays unreachable.
+// Manager keeps one sign-in per server ID, as a file in the store. Configure
+// names the servers the config has; no other file is read or kept.
 type Manager struct {
 	redirectURL string
 	listen      string
 	client      *http.Client
-
-	// An ID's lock is held for reading while its session is read or saved,
-	// and for writing while it is deleted. IDs never wait on each other.
-	locks map[string]*sync.RWMutex
+	store       *vault.Store
 
 	mu       sync.Mutex
-	targets  map[string]string // credential ID -> resource origin
-	profiles map[string]*profile
-	signing  map[string]bool // saved, but not yet in the state
+	accounts map[string]*account // by server ID
 	pending  map[string]*callback
 
 	// open shows a sign-in page in the browser.
@@ -92,17 +91,16 @@ type callback struct {
 	done chan error
 }
 
-// NewManager serves sign-ins at redirectURL, on coatcheck's own listener.
-func NewManager(redirectURL string) *Manager {
+// NewManager serves sign-ins at redirectURL, on coatcheck's own listener,
+// and keeps them in store.
+func NewManager(redirectURL string, store *vault.Store) *Manager {
 	redirect, _ := url.Parse(redirectURL)
 	return &Manager{
 		redirectURL: redirectURL,
 		listen:      redirect.Host,
 		client:      &http.Client{Timeout: 30 * time.Second, Transport: Guard{Listen: redirect.Host}},
-		locks:       map[string]*sync.RWMutex{},
-		targets:     map[string]string{},
-		profiles:    map[string]*profile{},
-		signing:     map[string]bool{},
+		store:       store,
+		accounts:    map[string]*account{},
 		pending:     map[string]*callback{},
 		open:        func(ctx context.Context, url string) error { return exec.CommandContext(ctx, "open", url).Run() },
 		// Longer than the code exchange's own timeout, so the page can say it timed out.
@@ -146,105 +144,91 @@ func reaches(ctx context.Context, listen string, u *url.URL) bool {
 	return false
 }
 
-// Configure switches to targets (credential ID to server URL), the sign-ins
-// the saved state refers to. It reads new sessions and ones that failed to
-// read; a failed save is retried by the next refresh. Calls must not overlap.
+// Configure switches to targets, server ID to URL: the servers the config
+// has. A server that is gone or moved to another origin is signed out, and
+// files of servers not in targets are deleted, so none is ever read again.
+// Files not read yet, or that failed to read, are read. Calls must not overlap.
 func (m *Manager) Configure(targets map[string]string) {
-	origins := map[string]string{}
-	loaded := map[string]*profile{}
+	dropped, unread := map[string]*account{}, map[string]*account{}
 	m.mu.Lock()
+	for id, a := range m.accounts {
+		if rawURL, ok := targets[id]; !ok || vault.Origin(rawURL) != a.origin {
+			dropped[id] = a
+			delete(m.accounts, id)
+		}
+	}
 	for id, rawURL := range targets {
-		origins[id] = vault.Origin(rawURL)
-		if a := m.profiles[id]; a == nil || a.err != nil && a.source == nil || a.origin != origins[id] {
-			loaded[id] = nil
+		a := m.accounts[id]
+		if a == nil {
+			a = &account{origin: vault.Origin(rawURL)}
+			m.accounts[id] = a
+		}
+		if a.source == nil {
+			unread[id] = a
 		}
 	}
 	m.mu.Unlock()
-	for id := range loaded {
-		loaded[id] = m.load(id, origins[id])
+	for id, a := range dropped {
+		a.mu.Lock()
+		m.remove(id)
+		a.mu.Unlock()
 	}
-	m.mu.Lock()
-	m.targets = origins
-	for id, a := range loaded {
-		m.profiles[id] = a
+	ids, err := m.store.IDs()
+	if err != nil {
+		slog.Warn("could not list sign-ins", "error", err)
 	}
-	for id := range m.profiles {
-		if _, ok := origins[id]; !ok && !m.signing[id] {
-			delete(m.profiles, id)
-		}
-	}
-	m.mu.Unlock()
-}
-
-// Forget deletes those of ids the state no longer refers to, such as the
-// ones a saved change dropped. A failed delete is logged and leaves an item
-// nothing refers to; it never fails the change.
-func (m *Manager) Forget(ids []string) {
 	for _, id := range ids {
-		m.mu.Lock()
-		_, kept := m.targets[id]
-		m.mu.Unlock()
-		if kept {
-			continue
+		if _, ok := targets[id]; !ok {
+			m.remove(id)
 		}
-		l := m.lock(id)
-		l.Lock()
-		err := vault.Delete(id)
-		l.Unlock()
-		m.mu.Lock()
-		delete(m.locks, id)
-		m.mu.Unlock()
-		if err != nil {
-			slog.Warn("could not delete an unused sign-in", "item", id, "error", err)
-		}
+	}
+	for id, a := range unread {
+		m.load(id, a)
 	}
 }
 
-// load reads id's session for origin. A session bound to another origin is
-// never handed out.
-func (m *Manager) load(id, origin string) *profile {
-	l := m.lock(id)
-	l.RLock()
-	defer l.RUnlock()
-	a := &profile{origin: origin}
-	a.session, a.err = vault.Load(id)
-	if a.err != nil || a.session == nil || a.session.ResourceOrigin != origin {
-		a.session = nil
-		return a
+// remove deletes id's file. A failure is logged; the file stays unreachable.
+func (m *Manager) remove(id string) {
+	if err := m.store.Delete(id); err != nil {
+		slog.Warn("could not delete a sign-in", "server", id, "error", err)
 	}
-	resource := a.session.Resource
-	cfg := a.session.Config()
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, withResource(m.client, resource))
-	a.source = m.saving(id, a, resource, cfg, a.session.Token, cfg.TokenSource(ctx, a.session.Token))
-	return a
 }
 
-func (m *Manager) lock(id string) *sync.RWMutex {
+// load reads a's file. A file signed in to another origin is deleted, never
+// handed out.
+func (m *Manager) load(id string, a *account) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m.mu.Lock()
+	current := m.accounts[id] == a && a.source == nil
+	m.mu.Unlock()
+	if !current {
+		return
+	}
+	session, err := m.store.Load(id)
+	if err == nil && session != nil && session.ResourceOrigin != a.origin {
+		m.remove(id)
+		session = nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l := m.locks[id]
-	if l == nil {
-		l = new(sync.RWMutex)
-		m.locks[id] = l
+	a.err = err
+	if session != nil {
+		a.source = m.saving(id, a, session)
 	}
-	return l
 }
 
-// TokenSource returns id's session only if the state refers to it for this
-// resource origin, and none if the state refers to no session.
+// TokenSource returns the source of the server's sign-in, if it has one for
+// this resource origin, and none if it is signed out.
 func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (oauth2.TokenSource, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	origin, ok := m.targets[id]
-	a := m.profiles[id]
-	if !ok || a == nil {
+	a := m.accounts[id]
+	if a == nil {
 		return nil, nil
 	}
-	if origin == "" {
+	if a.origin == "" || a.origin != vault.Origin(serverURL) {
 		return nil, ErrSignedOut // an invalid URL matches no origin
-	}
-	if origin != vault.Origin(serverURL) {
-		return nil, ErrSignedOut
 	}
 	if a.source == nil && a.err != nil {
 		return nil, fmt.Errorf("read keychain: %w", a.err)
@@ -253,36 +237,65 @@ func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (oauth2
 	return a.source, nil
 }
 
-// State reads the loaded session state without accessing the Keychain.
+// State reports the server's sign-in as last read or saved, without I/O.
 func (m *Manager) State(id string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	a := m.profiles[id]
-	if _, ok := m.targets[id]; !ok || a == nil {
+	a := m.accounts[id]
+	if a == nil {
 		return false, nil
 	}
 	return a.source != nil, a.err
 }
 
-// Login runs the browser sign-in flow against serverURL. It saves the session
-// under a new credential ID and calls commit with it; the sign-in counts only
-// once commit has saved the state.
-func (m *Manager) Login(ctx context.Context, serverURL string, commit func(id string) error) error {
+// SignOut deletes the server's file. A refresh already running finishes but
+// never writes it back.
+func (m *Manager) SignOut(id string) error {
+	m.mu.Lock()
+	a := m.accounts[id]
+	m.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := m.store.Delete(id); err != nil {
+		return storeUnavailable(err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a.gen++
+	a.source, a.err = nil, nil
+	return nil
+}
+
+// Login runs the browser sign-in flow for server id against serverURL. The
+// sign-in counts once its file is saved, and only while id still signs in to
+// serverURL's origin and ctx is live.
+func (m *Manager) Login(ctx context.Context, id, serverURL string) error {
 	done := make(chan error, 1) // read by the callback page, if the flow reached it
-	err := m.login(ctx, serverURL, commit, done)
+	err := m.login(ctx, id, serverURL, done)
 	done <- err
 	return err
 }
 
-func (m *Manager) login(ctx context.Context, serverURL string, commit func(id string) error, done chan error) error {
+var errServerChanged = errors.New("server changed during sign-in")
+
+func (m *Manager) login(ctx context.Context, id, serverURL string, done chan error) error {
+	m.mu.Lock()
+	a := m.accounts[id]
+	m.mu.Unlock()
+	if a == nil || a.origin != vault.Origin(serverURL) {
+		return errServerChanged
+	}
 	// Check that the Keychain works before opening a browser.
-	if _, err := vault.Load(vault.NewID()); err != nil {
+	if err := m.store.Ready(); err != nil {
 		return storeUnavailable(err)
 	}
 	trail := &trail{base: Guard{Listen: m.listen}}
 	client := &http.Client{Timeout: m.client.Timeout, Transport: trail}
-	var commitErr error
-	committed := false
+	var saveErr error
+	saved := false
 	h, err := mcpauth.NewAuthorizationCodeHandler(&mcpauth.AuthorizationCodeHandlerConfig{
 		DynamicClientRegistrationConfig: &mcpauth.DynamicClientRegistrationConfig{
 			Metadata: &oauthex.ClientRegistrationMetadata{
@@ -304,11 +317,9 @@ func (m *Manager) login(ctx context.Context, serverURL string, commit func(id st
 		RequestRefreshToken: true,
 		Client:              client,
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
-			return m.signIn(ctx, serverURL, cfg, tok, func(id string) error {
-				commitErr = commit(id)
-				committed = commitErr == nil
-				return commitErr
-			})
+			src, err := m.signIn(ctx, id, a, serverURL, cfg, tok)
+			saveErr, saved = err, err == nil
+			return src, err
 		},
 	})
 	if err != nil {
@@ -323,11 +334,11 @@ func (m *Manager) login(ctx context.Context, serverURL string, commit func(id st
 	}
 	err = h.Authorize(ctx, req, resp)
 	switch {
-	case commitErr != nil:
-		return commitErr // the caller's own error
+	case saveErr != nil:
+		return saveErr
 	case err != nil:
 		return failure(err, trail.failed())
-	case !committed:
+	case !saved:
 		return &Error{Cause: "authorization failed", Detail: "no token issued"}
 	}
 	return nil
@@ -344,44 +355,33 @@ func (m *Manager) Check(ctx context.Context, serverURL string) error {
 	return err
 }
 
-// signIn saves a new session under a new ID, then commits it.
-func (m *Manager) signIn(ctx context.Context, serverURL string, cfg *oauth2.Config, tok *oauth2.Token, commit func(id string) error) (oauth2.TokenSource, error) {
-	origin := vault.Origin(serverURL)
-	id := vault.NewID()
+// signIn saves the session over a's file, if a is still the server's sign-in
+// and the flow's context is live.
+func (m *Manager) signIn(ctx context.Context, id string, a *account, serverURL string, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
 	session := vault.NewSession(cfg, tok)
-	session.ResourceOrigin = origin
+	session.ResourceOrigin = a.origin
 	session.Resource = serverURL
-	a := &profile{origin: origin, session: session}
-	// The flow's context ends with the sign-in request; refreshes outlive it.
-	client, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if client == nil {
-		client = m.client
-	}
-	refreshCtx := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient, withResource(client, serverURL))
-	a.source = m.saving(id, a, serverURL, cfg, tok, cfg.TokenSource(refreshCtx, tok))
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	m.mu.Lock()
-	m.signing[id] = true
-	m.profiles[id] = a
+	current := m.accounts[id] == a
 	m.mu.Unlock()
-	refused := false
-	defer func() {
-		m.mu.Lock()
-		delete(m.signing, id)
-		if _, ok := m.targets[id]; !ok {
-			delete(m.profiles, id)
-		}
-		m.mu.Unlock()
-		if refused {
-			m.Forget([]string{id})
-		}
-	}()
-	if err := vault.Save(id, session); err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return nil, errors.New("sign-in canceled")
+	case !current:
+		return nil, errServerChanged
+	}
+	if err := m.store.Save(id, session); err != nil {
 		return nil, storeUnavailable(err)
 	}
-	if err := commit(id); err != nil {
-		refused = true // the state never referred to id
-		return nil, err
-	}
+	// The flow's context ends with the sign-in request; refreshes outlive it.
+	client, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a.gen++
+	a.err = nil
+	a.source = m.refreshing(id, a, session, context.WithoutCancel(ctx), client)
 	return a.source, nil
 }
 
@@ -598,16 +598,28 @@ func (t *trail) failed() string {
 	return t.last
 }
 
-// saving persists refreshed tokens so restarts keep the newest refresh token.
-func (m *Manager) saving(key string, a *profile, resource string, cfg *oauth2.Config, initial *oauth2.Token, src oauth2.TokenSource) oauth2.TokenSource {
-	last, _ := json.Marshal(vault.NewSession(cfg, initial))
-	return &savingSource{manager: m, profile: a, key: key, resource: resource, cfg: cfg, src: src, last: string(last)}
+// saving is the source of a's session read from its file.
+func (m *Manager) saving(id string, a *account, session *vault.Session) oauth2.TokenSource {
+	return m.refreshing(id, a, session, context.Background(), nil)
+}
+
+// refreshing persists refreshed tokens so restarts keep the newest refresh
+// token. The caller holds m.mu. A nil client is the manager's own.
+func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx context.Context, client *http.Client) oauth2.TokenSource {
+	if client == nil {
+		client = m.client
+	}
+	cfg := session.Config()
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
+	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
+	return &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, src: cfg.TokenSource(ctx, session.Token), last: string(last)}
 }
 
 type savingSource struct {
 	manager  *Manager
-	profile  *profile
-	key      string
+	id       string
+	account  *account
+	gen      int
 	resource string
 	cfg      *oauth2.Config
 	src      oauth2.TokenSource
@@ -620,7 +632,7 @@ func (s *savingSource) Token() (*oauth2.Token, error) {
 	defer s.mu.Unlock()
 	tok, err := s.src.Token()
 	if err != nil {
-		slog.Warn("refresh failed", "item", s.key, "detail", refreshDetail(err))
+		slog.Warn("refresh failed", "server", s.id, "detail", refreshDetail(err))
 		return nil, err
 	}
 	session := vault.NewSession(s.cfg, tok)
@@ -631,28 +643,26 @@ func (s *savingSource) Token() (*oauth2.Token, error) {
 	if string(raw) == s.last {
 		return tok, nil
 	}
-	m := s.manager
-	l := m.lock(s.key)
-	l.RLock()
-	defer l.RUnlock()
+	m, a := s.manager, s.account
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	m.mu.Lock()
-	current := m.profiles[s.key] == s.profile
+	current := m.accounts[s.id] == a && a.gen == s.gen
 	m.mu.Unlock()
 	if !current {
 		// A request already in flight may finish, but cannot restore a session.
 		return tok, nil
 	}
-	session.ResourceOrigin = s.profile.origin
+	session.ResourceOrigin = a.origin
 	session.Resource = s.resource
-	err = vault.Save(s.key, session)
+	err = m.store.Save(s.id, session)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {
-		s.profile.err = err
+		a.err = err
 		return nil, fmt.Errorf("save refreshed token: %w", err)
 	}
-	s.profile.err = nil
-	s.profile.session = session
+	a.err = nil
 	s.last = string(raw)
 	return tok, nil
 }

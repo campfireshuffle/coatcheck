@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,101 +20,83 @@ import (
 // keyAccount names the one Keychain item that holds the files' key.
 const keyAccount = "key"
 
-// mu guards dir and aead only; no Keychain or file I/O happens under it
-// except creating the key once, so one slow read never holds up another.
-var (
+// fileName is a server ID, the only name a session file has.
+var fileName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// Store is a folder of session files, one per server ID.
+type Store struct {
+	dir string
+
+	// mu guards aead only; no file I/O happens under it, and Keychain
+	// I/O only while the key is read once.
 	mu   sync.Mutex
-	dir  string // empty: sessions are Keychain items
 	aead cipher.AEAD
-)
-
-var fileName = regexp.MustCompile(`^[0-9a-f]{32}$`)
-
-// UseFiles keeps sessions as encrypted files in dir from now on.
-func UseFiles(sessions string) error {
-	if err := os.MkdirAll(sessions, 0o700); err != nil {
-		return err
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	dir, aead = sessions, nil
-	return nil
 }
 
-func filesDir() string {
-	mu.Lock()
-	defer mu.Unlock()
-	return dir
-}
+func NewStore(dir string) *Store { return &Store{dir: dir} }
 
-func get(key string) (string, error) {
-	dir := filesDir()
-	if dir == "" {
-		return keyring.Get(service, key)
-	}
-	path, err := filePath(dir, key)
-	if err != nil {
-		return "", err
-	}
-	sealed, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", keyring.ErrNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	a, err := cipherFor()
-	if err != nil {
-		return "", err
-	}
-	size := a.NonceSize()
-	if len(sealed) < size {
-		return "", errors.New("stored session is damaged")
-	}
-	plain, err := a.Open(nil, sealed[:size], sealed[size:], []byte(key))
-	if err != nil {
-		return "", errors.New("stored session is damaged")
-	}
-	return string(plain), nil
-}
-
-func set(key, value string) error {
-	dir := filesDir()
-	if dir == "" {
-		return keyring.Set(service, key, value)
-	}
-	return write(dir, key, value)
-}
-
-func remove(key string) error {
-	dir := filesDir()
-	if dir == "" {
-		return keyring.Delete(service, key)
-	}
-	path, err := filePath(dir, key)
-	if err != nil {
-		return err
-	}
-	err = os.Remove(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return keyring.ErrNotFound
-	}
+// Ready reports whether the Keychain gives out the files' key.
+func (s *Store) Ready() error {
+	_, err := s.cipher()
 	return err
 }
 
-func write(dir, key, value string) error {
-	path, err := filePath(dir, key)
+// Load returns the session saved for id, or nil if there is none.
+func (s *Store) Load(id string) (*Session, error) {
+	path, err := s.path(id)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.cipher()
+	if err != nil {
+		return nil, err
+	}
+	size := a.NonceSize()
+	if len(sealed) < size {
+		return nil, errors.New("stored session is damaged")
+	}
+	plain, err := a.Open(nil, sealed[:size], sealed[size:], []byte(id))
+	if err != nil {
+		return nil, errors.New("stored session is damaged")
+	}
+	var session Session
+	if err := json.Unmarshal(plain, &session); err != nil {
+		return nil, err
+	}
+	if session.Token == nil || session.Token.AccessToken == "" {
+		return nil, errors.New("stored session has no access token")
+	}
+	return &session, nil
+}
+
+// Save writes a temporary file and renames it over id's: the rename is the commit.
+func (s *Store) Save(id string, session *Session) error {
+	path, err := s.path(id)
 	if err != nil {
 		return err
 	}
-	a, err := cipherFor()
+	plain, err := json.Marshal(session)
+	if err != nil {
+		return err
+	}
+	a, err := s.cipher()
 	if err != nil {
 		return err
 	}
 	nonce := make([]byte, a.NonceSize())
 	rand.Read(nonce)
-	sealed := a.Seal(nonce, nonce, []byte(value), []byte(key))
-	tmp, err := os.CreateTemp(dir, ".write-*")
+	sealed := a.Seal(nonce, nonce, plain, []byte(id))
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, ".write-*")
 	if err != nil {
 		return err
 	}
@@ -132,19 +115,46 @@ func write(dir, key, value string) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func filePath(dir, key string) (string, error) {
-	if !fileName.MatchString(key) {
-		return "", fmt.Errorf("session name %q is not a session ID", key)
+// Delete removes id's session. None is no error.
+func (s *Store) Delete(id string) error {
+	path, err := s.path(id)
+	if err != nil {
+		return err
 	}
-	return filepath.Join(dir, key), nil
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
-// cipherFor returns the files' cipher, creating the Keychain key on first use.
-func cipherFor() (cipher.AEAD, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	if aead != nil {
-		return aead, nil
+// IDs lists the servers that have a session file.
+func (s *Store) IDs() ([]string, error) {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var ids []string
+	for _, e := range entries {
+		if fileName.MatchString(e.Name()) {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids, err
+}
+
+func (s *Store) path(id string) (string, error) {
+	if !fileName.MatchString(id) {
+		return "", fmt.Errorf("session name %q is not a server ID", id)
+	}
+	return filepath.Join(s.dir, id), nil
+}
+
+// cipher returns the files' cipher, creating the Keychain key on first use.
+func (s *Store) cipher() (cipher.AEAD, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.aead != nil {
+		return s.aead, nil
 	}
 	encoded, err := keyring.Get(service, keyAccount)
 	if errors.Is(err, keyring.ErrNotFound) {
@@ -168,6 +178,6 @@ func cipherFor() (cipher.AEAD, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead = a
-	return aead, nil
+	s.aead = a
+	return a, nil
 }

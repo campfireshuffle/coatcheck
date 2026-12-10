@@ -19,7 +19,6 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/campfireshuffle/coatcheck/internal/skills"
-	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
 const DefaultListen = "127.0.0.1:7777"
@@ -27,8 +26,8 @@ const DefaultListen = "127.0.0.1:7777"
 // ErrSelf refuses a server URL that would route coatcheck's requests back into itself.
 var ErrSelf = errors.New("That URL is CoatCheck itself.")
 
-// Config is what the user declares. Which sign-in each server uses is state,
-// kept apart so the config file can live in a dotfiles repo.
+// Config is what the user declares. Sign-ins are state, kept apart so the
+// config file can live in a dotfiles repo.
 type Config struct {
 	Listen   string     `toml:"listen"`
 	Servers  []*Server  `toml:"servers"`
@@ -45,15 +44,12 @@ type Profile struct {
 }
 
 // Server is an upstream (URL) or a local skills folder (Dir), never both.
-// Credential names the stored sign-in; none means signed out. It lives in the
-// state, never in the config file.
 type Server struct {
-	ID         string `toml:"id"`
-	Name       string `toml:"name"`
-	URL        string `toml:"url,omitempty"`
-	Dir        string `toml:"dir,omitempty"`
-	Icon       string `toml:"icon"`
-	Credential string `toml:"-"`
+	ID   string `toml:"id"`
+	Name string `toml:"name"`
+	URL  string `toml:"url,omitempty"`
+	Dir  string `toml:"dir,omitempty"`
+	Icon string `toml:"icon"`
 
 	// Skills is the folder snapshot taken by Load; edits show after a restart or a save of the folder.
 	Skills      *skills.Set `toml:"-"`
@@ -65,7 +61,6 @@ const shapeError = "use [[servers]] (id, name, url or dir, icon) and [[profiles]
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-var credentialPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // ValidName rejects ID-shaped names so a reference never means two entities.
 func ValidName(name string) bool {
@@ -106,7 +101,7 @@ func xdg(variable, fallback string) (string, error) {
 	return filepath.Join(base, "coatcheck"), nil
 }
 
-// Load reads the config and its state and snapshots each skills folder.
+// Load reads the config and snapshots each skills folder.
 // Folder failures stay on the server so the rest of the config remains usable.
 func Load(path string) (*Config, error) {
 	cfg, err := Read(path)
@@ -124,31 +119,10 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// Read reads the config and its state, without accessing skills folders or
-// writing anything. A missing file yields an empty config.
+// Read reads the config without accessing skills folders or writing
+// anything. A missing file yields an empty config. A file in another shape
+// is refused with one line naming this one.
 func Read(path string) (*Config, error) {
-	cfg, err := readFile(path)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := StateDir(path)
-	if err != nil {
-		return nil, err
-	}
-	st, err := ReadState(dir)
-	if err != nil {
-		return nil, err
-	}
-	cfg.attach(st)
-	if err := cfg.validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "state.json"), err)
-	}
-	return cfg, nil
-}
-
-// readFile reads only the config file. A file in another shape is refused
-// with one line naming this one.
-func readFile(path string) (*Config, error) {
 	cfg := &Config{Listen: DefaultListen}
 	meta, err := toml.DecodeFile(path, cfg)
 	var syntax toml.ParseError
@@ -169,14 +143,9 @@ func readFile(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// Save commits c: the config file, rewritten only when what it declares
-// changed, then the state, which drops the sign-ins of servers c no longer has.
+// Save writes the config file, only when what it declares changed.
 func (c *Config) Save(path string) error {
 	if err := c.validate(); err != nil {
-		return err
-	}
-	dir, err := StateDir(path)
-	if err != nil {
 		return err
 	}
 	declared, err := c.encode()
@@ -185,32 +154,17 @@ func (c *Config) Save(path string) error {
 	}
 	rewrite := true
 	_, missing := os.Stat(path)
-	if current, err := readFile(path); err == nil && missing == nil {
+	if current, err := Read(path); err == nil && missing == nil {
 		saved, err := current.encode()
 		rewrite = err != nil || !bytes.Equal(saved, declared)
 	}
-	if rewrite {
-		if err := writeFile(path, declared); err != nil {
-			return err
-		}
+	if !rewrite {
+		return nil
 	}
-	return c.state().save(dir)
+	return writeFile(path, declared)
 }
 
-// SaveState saves only the state: which sign-in each of c's servers uses.
-// The config file is never read back or written.
-func (c *Config) SaveState(path string) error {
-	if err := c.validate(); err != nil {
-		return err
-	}
-	dir, err := StateDir(path)
-	if err != nil {
-		return err
-	}
-	return c.state().save(dir)
-}
-
-// encode is the config file for c, without sign-ins. The same declarations
+// encode is the config file for c. The same declarations
 // always give the same bytes.
 func (c *Config) encode() ([]byte, error) {
 	var b bytes.Buffer
@@ -299,7 +253,7 @@ func (c *Config) RemoveProfile(ref string) (*Profile, error) {
 
 // ReplaceServer sets the whole definition of the server found by ref;
 // definition.Name renames it. Profiles, names or IDs, replace the server's
-// profiles; nil keeps them. The sign-in stays while the origin stays the same.
+// profiles; nil keeps them.
 func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string) (*Server, error) {
 	if definition.Dir == "" && c.Self(definition.URL) {
 		return nil, ErrSelf
@@ -321,9 +275,6 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 		for _, p := range c.Profiles {
 			c.Link(p, s, slices.Contains(tagged, p))
 		}
-	}
-	if definition.Dir != "" || vault.Origin(definition.URL) != vault.Origin(s.URL) {
-		s.Credential = ""
 	}
 	if definition.Name != "" {
 		s.Name = definition.Name
@@ -403,7 +354,7 @@ func (c *Config) validate() error {
 		return err
 	}
 	ids := map[string]bool{}
-	names, credentials := map[string]bool{}, map[string]bool{}
+	names := map[string]bool{}
 	for _, s := range c.Servers {
 		if s == nil || !ValidName(s.Name) {
 			return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
@@ -418,7 +369,7 @@ func (c *Config) validate() error {
 		if s.Icon == "" {
 			s.Icon = "auto"
 		}
-		if err := c.validateServer(s, credentials); err != nil {
+		if err := c.validateServer(s); err != nil {
 			return err
 		}
 	}
@@ -467,13 +418,7 @@ func checkID(ids map[string]bool, kind, name, id string) error {
 	return nil
 }
 
-func (c *Config) validateServer(s *Server, credentials map[string]bool) error {
-	if s.Credential != "" {
-		if !credentialPattern.MatchString(s.Credential) || credentials[s.Credential] || s.Dir != "" {
-			return fmt.Errorf("server %s: credential must be a unique id from sign-in, and only on url servers", s.Name)
-		}
-		credentials[s.Credential] = true
-	}
+func (c *Config) validateServer(s *Server) error {
 	if (s.URL == "") == (s.Dir == "") {
 		return fmt.Errorf("server %s: set exactly one of url or dir", s.Name)
 	}

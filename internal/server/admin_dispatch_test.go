@@ -47,8 +47,8 @@ func TestManagementNeverReturnsStoredToken(t *testing.T) {
 	keyring.MockInit()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`)) }))
 	defer upstream.Close()
-	credentialSession(t, upstream.URL, "", time.Now().Add(time.Hour))
 	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	credentialSession(t, path, upstream.URL, "", time.Now().Add(time.Hour))
 	h := New(path, cfg, nil).Handler()
 	assertSafe := func(label string, response any) {
 		t.Helper()

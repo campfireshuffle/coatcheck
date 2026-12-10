@@ -1,24 +1,17 @@
-// Package vault keeps OAuth sessions safe at rest.
-//
-// By default each session is a macOS Keychain item. After UseFiles, the
-// Keychain holds one random key and each session is a file encrypted with it,
-// so sessions of any size fit and the Keychain gains a single item.
+// Package vault keeps OAuth sessions safe at rest: one file per server,
+// encrypted with a random key that the macOS Keychain holds, so sessions of
+// any size fit and the Keychain holds a single item.
 //
 // go-keyring drives /usr/bin/security, so Keychain access rules point at
 // Apple's binary and survive CoatCheck upgrades without new prompts.
 package vault
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 
-	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
 )
 
@@ -67,25 +60,6 @@ func NewSession(cfg *oauth2.Config, tok *oauth2.Token) *Session {
 	}
 }
 
-// Load returns the stored session for key, or nil if there is none.
-func Load(key string) (*Session, error) {
-	raw, err := get(key)
-	if errors.Is(err, keyring.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var s Session
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return nil, err
-	}
-	if s.Token == nil || s.Token.AccessToken == "" {
-		return nil, errors.New("stored session has no access token")
-	}
-	return &s, nil
-}
-
 // Origin identifies the only resource origin allowed to receive a session's token.
 func Origin(rawURL string) string {
 	u, err := url.Parse(rawURL)
@@ -109,27 +83,4 @@ func Origin(rawURL string) string {
 		host = ip.String()
 	}
 	return u.Scheme + "://" + net.JoinHostPort(host, strconv.FormatUint(number, 10))
-}
-
-func Save(key string, s *Session) error {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	return set(key, string(raw))
-}
-
-func Delete(key string) error {
-	err := remove(key)
-	if errors.Is(err, keyring.ErrNotFound) {
-		return nil
-	}
-	return err
-}
-
-// NewID returns a random ID for a new session.
-func NewID() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }

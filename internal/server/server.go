@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -21,6 +20,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -29,9 +29,12 @@ type Server struct {
 	configPath string
 	ui         fs.FS
 
-	commit sync.Mutex // serialises config changes and sign-ins
+	commit sync.Mutex // serialises config changes and reloads
 	mu     sync.RWMutex
 	cfg    *config.Config
+	// Why the config file could not be applied, until it can.
+	configError string
+	reloaded    func() // runs after each reload by Watch; tests wait on it
 	// By URL of a server in cfg: what an unauthenticated initialize got, as
 	// auth.Manager.Check returns it, and the checks still running.
 	upstreams map[string]error
@@ -56,7 +59,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		upstreams:  map[string]error{},
 		checking:   map[string]chan struct{}{},
 		failed:     map[string]failedSignIn{},
-		auth:       auth.NewManager("http://" + cfg.Listen + "/v1/oauth/callback"),
+		auth:       auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", vault.NewStore(config.Sessions(configPath))),
 		log:        activity.NewLog(500),
 		now:        time.Now,
 		signIns:    map[string]*context.CancelFunc{},
@@ -65,20 +68,15 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 	return s
 }
 
-// configureAuth points sign-ins at the credentials cfg's state refers to.
+// configureAuth keeps the sign-ins of cfg's URL servers, at their origins.
 func (s *Server) configureAuth(cfg *config.Config) {
-	s.auth.Configure(credentials(cfg))
-}
-
-// credentials maps each credential cfg refers to to its server URL.
-func credentials(cfg *config.Config) map[string]string {
 	targets := map[string]string{}
 	for _, srv := range cfg.Servers {
-		if srv.Credential != "" && srv.Dir == "" {
-			targets[srv.Credential] = srv.URL
+		if srv.Dir == "" {
+			targets[srv.ID] = srv.URL
 		}
 	}
-	return targets
+	s.auth.Configure(targets)
 }
 
 func (s *Server) config() *config.Config {
@@ -171,11 +169,13 @@ type ServerStatus struct {
 }
 
 type Status struct {
-	Listen   string           `json:"listen"`
-	Config   string           `json:"config"`
-	State    string           `json:"state"`
-	Profiles []config.Profile `json:"profiles"`
-	Servers  []ServerStatus   `json:"servers"`
+	Listen string `json:"listen"`
+	Config string `json:"config"`
+	// Why edits to the config file are not applied; the last good config runs.
+	ConfigError string           `json:"configError,omitempty"`
+	State       string           `json:"state"`
+	Profiles    []config.Profile `json:"profiles"`
+	Servers     []ServerStatus   `json:"servers"`
 }
 
 func (s *Server) statusData() Status {
@@ -192,8 +192,10 @@ func (s *Server) statusData() Status {
 		}
 	}
 	var recheck []string // upstreams that were unavailable
-	state, _ := config.StateDir(s.configPath)
-	out := Status{Listen: cfg.Listen, Config: s.configPath, State: state, Profiles: []config.Profile{}, Servers: []ServerStatus{}}
+	s.mu.RLock()
+	configError := s.configError
+	s.mu.RUnlock()
+	out := Status{Listen: cfg.Listen, Config: s.configPath, ConfigError: configError, State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
 	for _, profile := range cfg.Profiles {
 		out.Profiles = append(out.Profiles, *profile)
 	}
@@ -210,7 +212,7 @@ func (s *Server) statusData() Status {
 			view.SignInError = failed.err
 		}
 		s.mu.RUnlock()
-		signedIn, err := s.auth.State(srv.Credential)
+		signedIn, err := s.auth.State(srv.ID)
 		switch {
 		case srv.Dir != "":
 			view.Available = srv.Skills != nil
@@ -306,63 +308,62 @@ func proxied(cfg *config.Config, rawURL string) bool {
 	return slices.ContainsFunc(cfg.Servers, func(srv *config.Server) bool { return srv.Dir == "" && srv.URL == rawURL })
 }
 
-// mutate applies change to a copy of the on-disk config and state and saves
-// both, which commits the change. Only then is it swapped in and are the
-// sign-ins the saved state dropped deleted, including those of servers the
-// config file no longer has.
+// mutate applies change to a copy of the config on disk and saves it, which
+// commits the change; only then is it swapped in. A server the change removes
+// or moves to another origin is signed out first, so a sign-in that cannot be
+// deleted refuses the change.
 func (s *Server) mutate(change func(*config.Config) error) error {
-	return s.commitChange(change, (*config.Config).Save)
-}
-
-// mutateState is mutate for sign-ins and sign-outs: it saves only the state,
-// so a hand edit of the config made meanwhile is never overwritten.
-func (s *Server) mutateState(change func(*config.Config) error) error {
-	return s.commitChange(change, (*config.Config).SaveState)
+	s.commit.Lock()
+	defer s.commit.Unlock()
+	current := s.config()
+	cfg, err := config.Read(s.configPath)
+	if err != nil {
+		return err
+	}
+	afterRead()
+	listen := cfg.Listen
+	cfg.Listen = current.Listen
+	keepSkills(cfg, current)
+	origins := map[string]string{}
+	for _, srv := range cfg.Servers {
+		origins[srv.ID] = vault.Origin(srv.URL)
+	}
+	if err := change(cfg); err != nil {
+		return err
+	}
+	for id, origin := range origins {
+		if srv := cfg.Server(id); srv == nil || srv.Dir != "" || vault.Origin(srv.URL) != origin {
+			if err := s.auth.SignOut(id); err != nil {
+				return err
+			}
+		}
+	}
+	cfg.Listen = listen // the file keeps its own, even while the listener cannot move
+	err = cfg.Save(s.configPath)
+	cfg.Listen = current.Listen
+	if err != nil {
+		return err
+	}
+	s.apply(cfg)
+	return nil
 }
 
 // afterRead runs between reading the config and saving a change; tests edit the file there.
 var afterRead = func() {}
 
-func (s *Server) commitChange(change func(*config.Config) error, save func(*config.Config, string) error) error {
-	s.commit.Lock()
-	defer s.commit.Unlock()
-	current := s.config()
-	var before *config.State
-	cfg, err := config.Read(s.configPath)
-	if err == nil {
-		before, err = s.state()
-	}
-	if err == nil {
-		afterRead()
-		listen := cfg.Listen
-		cfg.Listen = current.Listen
-		keepSkills(cfg, current)
-		err = change(cfg)
-		if err == nil {
-			cfg.Listen = listen // the file keeps its own, even while the listener cannot move
-			err = save(cfg, s.configPath)
-			cfg.Listen = current.Listen
-		}
-	}
-	if err != nil {
-		return err
-	}
+// apply switches to cfg, which the config file holds. The caller holds s.commit.
+func (s *Server) apply(cfg *config.Config) {
 	s.configureAuth(cfg)
 	s.swap(cfg)
-	s.auth.Forget(slices.Collect(maps.Values(before.Credentials)))
-	return nil
+	s.mu.Lock()
+	s.configError = ""
+	s.mu.Unlock()
 }
 
-func (s *Server) state() (*config.State, error) {
-	dir, err := config.StateDir(s.configPath)
-	if err != nil {
-		return nil, err
-	}
-	return config.ReadState(dir)
-}
-
-// keepSkills carries loaded skills over to folders that did not move.
-func keepSkills(cfg, current *config.Config) {
+// keepSkills carries loaded skills over to folders that did not move and
+// returns the servers of the others.
+func keepSkills(cfg, current *config.Config) []*config.Server {
+	var moved []*config.Server
 	for _, srv := range cfg.Servers {
 		if srv.Dir == "" {
 			continue
@@ -371,8 +372,10 @@ func keepSkills(cfg, current *config.Config) {
 			srv.Skills, srv.SkillsError = previous.Skills, previous.SkillsError
 		} else {
 			srv.SkillsError = "restart or save the server to read the folder"
+			moved = append(moved, srv)
 		}
 	}
+	return moved
 }
 
 // spa serves the embedded UI, falling back to index.html for client routes.

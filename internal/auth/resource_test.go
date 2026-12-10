@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/vault"
-	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
 )
 
@@ -48,18 +47,17 @@ func TestRefreshSendsResource(t *testing.T) {
 	// The resource the token was issued for, not the server's current URL.
 	const serverURL = "https://mcp.example.com/v2/profile/default/one/mcp"
 	const issued = "https://mcp.example.com/issued/for"
-	keyring.MockInit()
 	var got []string
 	tokens := strictRefresh(t, issued, &got)
-	id := vault.NewID()
+	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
 	session := expired(tokens.URL)
 	session.Resource = issued
-	if err := vault.Save(id, session); err != nil {
+	session.ResourceOrigin = vault.Origin(serverURL)
+	if err := store.Save(serverID, session); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	m.Configure(map[string]string{id: serverURL})
-	src, err := m.TokenSource(context.Background(), id, serverURL)
+	m.Configure(map[string]string{serverID: serverURL})
+	src, err := m.TokenSource(context.Background(), serverID, serverURL)
 	if err != nil || src == nil {
 		t.Fatalf("TokenSource: %v, %v", src, err)
 	}
@@ -67,7 +65,7 @@ func TestRefreshSendsResource(t *testing.T) {
 	if err != nil || tok.AccessToken != "fresh" {
 		t.Fatalf("refresh: %v (sent resource %q)", err, got)
 	}
-	saved, _ := vault.Load(id)
+	saved, _ := store.Load(serverID)
 	if saved == nil || saved.Resource != issued || saved.Token.RefreshToken != "next" {
 		t.Fatalf("saved session: %+v", saved)
 	}

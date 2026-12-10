@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/zalando/go-keyring"
 )
 
@@ -93,7 +95,8 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 		w.WriteHeader(400)
 		fmt.Fprint(w, `{"error":"invalid_grant","error_description":"private-provider-secret"}`)
 	}
-	locked := func() { keyring.MockInitWithError(errors.New("locked")) }
+	var sessions string
+	locked := func() { os.Chmod(sessions, 0o500) }
 	for _, tc := range []struct {
 		name          string
 		token         http.HandlerFunc
@@ -111,14 +114,16 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
-			t.Cleanup(keyring.MockInit)
-			m := NewManager("http://127.0.0.1/v1/oauth/callback")
+			upstream := signInUpstream(t, tc.token)
+			sessions = t.TempDir()
+			t.Cleanup(func() { os.Chmod(sessions, 0o700) })
+			store := vault.NewStore(sessions)
+			m := NewManager("http://127.0.0.1/v1/oauth/callback", store)
+			m.Configure(map[string]string{serverID: upstream})
 			m.client.Timeout = 500 * time.Millisecond
 			shown := browse(m, tc.query, tc.before)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			committed := false
-			upstream := signInUpstream(t, tc.token)
 			// Runs before the upstream closes, so a hung exchange lets go of it.
 			t.Cleanup(func() {
 				select {
@@ -126,7 +131,9 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 				default:
 				}
 			})
-			err := m.Login(ctx, upstream, func(string) error { committed = true; return nil })
+			err := m.Login(ctx, serverID, upstream)
+			saved, _ := store.Load(serverID)
+			committed := saved != nil
 			var got *Error
 			if tc.cause == "" {
 				if err != nil || !committed {
@@ -150,21 +157,22 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 
 // The page waits only so long for a sign-in that is still saving.
 func TestCallbackPageWaitIsBounded(t *testing.T) {
-	keyring.MockInit()
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	m.wait = 50 * time.Millisecond
-	shown := browse(m, url.Values{"code": {"c"}}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var page tab
-	err := m.Login(ctx, signInUpstream(t, issue), func(string) error {
-		// The commit outlasts the page: the browser is answered first.
+	var shown <-chan tab
+	// The exchange outlasts the page: the browser is answered first.
+	upstream := signInUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case page = <-shown:
 		case <-ctx.Done():
 		}
-		return nil
+		issue(w, r)
 	})
+	m, _ := newManager(t, "http://127.0.0.1/v1/oauth/callback", upstream)
+	m.wait = 50 * time.Millisecond
+	shown = browse(m, url.Values{"code": {"c"}}, nil)
+	err := m.Login(ctx, serverID, upstream)
 	if err != nil || page.status != http.StatusGatewayTimeout || !strings.Contains(page.body, "still signing in") {
 		t.Fatalf("Login = %v, page = %d %q", err, page.status, page.body)
 	}

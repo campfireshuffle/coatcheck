@@ -14,7 +14,6 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
-	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
 // signInError says why a sign-in failed; the sign_in tool sends it as structured content.
@@ -212,7 +211,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	defer cancel()
 	defer s.signingIn(srv.ID, cancel)()
 	s.fail(srv.ID, srv.URL, nil)
-	err := s.auth.Login(ctx, srv.URL, func(id string) error { return s.commitSignIn(ctx, srv, id) })
+	err := s.auth.Login(ctx, srv.ID, srv.URL)
 	if errors.Is(err, auth.ErrNoAuthNeeded) {
 		s.mu.Lock()
 		if proxied(s.cfg, srv.URL) {
@@ -231,22 +230,6 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 		return Result{}, signInError{failed}
 	}
 	return Result{"signed in"}, nil
-}
-
-// commitSignIn makes the saved state refer to credential id for srv, if srv
-// still signs in to the same origin.
-func (s *Server) commitSignIn(ctx context.Context, srv *config.Server, id string) error {
-	return s.mutateState(func(c *config.Config) error {
-		if ctx.Err() != nil {
-			return errors.New("sign-in canceled")
-		}
-		now := c.Server(srv.ID)
-		if now == nil || now.Dir != "" || vault.Origin(now.URL) != vault.Origin(srv.URL) {
-			return errors.New("server changed during sign-in")
-		}
-		now.Credential = id
-		return nil
-	})
 }
 
 // fail records why key's sign-in to rawURL failed, or clears it when err is nil.
@@ -293,10 +276,5 @@ func (s *Server) signOut(in ServerInput) (Result, error) {
 		(*cancel)()
 	}
 	s.signInsMu.Unlock()
-	return Result{"signed out"}, s.mutateState(func(c *config.Config) error {
-		if now := c.Server(srv.ID); now != nil {
-			now.Credential = ""
-		}
-		return nil
-	})
+	return Result{"signed out"}, s.auth.SignOut(srv.ID)
 }

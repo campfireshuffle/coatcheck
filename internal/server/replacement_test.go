@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -14,8 +13,8 @@ import (
 func replacementServer(t *testing.T) (http.Handler, string) {
 	t.Helper()
 	keyring.MockInit()
-	credentialSession(t, "https://example.com:443", "", time.Now().Add(time.Hour))
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	credentialSession(t, path, "https://example.com:443", "", time.Now().Add(time.Hour))
 	if _, err := cfg.SetProfile("y", config.Profile{}); err != nil {
 		t.Fatal(err)
 	}
@@ -41,11 +40,11 @@ func TestReplaceServerKeepsTheSignIn(t *testing.T) {
 	}
 	put(`{"url":"https://example.com/mcp","profiles":["y"]}`)
 	cfg, err := config.Load(path)
-	if err != nil || member(cfg, "work", "y") == nil || cfg.Server("work").Credential != sessionKey {
+	if err != nil || member(cfg, "work", "y") == nil {
 		t.Fatalf("tag: %+v %v", cfg.Server("work"), err)
 	}
-	if _, err := keyring.Get("coatcheck", item(sessionKey)); err != nil {
-		t.Fatal("a tag change dropped the sign-in", err)
+	if !signedIn(t, path, workSrvID) {
+		t.Fatal("a tag change dropped the sign-in")
 	}
 	status := readStatus(t, h)
 	if len(status.Servers) != 1 || !status.Servers[0].SignedIn {
@@ -53,10 +52,7 @@ func TestReplaceServerKeepsTheSignIn(t *testing.T) {
 	}
 	put(`{"url":"https://other.example/mcp"}`)
 	cfg, _ = config.Load(path)
-	if s := member(cfg, "work", "y"); s == nil || s.Credential != "" {
-		t.Fatalf("new origin: %+v", cfg.Server("work"))
-	}
-	if _, err := keyring.Get("coatcheck", item(sessionKey)); !errors.Is(err, keyring.ErrNotFound) {
-		t.Fatal("dropped sign-in remains", err)
+	if member(cfg, "work", "y") == nil || signedIn(t, path, workSrvID) || readStatus(t, h).Servers[0].SignedIn {
+		t.Fatalf("new origin kept the sign-in: %+v", cfg.Server("work"))
 	}
 }

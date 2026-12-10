@@ -1,9 +1,9 @@
 package vault
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
-
-	"github.com/zalando/go-keyring"
 )
 
 func TestOrigin(t *testing.T) {
@@ -27,11 +27,15 @@ func TestOrigin(t *testing.T) {
 
 func TestLoadRejectsInvalidSession(t *testing.T) {
 	for _, raw := range []string{`{`, `{}`, `{"token":{}}`, `{"token":null}`} {
-		keyring.MockInit()
-		if err := keyring.Set(service, "work/x", raw); err != nil {
+		s, sessions := newStore(t)
+		a, err := s.cipher()
+		if err != nil {
 			t.Fatal(err)
 		}
-		if session, err := Load("work/x"); err == nil || session != nil {
+		nonce := make([]byte, a.NonceSize())
+		os.MkdirAll(sessions, 0o700)
+		os.WriteFile(filepath.Join(sessions, serverID), a.Seal(nonce, nonce, []byte(raw), []byte(serverID)), 0o600)
+		if session, err := s.Load(serverID); err == nil || session != nil {
 			t.Errorf("Load(%q)=%+v,%v; want error", raw, session, err)
 		}
 	}

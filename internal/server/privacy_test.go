@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/zalando/go-keyring"
 )
 
@@ -31,20 +30,19 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 				w.Write([]byte(`{"error":"temporarily_unavailable","error_description":"only-for-first-origin private-refresh-secret"}`))
 			}))
 			defer token.Close()
+			cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+			credentialSession(t, path, upstream.URL, token.URL, time.Unix(1, 0))
+			stored, err := store(path).Load(workSrvID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored.Token.RefreshToken = "private-refresh-secret"
+			if err := store(path).Save(workSrvID, stored); err != nil {
+				t.Fatal(err)
+			}
 			if failure == "keychain" {
 				keyring.MockInitWithError(errors.New("only-for-first-origin private-refresh-secret"))
-			} else {
-				credentialSession(t, upstream.URL, token.URL, time.Unix(1, 0))
-				stored, err := vault.Load(item(sessionKey))
-				if err != nil {
-					t.Fatal(err)
-				}
-				stored.Token.RefreshToken = "private-refresh-secret"
-				if err := vault.Save(item(sessionKey), stored); err != nil {
-					t.Fatal(err)
-				}
 			}
-			cfg, path := credentialConfig(t, upstream.URL+"/mcp")
 			s := New(path, cfg, nil)
 			h := s.Handler()
 			safe := func(response any) {

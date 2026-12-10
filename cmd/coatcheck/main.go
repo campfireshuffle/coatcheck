@@ -20,7 +20,6 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
-	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/campfireshuffle/coatcheck/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -94,15 +93,11 @@ func (serveCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	sessions, err := config.Sessions(path)
-	if err != nil {
-		return err
-	}
-	if err := vault.UseFiles(sessions); err != nil {
-		return err
-	}
 	auth.Version = version
 	srv := server.New(path, cfg, web.Dist())
+	if err := srv.Watch(context.Background()); err != nil {
+		return err
+	}
 	srv.CheckUpstreams()
 	slog.Info("coatcheck listening", "addr", "http://"+cfg.Listen, "version", version)
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -326,6 +321,15 @@ type signInCmd struct {
 }
 
 func (c signInCmd) Run(d *admin) error {
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
+		return err
+	}
+	for _, s := range st.Servers {
+		if (s.Name == c.Server || s.ID == c.Server) && s.Dir == "" && !s.Available {
+			fmt.Printf("Opening your browser to sign in to %s…\n", s.Name)
+		}
+	}
 	var out server.Result
 	if err := d.call("sign_in", c.ServerInput, &out); err != nil {
 		return err

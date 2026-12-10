@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/zalando/go-keyring"
@@ -55,7 +53,10 @@ servers = ["` + alphaID + `", "` + gammaID + `"]
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := signedIn(t, path, map[string]string{"alpha": item(alphaID), "beta": item(betaID), "gamma": item(gammaID)})
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return New(path, cfg, nil).Handler(), path
 }
 
@@ -73,19 +74,6 @@ func signedInUpstream(t *testing.T) *httptest.Server {
 	return upstream
 }
 
-func storeSession(t *testing.T, key, upstream string) {
-	t.Helper()
-	credentialSession(t, upstream, upstream+"/token", time.Now().Add(time.Hour))
-	raw, err := keyring.Get("coatcheck", item(sessionKey))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyring.Delete("coatcheck", sessionKey)
-	if err := seed(key, raw); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func mcpCall(h http.Handler, path string) int {
 	r := httptest.NewRequest("POST", "http://"+config.DefaultListen+path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
 	r.Header.Set("Content-Type", "application/json")
@@ -98,9 +86,8 @@ func mcpCall(h http.Handler, path string) int {
 // and the sign-in stays.
 func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 	upstream := signedInUpstream(t)
-	h, _ := entityFixture(t, upstream.URL)
-	// Sign-ins are keyed by IDs before the handler loads them.
-	storeSession(t, alphaID, upstream.URL)
+	h, path := entityFixture(t, upstream.URL)
+	signIn(t, path, alphaID, upstream.URL)
 	h, _ = restart(t, h)
 	pasted := "/v1/mcp/alpha-00000000b001"
 	if code := mcpCall(h, pasted); code != 200 {
@@ -112,8 +99,8 @@ func TestEndpointsOutliveRenamesAndTags(t *testing.T) {
 	if code := mcpCall(h, pasted); code != 200 {
 		t.Fatalf("pasted endpoint after renames: %d", code)
 	}
-	if raw, err := keyring.Get("coatcheck", item(alphaID)); err != nil || raw == "" {
-		t.Fatalf("a rename or a tag change touched the sign-in: %v", err)
+	if !signedIn(t, path, alphaID) {
+		t.Fatal("a rename or a tag change touched the sign-in")
 	}
 	status := readStatus(t, h)
 	want := "http://" + config.DefaultListen + "/v1/mcp/linear-00000000b001"
@@ -140,8 +127,8 @@ func restart(t *testing.T, h http.Handler) (http.Handler, string) {
 // An endpoint resolves by the server's suffix alone; the name is only for people.
 func TestEndpointsResolveBySuffix(t *testing.T) {
 	upstream := signedInUpstream(t)
-	h, _ := entityFixture(t, upstream.URL)
-	storeSession(t, alphaID, upstream.URL)
+	h, path := entityFixture(t, upstream.URL)
+	signIn(t, path, alphaID, upstream.URL)
 	h, _ = restart(t, h)
 	for path, want := range map[string]int{
 		"/v1/mcp/alpha-00000000b001":                   200,
@@ -169,9 +156,10 @@ func TestEndpointsResolveBySuffix(t *testing.T) {
 // server takes it out of every profile.
 func TestProfileCRUD(t *testing.T) {
 	h, path := entityFixture(t, "https://example.com")
-	for _, key := range []string{alphaID, betaID, gammaID} {
-		seed(key, "session")
+	for _, id := range []string{alphaID, betaID, gammaID} {
+		signIn(t, path, id, "https://example.com")
 	}
+	h, _ = restart(t, h)
 	status := readStatus(t, h)
 	if len(status.Profiles) != 2 || status.Profiles[1].Name != "work" || status.Profiles[1].Icon != "💼" ||
 		!slices.Equal(status.Profiles[1].Servers, []string{alphaID, betaID}) || !slices.Equal(status.Servers[0].Profiles, []string{workID, personalID}) {
@@ -190,10 +178,9 @@ func TestProfileCRUD(t *testing.T) {
 	mustTool(t, h, "set_server", `{"server":"gamma","profiles":["team","work"]}`)
 	mustTool(t, h, "remove_profile", `{"profile":"work"}`)
 	mustTool(t, h, "remove_server", `{"server":"alpha"}`)
-	for key, kept := range map[string]bool{alphaID: false, betaID: true, gammaID: true} {
-		_, err := keyring.Get("coatcheck", item(key))
-		if kept != (err == nil) || (!kept && !errors.Is(err, keyring.ErrNotFound)) {
-			t.Errorf("%s: kept=%t, err=%v", key, kept, err)
+	for id, kept := range map[string]bool{alphaID: false, betaID: true, gammaID: true} {
+		if signedIn(t, path, id) != kept {
+			t.Errorf("%s: kept=%t", id, !kept)
 		}
 	}
 	cfg, err := config.Load(path)
@@ -201,7 +188,7 @@ func TestProfileCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	beta, gamma := cfg.Server("beta"), cfg.Server("gamma")
-	if cfg.Profile("work") != nil || len(cfg.ProfilesOf(beta)) != 0 || beta.Credential != item(betaID) ||
+	if cfg.Profile("work") != nil || len(cfg.ProfilesOf(beta)) != 0 ||
 		!slices.Equal(cfg.ProfilesOf(gamma), []string{cfg.Profile("team").ID}) || len(cfg.Profile("personal").Servers) != 0 {
 		t.Fatalf("after deletes: %v %v %v", cfg.ProfilesOf(beta), cfg.ProfilesOf(gamma), cfg.Profile("personal"))
 	}

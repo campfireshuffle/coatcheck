@@ -1,39 +1,29 @@
 package server
 
 import (
-	"context"
+	"bytes"
 	"os"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/zalando/go-keyring"
 )
 
-// Signing in and out saves only the state: a hand edit of the config made
-// while the change commits is never overwritten.
-func TestSignInsLeaveHandEdits(t *testing.T) {
+// Signing out touches only the server's sign-in: the config file keeps its
+// bytes, even when a hand edit has made it invalid.
+func TestSignOutLeavesTheConfig(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
 	s := New(path, cfg, nil)
-	edit := func() {
-		raw, _ := os.ReadFile(path)
-		os.WriteFile(path, append(raw, "\n[[servers]]\nid = '01900000-0000-7000-8000-0000000000e1'\nname = 'by-hand'\nurl = 'https://example.org/mcp'\n"...), 0o600)
+	edited := append(must(os.ReadFile(path)), "\n[[servers]]\nname = 'by-hand'\n"...)
+	os.WriteFile(path, edited, 0o600)
+	if _, err := s.signOut(ServerInput{Server: "work"}); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { afterRead = func() {} })
-	for name, change := range map[string]func() error{
-		"sign-in":  func() error { return s.commitSignIn(context.Background(), cfg.Server("work"), strings.Repeat("e", 32)) },
-		"sign-out": func() error { _, err := s.signOut(ServerInput{Server: "work"}); return err },
-	} {
-		os.WriteFile(path, []byte(strings.Split(string(must(os.ReadFile(path))), "\n[[servers]]\nid = '01900000-0000-7000-8000-0000000000e1'")[0]), 0o600)
-		afterRead = edit
-		if err := change(); err != nil {
-			t.Fatal(name, err)
-		}
-		afterRead = func() {}
-		if got, err := config.Read(path); err != nil || got.Server("by-hand") == nil {
-			t.Fatalf("%s overwrote a hand edit: %v\n%s", name, err, must(os.ReadFile(path)))
-		}
+	if !bytes.Equal(must(os.ReadFile(path)), edited) || signedIn(t, path, workSrvID) {
+		t.Fatalf("sign-out rewrote the config:\n%s", must(os.ReadFile(path)))
 	}
 }
 

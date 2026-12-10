@@ -24,8 +24,9 @@ coatcheck sign-in --server linear
 coatcheck status
 ```
 
-`sign-in` opens your browser. CoatCheck keeps the tokens encrypted, with the key
-in the Keychain, and refreshes them. `status` prints each server's profiles,
+`sign-in` prints "Opening your browser to sign in to linear…" and opens it.
+CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
+refreshes them. `status` prints each server's profiles,
 sign-in state and endpoint. Before `sign-in`, it looks like this:
 
 ```
@@ -102,9 +103,12 @@ calls one of them; run `coatcheck --help` for the list.
 ## Config and state
 
 `~/.config/coatcheck/config.toml` holds only what you declare, so it can live
-in a dotfiles repo. Only a change you make rewrites it. Sign-ins live apart, in
-`~/.local/state/coatcheck`, which never syncs. Both follow the XDG variables;
-`COATCHECK_CONFIG` and `COATCHECK_STATE` override them.
+in a dotfiles repo. Only a change you make rewrites it. Edit it by hand or pull
+it with git and the running daemon applies it at once. If the edit doesn't
+load, CoatCheck keeps running the last good config and shows why. Sign-ins
+live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
+never syncs. Both follow the XDG variables; `COATCHECK_CONFIG` and
+`COATCHECK_STATE` override them.
 
 The admin MCP is always on. If your config still has an `admin` line, delete it;
 `serve` will not start until you do.

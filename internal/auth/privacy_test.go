@@ -9,7 +9,7 @@ import (
 )
 
 func TestCallbackDoesNotReflectProviderError(t *testing.T) {
-	manager := NewManager("http://127.0.0.1/v1/oauth/callback")
+	manager := NewManager("http://127.0.0.1/v1/oauth/callback", nil)
 	pending := make(chan *mcpauth.AuthorizationResult, 1)
 	manager.pending["waiting"] = &callback{code: pending}
 	r := httptest.NewRequest("GET", "http://127.0.0.1/v1/oauth/callback?state=waiting&error=private-access-token", nil)

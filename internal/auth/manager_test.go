@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,22 +16,26 @@ import (
 	"golang.org/x/oauth2"
 )
 
-func storeSession(t *testing.T, origin string, cfg *oauth2.Config, tok *oauth2.Token) {
+const serverID = "0190a4b2-7c3d-7e4f-8a5b-6c7d8e9f0a1b"
+
+// newManager is a manager with an empty store whose one server, serverID,
+// is at serverURL, if given.
+func newManager(t *testing.T, redirectURL string, serverURL ...string) (*Manager, *vault.Store) {
 	t.Helper()
-	raw, err := json.Marshal(vault.NewSession(cfg, tok))
-	if err != nil {
-		t.Fatal(err)
+	keyring.MockInit()
+	store := vault.NewStore(filepath.Join(t.TempDir(), "sessions"))
+	m := NewManager(redirectURL, store)
+	if len(serverURL) > 0 {
+		m.Configure(map[string]string{serverID: serverURL[0]})
 	}
-	var fields map[string]any
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		t.Fatal(err)
-	}
-	fields["resource_origin"] = vault.Origin(origin)
-	raw, err = json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := keyring.Set("coatcheck", "work/x", string(raw)); err != nil {
+	return m, store
+}
+
+func storeSession(t *testing.T, store *vault.Store, origin string, cfg *oauth2.Config, tok *oauth2.Token) {
+	t.Helper()
+	session := vault.NewSession(cfg, tok)
+	session.ResourceOrigin = vault.Origin(origin)
+	if err := store.Save(serverID, session); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -37,7 +43,6 @@ func storeSession(t *testing.T, origin string, cfg *oauth2.Config, tok *oauth2.T
 func TestPersistEveryTokenField(t *testing.T) {
 	for _, field := range []string{"refresh_token", "expiry", "token_type"} {
 		t.Run(field, func(t *testing.T) {
-			keyring.MockInit()
 			response := map[string]any{"access_token": "same", "refresh_token": "old", "token_type": "Bearer", "expires_in": 3600}
 			if field == "refresh_token" {
 				response[field] = "rotated"
@@ -50,11 +55,11 @@ func TestPersistEveryTokenField(t *testing.T) {
 				json.NewEncoder(w).Encode(response)
 			}))
 			defer endpoint.Close()
+			m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
 			cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-			storeSession(t, "https://example.com", cfg, &oauth2.Token{AccessToken: "same", RefreshToken: "old", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
-			m := NewManager("http://127.0.0.1/v1/oauth/callback")
-			m.Configure(map[string]string{"work/x": "https://example.com/mcp"})
-			src, err := m.TokenSource(context.Background(), "work/x", "https://example.com/mcp")
+			storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "same", RefreshToken: "old", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+			m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+			src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +67,7 @@ func TestPersistEveryTokenField(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			saved, err := vault.Load("work/x")
+			saved, err := store.Load(serverID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,111 +79,146 @@ func TestPersistEveryTokenField(t *testing.T) {
 }
 
 func TestTokenSourceRejectsStaleOrigin(t *testing.T) {
-	keyring.MockInit()
-	storeSession(t, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "bound", Expiry: time.Now().Add(time.Hour)})
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	m.Configure(map[string]string{"work/x": "https://example.com/mcp"})
-	if signedIn, err := m.State("work/x"); err != nil || !signedIn {
-		t.Fatalf("invalid URL discarded the stored session: %v %v", signedIn, err)
+	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "bound", Expiry: time.Now().Add(time.Hour)})
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	if signedIn, err := m.State(serverID); err != nil || !signedIn {
+		t.Fatalf("the stored session was not read: %v %v", signedIn, err)
 	}
 	for _, rawURL := range []string{"https://other.example/mcp", "not a URL"} {
-		if src, err := m.TokenSource(context.Background(), "work/x", rawURL); !errors.Is(err, ErrSignedOut) || src != nil {
+		if src, err := m.TokenSource(context.Background(), serverID, rawURL); !errors.Is(err, ErrSignedOut) || src != nil {
 			t.Fatalf("stale origin accepted: %q %v %v", rawURL, src, err)
 		}
 	}
-	if src, err := m.TokenSource(context.Background(), "work/x", "https://EXAMPLE.com:443/other"); err != nil || src == nil {
+	if src, err := m.TokenSource(context.Background(), serverID, "https://EXAMPLE.com:443/other"); err != nil || src == nil {
 		t.Fatalf("same origin rejected: %v %v", src, err)
 	}
-	storeSession(t, "not a URL", &oauth2.Config{}, &oauth2.Token{AccessToken: "unbound", Expiry: time.Now().Add(time.Hour)})
-	m.Configure(map[string]string{"work/x": "not a URL"})
-	if src, err := m.TokenSource(context.Background(), "work/x", "also not a URL"); !errors.Is(err, ErrSignedOut) || src != nil {
+	m.Configure(map[string]string{serverID: "not a URL"})
+	storeSession(t, store, "not a URL", &oauth2.Config{}, &oauth2.Token{AccessToken: "unbound", Expiry: time.Now().Add(time.Hour)})
+	m.Configure(map[string]string{serverID: "not a URL"})
+	if src, err := m.TokenSource(context.Background(), serverID, "also not a URL"); !errors.Is(err, ErrSignedOut) || src != nil {
 		t.Fatalf("invalid origin accepted: %v %v", src, err)
 	}
 }
 
+// A file signed in to another origin is never handed out, and is deleted.
 func TestUnboundSessionRequiresSignIn(t *testing.T) {
-	keyring.MockInit()
-	if err := vault.Save("work/x", vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "legacy"})); err != nil {
+	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	if err := store.Save(serverID, vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "unbound"})); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	m.Configure(map[string]string{"work/x": "https://example.com/mcp"})
-	if signedIn, err := m.State("work/x"); err != nil || signedIn {
-		t.Fatalf("unbound legacy session accepted: %v %v", signedIn, err)
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	if signedIn, err := m.State(serverID); err != nil || signedIn {
+		t.Fatalf("unbound session accepted: %v %v", signedIn, err)
 	}
-	if src, err := m.TokenSource(context.Background(), "work/x", "https://example.com/mcp"); err != nil || src != nil {
+	if src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp"); err != nil || src != nil {
 		t.Fatalf("unbound session handed out: %v %v", src, err)
+	}
+	if saved, _ := store.Load(serverID); saved != nil {
+		t.Fatal("the unbound session is kept")
 	}
 }
 
 func TestSaveFailureRetriesBeforeUse(t *testing.T) {
-	keyring.MockInit()
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer endpoint.Close()
+	keyring.MockInit()
+	dir := t.TempDir()
+	store := vault.NewStore(dir)
+	m := NewManager("http://127.0.0.1/v1/oauth/callback", store)
 	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-	storeSession(t, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	m.Configure(map[string]string{"work/x": "https://example.com/mcp"})
-	src, err := m.TokenSource(context.Background(), "work/x", "https://example.com/mcp")
+	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyring.MockInitWithError(errors.New("locked"))
+	os.Chmod(dir, 0o500)
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	if tok, err := src.Token(); err == nil || tok != nil {
 		t.Fatalf("token used despite failed save: %v %v", tok, err)
 	}
-	if _, err := m.State("work/x"); err == nil {
+	if _, err := m.State(serverID); err == nil {
 		t.Fatal("failed credential write not exposed in status")
 	}
-	keyring.MockInit()
-	m.Configure(map[string]string{"work/x": "https://example.com/mcp"})
+	os.Chmod(dir, 0o700)
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
 	if _, err := src.Token(); err != nil {
 		t.Fatal(err)
 	}
-	if signedIn, err := m.State("work/x"); err != nil || !signedIn {
+	if signedIn, err := m.State(serverID); err != nil || !signedIn {
 		t.Fatalf("successful retry did not restore status: %v %v", signedIn, err)
 	}
-	saved, err := vault.Load("work/x")
+	saved, err := store.Load(serverID)
 	if err != nil || saved == nil || saved.Token.RefreshToken != "rotated" {
 		t.Fatalf("failed save not retried: %v %v", saved, err)
 	}
 }
 
-// A sign-in the config refuses to commit leaves nothing in the Keychain.
-func TestRefusedSignInIsDeleted(t *testing.T) {
-	keyring.MockInit()
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	var id string
-	_, err := m.signIn(context.Background(), "https://example.com:443", &oauth2.Config{}, &oauth2.Token{AccessToken: "new"}, func(saved string) error {
-		id = saved
-		if stored, err := vault.Load(id); err != nil || stored == nil {
-			t.Fatalf("setup: not saved before commit: %v", err)
-		}
-		return errors.New("server changed during sign-in")
-	})
-	if err == nil {
-		t.Fatal("refused commit succeeded")
-	}
-	if stored, err := vault.Load(id); err != nil || stored != nil {
-		t.Fatalf("refused sign-in kept: %v %v", stored, err)
+// A sign-in that finishes after its server was removed or moved writes nothing.
+func TestSignInAfterChangeIsRefused(t *testing.T) {
+	for name, after := range map[string]map[string]string{
+		"removed": {},
+		"moved":   {serverID: "https://other.example/mcp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback", "https://example.com/mcp")
+			m.mu.Lock()
+			a := m.accounts[serverID]
+			m.mu.Unlock()
+			m.Configure(after)
+			if _, err := m.signIn(context.Background(), serverID, a, "https://example.com/mcp", &oauth2.Config{}, &oauth2.Token{AccessToken: "new"}); !errors.Is(err, errServerChanged) {
+				t.Fatalf("signIn = %v", err)
+			}
+			if saved, _ := store.Load(serverID); saved != nil {
+				t.Fatal("the refused sign-in was saved")
+			}
+		})
 	}
 }
 
-// The session is saved before the state refers to it: a session the store
-// cannot save is never committed.
-func TestSessionSavedBeforeCommit(t *testing.T) {
-	keyring.MockInitWithError(errors.New("keychain locked"))
-	defer keyring.MockInit()
-	m := NewManager("http://127.0.0.1/v1/oauth/callback")
-	committed := false
-	_, err := m.signIn(context.Background(), "https://example.com:443", &oauth2.Config{}, &oauth2.Token{AccessToken: "new"}, func(string) error {
-		committed = true
-		return nil
-	})
-	if err == nil || committed {
-		t.Fatalf("committed a session that was never saved: %v", err)
+// A refresh that started before a sign-out finishes, but never writes the file back.
+func TestRefreshAfterSignOut(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer endpoint.Close()
+	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
+	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	src, _ := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
+	refreshed := make(chan error, 1)
+	go func() { _, err := src.Token(); refreshed <- err }()
+	<-entered
+	if err := m.SignOut(serverID); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := store.Load(serverID); saved != nil {
+		t.Fatal("the refresh wrote the signed-out session back")
+	}
+	if signedIn, _ := m.State(serverID); signedIn {
+		t.Fatal("signed in after sign-out")
+	}
+}
+
+// Files of servers the config does not have are deleted when it is applied.
+func TestConfigureDeletesUnreachableFiles(t *testing.T) {
+	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "orphan", Expiry: time.Now().Add(time.Hour)})
+	m.Configure(map[string]string{})
+	if ids, _ := store.IDs(); len(ids) != 0 {
+		t.Fatalf("orphan kept: %v", ids)
 	}
 }

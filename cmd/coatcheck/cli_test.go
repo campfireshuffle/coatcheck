@@ -18,6 +18,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/zalando/go-keyring"
+	"golang.org/x/oauth2"
 )
 
 type routeTransport func(*http.Request) (*http.Response, error)
@@ -199,8 +200,8 @@ func TestSignIn(t *testing.T) {
 	if out := mustCLI(t, "status"); !strings.Contains(out, "echo             -                ready") {
 		t.Errorf("status = %q", out)
 	}
-	if _, err := runCLI(t, "sign-in", "--server", "oauth"); err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
-		t.Errorf("failed sign-in = %v", err)
+	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Opening your browser to sign in to oauth…\n" || err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
+		t.Errorf("failed sign-in = %q %v", out, err)
 	}
 }
 
@@ -223,16 +224,16 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 			if _, err := cfg.SetProfile("y", config.Profile{}); err != nil {
 				t.Fatal(err)
 			}
-			key := vault.NewID()
-			cfg.Server("work").Credential = key
 			path := daemon(t, cfg)
-			if err := keyring.Set("coatcheck", key, "session"); err != nil {
+			id := cfg.Server("work").ID
+			store := vault.NewStore(config.Sessions(path))
+			session := &vault.Session{ResourceOrigin: "https://example.com:443", Token: &oauth2.Token{AccessToken: "session"}}
+			if err := store.Save(id, session); err != nil {
 				t.Fatal(err)
 			}
 			mustCLI(t, "server", "edit", "--server", "work", "--url", tc.url, "-p", "y")
-			raw, err := keyring.Get("coatcheck", key)
-			if tc.keep != (err == nil && raw == "session") {
-				t.Fatalf("session: %q %v, want kept %t", raw, err, tc.keep)
+			if saved, err := store.Load(id); tc.keep != (err == nil && saved != nil) {
+				t.Fatalf("session: %v %v, want kept %t", saved, err, tc.keep)
 			}
 			got, _ := config.Load(path)
 			if got.Server("work").URL != tc.url || !slices.Equal(got.ProfilesOf(got.Server("work")), []string{got.Profile("y").ID}) {

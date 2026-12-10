@@ -83,7 +83,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Body = io.NopCloser(bytes.NewReader(body))
 			pr.Out.ContentLength = int64(len(body))
 		},
-		Transport: &tokenTransport{proxy: p, credential: srv.Credential, origin: upstream.Scheme + "://" + upstream.Host},
+		Transport: &tokenTransport{proxy: p, server: srv.ID, origin: upstream.Scheme + "://" + upstream.Host},
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode == http.StatusUnauthorized {
 				resp.Body.Close()
@@ -133,13 +133,13 @@ func rebase(resp *http.Response, upstream *url.URL) error {
 }
 
 type tokenTransport struct {
-	proxy      *Proxy
-	credential string
-	origin     string
+	proxy  *Proxy
+	server string
+	origin string
 }
 
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	src, err := t.proxy.Auth.TokenSource(req.Context(), t.credential, t.origin)
+	src, err := t.proxy.Auth.TokenSource(req.Context(), t.server, t.origin)
 	if errors.Is(err, auth.ErrSignedOut) {
 		return nil, errSignIn
 	}
