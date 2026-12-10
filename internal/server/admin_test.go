@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -148,6 +149,38 @@ func TestAdminToolsAndSkill(t *testing.T) {
 	for name := range names {
 		if !strings.Contains(text, name) {
 			t.Errorf("skill omits %s", name)
+		}
+	}
+}
+
+// Clients see the constraints in the schema, and the server holds calls to them.
+func TestInputSchemaConstraints(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	h := New(path, cfg, nil).Handler()
+	schemas := map[string]map[string]any{}
+	for _, raw := range adminCall(t, h, "tools/list", `{}`)["tools"].([]any) {
+		tool := raw.(map[string]any)
+		schemas[tool["name"].(string)], _ = tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+	}
+	property := func(tool, name, key string) any { return schemas[tool][name].(map[string]any)[key] }
+	if property("set_server", "url", "format") != "uri" || property("set_server", "name", "pattern") != "^[a-z0-9][a-z0-9-]*$" || property("set_server", "dir", "pattern") != "^(/|~$|~/)" {
+		t.Errorf("set_server = %v", schemas["set_server"])
+	}
+	for _, tool := range []string{"set_server", "set_profile"} {
+		if property(tool, "icon", "maxLength") != 64.0 {
+			t.Errorf("%s icon = %v", tool, schemas[tool]["icon"])
+		}
+		icon := regexp.MustCompile(property(tool, "icon", "pattern").(string))
+		for value, ok := range map[string]bool{"🏡": true, "auto": true, "": true, "a\tb": false, "a\u2028b": false, "\u0085": false} {
+			if icon.MatchString(value) != ok {
+				t.Errorf("%s icon pattern on %q = %v", tool, value, !ok)
+			}
+		}
+	}
+	for _, args := range []string{`{"name":"Bad","url":"https://example.com/mcp"}`, `{"name":"ok","dir":"relative/path"}`, `{"name":"ok","url":"ftp://example.com"}`} {
+		if _, err := callTool(h, "set_server", args); err == nil {
+			t.Errorf("set_server %s succeeded", args)
 		}
 	}
 }

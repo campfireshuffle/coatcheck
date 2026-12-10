@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
@@ -12,17 +13,21 @@ import (
 )
 
 // Each admin tool takes one of these. Their tags make the tool's input
-// schema (json, and help as each property's description), the CLI's
-// options (Kong), and Validate runs on both sides of the call.
+// schema (json; help as each property's description; format, pattern and
+// maxLength as written), the CLI's options (Kong), and Validate runs on both
+// sides of the call. Validate also checks what a schema cannot say.
+//
+// An icon's pattern rules out control characters and line separators; its
+// maxLength counts characters, ValidIcon the 64 bytes.
 
 type StatusInput struct{}
 
 // ServerSpec is what a server is. Fields left out keep what the server has.
 type ServerSpec struct {
-	Name     string   `json:"name,omitempty" help:"Name: lowercase letters, digits and dashes."`
-	URL      string   `json:"url,omitempty" xor:"source" help:"Upstream MCP server URL (https, or http on loopback)."`
-	Dir      string   `json:"dir,omitempty" xor:"source" type:"path" help:"Folder of skills to serve instead of a URL. Setting it reads the folder again."`
-	Icon     string   `json:"icon,omitempty" help:"Icon: auto, or a short label such as one emoji."`
+	Name     string   `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
+	URL      string   `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
+	Dir      string   `json:"dir,omitempty" xor:"source" type:"path" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
+	Icon     string   `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
 	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Profiles (names or ids) the server is in, in place of the ones it has. Repeat for more."`
 }
 
@@ -58,7 +63,7 @@ type ServerInput struct {
 
 type DuplicateServerInput struct {
 	Server string `json:"server" required:"" help:"The server to copy, by name or id."`
-	Name   string `json:"name,omitempty" help:"Name of the copy. Default: the next free name, such as linear-2."`
+	Name   string `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name of the copy. Default: the next free name, such as linear-2."`
 }
 
 func (in DuplicateServerInput) Validate() error {
@@ -74,8 +79,8 @@ type LinkInput struct {
 
 // ProfileSpec is what a profile is. Fields left out keep what it has.
 type ProfileSpec struct {
-	Name string `json:"name,omitempty" help:"Name: lowercase letters, digits and dashes."`
-	Icon string `json:"icon,omitempty" help:"A short label, usually one emoji."`
+	Name string `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
+	Icon string `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"A short label, usually one emoji."`
 }
 
 // SetProfileInput adds a profile, or changes the one Profile names.
@@ -119,26 +124,33 @@ type Result struct {
 	Result string `json:"result"`
 }
 
-// inputSchema is In's schema with each property described by its help tag.
+// inputSchema is In's schema with each property's help, format, pattern and maxLength tags.
 func inputSchema[In any]() *jsonschema.Schema {
 	schema, err := jsonschema.For[In](nil)
 	if err != nil {
 		panic(err)
 	}
-	describe(schema, reflect.TypeFor[In]())
+	annotate(schema, reflect.TypeFor[In]())
 	return schema
 }
 
-func describe(schema *jsonschema.Schema, t reflect.Type) {
+func annotate(schema *jsonschema.Schema, t reflect.Type) {
 	for i := range t.NumField() {
 		field := t.Field(i)
 		if field.Anonymous {
-			describe(schema, field.Type)
+			annotate(schema, field.Type)
 			continue
 		}
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if property := schema.Properties[name]; property != nil {
-			property.Description = field.Tag.Get("help")
+		property := schema.Properties[name]
+		if property == nil {
+			continue
+		}
+		property.Description = field.Tag.Get("help")
+		property.Format = field.Tag.Get("format")
+		property.Pattern = field.Tag.Get("pattern")
+		if n, err := strconv.Atoi(field.Tag.Get("maxLength")); err == nil {
+			property.MaxLength = &n
 		}
 	}
 }

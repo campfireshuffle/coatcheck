@@ -196,9 +196,10 @@ add without a CORS preflight that CoatCheck never grants. Clients without an
 
 The endpoint is the official Go SDK's stateless Streamable HTTP handler. Each
 tool takes one Go input struct in `internal/server/tools.go`. Its tags are
-the tool's input schema (`json`, with `help` as each description), the CLI's
-options (Kong) and its checks: `Validate` runs in the CLI before the call and
-in the daemon again, after the SDK has checked the schema.
+the tool's input schema (`json`; `help` as each description; `format`,
+`pattern` and `maxLength`, such as `uri` on a url), the CLI's options (Kong)
+and its checks: `Validate` runs in the CLI before the call and in the daemon
+again, after the SDK has checked the schema.
 
 | Tool | Does | CLI |
 | --- | --- | --- |

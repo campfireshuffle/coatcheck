@@ -284,8 +284,8 @@ initialization and the stateless transport scenarios, at 2025-11-25 and
 2026-07-28. Four probes need diagnostic tools the product does not have; the
 check accepts exactly those four "Not testable" results and fails on any other
 failure or warning. Product tests in `internal/server` cover the ten tools,
-their schemas, descriptions and annotations, the browser header, and that no
-other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
+their schemas with formats and patterns, descriptions and annotations, the
+browser header, and that no other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
 against an in-process daemon and check that bad input fails before any call.
 
 ```sh
