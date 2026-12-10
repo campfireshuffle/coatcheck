@@ -327,6 +327,9 @@ func (c serverAddCmd) Validate() error {
 }
 
 func (c serverAddCmd) Run(d *admin) error {
+	if err := c.ServerSpec.Canonical(); err != nil {
+		return err
+	}
 	var s server.ServerStatus
 	if err := d.call("set_server", server.SetServerInput{ServerSpec: c.ServerSpec}, &s); err != nil {
 		return err
@@ -347,6 +350,9 @@ func (c serverEditCmd) Validate() error {
 }
 
 func (c serverEditCmd) Run(d *admin) error {
+	if err := c.ServerSpec.Canonical(); err != nil {
+		return err
+	}
 	var st server.Status
 	if err := d.call("status", server.StatusInput{}, &st); err != nil {
 		return err

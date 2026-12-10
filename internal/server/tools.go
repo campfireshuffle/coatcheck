@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -26,7 +25,7 @@ type StatusInput struct{}
 type ServerSpec struct {
 	Name     string   `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
 	URL      string   `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
-	Dir      string   `json:"dir,omitempty" xor:"source" type:"path" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
+	Dir      string   `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
 	Icon     string   `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
 	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Profiles (names or ids) the server is in, in place of the ones it has. Repeat for more."`
 }
@@ -44,6 +43,17 @@ func (in ServerSpec) Validate() error {
 	return nil
 }
 
+// Canonical writes Dir as the config keeps it, from the working directory
+// for a relative one; the daemon does the same for every caller.
+func (in *ServerSpec) Canonical() error {
+	if in.Dir == "" {
+		return nil
+	}
+	var err error
+	in.Dir, err = config.CanonicalDir(in.Dir)
+	return err
+}
+
 // SetServerInput adds a server, or changes the one Server names.
 type SetServerInput struct {
 	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id. Leave it out to add one."`
@@ -53,6 +63,9 @@ type SetServerInput struct {
 func (in SetServerInput) Validate() error {
 	if in.Server == "" && (in.Name == "" || (in.URL == "" && in.Dir == "")) {
 		return errors.New("a new server needs a name and a url or dir")
+	}
+	if err := config.IconError("server", cmp.Or(in.Name, in.Server), in.Icon); err != nil {
+		return err
 	}
 	return in.ServerSpec.Validate()
 }
@@ -94,12 +107,9 @@ func (in SetProfileInput) Validate() error {
 		return errors.New("a new profile needs a name")
 	}
 	if in.Name != "" && !config.ValidName(in.Name) {
-		return errors.New("profile names must be unique lowercase letters, digits and dashes, not an ID")
+		return errors.New("profile names: use lowercase letters, digits and dashes, not an ID")
 	}
-	if !config.ValidIcon(in.Icon) {
-		return fmt.Errorf("profile %s: icon must be at most 64 bytes of text without control characters", cmp.Or(in.Name, in.Profile))
-	}
-	return nil
+	return config.IconError("profile", cmp.Or(in.Name, in.Profile), in.Icon)
 }
 
 type ProfileInput struct {

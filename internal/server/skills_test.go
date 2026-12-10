@@ -85,3 +85,23 @@ func TestDirServer(t *testing.T) {
 	}
 	mustTool(t, h, "remove_server", `{"server":"team"}`)
 }
+
+// A folder an agent names by its absolute path inside the home folder is
+// written under ~/, so the file carries no account name.
+func TestDirWrittenUnderHome(t *testing.T) {
+	keyring.MockInit()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	skill := filepath.Join(home, "skills", "review", "SKILL.md")
+	os.MkdirAll(filepath.Dir(skill), 0o755)
+	os.WriteFile(skill, []byte("---\nname: review\ndescription: Reviews.\n---\n"), 0o644)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, nil, 0o600)
+	s := New(path, &config.Config{Listen: config.DefaultListen}, nil)
+	if _, err := callTool(s.Handler(), "set_server", `{"name":"team","dir":"`+home+`/skills"}`); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `dir = "~/skills"`) {
+		t.Fatalf("saved:\n%s", raw)
+	}
+}

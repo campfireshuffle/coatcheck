@@ -26,7 +26,13 @@ you declare: `listen` and two lists. It can live in a dotfiles repo.
 
 - A **server** has an `id`, a `name`, an `icon` and exactly one of `url` (an
   upstream MCP server) or `dir` (a folder of skills). A `dir` may start with
-  `~/`; the file keeps it and loading expands it.
+  `~/`; the file keeps it and loading expands it. `set_server` writes a
+  folder absolute and clean, and under `~/` inside the home folder, however
+  it was typed (the CLI first makes a relative one absolute), so the file
+  names no account. Saving the folder a server has keeps how the file writes
+  it.
+- Server and profile icons are at most 64 bytes of text without control
+  characters, checked on input and when the file is read.
 - A **profile** is a tag. It has an `id`, a `name`, an `icon` (a short text
   label, usually one emoji) and `servers`, the ids of the servers in it. A
   server can be in any number of profiles, or none. Deleting a profile never

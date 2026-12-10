@@ -116,7 +116,8 @@ renamed, a sign-in saved after its server changed, a reload or a file at another
 origin that deletes a sign-in, a missing config read as empty by the watcher
 or by a change, a CLI that finds the daemon through the config, a second
 daemon on one state, a CLI call that never times out, a `listen` edit that
-status does not show, a save that replaces a symlink to nothing, no file written on
+status does not show, a skills folder written as typed or rewritten when
+saved again, an unchecked server icon, a save that replaces a symlink to nothing, no file written on
 first run, a watcher that
 misses a save renamed over the config, a link pointed at another file or the
 return of a symlink target, a sign-out

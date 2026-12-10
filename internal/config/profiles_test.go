@@ -101,11 +101,11 @@ func TestLinkValidation(t *testing.T) {
 		tagged("'" + otherID + "'"):                      "profile work: servers must list server ids",
 		tagged("'linear'"):                               "profile work: servers must list server ids",
 		tagged("'" + serverID + "', '" + serverID + "'"): "profile work: servers must list server ids",
-		fixture("[[profiles]]\nid = '01900000-0000-7000-8000-00000000c000'\nname = 'work'\n"): "unique",
+		fixture("[[profiles]]\nid = '01900000-0000-7000-8000-00000000c000'\nname = 'work'\n"): "profile names: work is already used",
 		fixture("[[profiles]]\nid = '01900000-0000-7000-9000-00000000a001'\nname = 'x'\n"):    "unique 12-hex suffix",
 		fixture("[[profiles]]\nid = '01900000-0000-4000-8000-00000000c000'\nname = 'x'\n"):    "UUIDv7",
 		fixture("[[profiles]]\nname = 'x'\n"):                                                 "UUIDv7",
-		fixture(linear + linear):                                                              "name already used",
+		fixture(linear + linear):                                                              "server names: linear is already used",
 		fixture(linear + strings.Replace(linear, "'linear'", "'other'", 1)):                   "unique 12-hex suffix",
 	} {
 		if _, _, err := load(t, body); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {

@@ -24,7 +24,7 @@ import (
 const DefaultListen = "127.0.0.1:7777"
 
 // ErrSelf refuses a server URL that would route coatcheck's requests back into itself.
-var ErrSelf = errors.New("That URL is CoatCheck itself.")
+var ErrSelf = errors.New("url is CoatCheck itself")
 
 // Config is what the user declares. Sign-ins are state, kept apart so the
 // config file can live in a dotfiles repo.
@@ -99,6 +99,31 @@ func xdg(variable, fallback string) (string, error) {
 		base = filepath.Join(home, fallback)
 	}
 	return filepath.Join(base, "coatcheck"), nil
+}
+
+// CanonicalDir is a skills folder as the config writes it: absolute and
+// clean, under ~/ when inside the home folder, so the file names no account.
+// A relative folder is taken from the working directory.
+func CanonicalDir(dir string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		dir = filepath.Join(home, dir[1:])
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(home, dir)
+	switch {
+	case err != nil || rel == ".." || strings.HasPrefix(rel, "../"):
+		return dir, nil
+	case rel == ".":
+		return "~", nil
+	}
+	return "~/" + rel, nil
 }
 
 // Load reads the config and snapshots each skills folder.
@@ -378,7 +403,7 @@ func (c *Config) validate() error {
 			return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
 		}
 		if names[s.Name] {
-			return fmt.Errorf("server %s: name already used", s.Name)
+			return fmt.Errorf("server names: %s is already used", s.Name)
 		}
 		names[s.Name] = true
 		if err := checkID(ids, "server", s.Name, s.ID); err != nil {
@@ -386,6 +411,9 @@ func (c *Config) validate() error {
 		}
 		if s.Icon == "" {
 			s.Icon = "auto"
+		}
+		if err := IconError("server", s.Name, s.Icon); err != nil {
+			return err
 		}
 		if err := c.validateServer(s); err != nil {
 			return err
@@ -398,15 +426,18 @@ func (c *Config) validate() error {
 func (c *Config) validateLinks() error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	for _, p := range c.Profiles {
-		if p == nil || !ValidName(p.Name) || names[p.Name] {
-			return errors.New("profile names must be unique lowercase letters, digits and dashes, not an ID")
+		if p == nil || !ValidName(p.Name) {
+			return errors.New("profile names: use lowercase letters, digits and dashes, not an ID")
+		}
+		if names[p.Name] {
+			return fmt.Errorf("profile names: %s is already used", p.Name)
 		}
 		names[p.Name] = true
 		if p.Icon == "" {
 			p.Icon = "•"
 		}
-		if !ValidIcon(p.Icon) {
-			return fmt.Errorf("profile %s: icon must be at most 64 bytes of text without control characters", p.Name)
+		if err := IconError("profile", p.Name, p.Icon); err != nil {
+			return err
 		}
 		if err := checkID(ids, "profile", p.Name, p.ID); err != nil {
 			return err
@@ -519,6 +550,17 @@ func ValidateURL(raw string) error {
 		return fmt.Errorf("url must use https except on loopback")
 	}
 	return nil
+}
+
+// iconRule is what ValidIcon asks of an icon.
+const iconRule = "icon must be at most 64 bytes of text without control characters"
+
+// IconError is why icon is not valid for the server or profile named, or nil.
+func IconError(kind, name, icon string) error {
+	if ValidIcon(icon) {
+		return nil
+	}
+	return fmt.Errorf("%s %s: %s", kind, name, iconRule)
 }
 
 // ValidIcon bounds the bytes, not the characters: the UI hints at 8 characters,

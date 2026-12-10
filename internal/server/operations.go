@@ -33,7 +33,7 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 		ref, definition := in.Server, &config.Server{Name: in.Name}
 		if ref == "" {
 			if c.Server(in.Name) != nil {
-				return fmt.Errorf("server %s: name already used", in.Name)
+				return fmt.Errorf("server names: %s is already used", in.Name)
 			}
 			ref, definition.Name = in.Name, ""
 		} else if previous := c.Server(ref); previous == nil {
@@ -48,12 +48,25 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 		}
 		if in.Dir != "" {
 			// Saving reads the folder again. A new folder must load; the one
-			// the server has may stay unavailable.
-			set, err := skills.Load(in.Dir)
-			if err != nil && definition.Dir != in.Dir {
+			// the server has may stay unavailable, and keeps how the file
+			// writes it.
+			dir, err := config.CanonicalDir(in.Dir)
+			if err != nil {
 				return err
 			}
-			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", in.Dir, set, ""
+			same := false
+			if definition.Dir != "" {
+				current, err := config.CanonicalDir(definition.Dir)
+				same = err == nil && current == dir
+			}
+			if same {
+				dir = definition.Dir
+			}
+			set, err := skills.Load(dir)
+			if err != nil && !same {
+				return err
+			}
+			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", dir, set, ""
 			if err != nil {
 				definition.SkillsError = err.Error()
 			}
@@ -87,7 +100,7 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) 
 		}
 		name := cmp.Or(in.Name, freeName(c, from.Name))
 		if c.Server(name) != nil {
-			return fmt.Errorf("server %s: name already used", name)
+			return fmt.Errorf("server names: %s is already used", name)
 		}
 		copied := &config.Server{URL: from.URL, Dir: from.Dir, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError}
 		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(from))
@@ -154,7 +167,7 @@ func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 		ref, definition := in.Profile, config.Profile{Name: in.Name, Icon: in.Icon}
 		if ref == "" {
 			if c.Profile(in.Name) != nil {
-				return errors.New("profile names must be unique lowercase letters, digits and dashes, not an ID")
+				return fmt.Errorf("profile names: %s is already used", in.Name)
 			}
 			ref = in.Name
 		} else if previous := c.Profile(ref); previous == nil {

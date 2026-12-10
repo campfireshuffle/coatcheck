@@ -120,7 +120,7 @@ func TestCommands(t *testing.T) {
 	if err != nil || len(cfg.Servers) != 1 || len(cfg.Profiles) != 1 || cfg.Profile("house").Icon != "🏡" || !slices.Equal(cfg.ProfilesOf(cfg.Server("linear")), []string{cfg.Profile("house").ID}) {
 		t.Fatalf("saved %+v %v", cfg, err)
 	}
-	if _, err := runCLI(t, "server", "add", "--name", "linear", "--url", "https://example.com/other"); err == nil || err.Error() != "server linear: name already used" {
+	if _, err := runCLI(t, "server", "add", "--name", "linear", "--url", "https://example.com/other"); err == nil || err.Error() != "server names: linear is already used" {
 		t.Errorf("add over a taken name = %v", err)
 	}
 }
@@ -440,6 +440,71 @@ func TestMessagesNameTheServer(t *testing.T) {
 	} {
 		if out := mustCLI(t, strings.Fields(tc.args)...); out != tc.want {
 			t.Errorf("%s = %q, want %q", tc.args, out, tc.want)
+		}
+	}
+}
+
+// A folder lands in the config as ~/ inside the home folder however it was
+// typed, and saving the folder a server has keeps how the file writes it,
+// reading it again.
+func TestDirAsWritten(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	skillsDir := filepath.Join(home, "skills")
+	os.MkdirAll(filepath.Join(skillsDir, "hello"), 0o700)
+	os.WriteFile(filepath.Join(skillsDir, "hello", "SKILL.md"), []byte("---\nname: hello\ndescription: Says hello.\n---\nHello.\n"), 0o600)
+	t.Chdir(home)
+	path := daemon(t, &config.Config{Listen: config.DefaultListen})
+	line := func(name string) string {
+		raw, _ := os.ReadFile(path)
+		_, after, _ := strings.Cut(string(raw), "name = \""+name+"\"\n")
+		for l := range strings.Lines(after) {
+			if l = strings.TrimSpace(l); strings.HasPrefix(l, "dir = ") {
+				return l
+			}
+		}
+		return ""
+	}
+	for name, args := range map[string][]string{
+		"tilde":    {"--dir", "~/skills"},
+		"equals":   {"--dir=~/skills"},
+		"home":     {"--dir", skillsDir},
+		"relative": {"--dir", "skills"},
+	} {
+		mustCLI(t, append([]string{"server", "add", "--name", name}, args...)...)
+		if got := line(name); got != `dir = "~/skills"` {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+
+	// The README's way to read a folder again, on a file that writes it
+	// absolute and on one that writes it under ~/.
+	raw, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(strings.Replace(string(raw), "dir = \"~/skills\"", "dir = \""+skillsDir+"\"", 1)), 0o600)
+	before, _ := os.ReadFile(path)
+	os.Remove(filepath.Join(skillsDir, "hello", "SKILL.md"))
+	for _, name := range []string{"equals", "home", "relative", "tilde"} {
+		mustCLI(t, "server", "edit", "--server", name, "--dir", skillsDir)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("re-saving rewrote the file:\n%s\nwas\n%s", after, before)
+	}
+	var st server.Status
+	json.Unmarshal([]byte(mustCLI(t, "status", "--json")), &st)
+	for _, s := range st.Servers {
+		if s.Available || !strings.HasPrefix(s.Unavailable, "no valid skill in ") {
+			t.Errorf("%s was not read again: %+v", s.Name, s)
+		}
+	}
+}
+
+// An icon the config would refuse gets the rule, before the call.
+func TestServerIconChecked(t *testing.T) {
+	daemon(t, &config.Config{Listen: config.DefaultListen})
+	want := "server x: icon must be at most 64 bytes of text without control characters"
+	for _, icon := range []string{"a\tb", strings.Repeat("x", 65)} {
+		if _, err := runCLI(t, "server", "add", "--name", "x", "--url", "https://example.com/mcp", "--icon", icon); err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
+			t.Errorf("icon %q: %v", icon, err)
 		}
 	}
 }

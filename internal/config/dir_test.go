@@ -65,3 +65,39 @@ func TestDirServers(t *testing.T) {
 		}
 	}
 }
+
+// A folder is written absolute and clean, under ~/ inside the home folder.
+func TestCanonicalDir(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "me")
+	os.MkdirAll(filepath.Join(home, "work"), 0o755)
+	t.Setenv("HOME", home)
+	t.Chdir(filepath.Join(home, "work"))
+	for dir, want := range map[string]string{
+		"~/skills":                  "~/skills",
+		"~/skills/":                 "~/skills",
+		"~":                         "~",
+		home + "/skills":            "~/skills",
+		home + "/a/../skills":       "~/skills",
+		home:                        "~",
+		"skills":                    "~/work/skills",
+		"./skills":                  "~/work/skills",
+		"../../outside":             filepath.Dir(home) + "/outside",
+		"/opt/skills":               "/opt/skills",
+		home + "2/skills":           home + "2/skills",
+		filepath.Dir(home) + "/x/y": filepath.Dir(home) + "/x/y",
+	} {
+		if got, err := CanonicalDir(dir); err != nil || got != want {
+			t.Errorf("CanonicalDir(%q) = %q, %v, want %q", dir, got, err, want)
+		}
+	}
+}
+
+// Server icons follow the profile icon rule when the file is read.
+func TestServerIconRule(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := "[[servers]]\nid = '" + serverID + "'\nname = 'team'\nurl = 'https://example.com/mcp'\nicon = '" + strings.Repeat("x", 300) + "'\n"
+	os.WriteFile(path, []byte(fixture(body)), 0o600)
+	if _, err := Load(path); err == nil || err.Error() != path+": server team: icon must be at most 64 bytes of text without control characters" {
+		t.Fatalf("Load = %v", err)
+	}
+}

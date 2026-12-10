@@ -166,7 +166,7 @@ func TestProfileCRUD(t *testing.T) {
 		t.Fatalf("status: %+v", status)
 	}
 	mustTool(t, h, "set_profile", `{"name":"team","icon":"🚀"}`)
-	for args, want := range map[string]string{`{"name":"team"}`: "unique", `{"profile":"team","name":"work"}`: "unique", `{"profile":"team","name":"Bad"}`: "pattern",
+	for args, want := range map[string]string{`{"name":"team"}`: "profile names: team is already used", `{"profile":"team","name":"work"}`: "profile names: work is already used", `{"profile":"team","name":"Bad"}`: "pattern",
 		`{"profile":"team","id":"x"}`: "id", `{"profile":"team","servers":[]}`: "servers", `{"profile":"team","icon":"a\nb"}`: "icon", `{"profile":"team","color":"blue"}`: "color"} {
 		if _, err := callTool(h, "set_profile", args); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("set_profile %s: %v", args, err)
