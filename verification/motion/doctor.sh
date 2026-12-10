@@ -39,7 +39,7 @@ def mutate(name, old, new):
 
 if case == 'height':
     # Rows grow open instead of fading in.
-    mutate('Grid.tsx', "animate: { opacity: 1 } }", "animate: { opacity: 1, height: 56 } }")
+    mutate('Grid.tsx', "animate={{ opacity: drag.isDragging ? 0.4 : 1 }}", "animate={{ opacity: drag.isDragging ? 0.4 : 1, height: drag.isDragging ? 40 : 56 }}")
     mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, height: 0 } : false")
 elif case == 'rerender':
     # A new selection builds a new list, so no row can glide to its new place.
@@ -49,7 +49,7 @@ elif case == 'status-shift':
     mutate('shared.tsx', 'inline-flex h-10 max-w-full', 'inline-flex h-16 max-w-full')
 elif case == 'filter':
     # Rows come into focus from a blur.
-    mutate('Grid.tsx', "animate: { opacity: 1 } }", "animate: { opacity: 1, filter: 'blur(0px)' } }")
+    mutate('Grid.tsx', "animate={{ opacity: drag.isDragging ? 0.4 : 1 }}", "animate={{ opacity: drag.isDragging ? 0.4 : 1, filter: drag.isDragging ? 'blur(1px)' : 'blur(0px)' }}")
     mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, filter: 'blur(4px)' } : false")
 elif case == 'slow-colour':
     # A row's open-menu highlight fades in over 300 ms instead of at once.
