@@ -220,6 +220,9 @@ func TestSaysWhichSkillsItSkipped(t *testing.T) {
 		"good/SKILL.md":      "---\nname: good\ndescription: d\n---\n",
 		"claude/SKILL.md":    "---\nname: claude\ndescription: d\nargument-hint: x\n---\n",
 		"versioned/SKILL.md": "---\nname: versioned\ndescription: d\nversion: 1\n---\n",
+		// Hidden folders are not skills and are not reported.
+		".git/HEAD":        "ref: refs/heads/main\n",
+		".github/SKILL.md": "---\nname: github\ndescription: d\n---\n",
 	})
 	set, err := Load(root)
 	if err != nil {

@@ -83,8 +83,8 @@ func Load(dir string) (*Set, error) {
 	}
 	set := &Set{files: map[string]*file{}}
 	for _, e := range entries {
-		// Symlinked folders are not skills.
-		if !e.IsDir() {
+		// Symlinked folders are not skills, and hidden ones (.git) are not meant to be.
+		if !e.IsDir() || hidden(e.Name()) {
 			continue
 		}
 		s, files, err := loadSkill(fsys, e.Name())
@@ -130,9 +130,6 @@ func expand(dir string) (string, error) {
 func hidden(name string) bool { return strings.HasPrefix(name, ".") }
 
 func loadSkill(fsys fs.FS, name string) (*skill, []*file, error) {
-	if hidden(name) {
-		return nil, nil, errors.New("hidden folder")
-	}
 	// URIs carry the normalized name, which validate requires the frontmatter to match.
 	prefix := "skill://" + norm.NFKC.String(name) + "/"
 	s := &skill{URI: prefix + "SKILL.md"}
