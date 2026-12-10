@@ -103,8 +103,9 @@ func TestWatchKeepsConfigOnBadEdit(t *testing.T) {
 	}
 }
 
-// A server removed or moved to another origin by hand is signed out.
-func TestWatchSignsOutWhatAnEditDrops(t *testing.T) {
+// A server removed or moved to another origin by hand is no longer signed
+// in, but its file is kept: undoing the edit brings the sign-in back.
+func TestWatchKeepsWhatAnEditDrops(t *testing.T) {
 	for name, edit := range map[string]func(string) string{
 		"removed": func(string) string { return "[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" },
 		"moved": func(body string) string {
@@ -116,13 +117,58 @@ func TestWatchSignsOutWhatAnEditDrops(t *testing.T) {
 			_, path := credentialConfig(t, "https://example.com/mcp")
 			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
 			s, reloads := watched(t, path)
-			if !readStatus(t, s.Handler()).Servers[0].SignedIn {
+			signedInNow := func() bool {
+				servers := readStatus(t, s.Handler()).Servers
+				return len(servers) == 1 && servers[0].SignedIn
+			}
+			if !signedInNow() {
 				t.Fatal("setup: not signed in")
 			}
-			save(t, path, edit(string(must(os.ReadFile(path)))))
+			original := string(must(os.ReadFile(path)))
+			save(t, path, edit(original))
 			reload(t, reloads)
-			if s.statusData().ConfigError != "" || signedIn(t, path, workSrvID) {
-				t.Fatal("the dropped sign-in is kept")
+			if s.statusData().ConfigError != "" || signedInNow() || !signedIn(t, path, workSrvID) {
+				t.Fatal("edit: still signed in, or the file is gone")
+			}
+			save(t, path, original)
+			reload(t, reloads)
+			if !signedInNow() {
+				t.Fatal("undo: the sign-in did not come back")
+			}
+		})
+	}
+}
+
+// A config file that goes away while the daemon runs, directly or through its
+// symlink, keeps the running config and the sign-in; why shows in the status.
+// When the file comes back, so does the server, still signed in.
+func TestWatchKeepsConfigWhenTheFileGoes(t *testing.T) {
+	for _, link := range []bool{false, true} {
+		t.Run(map[bool]string{false: "file", true: "symlink"}[link], func(t *testing.T) {
+			keyring.MockInit()
+			_, target := credentialConfig(t, "https://example.com/mcp")
+			path := target
+			if link {
+				path = filepath.Join(t.TempDir(), "config.toml")
+				if err := os.Symlink(target, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			s, reloads := watched(t, path)
+			if err := os.Rename(target, target+".bak"); err != nil {
+				t.Fatal(err)
+			}
+			reload(t, reloads)
+			if s.config().Server("work") == nil || s.statusData().ConfigError == "" || !signedIn(t, path, workSrvID) {
+				t.Fatalf("gone: running %v, error %q", s.config().Servers, s.statusData().ConfigError)
+			}
+			if err := os.Rename(target+".bak", target); err != nil {
+				t.Fatal(err)
+			}
+			reload(t, reloads)
+			if s.statusData().ConfigError != "" || !readStatus(t, s.Handler()).Servers[0].SignedIn {
+				t.Fatalf("back: error %q, not signed in", s.statusData().ConfigError)
 			}
 		})
 	}

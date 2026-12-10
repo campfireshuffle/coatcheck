@@ -103,11 +103,12 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
-`python3 verification/auth/doctor.py` applies 66 source mutations through Go
+`python3 verification/auth/doctor.py` applies 69 source mutations through Go
 overlays (raw query passthrough, origin binding, persistence, a refresh after
 sign-out that writes the file back, a sign-in written in place instead of
-renamed, a sign-in saved after its server changed, an orphan file left
-reachable, a watcher that misses a save renamed over the config, a sign-out
+renamed, a sign-in saved after its server changed, a reload or a file at another
+origin that deletes a sign-in, a missing config read as empty, a watcher that
+misses a save renamed over the config or the return of a symlink target, a sign-out
 that rewrites the config, saving the running listen address instead of the
 file's, cached status, refresh errors, routing by name, links to missing
 servers, the registration metadata and more); each must fail its named test.
@@ -118,11 +119,11 @@ with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds
 
 Proves that a sign-in is its file: a server is signed in exactly when
 `sessions/<server id>` exists, that file belongs to that server and holds its
-newest refresh token, and no other file is kept. A seeded fuzzer drives one
+newest refresh token, and no file is deleted but by a sign-out or a removal. A seeded fuzzer drives one
 in-process server through additions, removals, URL changes, profile changes
 and links (which must keep the sign-in), duplicates, sign-outs, profile
 removals, servers dropped from the file by hand, restarts that sign in again,
-leave an orphan file or cannot read the Keychain, and proxy requests that
+leave a file no server has or cannot read the Keychain, and proxy requests that
 refresh tokens. A change may run while a refresh of its server is held at the
 token endpoint, while other requests and status reads run, and while the
 config folder or the session files cannot be written. After every step the
@@ -142,7 +143,7 @@ running the package without it fails setup. `python3
 verification/concurrency/doctor.py` keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out before a
-removal, keeps orphan files, deletes servers with their
+removal, deletes the file of a server dropped by hand, deletes servers with their
 profile, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 

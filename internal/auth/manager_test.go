@@ -101,7 +101,7 @@ func TestTokenSourceRejectsStaleOrigin(t *testing.T) {
 	}
 }
 
-// A file signed in to another origin is never handed out, and is deleted.
+// A file signed in to another origin is never handed out, nor deleted.
 func TestUnboundSessionRequiresSignIn(t *testing.T) {
 	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
 	if err := store.Save(serverID, vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "unbound"})); err != nil {
@@ -114,8 +114,8 @@ func TestUnboundSessionRequiresSignIn(t *testing.T) {
 	if src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp"); err != nil || src != nil {
 		t.Fatalf("unbound session handed out: %v %v", src, err)
 	}
-	if saved, _ := store.Load(serverID); saved != nil {
-		t.Fatal("the unbound session is kept")
+	if saved, _ := store.Load(serverID); saved == nil {
+		t.Fatal("the unbound session is deleted")
 	}
 }
 
@@ -211,7 +211,8 @@ func TestRefreshAfterSignOut(t *testing.T) {
 			if err := <-refreshed; err != nil {
 				t.Fatal(err)
 			}
-			if saved, _ := store.Load(serverID); saved != nil {
+			// Sign-out deletes the file; removal keeps it as it was.
+			if saved, _ := store.Load(serverID); saved != nil && (name == "sign-out" || saved.Token.AccessToken != "old") {
 				t.Fatal("the refresh wrote the session back")
 			}
 			if signedIn, _ := m.State(serverID); signedIn {
@@ -221,12 +222,21 @@ func TestRefreshAfterSignOut(t *testing.T) {
 	}
 }
 
-// Files of servers the config does not have are deleted when it is applied.
-func TestConfigureDeletesUnreachableFiles(t *testing.T) {
+// The file of a server the config no longer has is kept, unused, and is the
+// server's sign-in again when the config has it back.
+func TestConfigureKeepsDroppedFiles(t *testing.T) {
 	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
-	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "orphan", Expiry: time.Now().Add(time.Hour)})
-	m.Configure(map[string]string{})
-	if ids, _ := store.IDs(); len(ids) != 0 {
-		t.Fatalf("orphan kept: %v", ids)
+	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "kept", Expiry: time.Now().Add(time.Hour)})
+	targets := map[string]string{serverID: "https://example.com/mcp"}
+	m.Configure(targets)
+	for _, drop := range []map[string]string{{}, {serverID: "https://other.example/mcp"}} {
+		m.Configure(drop)
+		if src, _ := m.TokenSource(context.Background(), serverID, drop[serverID]); src != nil {
+			t.Fatalf("dropped to %v: handed out", drop)
+		}
+		m.Configure(targets)
+		if signedIn, err := m.State(serverID); !signedIn || err != nil {
+			t.Fatalf("back from %v: signed in %v, %v", drop, signedIn, err)
+		}
 	}
 }

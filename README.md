@@ -105,8 +105,9 @@ calls one of them; run `coatcheck --help` for the list.
 `~/.config/coatcheck/config.toml` holds only what you declare, so it can live
 in a dotfiles repo. Only a change you make rewrites it. Edit it by hand or pull
 it with git and the running daemon applies it at once. If the edit doesn't
-load, CoatCheck keeps running the last good config and shows why. Sign-ins
-live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
+load, or the file goes missing, CoatCheck keeps running the last good config
+and shows why. Only signing out or removing a server deletes its sign-in, so
+undoing an edit brings it back. Sign-ins live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
 never syncs. Both follow the XDG variables; `COATCHECK_CONFIG` and
 `COATCHECK_STATE` override them.
 

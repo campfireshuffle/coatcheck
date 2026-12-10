@@ -3,7 +3,6 @@ package vault
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,14 +96,7 @@ func TestFilesMissingAndDeleted(t *testing.T) {
 	if got, err := s.Load(serverID); got != nil || err != nil {
 		t.Fatalf("missing session: %v, %v", got, err)
 	}
-	if ids, err := s.IDs(); len(ids) != 0 || err != nil {
-		t.Fatalf("IDs of a missing folder: %v, %v", ids, err)
-	}
 	s.Save(serverID, session(10))
-	os.WriteFile(filepath.Join(sessions, "notes"), nil, 0o600)
-	if ids, _ := s.IDs(); !slices.Equal(ids, []string{serverID}) {
-		t.Errorf("IDs = %v", ids)
-	}
 	if err := s.Delete(serverID); err != nil {
 		t.Fatal(err)
 	}

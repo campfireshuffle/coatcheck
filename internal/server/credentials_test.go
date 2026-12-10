@@ -77,6 +77,21 @@ func signedIn(t *testing.T, path, id string) bool {
 	return err == nil
 }
 
+// sign_out and remove_server delete the server's file.
+func TestSignOutAndRemoveDeleteTheFile(t *testing.T) {
+	for _, tool := range []string{"sign_out", "remove_server"} {
+		t.Run(tool, func(t *testing.T) {
+			keyring.MockInit()
+			cfg, path := credentialConfig(t, "https://example.com/mcp")
+			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			mustTool(t, New(path, cfg, nil).Handler(), tool, `{"server":"work"}`)
+			if signedIn(t, path, workSrvID) {
+				t.Fatal("the file is kept")
+			}
+		})
+	}
+}
+
 func TestRetargetOrigin(t *testing.T) {
 	for _, route := range []string{"api", "change", "restart"} {
 		t.Run(route, func(t *testing.T) {
@@ -144,8 +159,9 @@ func TestRetargetOrigin(t *testing.T) {
 			if got := <-seen; got != "" {
 				t.Fatalf("credential escaped to new origin: %q", got)
 			}
-			if signedIn(t, path, workSrvID) {
-				t.Fatal("old session not deleted")
+			// A change through CoatCheck signs out; a hand edit leaves the file, unused.
+			if signedIn(t, path, workSrvID) != (route != "api") {
+				t.Fatalf("old session kept = %v", signedIn(t, path, workSrvID))
 			}
 		})
 	}

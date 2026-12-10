@@ -28,7 +28,7 @@ func (s *Server) Watch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	files := s.watch(w)
+	files := s.watch(w, map[string]bool{})
 	go func() {
 		defer w.Close()
 		var quiet <-chan time.Time
@@ -45,7 +45,7 @@ func (s *Server) Watch(ctx context.Context) error {
 			case <-quiet:
 				quiet = nil
 				s.reload()
-				files = s.watch(w)
+				files = s.watch(w, files)
 				if s.reloaded != nil {
 					s.reloaded()
 				}
@@ -55,10 +55,11 @@ func (s *Server) Watch(ctx context.Context) error {
 	return nil
 }
 
-// watch adds the folders of the config file and of its symlink target, which
-// may have moved, and returns both paths.
-func (s *Server) watch(w *fsnotify.Watcher) map[string]bool {
-	files := map[string]bool{filepath.Clean(s.configPath): true}
+// watch adds the config file and its symlink target, which may have moved, to
+// files and watches their folders. A target stays in files after it goes, so
+// its return is seen.
+func (s *Server) watch(w *fsnotify.Watcher, files map[string]bool) map[string]bool {
+	files[filepath.Clean(s.configPath)] = true
 	if target, err := filepath.EvalSymlinks(s.configPath); err == nil {
 		files[target] = true
 	}
@@ -70,13 +71,13 @@ func (s *Server) watch(w *fsnotify.Watcher) map[string]bool {
 	return files
 }
 
-// reload applies the config file. One that does not load leaves the running
-// config as it is; why is logged once and shown in the status.
+// reload applies the config file. One that is missing or does not load leaves
+// the running config as it is; why is logged once and shown in the status.
 func (s *Server) reload() {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
-	cfg, err := config.Read(s.configPath)
+	cfg, err := config.Reread(s.configPath)
 	if err != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()

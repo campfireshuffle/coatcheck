@@ -30,6 +30,9 @@ func fixture(t *testing.T) *harness {
 	if err := cfg.Save(h.path); err != nil {
 		t.Fatal(err)
 	}
+	for id := range h.signedIn {
+		h.kept[id] = true // the files of the servers dropped above stay
+	}
 	h.signedIn = map[string]string{}
 	h.restart()
 	return h

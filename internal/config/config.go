@@ -123,11 +123,22 @@ func Load(path string) (*Config, error) {
 // anything. A missing file yields an empty config. A file in another shape
 // is refused with one line naming this one.
 func Read(path string) (*Config, error) {
+	cfg, err := Reread(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &Config{Listen: DefaultListen}, nil
+	}
+	return cfg, err
+}
+
+// Reread is Read for a running daemon: a missing file, or a symlink to one,
+// is an error, not an empty config.
+func Reread(path string) (*Config, error) {
 	cfg := &Config{Listen: DefaultListen}
 	meta, err := toml.DecodeFile(path, cfg)
 	var syntax toml.ParseError
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		return nil, err
 	case errors.As(err, &syntax):
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	case err != nil:

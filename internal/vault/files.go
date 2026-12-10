@@ -127,21 +127,6 @@ func (s *Store) Delete(id string) error {
 	return nil
 }
 
-// IDs lists the servers that have a session file.
-func (s *Store) IDs() ([]string, error) {
-	entries, err := os.ReadDir(s.dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	var ids []string
-	for _, e := range entries {
-		if fileName.MatchString(e.Name()) {
-			ids = append(ids, e.Name())
-		}
-	}
-	return ids, err
-}
-
 func (s *Store) path(id string) (string, error) {
 	if !fileName.MatchString(id) {
 		return "", fmt.Errorf("session name %q is not a server ID", id)

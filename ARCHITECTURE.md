@@ -72,15 +72,17 @@ The daemon watches the config file with fsnotify and applies an edit made
 outside CoatCheck (by hand, an editor or a `git pull`) once the file has been
 quiet for 100 ms. It watches the folders of the file and of its symlink
 target, so an editor or git that renames a new file over the old one is seen
-too. An edit that does not load keeps the running config: the reason is logged
-once and shown as `configError` in `status` until a good edit applies. Every
-change also reads the file first, so it keeps hand edits.
+too. A file that is missing (or a symlink to one), unreadable or invalid
+keeps the running config: the reason is logged once and shown as
+`configError` in `status` until a good edit applies. Only startup treats a
+missing file as an empty config. Every change also reads the file first, so
+it keeps hand edits.
 
 ```mermaid
 flowchart LR
   F[config.toml saved] --> Q{quiet 100 ms}
   Q --> L{loads?}
-  L -->|yes| A[apply: swap config, sign out dropped servers, delete orphan files]
+  L -->|yes| A[apply: swap config, stop using dropped servers' sign-ins]
   L -->|no| E[keep running config, show configError]
 ```
 
@@ -166,9 +168,11 @@ to 45 seconds, for the code exchange and the saved session, then says
 - Sign-out removes the file. Removing a server, or moving it to another
   origin, signs it out before the config is saved; if the file cannot be
   removed, the change is refused and nothing changes.
-- A file whose server id is not in the config can never be reached. It is
-  deleted at startup and whenever a config applies, for this state only, so
-  configs with their own state never sign each other out.
+- CoatCheck never deletes a sign-in on its own: only `sign_out` and
+  `remove_server` do. A file whose server the config no longer has, or has at
+  another origin, is never read or sent. It stays, so a server that comes
+  back with the same id and origin (say, after a `git revert`) is signed in
+  again.
 - Each server has one lock, held while its file is written or removed, and a
   generation that each sign-in and sign-out bumps. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh

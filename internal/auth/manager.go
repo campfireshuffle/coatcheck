@@ -145,15 +145,14 @@ func reaches(ctx context.Context, listen string, u *url.URL) bool {
 }
 
 // Configure switches to targets, server ID to URL: the servers the config
-// has. A server that is gone or moved to another origin is signed out, and
-// files of servers not in targets are deleted, so none is ever read again.
+// has. A server that is gone or moved to another origin is dropped, so its
+// file is never read or written again, and comes back if the server does.
 // Files not read yet, or that failed to read, are read. Calls must not overlap.
 func (m *Manager) Configure(targets map[string]string) {
-	dropped, unread := map[string]*account{}, map[string]*account{}
+	unread := map[string]*account{}
 	m.mu.Lock()
 	for id, a := range m.accounts {
 		if rawURL, ok := targets[id]; !ok || vault.Origin(rawURL) != a.origin {
-			dropped[id] = a
 			delete(m.accounts, id)
 		}
 	}
@@ -168,34 +167,12 @@ func (m *Manager) Configure(targets map[string]string) {
 		}
 	}
 	m.mu.Unlock()
-	for id, a := range dropped {
-		a.mu.Lock()
-		m.remove(id)
-		a.mu.Unlock()
-	}
-	ids, err := m.store.IDs()
-	if err != nil {
-		slog.Warn("could not list sign-ins", "error", err)
-	}
-	for _, id := range ids {
-		if _, ok := targets[id]; !ok {
-			m.remove(id)
-		}
-	}
 	for id, a := range unread {
 		m.load(id, a)
 	}
 }
 
-// remove deletes id's file. A failure is logged; the file stays unreachable.
-func (m *Manager) remove(id string) {
-	if err := m.store.Delete(id); err != nil {
-		slog.Warn("could not delete a sign-in", "server", id, "error", err)
-	}
-}
-
-// load reads a's file. A file signed in to another origin is deleted, never
-// handed out.
+// load reads a's file. A file signed in to another origin is never handed out.
 func (m *Manager) load(id string, a *account) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -207,14 +184,13 @@ func (m *Manager) load(id string, a *account) {
 	}
 	session, err := m.store.Load(id)
 	if err == nil && session != nil && session.ResourceOrigin != a.origin {
-		m.remove(id)
 		session = nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.err = err
 	if session != nil {
-		a.source = m.saving(id, a, session)
+		a.source = m.refreshing(id, a, session, context.Background(), m.client)
 	}
 }
 
@@ -376,7 +352,10 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, serverURL s
 		return nil, storeUnavailable(err)
 	}
 	// The flow's context ends with the sign-in request; refreshes outlive it.
-	client, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	client, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	if !ok {
+		client = m.client
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
@@ -598,17 +577,9 @@ func (t *trail) failed() string {
 	return t.last
 }
 
-// saving is the source of a's session read from its file.
-func (m *Manager) saving(id string, a *account, session *vault.Session) oauth2.TokenSource {
-	return m.refreshing(id, a, session, context.Background(), nil)
-}
-
 // refreshing persists refreshed tokens so restarts keep the newest refresh
-// token. The caller holds m.mu. A nil client is the manager's own.
+// token. The caller holds m.mu.
 func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx context.Context, client *http.Client) oauth2.TokenSource {
-	if client == nil {
-		client = m.client
-	}
 	cfg := session.Config()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
 	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))

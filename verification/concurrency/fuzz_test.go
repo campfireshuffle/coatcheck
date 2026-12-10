@@ -3,9 +3,9 @@
 // flight and files or the Keychain fail. After every step the config on disk,
 // the config in memory, the session files and the status must agree with the
 // model: a server keeps its sign-in unless a saved change signed it out,
-// every file belongs to a server the config has and holds that server's
-// newest refresh token, and only a change to what the config declares
-// rewrites the config file.
+// every file of a server the config has holds that server's newest refresh
+// token, no file is deleted but by sign-out or removal, and only a change to
+// what the config declares rewrites the config file.
 package concurrency
 
 import (
@@ -201,6 +201,7 @@ type harness struct {
 	upstreams []string
 	handler   http.Handler
 	signedIn  map[string]string // the model: server ID -> grant
+	kept      map[string]bool   // files of servers the config no longer has
 	seq       int
 	log       []string
 }
@@ -213,6 +214,7 @@ func newHarness(t *testing.T, seed int64) *harness {
 		keychain:  &keychain{items: map[string]string{}},
 		authority: &authority{latest: map[string]string{}, owner: map[string]string{}, access: map[string]string{}},
 		signedIn:  map[string]string{},
+		kept:      map[string]bool{},
 	}
 	install(t, h.keychain)
 	h.upstreams = []string{h.authority.upstream(t), h.authority.upstream(t)}
@@ -289,7 +291,7 @@ func (h *harness) annotate() {
 }
 
 // dropByHand removes one server and its mentions in profiles from the config
-// file, as a hand edit or a pull would, and restarts. Its sign-in is gone.
+// file, as a hand edit or a pull would, and restarts. Its file is kept.
 func (h *harness) dropByHand(i int) {
 	cfg := h.load()
 	if len(cfg.Servers) < 2 {
@@ -308,6 +310,9 @@ func (h *harness) dropByHand(i int) {
 		body = strings.ReplaceAll(body, mention, "")
 	}
 	os.WriteFile(h.path, []byte(body), 0o600)
+	if h.signedIn[srv.ID] != "" {
+		h.kept[srv.ID] = true
+	}
 	delete(h.signedIn, srv.ID)
 	h.reopen()
 	if h.configFile() != body {
@@ -334,6 +339,7 @@ func (h *harness) restart() {
 		orphan := uuid.NewV7().String()
 		h.note("  orphan %s", orphan)
 		h.signIn(orphan, vault.Origin(h.upstreams[0]))
+		h.kept[orphan] = true
 	}
 	h.reopen()
 }
@@ -604,16 +610,25 @@ func unavailable(st Status) bool {
 // status agree with the model.
 func (h *harness) check() {
 	cfg := h.load()
-	ids, err := h.store().IDs()
-	if err != nil {
+	files, err := os.ReadDir(h.sessions())
+	if err != nil && !os.IsNotExist(err) {
 		h.fail("list files: %v", err)
 	}
-	for _, id := range ids {
+	for _, file := range files {
+		id := file.Name()
+		if strings.HasPrefix(id, ".") || h.kept[id] {
+			continue
+		}
 		if srv := cfg.Server(id); srv == nil || srv.ID != id || srv.Dir != "" {
 			h.fail("the file of %s, which the config does not have, is kept", id)
 		}
 		if h.signedIn[id] == "" {
 			h.fail("%s has a file but signed out", id)
+		}
+	}
+	for id := range h.kept {
+		if _, err := os.Stat(filepath.Join(h.sessions(), id)); err != nil {
+			h.fail("the file of %s, which only the config dropped, is gone: %v", id, err)
 		}
 	}
 	for id := range h.signedIn {
