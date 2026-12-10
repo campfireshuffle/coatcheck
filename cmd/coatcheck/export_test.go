@@ -444,4 +444,14 @@ func TestExportOnLocalhost(t *testing.T) {
 	if servers, _ := parsed(t, file); len(servers) != 1 || servers["uno"] == nil {
 		t.Errorf("servers: %v", servers)
 	}
+
+	// Any loopback name on the daemon's port is the daemon, in any case.
+	writeJSON(t, file, `{"mcpServers": {
+		"upper": {"type": "http", "url": "http://LOCALHOST:7777/v1/mcp/gone-1"},
+		"ipv6": {"type": "http", "url": "http://[::1]:7777/v1/mcp/gone-2"},
+		"loop": {"type": "http", "url": "http://127.0.0.2:7777/v1/mcp/gone-3"}
+	}}`, 0o600)
+	if out := mustCLI(t, "export", "-f", file); out != "removed upper\nremoved ipv6\nremoved loop\nadded uno\n" {
+		t.Errorf("loopback names = %q", out)
+	}
 }

@@ -219,12 +219,12 @@ func owned(value json.RawMessage, address string) bool {
 		return false
 	}
 	host, port, err := net.SplitHostPort(address)
-	return err == nil && u.Port() == port && (u.Hostname() == host || loopback(u.Hostname()) && loopback(host))
+	return err == nil && u.Port() == port && (strings.EqualFold(u.Hostname(), host) || loopback(u.Hostname()) && loopback(host))
 }
 
 func loopback(host string) bool {
 	ip := net.ParseIP(host)
-	return host == "localhost" || ip != nil && ip.IsLoopback()
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
 func sameJSON(a, b json.RawMessage) bool {
