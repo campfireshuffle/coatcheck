@@ -81,23 +81,20 @@ func TestRetargetBackStaysSignedOut(t *testing.T) {
 	}
 }
 
-// A server whose sign-in cannot be deleted is not removed or moved: nothing
-// changes until it can be. Other changes go on.
+// A server whose sign-in cannot be deleted is still removed or moved. Its
+// file stays but is never read again.
 func TestUndeletableSignIn(t *testing.T) {
 	h := fixture(t)
+	y, z := h.id("work-y"), h.id("work-z")
 	os.Chmod(h.sessions(), 0o500)
-	before := h.configFile()
-	h.expect(400, "remove_server", `{"server":"work-y"}`)
-	h.expect(400, "set_server", fmt.Sprintf(`{"server":"work-y","url":%q}`, h.upstreams[1]))
-	if h.configFile() != before {
-		t.Fatal("a refused change saved the config")
-	}
-	h.expect(204, "set_profile", `{"name":"q"}`)
-	os.Chmod(h.sessions(), 0o700)
-	h.check()
-	y := h.id("work-y")
 	h.expect(204, "remove_server", `{"server":"work-y"}`)
+	h.expect(204, "set_server", fmt.Sprintf(`{"server":"work-z","url":%q}`, h.upstreams[1]))
+	os.Chmod(h.sessions(), 0o700)
 	delete(h.signedIn, y)
+	delete(h.signedIn, z)
+	h.kept[y], h.kept[z] = true, true
+	h.check()
+	h.reopen()
 	h.check()
 }
 

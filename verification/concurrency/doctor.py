@@ -11,11 +11,11 @@ scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-concurrency-mutants-",
 print("Mutation logs:", scratch, flush=True)
 manager, server, operations, config = "internal/auth/manager.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
 mutants = [
-    ("keep-file-on-sign-out", [(manager, "\t\terr = m.store.Delete(id)\n", "\t\terr = nil\n")]),
+    ("keep-file-on-sign-out", [(manager, "\tif err := m.store.Delete(id); err != nil {\n\t\treturn storeUnavailable(err)\n\t}\n", "\tif err := error(nil); err != nil {\n\t\treturn storeUnavailable(err)\n\t}\n")]),
     ("refresh-after-sign-out", [(manager, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
     ("move-signs-out", [(server, "vault.Origin(srv.URL) != origin {", "vault.Origin(srv.URL) != origin || true {")]),
     ("move-keeps-sign-in", [(server, "vault.Origin(srv.URL) != origin {", "origin == \"-\" {"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" && a != nil {")]),
-    ("sign-out-first-skipped", [(server, "\t\t\tdone, err := s.auth.Withdraw(id)\n\t\t\tif err != nil {\n\t\t\t\treturn finish(err)\n\t\t\t}\n\t\t\twithdrawn = append(withdrawn, done)\n", "\t\t\t_ = s.auth\n")]),
+    ("sign-out-skipped", [(server, "\t\t\tstranded = s.auth.SignOut(id) != nil || stranded\n", "\t\t\t_ = id\n")]),
     ("drop-deletes", [(manager, "\t\t\tdelete(m.accounts, id)", "\t\t\tdelete(m.accounts, id)\n\t\t\tm.store.Delete(id)")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),

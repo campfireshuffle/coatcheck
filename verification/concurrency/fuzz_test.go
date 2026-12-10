@@ -526,20 +526,17 @@ func (h *harness) step(i int) {
 		h.fail("%s declared nothing new but rewrote the config:\n%s", c.name, h.configFile())
 	}
 	if code >= 300 {
-		// Removing a server or moving it to another origin signs it out
-		// first; a save that fails after that puts the file back, unless
-		// that fails too.
-		if session, _ := h.store().Load(c.key); session == nil && (c.name == "remove" || c.url != "") {
-			delete(h.signedIn, c.key)
-		}
-		h.check()
+		h.check() // a refused change keeps every sign-in
 		return
 	}
+	dropped := false
 	switch c.name {
 	case "sign out", "remove":
+		dropped = h.signedIn[c.key] != ""
 		delete(h.signedIn, c.key)
 	case "retarget", "replace":
 		if vault.Origin(c.url) != vault.Origin(cfg.Server(c.key).URL) {
+			dropped = h.signedIn[c.key] != ""
 			delete(h.signedIn, c.key)
 		}
 	case "drop profile":
@@ -548,6 +545,15 @@ func (h *harness) step(i int) {
 			if after.Server(srv.ID) == nil {
 				h.fail("dropping profile %s deleted server %s", c.server, srv.Name)
 			}
+		}
+	}
+	// A saved change that cannot delete the file leaves it, never read again.
+	if left := filepath.Join(h.sessions(), c.key); dropped && stuck && c.name != "sign out" {
+		if _, err := os.Stat(left); err == nil {
+			h.kept[c.key] = true
+			h.check()
+			delete(h.kept, c.key)
+			os.Remove(left)
 		}
 	}
 	h.check()
