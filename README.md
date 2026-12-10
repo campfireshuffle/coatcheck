@@ -108,8 +108,8 @@ tooltip in the UI list each one with its reason.
 `http://127.0.0.1:7777/v1/admin/mcp` is how everything manages CoatCheck: the
 CLI and the UI call its tools, and an agent can too. The tools are `status`,
 `set_server`, `duplicate_server`, `remove_server`, `link`, `sign_in`,
-`sign_out`, `set_profile`, `remove_profile` and `export`. Each CLI command
-calls one of them; run `coatcheck --help` for the list.
+`sign_out`, `set_profile`, `remove_profile` and `export`. The CLI commands
+call them; run `coatcheck` (or `coatcheck help`) for the list.
 
 ## Config and state
 

@@ -44,16 +44,16 @@ one sign-in. Two accounts on one upstream are two servers with the same `url`.
 
 ```toml
 [[servers]]
-id = "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"
-name = "linear"
-url = "https://mcp.linear.app/mcp"
-icon = "auto"
+  id = "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"
+  name = "linear"
+  url = "https://mcp.linear.app/mcp"
+  icon = "auto"
 
 [[profiles]]
-id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
-name = "work"
-icon = "💼"
-servers = ["01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"]
+  id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
+  name = "work"
+  icon = "💼"
+  servers = ["01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"]
 ```
 
 Only a change you make rewrites the file: adding, editing or removing a
@@ -256,7 +256,8 @@ add without a CORS preflight that CoatCheck never grants. Clients without an
 
 The endpoint is the official Go SDK's stateless Streamable HTTP handler. Each
 tool takes one Go input struct in `internal/server/tools.go`. Its tags are
-the tool's input schema (`json`; `help` as each description; `format`,
+the tool's input schema (`json`; `help` as each description, or
+`description` where the tool says more than the command; `format`,
 `pattern` and `maxLength`, such as `uri` on a url), the CLI's options (Kong)
 and its checks: `Validate` runs in the CLI before the call and in the daemon
 again, after the SDK has checked the schema.
@@ -276,18 +277,20 @@ again, after the SDK has checked the schema.
 
 Servers and profiles are named by name or id. `status` lists them by name,
 numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
-UI starts in. Tools that can change URLs or forget sign-ins are marked
+UI starts in. Tools that change or remove what exists (`set_server`,
+`set_profile`, `remove_server`, `remove_profile`, `sign_out`) are marked
 destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
-Every command but `serve` and `ui` calls a tool and prints the result; a
-command that names a server or profile in its message, or an edit that may
-sign one out, calls `status` first. The CLI finds the daemon at the address
-in the state's `daemon` file, never in the config, so while the config is
-missing or does not load, reads, export, sign-in and sign-out still work, and
-changes get the daemon's refusal (`config.toml is missing; restore it first`,
-or the parse error). With no `daemon` file, or nothing answering there, it
-says how to start the daemon. A call gives up after 10 seconds, a sign-in
+Every command but `serve`, `ui`, `help` and `version` calls a tool and prints
+the result; a command that names a server or profile in its message, or an edit
+that may sign one out, calls `status` first. `coatcheck`, or a group such as
+`coatcheck server`, with no command prints its help. The CLI finds the daemon at
+the address in the state's `daemon` file, never in the config, so while the
+config is missing or does not load, reads, export, sign-in and sign-out still
+work, and changes get the daemon's refusal (`config.toml is missing; restore it
+first`, or the parse error). With no `daemon` file, or nothing answering there,
+it says how to start the daemon. A call gives up after 10 seconds, a sign-in
 after 6 minutes. Options are named; there are no positional arguments.
 
 ## Web UI
@@ -369,5 +372,6 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 
 - **No merging.** Each endpoint is one upstream server. Combining servers or
   renaming tools would change what the harness sees.
-- **No client configuration.** CoatCheck never edits a harness's config. You
-  paste the endpoint yourself.
+- **No client configuration.** The daemon never edits a harness's file. You
+  paste the endpoint, or run `coatcheck export --file`, which writes the one
+  file you name and only when you ask.

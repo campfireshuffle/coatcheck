@@ -23,15 +23,19 @@ const BrowserHeader = "X-Coatcheck"
 //go:embed admin/coatcheck/SKILL.md
 var adminSkill embed.FS
 
+// Version is CoatCheck's version, as the admin MCP reports it.
+var Version = "dev"
+
 // adminMCP is the control plane: the CLI, the web UI and agents all call these tools.
 func (s *Server) adminMCP() http.Handler {
+	// The SDK answers prompts/list (with none) whatever is declared, so prompts is declared too.
 	caps := &mcp.ServerCapabilities{
 		Tools:     &mcp.ToolCapabilities{},
 		Resources: &mcp.ResourceCapabilities{},
 		Prompts:   &mcp.PromptCapabilities{},
 	}
 	caps.AddExtension(skills.Extension, map[string]any{})
-	server := mcp.NewServer(&mcp.Implementation{Name: "coatcheck", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+	server := mcp.NewServer(&mcp.Implementation{Name: "coatcheck", Version: Version}, &mcp.ServerOptions{Capabilities: caps})
 	yes, no := true, false
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	destructive := &mcp.ToolAnnotations{DestructiveHint: &yes}

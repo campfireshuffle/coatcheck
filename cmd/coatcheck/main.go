@@ -46,10 +46,27 @@ type cli struct {
 	Profile profileCmd `cmd:"" help:"Add, change and remove profiles."`
 	Export  exportCmd  `cmd:"" help:"Print MCP JSON for your servers, or write it into a harness's file."`
 	UI      uiCmd      `cmd:"" name:"ui" help:"Open the web UI."`
+	Help    helpCmd    `cmd:"" help:"Show this help."`
+	Show    versionCmd `cmd:"" name:"version" help:"Print the version."`
+}
+
+type helpCmd struct{}
+
+func (helpCmd) Run(parser *kong.Kong) error {
+	_, err := parser.Parse(nil)
+	_, printed := usage(err)
+	return printed
+}
+
+type versionCmd struct{}
+
+func (versionCmd) Run() error {
+	fmt.Println(version)
+	return nil
 }
 
 type serverCmd struct {
-	Add       serverAddCmd       `cmd:"" help:"Add a server."`
+	Add       serverAddCmd       `cmd:"" help:"Add a server. It needs --name, and --url or --dir."`
 	Edit      serverEditCmd      `cmd:"" help:"Change a server. Options left out stay as they are."`
 	Duplicate serverDuplicateCmd `cmd:"" help:"Copy a server into the same profiles, signed out, for a second account."`
 	Remove    serverRemoveCmd    `cmd:"" help:"Remove a server and its sign-in."`
@@ -81,10 +98,26 @@ func run(args []string, options ...kong.Option) error {
 		return err
 	}
 	ctx, err := parser.Parse(args)
+	if group, printed := usage(err); group {
+		return printed
+	}
 	if err != nil {
 		return err
 	}
-	return ctx.Run(&admin{})
+	return ctx.Run(&admin{}, parser)
+}
+
+// usage prints the help of a group run without its command, such as
+// coatcheck or coatcheck server, when err says one is missing.
+func usage(err error) (group bool, printed error) {
+	var parseErr *kong.ParseError
+	if !errors.As(err, &parseErr) || !strings.HasPrefix(err.Error(), "expected ") {
+		return false, nil
+	}
+	if node := parseErr.Context.Selected(); node != nil && len(node.Children) == 0 {
+		return false, nil
+	}
+	return true, parseErr.Context.PrintUsage(false)
 }
 
 type serveCmd struct{}
@@ -114,7 +147,7 @@ func (serveCmd) Run() error {
 	if _, err := daemon.WriteAt([]byte(address+"\n"), 0); err != nil {
 		return err
 	}
-	auth.Version = version
+	auth.Version, server.Version = version, version
 	srv := server.New(path, cfg, web.Dist())
 	if err := srv.Watch(context.Background()); err != nil {
 		return err

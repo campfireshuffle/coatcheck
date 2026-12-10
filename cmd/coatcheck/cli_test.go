@@ -284,6 +284,47 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+// Each command's help describes that command, not the tool behind it.
+func TestEditHelp(t *testing.T) {
+	out, _ := runCLI(t, "server", "edit", "--help")
+	const want = `Usage: coatcheck server edit --server=STRING [flags]
+
+Change a server. Options left out stay as they are.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+  -v, --version            Print the version.
+
+      --server=STRING      The server to change, by name or id.
+      --name=STRING        Name: lowercase letters, digits and dashes.
+      --url=STRING         Upstream MCP server URL (https, or http on loopback).
+      --dir=STRING         Folder of skills to serve instead of a URL: absolute
+                           or under ~/. Setting it reads the folder again.
+      --icon=STRING        Icon: auto, or a short label such as one emoji.
+  -p, --profile=PROFILE    Profiles (names or ids) to put the server in; on a
+                           change, in place of the ones it has. Repeat for more.
+`
+	if out != want {
+		t.Errorf("server edit --help:\n%s", out)
+	}
+	if out, _ := runCLI(t, "profile", "edit", "--help"); strings.Contains(out, "Leave it out") {
+		t.Errorf("profile edit --help:\n%s", out)
+	}
+}
+
+// A bare command, or a group without its command, prints its help.
+func TestBareCommandsShowHelp(t *testing.T) {
+	for _, args := range [][]string{{}, {"help"}, {"server"}, {"profile"}} {
+		out, err := runCLI(t, args...)
+		if err != nil || !strings.HasPrefix(out, "Usage: coatcheck ") || !strings.Contains(out, "Commands:") {
+			t.Errorf("%v = %v:\n%s", args, err, out)
+		}
+	}
+	if out, err := runCLI(t, "version"); err != nil || out != version+"\n" {
+		t.Errorf("version = %v %q", err, out)
+	}
+}
+
 func TestStatusShowsUnavailableReason(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "missing")
 	path := filepath.Join(t.TempDir(), "config.toml")

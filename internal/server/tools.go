@@ -12,9 +12,10 @@ import (
 )
 
 // Each admin tool takes one of these. Their tags make the tool's input
-// schema (json; help as each property's description; format, pattern and
-// maxLength as written), the CLI's options (Kong), and Validate runs on both
-// sides of the call. Validate also checks what a schema cannot say.
+// schema (json; help as each property's description, or description where the
+// tool says more than the command; format, pattern and maxLength as written),
+// the CLI's options (Kong), and Validate runs on both sides of the call.
+// Validate also checks what a schema cannot say.
 //
 // An icon's pattern rules out control characters and line separators; its
 // maxLength counts characters, ValidIcon the 64 bytes.
@@ -27,7 +28,7 @@ type ServerSpec struct {
 	URL      string   `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
 	Dir      string   `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
 	Icon     string   `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
-	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Profiles (names or ids) the server is in, in place of the ones it has. Repeat for more."`
+	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more."`
 }
 
 func (in ServerSpec) Validate() error {
@@ -56,7 +57,7 @@ func (in *ServerSpec) Canonical() error {
 
 // SetServerInput adds a server, or changes the one Server names.
 type SetServerInput struct {
-	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id. Leave it out to add one."`
+	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id." description:"The server to change, by name or id. Leave it out to add one."`
 	ServerSpec `embed:""`
 }
 
@@ -98,7 +99,7 @@ type ProfileSpec struct {
 
 // SetProfileInput adds a profile, or changes the one Profile names.
 type SetProfileInput struct {
-	Profile     string `json:"profile,omitempty" required:"" help:"The profile to change, by name or id. Leave it out to add one."`
+	Profile     string `json:"profile,omitempty" required:"" help:"The profile to change, by name or id." description:"The profile to change, by name or id. Leave it out to add one."`
 	ProfileSpec `embed:""`
 }
 
@@ -156,7 +157,7 @@ func annotate(schema *jsonschema.Schema, t reflect.Type) {
 		if property == nil {
 			continue
 		}
-		property.Description = field.Tag.Get("help")
+		property.Description = cmp.Or(field.Tag.Get("description"), field.Tag.Get("help"))
 		property.Format = field.Tag.Get("format")
 		property.Pattern = field.Tag.Get("pattern")
 		if n, err := strconv.Atoi(field.Tag.Get("maxLength")); err == nil {

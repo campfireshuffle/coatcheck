@@ -121,6 +121,9 @@ func TestAdminToolsAndSkill(t *testing.T) {
 				t.Errorf("%s.%s has no description", name, property)
 			}
 		}
+		if name == "set_server" && !strings.HasSuffix(properties["server"].(map[string]any)["description"].(string), "Leave it out to add one.") {
+			t.Errorf("set_server.server = %v, want how to add", properties["server"])
+		}
 		annotations, _ := tool["annotations"].(map[string]any)
 		if !reflect.DeepEqual(annotations, expectedAnnotations[name]) {
 			t.Errorf("%s annotations = %v, want %v", name, annotations, expectedAnnotations[name])
@@ -135,6 +138,14 @@ func TestAdminToolsAndSkill(t *testing.T) {
 	caps := disc["capabilities"].(map[string]any)
 	if caps["extensions"].(map[string]any)["io.modelcontextprotocol/skills"] == nil {
 		t.Fatal("missing Skills extension")
+	}
+	r := httptest.NewRequest("POST", "http://"+config.DefaultListen+"/v1/admin/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if want := `"serverInfo":{"name":"coatcheck","version":"` + Version + `"}`; !strings.Contains(w.Body.String(), want) {
+		t.Errorf("initialize = %s, want %s", w.Body, want)
 	}
 	list := adminCall(t, h, "skills/list", `{}`)["skills"].([]any)
 	if len(list) != 1 {

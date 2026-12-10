@@ -313,6 +313,20 @@ go test ./verification/admin -count=1 -v
 
 Needs Node.js; uses port 18109.
 
+### Export
+
+Proves `export --file` edits only what it reports: it adds, updates and
+removes CoatCheck's entries, replaces a same-name entry and says so, keeps
+everything else byte for byte, treats every name as a literal key (dots,
+wildcards, digits, a leading colon), writes through symlinks in one rename,
+keeps the mode, and names the file, never its temporary copy, when a write
+fails. The tests are in `cmd/coatcheck`; the doctor applies 19 source
+mutations to `export.go`, each of which must fail its test.
+
+```sh
+python3 verification/export/doctor.py
+```
+
 ## Credits
 
 The web UI bundles and serves these locally:
