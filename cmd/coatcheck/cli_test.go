@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,8 +134,18 @@ func TestNoPositionalArguments(t *testing.T) {
 }
 
 // The CLI checks its input before it calls the daemon, which checks it again.
+// Nothing listens on the config's address, so a check left to the daemon fails.
 func TestValidatesBeforeSending(t *testing.T) {
-	t.Setenv("COATCHECK_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("listen = '"+l.Addr().String()+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COATCHECK_CONFIG", path)
 	for args, want := range map[string]string{
 		"server add --name Linear --url https://example.com/mcp": "server names",
 		"server add --name linear":                               "needs a name and a url or dir",
@@ -259,5 +270,22 @@ func TestHelp(t *testing.T) {
 		if !strings.Contains(out, flag) {
 			t.Errorf("server add help lacks %s:\n%s", flag, out)
 		}
+	}
+}
+
+func TestStatusShowsUnavailableReason(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := "[[servers]]\nid = '01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f'\nname = 'team'\ndir = '" + folder + "'\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon(t, cfg)
+	if out := mustCLI(t, "status"); !strings.Contains(out, "team ") || !strings.Contains(out, "folder "+folder+" not found") {
+		t.Errorf("status:\n%s", out)
 	}
 }
