@@ -130,6 +130,11 @@ func Read(path string) (*Config, error) {
 	return cfg, err
 }
 
+// Missing is the refusal while the config file is missing or a symlink to nothing.
+func Missing(path string) error {
+	return fmt.Errorf("%s is missing; restore it first", filepath.Base(path))
+}
+
 // Reread is Read for a running daemon: a missing file, or a symlink to one,
 // is an error, not an empty config.
 func Reread(path string) (*Config, error) {

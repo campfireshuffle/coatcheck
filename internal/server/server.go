@@ -6,13 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -322,7 +320,7 @@ func (s *Server) mutate(change func(*config.Config) error) error {
 	current := s.config()
 	cfg, err := config.Reread(s.configPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s is missing; restore it first", filepath.Base(s.configPath))
+		return config.Missing(s.configPath)
 	}
 	if err != nil {
 		return err

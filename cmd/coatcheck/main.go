@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -114,17 +115,12 @@ type admin struct {
 func (d *admin) call(name string, in, out any) error {
 	ctx := context.Background()
 	if d.session == nil {
-		path, err := config.Path()
-		if err != nil {
+		var err error
+		if d.listen, err = listen(); err != nil {
 			return err
 		}
-		cfg, err := config.Read(path)
-		if err != nil {
-			return err
-		}
-		d.listen = cfg.Listen
 		client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck", Version: version}, nil)
-		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + cfg.Listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
+		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + d.listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
 		d.session, err = client.Connect(ctx, transport, nil)
 		if errors.Is(err, syscall.ECONNREFUSED) {
 			return errDaemonNotRunning
@@ -162,6 +158,38 @@ func (d *admin) call(name string, in, out any) error {
 	}
 	return json.Unmarshal(raw, out)
 }
+
+// listen is the daemon's address, from the config file.
+func listen() (string, error) {
+	path, err := config.Path()
+	if err != nil {
+		return "", err
+	}
+	cfg, err := config.Reread(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", missing(path)
+	}
+	if err != nil {
+		return "", err
+	}
+	return cfg.Listen, nil
+}
+
+// missing explains a config file that is not there: before the first serve
+// there is none, and nothing listens on the default address.
+func missing(path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		conn, err := net.DialTimeout("tcp", defaultListen, time.Second)
+		if err != nil {
+			return errDaemonNotRunning
+		}
+		conn.Close()
+	}
+	return config.Missing(path)
+}
+
+// defaultListen is replaced in tests.
+var defaultListen = config.DefaultListen
 
 type statusCmd struct {
 	JSON bool `help:"Print the status as JSON."`
@@ -401,13 +429,9 @@ func (c profileRemoveCmd) Run(d *admin) error {
 type uiCmd struct{}
 
 func (uiCmd) Run() error {
-	path, err := config.Path()
+	address, err := listen()
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Read(path)
-	if err != nil {
-		return err
-	}
-	return exec.Command("open", "http://"+cfg.Listen+"/").Run()
+	return exec.Command("open", "http://"+address+"/").Run()
 }

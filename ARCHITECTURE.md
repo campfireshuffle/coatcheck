@@ -244,7 +244,10 @@ explains the tools. No result carries a stored token.
 
 Every command but `serve` and `ui` calls one tool and prints the result. It
 reads only `listen` from the config, to find the daemon, and says how to
-start it when nothing listens. Options are named; there are no positional
+start it when nothing listens. While the file is missing (or a symlink to
+nothing) every command says `config.toml is missing; restore it first`, or
+gives the parse error when it does not load, rather than trying the default
+address, where another daemon may listen. Options are named; there are no positional
 arguments.
 
 ## Web UI

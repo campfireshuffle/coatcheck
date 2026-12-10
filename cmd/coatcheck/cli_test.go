@@ -290,3 +290,46 @@ func TestStatusShowsUnavailableReason(t *testing.T) {
 		t.Errorf("status:\n%s", out)
 	}
 }
+
+// Without its config file the CLI reaches no daemon: the default address may be another one's.
+func TestConfigMissing(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("linear", "work", "https://linear.example.com/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	path := daemon(t, cfg)
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	previous := defaultListen
+	t.Cleanup(func() { defaultListen = previous })
+	commands := [][]string{{"status"}, {"export"}, {"ui"}, {"sign-in", "--server", "linear"}, {"sign-out", "--server", "linear"},
+		{"server", "add", "--name", "a", "--url", "https://a.example.com/mcp"}, {"server", "edit", "--server", "linear", "--name", "b"},
+		{"server", "duplicate", "--server", "linear"}, {"server", "remove", "--server", "linear"},
+		{"server", "link", "--server", "linear", "--profile", "work"}, {"server", "unlink", "--server", "linear", "--profile", "work"},
+		{"profile", "add", "--name", "x"}, {"profile", "edit", "--profile", "work", "--name", "y"}, {"profile", "remove", "--profile", "work"}}
+	expect := func(want error) {
+		t.Helper()
+		for _, args := range commands {
+			if out, err := runCLI(t, args...); err == nil || err.Error() != want.Error() || out != "" {
+				t.Errorf("%v = %v %q, want %v", args, err, out, want)
+			}
+		}
+	}
+	if err := os.Rename(path, path+".real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".gone", path); err != nil {
+		t.Fatal(err)
+	}
+	defaultListen = "127.0.0.1:1"
+	expect(errors.New("config.toml is missing; restore it first"))
+
+	os.Remove(path)
+	defaultListen = other.Addr().String()
+	expect(errors.New("config.toml is missing; restore it first"))
+	defaultListen = "127.0.0.1:1"
+	expect(errDaemonNotRunning)
+}

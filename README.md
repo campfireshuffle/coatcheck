@@ -110,7 +110,7 @@ calls one of them; run `coatcheck --help` for the list.
 in a dotfiles repo. Only a change you make rewrites it. Edit it by hand or pull
 it with git and the running daemon applies it at once. If the edit doesn't
 load, or the file goes missing, CoatCheck keeps running the last good config
-and shows why, and refuses changes until you restore it. A sign-in is deleted
+and shows why; the UI and the CLI refuse changes until you restore it. A sign-in is deleted
 only by signing out, removing its server, or changing the server's URL to
 another origin (a token works only where it was issued), so undoing a hand
 edit brings it back. Sign-ins live apart, one file per server in `~/.local/state/coatcheck/sessions`, which
