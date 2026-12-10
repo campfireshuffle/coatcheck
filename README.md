@@ -75,8 +75,11 @@ replaces its profiles.
 
 In the UI, choose a profile in the sidebar to see its servers. Drop a row on
 a profile to add it there, or hold Option to move it out of the one you are
-in. Profiles in a row's menu does the same by keyboard. Deleting a profile
-keeps its servers.
+in. Profiles in a row's menu does the same by keyboard. Tick rows (Shift-click
+for a range) to change several at once: drag them together, or use the bar
+below the list to set their profiles, sign out or delete. Deleting a profile
+keeps its servers. Drag the sidebar's edge to resize it; the button beside the
+title hides it.
 
 To use two accounts on the same MCP server, duplicate it and sign in to the
 copy: Duplicate in the UI, or `coatcheck server duplicate --server linear`.

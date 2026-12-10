@@ -259,20 +259,29 @@ the daemon's message.
 ┌───────────────┬──────────────────────────────────────┐
 │ All servers   │ work                        + Server │
 │ No profile    │ ┌──────────────────────────────────┐ │
-│ Profiles   +  │ │ linear     ● ready       ⧉  ⋯   │ │
-│ 💼 work    ⋯  │ │ sentry     [Sign in]     ⧉  ⋯   │ │
-│ 🏡 home    ⋯  │ └──────────────────────────────────┘ │
+│ Profiles   +  │ │ ☑ linear   ● ready       ⧉  ⋯   │ │
+│ 💼 work  2 ⋯  │ │ ☐ sentry   [Sign in]     ⧉  ⋯   │ │
+│ 🏡 home  1 ⋯  │ └──────────────────────────────────┘ │
+│               │  [1 selected  Profiles  Delete  ×]   │
 │ Settings      │                                      │
 └───────────────┴──────────────────────────────────────┘
+        ↔ drag to resize (width kept); the trigger hides the sidebar
 ```
 
 The sidebar chooses what the list shows: every server, those in no profile,
 or one profile's. A profile's menu (right-click or ⋯) renames it, sets its
-icon or deletes it. On a phone the sidebar is a sheet. The list is one table
-sorted by name or status. A row's menu edits the server, ticks its profiles,
-duplicates it, signs it out or deletes it. Dropping a row (`@dnd-kit/react`)
-on a profile adds it there; holding Option moves it out of the chosen
-profile. Changes show at once and the request follows. Deleting a server,
+icon or deletes it. On a desktop the sidebar and the list are two
+`react-resizable-panels` panels; the layout is saved in `localStorage` after a
+drag, and the trigger collapses the sidebar for the visit. On a phone the
+sidebar is a sheet. The list is one TanStack Table sorted by name or status,
+with a checkbox column for selection (select all, Shift for a range). A row's
+menu edits the server, ticks its profiles, duplicates it, signs it out or
+deletes it. While rows are selected a bar below the list does the same to all
+of them: Profiles, Sign out, Delete. Dropping a row (`@dnd-kit/react`) on a
+profile adds it there, and a selected row carries the whole selection;
+holding Option moves them out of the chosen profile. Drags start from a mouse
+or pen only; on touch, selection and the bar do the same. Each server change
+is its own admin call, sent one after another. Changes show at once and the request follows. Deleting a server,
 signing out and deleting a profile are undoable for a few seconds before the
 request is sent. Settings show the address, the config and state paths, the
 admin MCP endpoint and Copy MCP JSON, which is what `coatcheck export` prints.
