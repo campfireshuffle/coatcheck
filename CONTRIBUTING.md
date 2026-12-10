@@ -182,8 +182,10 @@ no sideways scrolling at 390 px, no `transition: all`, no dialog scale or
 movement under reduced motion. It also checks behaviour on a mocked
 `/v1/status`: the sidebar (a sheet on a phone) and what each item lists, the
 row menu and its Profiles ticks by keyboard with the count changing before
-the daemon answers, a profile's menu from ⋯ and from a right-click, real
-pointer drags onto a profile that add it and, with Option, move it,
+the daemon answers, two quick ticks that both land, focus back on the sheet's
+trigger when it closes, a profile's menu from ⋯ and from a right-click, real
+pointer drags from mid-row onto a profile that add it and, with Option, move
+it, with the lifted card under the pointer,
 Duplicate, the profile picker in the dialog, the single icon control (and
 Icon opening its picker), Settings, the taken-name stop, the origin-change
 warning, undoable deletes of servers and profiles, field-specific save
@@ -205,7 +207,7 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 46 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 49 broken
 variants from `git archive HEAD` and requires each to fail on its own property. It
 runs five at a time on ports 17991–17995 (about ten minutes).
 
@@ -215,7 +217,9 @@ Proves the list moves smoothly. Against an in-memory API with a profile of
 over forty servers, Chrome drives every interaction from inside the page:
 choosing sidebar items, sort, dialog open and close, add row, delete and
 Undo, a sign-in state change, taking a server out of the chosen profile,
-and the first load. For each it collects layout-shift
+and a page load. The load is measured on a reload after one warm-up load,
+so it times the page, not Chrome compiling the bundle for the first time.
+For each it collects layout-shift
 and long-animation-frame entries, frame intervals and every style that changes
 from frame to frame, while recording a 60 fps screencast. Then the system
 switches to dark and back. It fails on any layout shift, any frame over 50 ms,
@@ -229,9 +233,10 @@ verification/motion/run.sh 18581 [--keep DIR]
 
 Needs the Web UI check's agent-browser and Chrome, and ffmpeg. `--keep DIR`
 saves the screencast, its frames and the measurements.
-`verification/motion/run.sh --doctor 18581` builds six janky variants (rows
+`verification/motion/run.sh --doctor 18581` builds seven janky variants (rows
 that animate their height or blur in, a list rebuilt on each choice, a status that
-grows the row when signing in, a slow highlight, a theme switch that fades) and
+grows the row when signing in, a slow highlight, a theme switch that fades, a
+load that blocks the page for 120 ms) and
 requires each to fail on its own assertion while the
 product passes. Cases run one at a time, since frame timing is what they measure
 (about two minutes).
