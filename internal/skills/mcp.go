@@ -24,7 +24,10 @@ func (s *Set) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.Serv
 func (s *Set) serve() error {
 	caps := &mcp.ServerCapabilities{Resources: &mcp.ResourceCapabilities{}}
 	caps.AddExtension(Extension, map[string]any{}) // directoryRead defaults to false
-	server := mcp.NewServer(&mcp.Implementation{Name: "coatcheck", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+	server := mcp.NewServer(&mcp.Implementation{Name: "coatcheck", Version: "1"}, &mcp.ServerOptions{
+		Capabilities: caps,
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.TTLMs, c.CacheScope = ttlMs, "private" },
+	})
 	if err := s.AddTo(server); err != nil {
 		return err
 	}

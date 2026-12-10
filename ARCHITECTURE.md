@@ -240,6 +240,9 @@ handler, as for the admin MCP; nothing is proxied.
 - Hidden files are skipped. Skills with symlinks, over 512 files or over 16 MiB
   are skipped.
 - Folder servers expose no tools and need no sign-in.
+- Every result with cache hints, such as `resources/read` and `skills/list`,
+  says `ttlMs: 60000` and `cacheScope: private`: the snapshot changes only on
+  a reload.
 
 ## The admin MCP
 

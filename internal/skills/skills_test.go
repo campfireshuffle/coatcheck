@@ -236,6 +236,21 @@ func TestSaysWhichSkillsItSkipped(t *testing.T) {
 	}
 }
 
+// Folder resources change only on a reload, so clients may cache them privately.
+func TestFolderResourcesCarryCacheHints(t *testing.T) {
+	set, err := Load(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := rpc(t, set, "resources/list", nil)
+	read, _ := rpc(t, set, "resources/read", map[string]string{"uri": "skill://code-review/SKILL.md"})
+	for name, res := range map[string]map[string]any{"resources/list": listed, "resources/read": read} {
+		if res["ttlMs"] != float64(ttlMs) || res["cacheScope"] != "private" {
+			t.Errorf("%s ttlMs=%v cacheScope=%v, want %d private", name, res["ttlMs"], res["cacheScope"], ttlMs)
+		}
+	}
+}
+
 func TestProtocol(t *testing.T) {
 	set, err := Load(fixture(t))
 	if err != nil {
