@@ -362,8 +362,10 @@ icons. Sign out turns off rather than leaving, so the bar keeps its width. Dropp
 profile adds it there, and a selected row carries the whole selection, itself first;
 holding Option moves them out of the chosen profile. Drags start from a mouse
 or pen only; on touch, selection and the bar do the same. Profile changes are
-one admin call per server, sent one after another. Changes show at once and
-the request follows. Deleting a server, signing out and deleting a profile are
+one admin call per server, sent one after another. Every change is a TanStack
+Query mutation: it cancels status reads in flight and shows its result at once,
+the status poll holds while any change is pending, and the last one to finish
+reads the status again. Deleting a server, signing out and deleting a profile are
 undoable until their toast closes. Sonner's timer is the undo window: it pauses
 while the toast is hovered or focused and while the tab is hidden. Sonner
 resumes it only when a pointer leaves, so focus leaving the toast after ⌥T

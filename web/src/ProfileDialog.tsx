@@ -20,7 +20,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Spinner } from '@/components/ui/spinner'
 import { profileDialog, saveKey, touch, useEditing, type ProfileRequest } from '@/dialogs'
 import { noAutofill, ProfileIcon } from '@/shared'
-import { queryClient, refreshStatus } from '@/store'
 
 // The picker's code loads with the dialog, not with the page.
 const loadPicker = () => import('@/components/ui/emoji-picker')
@@ -51,11 +50,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
 
   const save = useMutation({
     mutationKey: saveKey(request.profile),
-    mutationFn: async (next: string) => {
-      await api.setProfile(editing?.id, !editing || next !== editing.name ? { icon, name: next } : { icon })
-      await refreshStatus()
-      return queryClient.getQueryData<Status>(['status'])?.profiles.find((p) => p.name === next)
-    },
+    mutationFn: (next: string) => api.setProfile(editing?.id, !editing || next !== editing.name ? { icon, name: next } : { icon }),
     onSuccess: (_, next) => {
       profileDialog.close()
       toast.success(editing ? `Saved ${next}` : `Created ${next}`)

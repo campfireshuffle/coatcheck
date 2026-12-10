@@ -155,6 +155,8 @@ want = {'server': IDS['sid'], 'profiles': [IDS['pid'], IDS['rid']]}
 check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'true' and tags["toast"] and len(tags["sent"]) == 1
       and tags["sent"][0].startswith("set_server ") and body(tags["sent"][0]) == want,
       f"tag-keyboard: {tags}")
+hold = json.loads(json.loads((scratch / "hold.json").read_text()))
+check(hold["shown"] and hold["saved"] and hold["ms"] >= 6000 and hold["counts"] == ['1'], f"tag-hold: a status read mid-save changed the count: {hold}")
 check(tags["duplicated"] == [f'duplicate_server {{"server":"{IDS["sid"]}"}}'], f"duplicate: sent {tags['duplicated']}")
 check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) == sorted([IDS['pid'], IDS['rid'], IDS['wid']]),
       f"tag-quick: two ticks at once sent {tags['quick']}")

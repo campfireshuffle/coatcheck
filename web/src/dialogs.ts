@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useIsMutating } from '@tanstack/react-query'
 import { toast } from '@/toast'
+import { changeKey } from '@/store'
 
 /** A phone or tablet: focusing a text field there raises a keyboard over the content. */
 export const touch = () => matchMedia('(pointer: coarse)').matches
@@ -60,7 +61,7 @@ function slot<T>() {
 }
 
 /** The key of an Edit dialog's save, so the dialog can tell its own change from one made elsewhere. */
-export const saveKey = (id: string | undefined) => ['save', id]
+export const saveKey = (id: string | undefined) => [...changeKey, 'save', id]
 
 /**
  * What an Edit dialog edits: the item as the status shows it, or as it was when the dialog opened

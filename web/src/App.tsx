@@ -1,5 +1,5 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useIsMutating, useQuery } from '@tanstack/react-query'
 import { FileWarningIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Modifier, type DragOperation } from '@dnd-kit/abstract'
@@ -8,7 +8,7 @@ import { type RowSelectionState } from '@tanstack/react-table'
 import { usePanelRef } from 'react-resizable-panels'
 import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
-import { api, ApiError, mcpJSON, type Server, type Status } from '@/api'
+import { ApiError, mcpJSON, type Server, type Status } from '@/api'
 import { AppSidebar, type Drag, type Selection } from '@/AppSidebar'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -23,7 +23,7 @@ import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
 import { SettingsDialog } from '@/SettingsDialog'
 import { CopyButton, Locked } from '@/shared'
-import { isDeleting, isRemoving, refreshStatus, tag, usePending } from '@/store'
+import { changeKey, isDeleting, isRemoving, refreshStatus, statusQuery, tag, usePending } from '@/store'
 
 const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
 /**
@@ -33,7 +33,9 @@ const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
 const transition = { ...ease, layout: { ...ease, delay: 1 / 60 } }
 
 export default function App() {
-  const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 })
+  // A read while a change is pending would undo what the change shows; the change reads it after.
+  const changing = useIsMutating({ mutationKey: changeKey }) > 0
+  const status = useQuery({ ...statusQuery, refetchInterval: 5000, staleTime: 1000, enabled: !changing })
   // A failed read never shows cached rows: they may be stale or gone.
   const data = status.isError ? undefined : status.data
   const reduced = useReducedMotion()

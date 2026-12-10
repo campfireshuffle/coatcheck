@@ -22,7 +22,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { saveKey, serverDialog, touch, useEditing, type ServerRequest } from '@/dialogs'
 import { noAutofill, ProfileIcon } from '@/shared'
-import { isDeleting, refreshStatus, usePending } from '@/store'
+import { isDeleting, usePending } from '@/store'
 
 type Kind = 'url' | 'dir'
 type Problem = { field: 'name' | 'address'; message: string } | { field: 'exists'; server: Server } | null
@@ -73,7 +73,6 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     onSuccess: () => {
       serverDialog.close()
       toast.success(editing ? `Saved ${name.trim()}` : `Added ${name}`)
-      void refreshStatus()
     },
     onError: (e) => {
       // The daemon's reason, under its field; describe() words a server that has gone.

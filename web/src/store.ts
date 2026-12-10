@@ -1,51 +1,84 @@
 import { useSyncExternalStore } from 'react'
-import { QueryClient } from '@tanstack/react-query'
+import { MutationCache, MutationObserver, QueryClient, type Mutation, type MutationObserverOptions } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
 import { api, describe, type Profile, type Server, type Status } from '@/api'
 
-export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
+/** Mutations under this key change the config. The status poll holds while one is pending. */
+export const changeKey = ['change']
 
-export const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ['status'] })
+const isChange = (m: Mutation<unknown, unknown, unknown, unknown>) => m.options.mutationKey?.[0] === changeKey[0]
 
-/** Profile changes reach the daemon one at a time, in the order they were made. */
-let saving = Promise.resolve()
-let unsaved = 0
+export const statusQuery = { queryKey: ['status'], queryFn: api.status }
+
+const readStatus = () => queryClient.fetchQuery(statusQuery).then(
+  () => undefined,
+  () => undefined,
+)
+
+/** Reads the status again, unless a change is pending: the last one to finish reads it. */
+export const refreshStatus = () => (queryClient.isMutating({ mutationKey: changeKey }) ? Promise.resolve() : readStatus())
+
+/**
+ * A change cancels status reads in flight, so none lands over its optimistic update. The last
+ * change to finish reads the status, which replaces a failed change's optimistic update.
+ */
+const settle = async (m: Mutation<unknown, unknown, unknown, unknown>) => {
+  if (isChange(m) && queryClient.isMutating({ mutationKey: changeKey }) === 1) await readStatus()
+}
+
+export const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1 } },
+  mutationCache: new MutationCache({
+    onMutate: async (_, m) => {
+      if (isChange(m)) await queryClient.cancelQueries({ queryKey: statusQuery.queryKey })
+    },
+    onSettled: (_data, _error, _variables, _context, m) => settle(m),
+  }),
+})
+
+/** Runs a change outside a component; it resolves once the change has settled. */
+export function change<T>(options: MutationObserverOptions<T, Error, void>) {
+  return new MutationObserver(queryClient, { mutationKey: changeKey, ...options }).mutate().then(
+    () => undefined,
+    () => undefined,
+  )
+}
+
+/** Shows a change in the cached status at once, before the daemon answers. */
+const optimistic = (update: (status: Status) => Status) => queryClient.setQueryData<Status>(statusQuery.queryKey, (status) => status && update(status))
 
 /** A server's name, or how many there are. */
 export const named = (servers: Pick<Server, 'name'>[]) => (servers.length === 1 ? servers[0]!.name : `${servers.length} servers`)
 
 /**
  * Changes the servers' profiles, starting from the latest ones shown, so quick changes build
- * on each other. The sidebar and the list change at once; a failed request puts them back.
- * `done` is the toast for success.
+ * on each other. The sidebar and the list change at once; the daemon gets the changes one at a
+ * time, in order. `done` is the toast for success.
  */
-export async function setProfiles(servers: Server[], change: (profiles: string[]) => string[], done: string) {
-  await queryClient.cancelQueries({ queryKey: ['status'] })
-  const shown = queryClient.getQueryData<Status>(['status'])?.servers
-  const next = new Map(servers.map((server) => [server.id, change(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)]))
-  queryClient.setQueryData<Status>(['status'], (status) =>
-    status && {
-      ...status,
-      servers: status.servers.map((s) => ({ ...s, profiles: next.get(s.id) ?? s.profiles })),
-      profiles: status.profiles.map((p) => ({
-        ...p,
-        servers: [...p.servers.filter((id) => !next.has(id)), ...[...next].filter(([, profiles]) => profiles.includes(p.id)).map(([id]) => id)],
-      })),
-    },
-  )
-  unsaved++
-  saving = saving.then(async () => {
-    try {
+export function setProfiles(servers: Server[], edit: (profiles: string[]) => string[], done: string) {
+  let next = new Map<string, string[]>()
+  return change({
+    scope: { id: 'profiles' },
+    mutationFn: async () => {
       for (const [server, profiles] of next) await api.setServer(server, { profiles })
-      toast.success(done)
-    } catch (e) {
-      toast.error(describe(e, `change the profiles of ${named(servers)}`))
-    }
+    },
+    // Changes start in order, so each builds on the ones before it.
+    onMutate: () => {
+      const shown = queryClient.getQueryData<Status>(statusQuery.queryKey)?.servers
+      next = new Map(servers.map((server) => [server.id, edit(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)]))
+      optimistic((status) => ({
+        ...status,
+        servers: status.servers.map((s) => ({ ...s, profiles: next.get(s.id) ?? s.profiles })),
+        profiles: status.profiles.map((p) => ({
+          ...p,
+          servers: [...p.servers.filter((id) => !next.has(id)), ...[...next].filter(([, profiles]) => profiles.includes(p.id)).map(([id]) => id)],
+        })),
+      }))
+    },
+    onSuccess: () => toast.success(done),
+    onError: (e) => toast.error(describe(e, `change the profiles of ${named(servers)}`)),
   })
-  await saving
-  // A status read between two saves would show the first without the second.
-  if (--unsaved === 0) await refreshStatus()
 }
 
 /** Adds the servers to `to`; with `from`, takes them out of that one too, so they move. */
@@ -55,14 +88,12 @@ export function tag(servers: Server[], to: Profile, from?: Profile) {
 }
 
 /** Adds a copy of the server in the same profiles, signed out, under the next free name. */
-export async function duplicate(server: Server) {
-  try {
-    const copy = await api.duplicateServer(server.id)
-    toast.success(`Added ${(copy as { name?: string } | undefined)?.name ?? 'a copy'}`)
-  } catch (e) {
-    toast.error(describe(e, `duplicate ${server.name}`))
-  }
-  await refreshStatus()
+export function duplicate(server: Server) {
+  return change({
+    mutationFn: () => api.duplicateServer(server.id),
+    onSuccess: (copy) => toast.success(`Added ${(copy as { name?: string } | undefined)?.name ?? 'a copy'}`),
+    onError: (e) => toast.error(describe(e, `duplicate ${server.name}`)),
+  })
 }
 
 /**
@@ -118,18 +149,33 @@ const calls = { signOut: api.signOut, remove: api.removeServer, deleteProfile: a
 
 const run = (p: Pending, keepalive = false) => Promise.all(p.targets.map((target) => calls[p.kind](target, keepalive)))
 
-async function commit(p: Pending) {
+/** What each change does to the status, shown once it is sent. */
+const effects: Record<Pending['kind'], (status: Status, targets: string[]) => Status> = {
+  remove: (status, gone) => ({
+    ...status,
+    servers: status.servers.filter((s) => !gone.includes(s.id)),
+    profiles: status.profiles.map((p) => ({ ...p, servers: p.servers.filter((id) => !gone.includes(id)) })),
+  }),
+  deleteProfile: (status, gone) => ({
+    ...status,
+    profiles: status.profiles.filter((p) => !gone.includes(p.id)),
+    servers: status.servers.map((s) => ({ ...s, profiles: s.profiles.filter((id) => !gone.includes(id)) })),
+  }),
+  signOut: (status, out) => ({ ...status, servers: status.servers.map((s) => (out.includes(s.id) ? { ...s, signedIn: false } : s)) }),
+}
+
+function commit(p: Pending) {
   if (p.sending || !pending.includes(p)) return
   p.sending = true
-  try {
-    await run(p)
-  } catch (e) {
-    toast.error(describe(e, `${words[p.kind][1]} ${p.label}`))
-  }
-  // Some requests may have gone through before one failed.
-  await refreshStatus()
-  pending = pending.filter((q) => q !== p)
-  emit()
+  return change({
+    mutationFn: () => run(p),
+    onMutate: () => optimistic((status) => effects[p.kind](status, p.targets)),
+    onError: (e) => toast.error(describe(e, `${words[p.kind][1]} ${p.label}`)),
+    onSettled: () => {
+      pending = pending.filter((q) => q !== p)
+      emit()
+    },
+  })
 }
 
 /**

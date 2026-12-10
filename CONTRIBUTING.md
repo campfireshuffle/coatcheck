@@ -199,7 +199,8 @@ no sideways scrolling at 390 px, no `transition: all`, no dialog scale or
 movement under reduced motion. It also checks behaviour against an admin MCP mocked inside the page
 (`mock-mcp.js`, whose status comes from a fixture): the sidebar (a sheet on a phone) and what each item lists, the
 row menu and its Profiles ticks by keyboard with the count changing before
-the daemon answers, two quick ticks that both land, focus back on the sheet's
+the daemon answers and staying through a status poll during a slow save, two
+quick ticks that both land, focus back on the sheet's
 trigger when it closes, a profile's menu from ⋯ and from a right-click, real
 pointer drags from mid-row onto a profile that add it and, with Option, move
 it, with the lifted card under the pointer, a drag of two selected rows that

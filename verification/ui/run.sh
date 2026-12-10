@@ -190,6 +190,9 @@ for mode in normal reduced; do
     ab eval --stdin < "$checks/check-tags.js" > "$scratch/tags.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-hold.js" > "$scratch/hold.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-select.js" > "$scratch/select.json"
     # Real pointer drags of relay: onto research adds the tag; from work with ⌥ held moves it;
     # with demo selected too, both go.
