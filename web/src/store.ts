@@ -158,6 +158,18 @@ export function defer(kind: Pending['kind'], targets: string[], label: string) {
   emit()
 }
 
+/** Takes the server out of a sign-out still in its undo window, as Undo does, so a new sign-in survives it. */
+export function keepSignedIn(server: string) {
+  for (const p of pending) {
+    if (p.kind !== 'signOut' || p.sending || !p.targets.includes(server)) continue
+    p.targets = p.targets.filter((target) => target !== server)
+    if (p.targets.length > 0) continue
+    pending = pending.filter((q) => q !== p)
+    toast.dismiss(toastId(p))
+  }
+  emit()
+}
+
 // A closing tab still sends what it owes.
 window.addEventListener('pagehide', () => {
   pending.filter((p) => !p.sending).forEach((p) => void run(p, true).catch(() => {}))

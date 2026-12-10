@@ -8,7 +8,7 @@ import { api, describe, mcpJSON, SignInFailed, type Profile, type Server } from 
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { isSigningOut, refreshStatus, usePending } from '@/store'
+import { isSigningOut, keepSignedIn, refreshStatus, usePending } from '@/store'
 
 /** Whether the config file fails to load: no control offers a change to it. */
 export const Locked = createContext(false)
@@ -111,7 +111,13 @@ export function useSignIn(server: Server) {
       }),
     onSettled: refreshStatus,
   })
-  return { waiting, start: () => mutation.mutate() }
+  return {
+    waiting,
+    start: () => {
+      keepSignedIn(server.id)
+      mutation.mutate()
+    },
+  }
 }
 
 export type Shown = 'available' | 'signedIn' | 'signedOut' | 'unavailable'
