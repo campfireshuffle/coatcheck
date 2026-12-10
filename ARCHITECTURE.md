@@ -298,6 +298,31 @@ the admin MCP endpoint. While `status` has a `configError`, a banner above the l
 shows it and every control that would change the config is off; copying,
 signing in and signing out still work, since they never write it.
 
+## Libraries
+
+Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
+sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
+(proxying), Kong (flags), `gopkg.in/yaml.v3` (frontmatter) and gjson/sjson
+(`export --file`). What stays ours, and why:
+
+- **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
+  through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
+  adds it to refresh requests only.
+- **The proxy's policy** (`internal/proxy`). `ReverseProxy` moves the bytes;
+  ours picks the target, adds the server's token and turns a missing sign-in
+  into a 503. `oauth2.Transport` has no per-request token source or error mapping.
+- **The sign-in probe** (`probe` in `internal/auth`). It reads the first answer
+  to a bare `initialize`, including a 401 challenge that the SDK client would
+  hide by starting its own flow.
+- **Skill rules** (`internal/skills`). The `skills-ref` and SEP-2640 rules have
+  no Go library; YAML parsing is yaml.v3's.
+- **Locks.** `Server.commit` orders config changes and reloads; `Server.mu`
+  guards the running config and its maps; `signInsMu` the running sign-ins.
+  In `auth`, `Manager.mu` guards the accounts, each account's lock orders its
+  file writes against a sign-out, and `savingSource.mu` saves one refresh at
+  a time. The vault's lock reads the Keychain key once but retries after a
+  failure, which `sync.Once` cannot. The activity log's guards its ring.
+
 ## Not done on purpose
 
 - **No merging.** Each endpoint is one upstream server. Combining servers or

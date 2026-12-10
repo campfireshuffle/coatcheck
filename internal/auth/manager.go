@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -547,8 +548,7 @@ func failure(err error, failed string) error {
 // trail remembers a sign-in's last failed request, without its query.
 type trail struct {
 	base http.RoundTripper
-	mu   sync.Mutex
-	last string
+	last atomic.Pointer[string]
 }
 
 func (t *trail) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -565,16 +565,15 @@ func (t *trail) RoundTrip(req *http.Request) (*http.Response, error) {
 	default:
 		what += fmt.Sprintf(": HTTP %d", resp.StatusCode)
 	}
-	t.mu.Lock()
-	t.last = what
-	t.mu.Unlock()
+	t.last.Store(&what)
 	return resp, err
 }
 
 func (t *trail) failed() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.last
+	if last := t.last.Load(); last != nil {
+		return *last
+	}
+	return ""
 }
 
 // refreshing persists refreshed tokens so restarts keep the newest refresh
