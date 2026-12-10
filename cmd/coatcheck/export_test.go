@@ -346,3 +346,32 @@ func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 		t.Errorf("reported changes that were not written:\n%s", out)
 	}
 }
+
+// Overwrite keeps an entry that already says what export would write.
+func TestExportOverwriteKeepsCurrentEntries(t *testing.T) {
+	cfg := exportConfig(t)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	writeJSON(t, file, `{"theme": 1, "mcpServers": {"linear": `+entry(cfg, "linear")+`}}`, 0o600)
+	if out, err := runExport(t, "--file", file, "--overwrite", "-p", "work"); err != nil || out != "removed theme (top-level key)\n" {
+		t.Fatalf("overwrite = %v %q", err, out)
+	}
+	if servers, top := parsed(t, file); len(top) != 1 || len(servers) != 1 || servers["linear"] == nil {
+		t.Errorf("overwritten file: %v", top)
+	}
+}
+
+// Names are keys, never paths: dots, digits and wildcards in a name edit only that entry.
+func TestExportOddNames(t *testing.T) {
+	cfg := exportConfig(t)
+	stale := strings.Replace(cfg.Endpoint(cfg.Server("alpha")), "alpha-", "gone-", 1)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	writeJSON(t, file, `{"mcpServers": {"0": {"command": "x"}, "a.b": {"url": "`+stale+`"}, "*": {"command": "y"}, "\u006cinear": {"command": "z"}}}`, 0o600)
+	out, err := runExport(t, "-f", file, "-p", "work")
+	if err != nil || out != "removed a.b\nreplaced linear (not CoatCheck's)\n" {
+		t.Fatalf("export = %v %q", err, out)
+	}
+	raw, _ := os.ReadFile(file)
+	if servers, _ := parsed(t, file); len(servers) != 3 || servers["0"] == nil || servers["*"] == nil || strings.Count(string(raw), `inear": {`) != 1 {
+		t.Errorf("file:\n%s", raw)
+	}
+}

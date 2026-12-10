@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/campfireshuffle/coatcheck/internal/server"
 )
@@ -45,7 +47,8 @@ func (c exportCmd) Run(d *admin) error {
 	}
 	slices.SortFunc(servers, func(a, b member) int { return strings.Compare(a.name, b.name) })
 	if c.File == "" {
-		_, err := os.Stdout.Write(document([]member{{"mcpServers", object(servers)}}))
+		doc, _ := merge([]byte(`{"mcpServers": {}}`), nil, servers, "", false)
+		_, err := os.Stdout.Write(document(doc))
 		return err
 	}
 	return exportFile(c.File, "http://"+d.listen+"/v1/mcp/", servers, c.Overwrite, c.DryRun)
@@ -80,20 +83,20 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 			return fmt.Errorf("%s: mcpServers: %w; left it unchanged", path, err)
 		}
 	}
-	merged, changes := merge(existing, servers, base, overwrite)
+	var dropped []change
 	if overwrite {
 		for _, m := range top {
 			if m.name != "mcpServers" {
-				changes = append(changes, change{"remove", m.name, " (top-level key)"})
+				dropped = append(dropped, change{"remove", m.name, " (top-level key)"})
+				raw, _ = sjson.DeleteBytes(raw, gjson.Escape(m.name)) // the key was just read from raw
 			}
 		}
-		top = nil
 	}
-	if at >= 0 && !overwrite {
-		top[at].value = object(merged)
-	} else {
-		top = append(top, member{"mcpServers", object(merged)})
+	if at < 0 {
+		raw = setRaw(raw, "mcpServers", []byte("{}"))
 	}
+	raw, changes := merge(raw, existing, servers, base, overwrite)
+	changes = append(changes, dropped...)
 	if len(changes) == 0 {
 		fmt.Println("no changes")
 		return nil
@@ -105,7 +108,7 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 		return nil
 	}
 	// Report changes only once they are on disk.
-	if err := replace(target, mode, document(top)); err != nil {
+	if err := replace(target, mode, document(raw)); err != nil {
 		return err
 	}
 	for _, c := range changes {
@@ -115,39 +118,48 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 	return nil
 }
 
-// merge keeps existing entries in place and appends new ones in order.
-func merge(existing, servers []member, base string, overwrite bool) ([]member, []change) {
+// merge edits doc's mcpServers: existing entries keep their place and new
+// ones follow in order.
+func merge(doc []byte, existing, servers []member, base string, overwrite bool) ([]byte, []change) {
 	want := map[string]json.RawMessage{}
 	for _, s := range servers {
 		want[s.name] = s.value
 	}
-	var out []member
 	var changes []change
 	done := map[string]bool{}
 	for _, m := range existing {
 		value, exported := want[m.name]
+		key := "mcpServers." + gjson.Escape(m.name)
 		switch {
 		case exported && sameJSON(m.value, value):
 		case exported && owned(m.value, base):
 			changes = append(changes, change{"update", m.name, ""})
-			m.value = value
+			doc = setRaw(doc, key, value)
 		case exported:
 			changes = append(changes, change{"replace", m.name, " (not CoatCheck's)"})
-			m.value = value
+			doc = setRaw(doc, key, value)
 		case overwrite || owned(m.value, base):
 			changes = append(changes, change{"remove", m.name, ""})
-			continue
+			doc, _ = sjson.DeleteBytes(doc, key) // the key was just read from doc
 		}
 		done[m.name] = true
-		out = append(out, m)
 	}
 	for _, s := range servers {
 		if !done[s.name] {
 			changes = append(changes, change{"add", s.name, ""})
-			out = append(out, s)
+			doc = setRaw(doc, "mcpServers."+gjson.Escape(s.name), s.value)
 		}
 	}
-	return out, changes
+	return doc, changes
+}
+
+// setRaw sets the value at a key path that exists or whose parent object does.
+func setRaw(doc []byte, key string, value []byte) []byte {
+	if len(bytes.TrimSpace(doc)) == 0 {
+		doc = []byte("{}")
+	}
+	doc, _ = sjson.SetRawBytes(doc, key, value) // doc is a valid object
+	return doc
 }
 
 func owned(value json.RawMessage, base string) bool {
@@ -215,57 +227,30 @@ func members(raw []byte) ([]member, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+	if !gjson.ValidBytes(raw) {
+		return nil, errors.New("invalid JSON")
+	}
+	object := gjson.ParseBytes(raw)
+	if !object.IsObject() {
 		return nil, errors.New("not a JSON object")
 	}
 	var out []member
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return nil, fmt.Errorf("invalid JSON: %w", err)
+	var err error
+	object.ForEach(func(key, value gjson.Result) bool {
+		if slices.ContainsFunc(out, func(m member) bool { return m.name == key.String() }) {
+			err = fmt.Errorf("key %q appears twice", key.String())
+			return false
 		}
-		name := t.(string)
-		if slices.ContainsFunc(out, func(m member) bool { return m.name == name }) {
-			return nil, fmt.Errorf("key %q appears twice", name)
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return nil, fmt.Errorf("invalid JSON: %w", err)
-		}
-		out = append(out, member{name, value})
-	}
-	if _, err := dec.Token(); err != nil {
-		return nil, fmt.Errorf("invalid JSON: %w", err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("invalid JSON: data after the object")
-	}
-	return out, nil
+		out = append(out, member{key.String(), json.RawMessage(value.Raw)})
+		return true
+	})
+	return out, err
 }
 
-// object writes members compactly; document indents the result.
-func object(ms []member) json.RawMessage {
+// document is JSON as a file: 2-space indent and a trailing newline.
+func document(raw []byte) []byte {
 	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, m := range ms {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		enc.Encode(m.name) // a string always encodes
-		b.WriteByte(':')
-		b.Write(m.value)
-	}
-	b.WriteByte('}')
-	return b.Bytes()
-}
-
-// document is an object as a file: 2-space indent and a trailing newline.
-func document(ms []member) []byte {
-	var b bytes.Buffer
-	json.Indent(&b, object(ms), "", "  ") // object is valid JSON
+	json.Indent(&b, raw, "", "  ") // raw is valid JSON
 	b.WriteByte('\n')
 	return b.Bytes()
 }
