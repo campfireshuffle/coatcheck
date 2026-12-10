@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react'
+import { use, type ReactNode } from 'react'
 import { useDroppable } from '@dnd-kit/react'
 import { CircleDashedIcon, CopyIcon, LayersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SettingsIcon, Trash2Icon } from 'lucide-react'
 
@@ -22,7 +22,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { profileDialog, settingsDialog } from '@/dialogs'
-import { copyMCP, ProfileIcon } from '@/shared'
+import { copyMCP, Locked, ProfileIcon } from '@/shared'
 import { defer } from '@/store'
 
 /** What the list shows: every server, those in no profile, or one profile's. */
@@ -81,7 +81,7 @@ export function AppSidebar({
         <SidebarGroup>
           <div className="flex items-center justify-between pr-0">
             <SidebarGroupLabel>Profiles</SidebarGroupLabel>
-            <Button variant="ghost" size="icon" aria-label="New profile" className="text-muted-foreground" onClick={() => {
+            <Button variant="ghost" size="icon" aria-label="New profile" className="text-muted-foreground" disabled={use(Locked)} onClick={() => {
                 setOpenMobile(false)
                 profileDialog.open({})
               }}
@@ -159,20 +159,21 @@ function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Pr
   )
 }
 
-type MenuItem = (props: { onSelect: () => void; variant?: 'destructive'; children: ReactNode }) => ReactNode
+type MenuItem = (props: { onSelect: () => void; variant?: 'destructive'; disabled?: boolean; children: ReactNode }) => ReactNode
 
 /** Edit…, Copy MCP JSON and Delete, in either menu. */
 function ProfileActions({ profile, servers, Item, Separator }: { profile: Profile; servers: Server[]; Item: MenuItem; Separator: (props: object) => ReactNode }) {
+  const locked = use(Locked)
   return (
     <>
-      <Item onSelect={() => profileDialog.open({ profile: profile.id })}>
+      <Item disabled={locked} onSelect={() => profileDialog.open({ profile: profile.id })}>
         <PencilIcon aria-hidden /> Edit…
       </Item>
       <Item onSelect={() => void copyMCP(servers)}>
         <CopyIcon aria-hidden /> Copy MCP JSON
       </Item>
       <Separator />
-      <Item variant="destructive" onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>
+      <Item variant="destructive" disabled={locked} onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>
         <Trash2Icon aria-hidden /> Delete
       </Item>
     </>

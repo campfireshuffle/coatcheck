@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { useState } from 'react'
+import { createContext, useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
@@ -9,6 +9,9 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isSigningOut, refreshStatus, usePending } from '@/store'
+
+/** Whether the config file fails to load: no control offers a change to it. */
+export const Locked = createContext(false)
 
 /** The upstream host or folder, without ever throwing on odd input. */
 export function source(server: Server) {

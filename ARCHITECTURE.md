@@ -293,7 +293,9 @@ and the list is read again whether or not they all succeed. Copy MCP JSON (the
 header's ⋯, a profile's menu, the bar) builds the JSON `coatcheck export`
 prints from the status the page already has, for the servers in view, in the
 profile, or selected. Settings show the address, the config and state paths and
-the admin MCP endpoint.
+the admin MCP endpoint. While `status` has a `configError`, a banner above the list
+shows it and every control that would change the config is off; copying,
+signing in and signing out still work, since they never write it.
 
 ## Not done on purpose
 

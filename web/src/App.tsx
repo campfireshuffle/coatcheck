@@ -1,6 +1,6 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { CopyIcon, MoreHorizontalIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
+import { CopyIcon, FileWarningIcon, MoreHorizontalIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Modifier, type DragOperation } from '@dnd-kit/abstract'
 import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
@@ -10,6 +10,7 @@ import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
 import { api, ApiError, type Server, type Status } from '@/api'
 import { AppSidebar, type Drag, type Selection } from '@/AppSidebar'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -22,7 +23,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
 import { SettingsDialog } from '@/SettingsDialog'
-import { copyMCP } from '@/shared'
+import { copyMCP, Locked } from '@/shared'
 import { isDeleting, isRemoving, refreshStatus, tag, usePending } from '@/store'
 
 const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
@@ -156,6 +157,7 @@ function Workspace({ status }: { status: Status }) {
   const chosen = useMemo(() => listed.filter((s) => picked[s.id]), [listed, picked])
   const [drag, setDrag] = useState<Drag>({})
   const alt = useAltKey()
+  const locked = status.configError !== ''
 
   return (
     <DragDropProvider
@@ -178,6 +180,7 @@ function Workspace({ status }: { status: Status }) {
         if (changed.length > 0) void tag(changed, to, from)
       }}
     >
+      <Locked value={locked}>
       <Shell
         sidebar={
           <AppSidebar
@@ -210,12 +213,13 @@ function Workspace({ status }: { status: Status }) {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button aria-label="Add server" onClick={() => serverDialog.open({ profiles: profile ? [profile.id] : [] })}>
+          <Button aria-label="Add server" disabled={locked} onClick={() => serverDialog.open({ profiles: profile ? [profile.id] : [] })}>
             <PlusIcon aria-hidden />
             Server
           </Button>
         </header>
         <div className="min-w-0 flex-1 px-3 pb-6 md:px-6">
+          {status.configError && <ConfigError message={status.configError} />}
           <GridBoundary>
             <Grid
               servers={listed}
@@ -240,8 +244,20 @@ function Workspace({ status }: { status: Status }) {
         </div>
       </SidebarInset>
       </Shell>
+      </Locked>
       <DragOverlay dropAnimation={null}>{drag.servers && <Lifted servers={drag.servers} />}</DragOverlay>
     </DragDropProvider>
+  )
+}
+
+/** The running config stays; changes wait until the file loads again. */
+function ConfigError({ message }: { message: string }) {
+  return (
+    <Alert role="status" className="mb-4" data-config-error>
+      <FileWarningIcon aria-hidden />
+      <AlertTitle>Changes are off until the config loads</AlertTitle>
+      <AlertDescription className="break-words">{message}</AlertDescription>
+    </Alert>
   )
 }
 

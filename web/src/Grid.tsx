@@ -46,7 +46,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
-import { copyMCP, copyText, CopyButton, shownOf, source, StatusCell, useShown } from '@/shared'
+import { copyMCP, copyText, CopyButton, Locked, shownOf, source, StatusCell, useShown } from '@/shared'
 import { defer, duplicate, named, setProfiles } from '@/store'
 
 /**
@@ -224,6 +224,7 @@ export function Lifted({ servers }: { servers: Server[] }) {
 export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; profiles: Profile[]; clear: () => void }) {
   const signedIn = servers.filter((s) => shownOf(s) === 'signedIn')
   const label = named(servers)
+  const locked = use(Locked)
   const toggle = (p: Profile, on: boolean) =>
     setProfiles(
       servers,
@@ -243,7 +244,7 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
       <Separator orientation="vertical" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" disabled={profiles.length === 0} aria-label="Profiles">
+          <Button variant="ghost" disabled={locked || profiles.length === 0} aria-label="Profiles">
             <TagsIcon aria-hidden />
             <span className="max-sm:sr-only">Profiles</span>
           </Button>
@@ -278,6 +279,7 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
       <Button
         variant="ghost"
         aria-label="Delete"
+        disabled={locked}
         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={() => {
           defer('remove', servers.map((s) => s.id), label)
@@ -300,7 +302,7 @@ type Flex = ReturnType<typeof useTable<typeof features, Server>>['FlexRender']
 /** A server row: one height whatever it shows, so a changing status never moves a neighbour. It can be dragged onto a profile. */
 function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex: Flex }) {
   const server = row.original
-  const drag = useDraggable({ id: server.id, data: { server } })
+  const drag = useDraggable({ id: server.id, data: { server }, disabled: use(Locked) })
   return (
     <MotionRow
       {...useRowMotion()}
@@ -334,6 +336,7 @@ function NameCell({ server }: { server: Server }) {
 
 function RowActions({ server }: { server: Server }) {
   const profiles = use(Profiles)
+  const locked = use(Locked)
   const shown = useShown(server)
   const toggle = (p: Profile, on: boolean) =>
     setProfiles(
@@ -356,11 +359,11 @@ function RowActions({ server }: { server: Server }) {
           <DropdownMenuItem className="sm:hidden" onSelect={() => void copyText(server.endpoint, `${server.name} URL`)} disabled={!server.endpoint}>
             <CopyIcon aria-hidden /> Copy URL
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => serverDialog.open({ server: server.id, profiles: server.profiles })}>
+          <DropdownMenuItem disabled={locked} onSelect={() => serverDialog.open({ server: server.id, profiles: server.profiles })}>
             <PencilIcon aria-hidden /> Edit
           </DropdownMenuItem>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={profiles.length === 0}>
+            <DropdownMenuSubTrigger disabled={locked || profiles.length === 0}>
               <TagsIcon aria-hidden /> Profiles
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="min-w-40">
@@ -377,7 +380,7 @@ function RowActions({ server }: { server: Server }) {
               ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          <DropdownMenuItem onSelect={() => duplicate(server)}>
+          <DropdownMenuItem disabled={locked} onSelect={() => duplicate(server)}>
             <CopyPlusIcon aria-hidden /> Duplicate
           </DropdownMenuItem>
           {shown === 'signedIn' && (
@@ -386,7 +389,7 @@ function RowActions({ server }: { server: Server }) {
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => defer('remove', [server.id], server.name)}>
+          <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => defer('remove', [server.id], server.name)}>
             <Trash2Icon aria-hidden /> Delete server
           </DropdownMenuItem>
         </DropdownMenuContent>

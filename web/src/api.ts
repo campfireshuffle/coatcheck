@@ -28,7 +28,8 @@ export type SignInError = { cause: string; detail: string }
 /** A tag: the IDs of the servers in it. */
 export type Profile = { id: string; name: string; icon: string; servers: string[] }
 
-export type Status = { listen: string; config: string; state: string; profiles: Profile[]; servers: Server[] }
+/** configError: why the config file does not load; the daemon refuses changes to it until it does. */
+export type Status = { listen: string; config: string; configError: string; state: string; profiles: Profile[]; servers: Server[] }
 
 /**
  * offline: nothing answered. refused: the daemon turned the request away (an HTTP or
@@ -139,7 +140,7 @@ export function parseStatus(raw: unknown): Status {
         ]
       : [],
   )
-  return { listen: text(raw.listen), config: text(raw.config), state: text(raw.state), profiles, servers }
+  return { listen: text(raw.listen), config: text(raw.config), configError: text(raw.configError), state: text(raw.state), profiles, servers }
 }
 
 /** Fields left out keep what the server has; `profiles` replaces its profiles. */
