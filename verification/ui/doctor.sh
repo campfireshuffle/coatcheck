@@ -20,7 +20,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
-    emoji-focus server-error server-empty edit-focus edit-gone edit-add profile-gone undo-hover bar-sign-out-hide \
+    emoji-focus server-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-hide \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
@@ -280,13 +280,11 @@ elif case == 'edit-focus':
     # Edit opens on the first field, the name.
     mutate('ServerDialog.tsx', 'if (e.defaultPrevented || !request?.server) return', 'if (e.defaultPrevented || request) return')
 elif case == 'edit-gone':
-    # The dialog stays open on a server that has gone.
-    mutate('ServerDialog.tsx', 'if (!changed || save.isPending', 'if (changed || !changed || save.isPending')
+    # An Edit dialog stays open on a server or profile that has gone or been renamed.
+    mutate('dialogs.ts', 'if (!changed || saving', 'if (changed || !changed || saving')
 elif case == 'edit-add':
     # The form follows the live status, so a server gone elsewhere turns it into Add.
-    mutate('ServerDialog.tsx', 'const editing = current ?? opened', 'const editing = current ?? (opened && undefined)')
-elif case == 'profile-gone':
-    mutate('ProfileDialog.tsx', 'if (!changed || save.isPending', 'if (changed || !changed || save.isPending')
+    mutate('dialogs.ts', 'return current ?? opened', 'return current ?? (opened && undefined)')
 elif case == 'undo-hover':
     # The undo window runs on its own timer, whatever Sonner's toast does.
     mutate('store.ts', '  emit()\n}\n\n// A closing tab', '  window.setTimeout(() => void commit(p), UNDO_MS)\n  emit()\n}\n\n// A closing tab')
@@ -437,7 +435,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != sidebar-expanded ]] || property=header
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
-    case $case_name in emoji-focus|server-error|server-empty|edit-focus|edit-gone|profile-gone|undo-hover|bar-sign-out-hide|delete-focus|status-sort|drag-dim|empty-copy|source)
+    case $case_name in emoji-focus|server-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-hide|delete-focus|status-sort|drag-dim|empty-copy|source)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
