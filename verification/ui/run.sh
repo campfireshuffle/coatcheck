@@ -25,7 +25,6 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 start=$SECONDS
 source_root=${COATCHECK_UI_SOURCE:-$root}
-node --experimental-strip-types "$checks/check-api.mjs" "$source_root"
 # Build a snapshot: neither Vite's output cleanup nor Go module updates touch the checkout.
 mkdir "$scratch/source"
 cp -R "$source_root/cmd" "$source_root/internal" "$scratch/source/"
@@ -39,6 +38,7 @@ mkdir "$scratch/source/web/dist"
 touch "$scratch/source/web/dist/.gitkeep"
 if [[ ! -d $root/web/node_modules ]]; then (cd "$root/web" && pnpm install --frozen-lockfile); fi
 ln -s "$root/web/node_modules" "$scratch/source/web/node_modules"
+node --experimental-strip-types "$checks/check-api.mjs" "$scratch/source"
 # The linked packages are run directly: pnpm here would relink them to this scratch folder.
 (cd "$scratch/source/web" && node node_modules/typescript/bin/tsc -b && node node_modules/vite/bin/vite.js build)
 (cd "$scratch/source" && GOFLAGS=-mod=mod go build -o "$scratch/coatcheck" ./cmd/coatcheck)

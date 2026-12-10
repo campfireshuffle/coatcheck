@@ -1,15 +1,25 @@
 # Architecture
 
 CoatCheck is one Go binary. `coatcheck serve` runs a single HTTP listener on
-loopback (default `127.0.0.1:7777`). It serves the MCP endpoints, the `/v1`
-management API and the embedded web UI. The CLI talks to that daemon over the
-same API.
+loopback (default `127.0.0.1:7777`). It serves the MCP endpoints, the admin
+MCP and the embedded web UI. The admin MCP is the only way to change
+anything: the CLI, the UI and agents all call its tools.
+
+```mermaid
+flowchart LR
+  CLI[coatcheck CLI] -->|"tools/call (go-sdk client)"| A[/v1/admin/mcp/]
+  UI[Web UI] -->|"tools/call (TypeScript client) + X-Coatcheck"| A
+  Agent[Agent] -->|tools/call| A
+  A --> O[Operations]
+  O --> C[(config.toml)]
+  O --> S[(state + sessions)]
+```
 
 ## Model
 
 The config file (`$XDG_CONFIG_HOME/coatcheck/config.toml`, by default
 `~/.config/coatcheck/config.toml`; `COATCHECK_CONFIG` overrides it) holds what
-you declare: `listen`, `admin` and two lists. It can live in a dotfiles repo.
+you declare: `listen` and two lists. It can live in a dotfiles repo.
 
 - A **server** has an `id`, a `name`, an `icon` and exactly one of `url` (an
   upstream MCP server) or `dir` (a folder of skills). A `dir` may start with
@@ -59,9 +69,10 @@ sessions.
 }
 ```
 
-A server that disappears from the config, by a hand edit or a pull, keeps
-its entry until the next save of the state, which drops it and deletes its
-session.
+Every change reads the file first, so it keeps hand edits. A running daemon
+picks up a hand edit on the next change or a restart. A server that
+disappears from the config, by a hand edit or a pull, keeps its entry until
+the next save of the state, which drops it and deletes its session.
 
 Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or its URL changes, coatcheck sends it an `initialize` without
@@ -112,7 +123,7 @@ For a URL server the proxy:
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
 
-A missing or rejected sign-in returns 503 with `coatcheck login <server>`.
+A missing or rejected sign-in returns 503 with `coatcheck sign-in --server <server>`.
 It never returns 401, which would make the harness start its own OAuth flow.
 
 Each call is recorded in a bounded in-memory activity log. On `initialize`
@@ -127,10 +138,10 @@ The browser redirect comes back to `/v1/oauth/callback`. That page waits, up
 to 45 seconds, for the code exchange and the saved session, then says
 "Signed in" or why not.
 
-- A failed sign-in returns 502 with `{cause, detail}`: one plain line and the
-  failed request, never a body, query, token or the credential store's own
-  error. The server's `signInError` in `/v1/status` keeps it until the next
-  sign-in, a sign-out, or a change to the server's URL.
+- A failed sign-in is a tool error whose structured content is `{cause,
+  detail}`: one plain line and the failed request, never a body, query, token
+  or the credential store's own error. The server's `signInError` in `status`
+  keeps it until the next sign-in, a sign-out, or a change to the server's URL.
 
 - Each session is saved under a new random id. Saving the state with that id
   for the server is what signs it in. Renames and profile changes never
@@ -160,8 +171,10 @@ A server with `dir` serves a folder of [Agent Skills](https://agentskills.io/spe
 over the MCP Skills extension (`io.modelcontextprotocol/skills`). CoatCheck
 answers these requests itself; nothing is proxied.
 
-- The folder is read at startup and on reload into an immutable snapshot, so the
-  bytes served are the bytes hashed in the manifest.
+- The folder is read at startup, and when `set_server` is given its `dir`,
+  into an immutable snapshot, so the bytes served are the bytes hashed in the
+  manifest. A new folder must load; the one a server already has may stay
+  unavailable, with the reason.
 - A skill is a subfolder with a valid `SKILL.md`. The frontmatter must pass both
   the `skills-ref` rules and the SEP-2640 name rule. Validation is deliberately
   conservative: rare valid shapes may be skipped, and each skipped skill is
@@ -170,43 +183,51 @@ answers these requests itself; nothing is proxied.
   are skipped.
 - Folder servers expose no tools and need no sign-in.
 
-## The /v1 surface
+## The admin MCP
 
-Every `/v1` route requires a loopback `Host` and, when present, a matching
-local `Origin`. This blocks DNS rebinding and requests from web pages.
-Mutating REST requests also need `X-Coatcheck: 1`, which a browser cannot add
-cross-origin without a CORS preflight that CoatCheck never grants.
+Under `/v1` there are three routes: `/v1/mcp/<server>`, `/v1/oauth/callback`
+and `/v1/admin/mcp`. Anything else under `/v1` is not found. Every request
+needs a loopback `Host` and, when present, a local `Origin`, which blocks DNS
+rebinding and requests from other web pages. A tool call that carries an
+`Origin` also needs `X-Coatcheck: 1`, which a page on another origin cannot
+add without a CORS preflight that CoatCheck never grants. Clients without an
+`Origin`, such as the CLI and agents, need no header.
 
-| Route | Method | Purpose |
+The endpoint is the official Go SDK's stateless Streamable HTTP handler. Each
+tool takes one Go input struct in `internal/server/tools.go`. Its tags are
+the tool's input schema (`json`, with `help` as each description), the CLI's
+options (Kong) and its checks: `Validate` runs in the CLI before the call and
+in the daemon again, after the SDK has checked the schema.
+
+| Tool | Does | CLI |
 | --- | --- | --- |
-| `/v1/status` | GET | Servers, profiles, endpoints, sign-in state and settings |
-| `/v1/servers/<ref>` | PUT, DELETE | PUT takes `{url or dir, icon?, name?, profiles?}`; `profiles` replaces the server's, leaving it out keeps them |
-| `/v1/profiles/<ref>` | PUT, DELETE | PUT takes `{name?, icon}`; DELETE keeps the servers |
-| `/v1/settings` | PUT | `{admin}` turns the admin MCP endpoint on or off |
-| `/v1/sign-in/<server>` | POST | Start sign-in |
-| `/v1/sign-out/<server>` | POST | Forget a sign-in |
-| `/v1/oauth/callback` | GET | OAuth redirect |
-| `/v1/activity` | GET | Recent calls |
-| `/v1/reload` | POST | Reload the config and skills folders |
-| `/v1/admin/mcp` | MCP | Administration |
+| `status` | Servers, profiles, endpoints, sign-in state, config and state paths | `status [--json]` |
+| `set_server` | Adds a server (`name`, `url` or `dir`), or changes the one `server` names; fields left out stay | `server add`, `server edit` |
+| `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
+| `remove_server` | Removes a server and its sign-in | `server remove` |
+| `link` | Puts a server in a profile, or with `unlink` takes it out | `server link`, `server unlink` |
+| `sign_in` | Signs in; may open the browser | `sign-in` |
+| `sign_out` | Forgets a sign-in | `sign-out` |
+| `set_profile` | Adds a profile, or renames it or changes its icon | `profile add`, `profile edit` |
+| `remove_profile` | Removes a profile; its servers stay | `profile remove` |
+| `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--file` itself |
 
-`<ref>` is a name or an id. PUT replaces the whole definition.
-`/v1/status` also gives the `config` and `state` paths and whether `admin` is on.
-It lists profiles and servers by name, numbers by value (`svc-2` before
-`svc-10`), the order the CLI prints and the UI starts in.
+Servers and profiles are named by name or id. `status` lists them by name,
+numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
+UI starts in. Tools that can change URLs or forget sign-ins are marked
+destructive. The endpoint also serves one bundled skill, `coatcheck`, that
+explains the tools. No result carries a stored token.
 
-The admin MCP endpoint is built on the official Go SDK. Its seven tools
-(`status`, `set_server`, `remove_server`, `sign_in`, `sign_out`, `set_profile`,
-`remove_profile`) call the same functions as the REST routes, in
-`internal/server/operations.go`. Tools that can
-change URLs or forget sign-ins are marked destructive. It also serves one
-bundled skill, `coatcheck`, that explains the tools. No response carries a
-stored token. Set `admin = false` to turn it off.
+Every command but `serve` and `ui` calls one tool and prints the result. It
+reads only `listen` from the config, to find the daemon, and says how to
+start it when nothing listens. Options are named; there are no positional
+arguments.
 
 ## Web UI
 
 The UI is a React app in `web/`, built by Vite and embedded with `go:embed`.
-It uses only the public `/v1` API.
+It calls the admin tools through the official MCP TypeScript client, loaded
+apart from the page so it never delays the first paint.
 
 ```
 ┌───────────────┬──────────────────────────────────────┐
@@ -228,7 +249,7 @@ on a profile adds it there; holding Option moves it out of the chosen
 profile. Changes show at once and the request follows. Deleting a server,
 signing out and deleting a profile are undoable for a few seconds before the
 request is sent. Settings show the address, the config and state paths, the
-admin MCP switch and Copy MCP JSON, which is what `coatcheck export` prints.
+admin MCP endpoint and Copy MCP JSON, which is what `coatcheck export` prints.
 
 ## Not done on purpose
 

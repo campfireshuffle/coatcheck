@@ -19,14 +19,14 @@ Homebrew is the supported install. The release binaries are not notarised.
 Run `coatcheck ui` and press Add server. Or use the CLI:
 
 ```sh
-coatcheck add linear https://mcp.linear.app/mcp
-coatcheck login linear
+coatcheck server add --name linear --url https://mcp.linear.app/mcp
+coatcheck sign-in --server linear
 coatcheck status
 ```
 
-`login` opens your browser. CoatCheck keeps the tokens encrypted, with the key
+`sign-in` opens your browser. CoatCheck keeps the tokens encrypted, with the key
 in the Keychain, and refreshes them. `status` prints each server's profiles,
-sign-in state and endpoint. Before `login`, it looks like this:
+sign-in state and endpoint. Before `sign-in`, it looks like this:
 
 ```
 linear           -                not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
@@ -49,6 +49,8 @@ coatcheck export                                   # print the JSON
 coatcheck export --file ~/.cursor/mcp.json -p work # merge into a file
 ```
 
+The daemon gives the entries; the CLI writes the file.
+
 `--file` adds and updates CoatCheck's servers, removes ones you deleted or
 left out with `-p`, and keeps everything else. `--dry-run` shows the change;
 `--overwrite` makes the file only CoatCheck's servers.
@@ -60,37 +62,42 @@ keeps one endpoint and one sign-in whatever its profiles. Renaming anything
 or changing profiles never changes a pasted endpoint.
 
 ```sh
-coatcheck profile add work
-coatcheck add linear https://mcp.linear.app/mcp -p work -p home
+coatcheck profile add --name work --icon 💼
+coatcheck profile add --name home
+coatcheck server add --name linear --url https://mcp.linear.app/mcp -p work
+coatcheck server link --server linear --profile home
+coatcheck server unlink --server linear --profile work
 ```
 
-On a server you already have, `-p` replaces its profiles; leave it out to keep
-them.
+`server edit --server linear` changes only the options you give; `-p` there
+replaces its profiles.
 
 In the UI, choose a profile in the sidebar to see its servers. Drop a row on
 a profile to add it there, or hold Option to move it out of the one you are
 in. Profiles in a row's menu does the same by keyboard. Deleting a profile
 keeps its servers.
 
-To use two accounts on the same MCP server, add it twice under two names: in
-the UI, Duplicate it and sign in to the copy.
+To use two accounts on the same MCP server, duplicate it and sign in to the
+copy: Duplicate in the UI, or `coatcheck server duplicate --server linear`.
 
 ## Skills folders
 
 A server can serve a folder of [Agent Skills](https://agentskills.io/specification)
 instead of a URL. In the UI, choose Skills in Add server. Each subfolder with a
 valid `SKILL.md` is served over the MCP Skills extension. Folder servers need
-no sign-in. Folder edits appear after a restart or an explicit reload
-(`POST /v1/reload`). Other configuration changes keep the current snapshot.
+no sign-in. Folder edits appear after a restart, or when you save the server
+with its folder again (`coatcheck server edit --server skills --dir ~/skills`).
+Other changes keep the current snapshot.
 A missing folder or one with no valid skills shows as unavailable; other
 servers keep working. You can edit or remove the unavailable server.
 
 ## Admin MCP
 
-`http://127.0.0.1:7777/v1/admin/mcp` lets an agent manage CoatCheck. It has
-seven tools: `status`, `set_server`, `remove_server`, `sign_in`, `sign_out`,
-`set_profile` and `remove_profile`. Turn it off in Settings, or with
-`admin = false` in `~/.config/coatcheck/config.toml`.
+`http://127.0.0.1:7777/v1/admin/mcp` is how everything manages CoatCheck: the
+CLI and the UI call its tools, and an agent can too. The tools are `status`,
+`set_server`, `duplicate_server`, `remove_server`, `link`, `sign_in`,
+`sign_out`, `set_profile`, `remove_profile` and `export`. Each CLI command
+calls one of them; run `coatcheck --help` for the list.
 
 ## Config and state
 

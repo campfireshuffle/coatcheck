@@ -85,7 +85,7 @@ waves, token expiry, restarts, logins and logouts. After every step:
 - P1: signed-in servers get successful responses with no extra browser approvals.
 - P2: no refresh token is presented twice.
 - P3: the stored refresh token is the newest one issued.
-- P4: no access token appears in responses, headers, the activity API or logs,
+- P4: no access token appears in responses, headers, the status tool or logs,
   and the harness's own `Authorization` never reaches upstream.
 - P5: each request carries its own server's token.
 
@@ -119,13 +119,13 @@ Proves that saving the state is the only commit point for a sign-in: a
 server is signed in exactly when the saved state names its credential,
 every credential named belongs to that server, and nothing else is
 reachable. A seeded fuzzer drives one in-process server through additions,
-removals, URL changes, profile changes (which must keep the sign-in), sign-outs, profile removals, servers dropped from
-the file by hand, reloads, restarts with and
+removals, URL changes, profile changes and links (which must keep the sign-in), duplicates, sign-outs, profile removals, servers dropped from
+the file by hand, restarts with and
 without signing in again, sign-ins that never committed, and proxy requests
 that refresh tokens. A scripted Keychain holds one call while requests and
-reloads run alongside, fails one call, and refuses to delete one item for
+status reads run alongside, fails one call, and refuses to delete one item for
 several steps. After every step, the config and state on disk, the config in
-memory, the Keychain, the status API and a strict token server must agree; no
+memory, the Keychain, the status tool and a strict token server must agree; no
 Keychain failure may fail a change, a saved change deletes the sessions it
 dropped, including those of servers dropped by hand, nothing else is ever
 deleted, and only a change to what the config declares rewrites its file. Further tests point a server away and back
@@ -158,7 +158,7 @@ Proves the proxy adds little latency and holds no resources:
 | Load | 0 errors and p99 added <= 5 ms at 50 requests/s over 30 routes |
 | Resources | no goroutine or TCP growth after 10,000 requests |
 | Idle RSS | <= 30 MB for the built daemon |
-| `/v1/status` | each call <= 20 ms on the real daemon with 30 servers |
+| `status` tool | each call <= 20 ms on the real daemon with 30 servers |
 
 Direct and proxied requests alternate and latency is taken from paired
 differences. The status case starts a real daemon on a config with no sign-ins; it never
@@ -179,8 +179,8 @@ the machine. `go test ./bench -run '^$' -bench .` runs the microbenchmarks.
 Proves the shared controls are usable on real layouts in headless Chromium:
 hit areas of at least 40×40 px (44×44 on coarse pointers) with no overlaps,
 no sideways scrolling at 390 px, no `transition: all`, no dialog scale or
-movement under reduced motion. It also checks behaviour on a mocked
-`/v1/status`: the sidebar (a sheet on a phone) and what each item lists, the
+movement under reduced motion. It also checks behaviour against an admin MCP mocked inside the page
+(`mock-mcp.js`, whose status comes from a fixture): the sidebar (a sheet on a phone) and what each item lists, the
 row menu and its Profiles ticks by keyboard with the count changing before
 the daemon answers, two quick ticks that both land, focus back on the sheet's
 trigger when it closes, a profile's menu from ⋯ and from a right-click, real
@@ -190,8 +190,8 @@ Duplicate, the profile picker in the dialog, the single icon control (and
 Icon opening its picker), Settings, the taken-name stop, the origin-change
 warning, undoable deletes of servers and profiles, field-specific save
 errors, and fuzzed profile icon labels that must stay inside their tile
-(`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the request contract
-of `web/src/api.ts`. The daemon has no servers, so the run never touches the
+(`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
+official client, against an admin MCP in memory. The daemon has no servers, so the run never touches the
 Keychain.
 
 ```sh
@@ -213,7 +213,7 @@ runs five at a time on ports 17991–17995 (about ten minutes).
 
 ### Motion
 
-Proves the list moves smoothly. Against an in-memory API with a profile of
+Proves the list moves smoothly. Against an in-memory admin MCP with a profile of
 over forty servers, Chrome drives every interaction from inside the page:
 choosing sidebar items, sort, dialog open and close, add row, delete and
 Undo, a sign-in state change, taking a server out of the chosen profile,
@@ -283,8 +283,10 @@ resource listing, DNS-rebinding protection, the Skills scenarios, legacy
 initialization and the stateless transport scenarios, at 2025-11-25 and
 2026-07-28. Four probes need diagnostic tools the product does not have; the
 check accepts exactly those four "Not testable" results and fails on any other
-failure or warning. Product tests in `internal/server` cover the seven tools,
-their schemas and annotations, and that REST and MCP share each operation.
+failure or warning. Product tests in `internal/server` cover the ten tools,
+their schemas, descriptions and annotations, the browser header, and that no
+other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
+against an in-process daemon and check that bad input fails before any call.
 
 ```sh
 go test ./verification/admin -count=1 -v

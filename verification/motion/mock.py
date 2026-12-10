@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve a built web/dist and an in-memory /v1 API on 127.0.0.1, for motion checks.
+"""Serve a built web/dist and an in-memory admin MCP on 127.0.0.1, for motion checks.
 
 POST /mock/sign-in/<server> flips a server to signed in without a browser,
 so the next status poll changes a row the way a finished sign-in does.
@@ -33,7 +33,37 @@ def status():
     out_servers = [{'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profiles': s['profiles'],
                     'endpoint': f'http://127.0.0.1:{port}/v1/mcp/{s["name"]}-{s["id"][-12:]}', 'signedIn': s['signedIn']} for s in servers]
     out_profiles = [{**p, 'servers': [s['id'] for s in servers if p['id'] in s['profiles']]} for p in profiles]
-    return {'listen': f'127.0.0.1:{port}', 'config': '', 'state': '', 'admin': True, 'profiles': out_profiles, 'servers': out_servers}
+    return {'listen': f'127.0.0.1:{port}', 'config': '', 'state': '', 'profiles': out_profiles, 'servers': out_servers}
+
+
+def find(items, ref):
+    return next((i for i in items if ref in (i['id'], i['name'])), None)
+
+
+def tool(name, args):
+    '''Runs one admin tool on the lists above and returns its structured result.'''
+    if name == 'status':
+        return status()
+    if name == 'set_server':
+        server = find(servers, args.get('server', ''))
+        if server is None:
+            server = {'id': uid(0xd000 + len(servers)), 'name': args['name'], 'url': '', 'profiles': [], 'signedIn': False}
+            servers.append(server)
+        for key in ('name', 'url', 'profiles'):
+            server[key] = args.get(key, server[key])
+        return {'id': server['id'], 'name': server['name']}
+    if name == 'remove_server':
+        servers.remove(find(servers, args['server']))
+    elif name == 'set_profile':
+        profile = find(profiles, args.get('profile', ''))
+        if profile is None:
+            profile = {'id': uid(0xe000 + len(profiles)), 'name': args['name'], 'icon': ''}
+            profiles.append(profile)
+        profile.update({k: v for k, v in args.items() if k != 'profile'})
+        return {k: profile[k] for k in ('id', 'name', 'icon')}
+    elif name == 'sign_out':
+        find(servers, args['server'])['signedIn'] = False
+    return {'result': 'ok'}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -61,44 +91,26 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path, _ = self.parts()
-        if path == ['v1', 'status']:
-            return self.reply(200, status())
         if path[0] != 'assets' and not (dist / '/'.join(path)).is_file():
             self.path = '/index.html'
         return super().do_GET()
 
-    def do_PUT(self):
-        path, _ = self.parts()
-        spec = self.body()
-        if path[:2] == ['v1', 'servers']:
-            server = next((s for s in servers if s['id'] == path[2]), None)
-            if server is None:
-                server = {'id': uid(0xd000 + len(servers)), 'name': path[2], 'profiles': [], 'signedIn': False}
-                servers.append(server)
-            server['name'] = spec.get('name', server['name'])
-            server['url'] = spec.get('url', '')
-            server['profiles'] = spec.get('profiles', server['profiles'])
-        elif path[:2] == ['v1', 'profiles']:
-            profile = next((p for p in profiles if p['id'] == path[2]), None)
-            if profile is None:
-                profile = {'id': uid(0xe000 + len(profiles)), 'name': path[2], 'icon': ''}
-                profiles.append(profile)
-            profile.update(spec)
-        return self.reply(204)
-
-    def do_DELETE(self):
-        path, _ = self.parts()
-        if path[:2] == ['v1', 'servers']:
-            servers.remove(next(s for s in servers if s['id'] == path[2]))
-        return self.reply(204)
-
     def do_POST(self):
         path, _ = self.parts()
-        if path[:2] in (['mock', 'sign-in'], ['v1', 'sign-out']):
-            server = next(s for s in servers if s['id'] == path[2])
-            server['signedIn'] = path[0] == 'mock'
+        if path[:2] == ['mock', 'sign-in']:
+            find(servers, path[2])['signedIn'] = True
             return self.reply(204)
-        return self.reply(404)
+        if path != ['v1', 'admin', 'mcp']:
+            return self.reply(404)
+        message = self.body()
+        if 'id' not in message:
+            return self.reply(202)
+        if message['method'] == 'initialize':
+            result = {'protocolVersion': message['params']['protocolVersion'], 'capabilities': {'tools': {}},
+                      'serverInfo': {'name': 'coatcheck', 'version': '1'}}
+        else:
+            result = {'content': [], 'structuredContent': tool(message['params']['name'], message['params'].get('arguments', {}))}
+        return self.reply(200, {'jsonrpc': '2.0', 'id': message['id'], 'result': result})
 
 
 ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
