@@ -215,9 +215,9 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 56 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 73 broken
 variants from `git archive HEAD` and requires each to fail on its own property. It
-runs five at a time on ports 17991–17995 (about ten minutes).
+runs five at a time on ports 17991–17995 (about fifteen minutes).
 
 ### Motion
 
