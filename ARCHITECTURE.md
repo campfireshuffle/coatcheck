@@ -14,7 +14,7 @@ flowchart LR
   O --> C[(config.toml)]
   O --> S[(sessions/)]
   E[Editor or git] --> C
-  C -->|kqueue| W[Watcher]
+  C -->|poll| W[Watcher]
   W --> O
 ```
 
@@ -84,11 +84,10 @@ listens, it writes that address into the file. The listener never moves: a
 `listen` changed in the file applies at the next start, and until then
 `status` shows `restart` and the log says so.
 
-The daemon watches the config file with kqueue and applies an edit made
-outside CoatCheck (by hand, an editor or a `git pull`) once the file has been
-quiet for 100 ms. It watches the file it reaches and the folder of each
-symlink on the way, one watch per folder. After each event it follows the
-chain again and applies the file when the chain or the file changed. So an
+The daemon polls the config file every 250 ms and applies an edit made
+outside CoatCheck (by hand, an editor or a `git pull`) once it has held for
+100 ms. Each poll follows the symlink chain, `lstat`s every link and `stat`s
+the file it reaches; a change to any of them applies the file. So an
 editor or git that renames a new file over the old one is seen, and so is a
 link (or any link in a chain) pointed at another file; edits of the old file
 are not. A file that is missing (or a symlink to one), unreadable or invalid
