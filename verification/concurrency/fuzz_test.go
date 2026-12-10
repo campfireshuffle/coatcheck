@@ -291,7 +291,8 @@ func (h *harness) annotate() {
 }
 
 // dropByHand removes one server and its mentions in profiles from the config
-// file, as a hand edit or a pull would, and restarts. Its file is kept.
+// file, as a hand edit or a pull would, then restarts or lets the running
+// daemon apply it with the next change. Its file is kept.
 func (h *harness) dropByHand(i int) {
 	cfg := h.load()
 	if len(cfg.Servers) < 2 {
@@ -314,6 +315,12 @@ func (h *harness) dropByHand(i int) {
 		h.kept[srv.ID] = true
 	}
 	delete(h.signedIn, srv.ID)
+	if h.rng.Intn(2) == 0 {
+		h.note("  applied by a change")
+		h.tool("set_profile", `{"name":"by-hand"}`)
+		h.tool("remove_profile", `{"profile":"by-hand"}`)
+		return
+	}
 	h.reopen()
 	if h.configFile() != body {
 		h.fail("a restart after a hand edit rewrote the config")
