@@ -30,7 +30,7 @@ func (c exportCmd) Validate() error {
 	return c.ExportInput.Validate()
 }
 
-func (c exportCmd) Run(d *daemon) error {
+func (c exportCmd) Run(d *admin) error {
 	var out server.ExportResult
 	if err := d.call("export", c.ExportInput, &out); err != nil {
 		return err

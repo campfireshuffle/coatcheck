@@ -23,18 +23,20 @@ func TestOtherConfigKeepsSignIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := server.New(other, cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler()
-	for _, change := range []struct{ method, path, body string }{
-		{"PUT", "/v1/profiles/default", `{}`},
-		{"PUT", "/v1/servers/work", `{"url":"https://example.com/mcp"}`},
-		{"POST", "/v1/sign-out/work", ""},
-		{"DELETE", "/v1/servers/work", ""},
+	for _, change := range [][2]string{
+		{"set_profile", `{"name":"default"}`},
+		{"set_server", `{"name":"work","url":"https://example.com/mcp"}`},
+		{"sign_out", `{"server":"work"}`},
+		{"remove_server", `{"server":"work"}`},
 	} {
-		req := httptest.NewRequest(change.method, "http://"+cfg.Listen+change.path, strings.NewReader(change.body))
-		req.Header.Set(server.APIHeader, "1")
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + change[0] + `","arguments":` + change[1] + `}}`
+		req := httptest.NewRequest("POST", "http://"+cfg.Listen+"/v1/admin/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
-		if w.Code != http.StatusNoContent {
-			t.Fatal(change.path, w.Code, w.Body.String())
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"isError":true`) {
+			t.Fatal(change[0], w.Code, w.Body.String())
 		}
 	}
 	r.restart()

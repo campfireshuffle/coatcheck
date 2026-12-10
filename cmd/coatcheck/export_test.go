@@ -15,17 +15,13 @@ import (
 // exportConfig saves alpha (no profile), linear (work) and notion (home).
 func exportConfig(t *testing.T) *config.Config {
 	t.Helper()
-	cfg := &config.Config{}
+	cfg := &config.Config{Listen: config.DefaultListen}
 	for _, s := range [][2]string{{"notion", "home"}, {"alpha", "home"}, {"linear", "work"}, {"linear", "home"}, {"solo", ""}} {
 		if err := cfg.SetServer(s[0], s[1], "https://"+s[0]+".example.com/mcp"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := cfg.Save(path); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("COATCHECK_CONFIG", path)
+	daemon(t, cfg)
 	return cfg
 }
 
@@ -35,7 +31,7 @@ func entry(cfg *config.Config, name string) string {
 
 func runExport(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	return output(t, func() error { return export(args) })
+	return runCLI(t, append([]string{"export"}, args...)...)
 }
 
 func writeJSON(t *testing.T, path, content string, mode os.FileMode) {
@@ -93,8 +89,7 @@ func TestExportPrints(t *testing.T) {
 }
 
 func TestExportEmpty(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	t.Setenv("COATCHECK_CONFIG", path)
+	daemon(t, &config.Config{Listen: config.DefaultListen})
 	if out, err := runExport(t); err != nil || out != "{\n  \"mcpServers\": {}\n}\n" {
 		t.Fatalf("empty export = %v %q", err, out)
 	}
@@ -300,7 +295,7 @@ func TestExportWriteFailureKeepsFile(t *testing.T) {
 func TestExportFlagOrder(t *testing.T) {
 	exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
-	out, err := runCLI("export", "--file", file, "-d", "-p", "work")
+	out, err := runCLI(t, "export", "--file", file, "-d", "-p", "work")
 	if err != nil || out != "would add linear\n" {
 		t.Fatalf("export via the CLI = %v %q", err, out)
 	}

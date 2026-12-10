@@ -81,7 +81,7 @@ var mutantMemory = make([]byte, 40 << 20)
 func init() { for i := range mutantMemory { mutantMemory[i] = byte(i) } }
 '''
 elif fault == 'status':
-    insert('func (s *Server) statusData() statusView {', '\n time.Sleep(25 * time.Millisecond)')
+    insert('func (s *Server) statusData() Status {', '\n time.Sleep(25 * time.Millisecond)')
 replacement = scratch / (fault + '-mutant.go')
 replacement.write_text(text)
 (scratch / 'overlay.json').write_text(json.dumps({'Replace': {str(source): str(replacement)}}))

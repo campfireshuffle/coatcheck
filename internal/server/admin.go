@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 
@@ -12,7 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// BrowserHeader must be on every admin call that carries an Origin. A page
+// BrowserHeader must be on every tool call that carries an Origin. A page
 // on another origin cannot add it without a CORS preflight, which CoatCheck
 // never grants.
 const BrowserHeader = "X-Coatcheck"
@@ -67,11 +70,23 @@ func (s *Server) adminMCP() http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" {
-			http.Error(w, "missing "+BrowserHeader+" header", http.StatusForbidden)
-			return
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+			if err != nil || callsTool(body) {
+				http.Error(w, "missing "+BrowserHeader+" header", http.StatusForbidden)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		handler.ServeHTTP(w, r)
 	})
+}
+
+// callsTool reports a body that may call a tool: a tools/call, a batch, or
+// anything that is not one JSON-RPC message.
+func callsTool(body []byte) bool {
+	var msg struct{ Method string }
+	body = bytes.TrimSpace(body)
+	return len(body) > 0 && (body[0] == '[' || json.Unmarshal(body, &msg) != nil || msg.Method == "tools/call")
 }
 
 // tool adds a tool whose input In validates before run and whose

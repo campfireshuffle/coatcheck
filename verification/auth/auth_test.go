@@ -344,7 +344,6 @@ func (r *rig) call(method, path string) (int, string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	req.Header.Set(server.APIHeader, "1")
 	req.Header.Set("Authorization", "Bearer "+harnessCredential)
 	if strings.HasPrefix(path, "/v1/mcp/") {
 		segment := strings.Split(strings.TrimPrefix(path, "/v1/mcp/"), "/")[0]
@@ -362,6 +361,31 @@ func (r *rig) call(method, path string) (int, string) {
 	}
 	return resp.StatusCode, fmt.Sprintf("%v\n%s", resp.Header, b)
 }
+
+// tool calls an admin tool: 200 with its result, or 400 with why not.
+func (r *rig) tool(name, args string) (int, string) {
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}`
+	req, err := http.NewRequest("POST", r.local.URL+"/v1/admin/mcp", strings.NewReader(body))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var out struct{ Result struct{ IsError bool } }
+	if resp.StatusCode != 200 || json.Unmarshal(b, &out) != nil || out.Result.IsError {
+		return http.StatusBadRequest, string(b)
+	}
+	return http.StatusOK, string(b)
+}
 func (r *rig) login(p string) {
 	if r.reference {
 		r.loginReference(p)
@@ -370,7 +394,7 @@ func (r *rig) login(p string) {
 	r.a.mu.Lock()
 	r.a.loginProfile = p
 	r.a.mu.Unlock()
-	status, body := r.call("POST", "/v1/sign-in/"+serverName(p))
+	status, body := r.tool("sign_in", `{"server":"`+serverName(p)+`"}`)
 	r.observations = append(r.observations, body)
 	if status != 200 {
 		r.t.Fatalf("login setup: status=%d %s", status, body)
@@ -451,14 +475,12 @@ func (r *rig) commit(p string, s *vault.Session) {
 	if err := cfg.Save(r.path); err != nil {
 		r.t.Fatal(err)
 	}
-	if status, body := r.call("POST", "/v1/reload"); status != 204 {
-		r.t.Fatalf("reload setup: %d %s", status, body)
-	}
+	r.restart()
 }
 func (r *rig) logout(p string) {
-	status, body := r.call("POST", "/v1/sign-out/"+serverName(p))
+	status, body := r.tool("sign_out", `{"server":"`+serverName(p)+`"}`)
 	r.observations = append(r.observations, body)
-	if status != 204 {
+	if status != 200 {
 		r.t.Fatalf("logout setup: %d %s", status, body)
 	}
 	r.active[p] = false
@@ -540,9 +562,9 @@ func (r *rig) direct(p string) (int, string) {
 }
 
 func (r *rig) check() []string {
-	status, body := r.call("GET", "/v1/activity")
+	status, body := r.tool("status", `{}`)
 	if status != 200 {
-		r.t.Fatalf("activity setup: %d", status)
+		r.t.Fatalf("status setup: %d", status)
 	}
 	r.observations = append(r.observations, body)
 	r.a.mu.Lock()

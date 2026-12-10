@@ -371,11 +371,9 @@ func (h *harness) dropByHand(i int) {
 	}
 	os.WriteFile(h.path, []byte(body), 0o600)
 	state := h.stateFile()
-	if code := h.request("POST", "/v1/reload", "").Code; code != http.StatusNoContent {
-		h.fail("reload after a hand edit = %d", code)
-	}
+	h.reopen()
 	if h.stateFile() != state {
-		h.fail("a reload changed the state")
+		h.fail("a restart after a hand edit changed the state")
 	}
 }
 
@@ -411,10 +409,23 @@ func (h *harness) reopen() {
 	h.handler = server.New(h.path, h.load(), nil).Handler()
 }
 
+// tool calls an admin tool: 204 when it succeeds, 400 when it says why not.
+func (h *harness) tool(name, args string) int {
+	w := h.request("POST", "/v1/admin/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`)
+	var out struct{ Result struct{ IsError bool } }
+	switch {
+	case w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil:
+		return w.Code
+	case out.Result.IsError:
+		return http.StatusBadRequest
+	}
+	return http.StatusNoContent
+}
+
 func (h *harness) request(method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://"+config.DefaultListen+path, strings.NewReader(body))
-	r.Header.Set(server.APIHeader, "1")
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
 	w := httptest.NewRecorder()
 	h.handler.ServeHTTP(w, r)
 	return w
@@ -428,7 +439,8 @@ func (h *harness) ping(path string) int {
 	return h.request("POST", path, `{"jsonrpc":"2.0","id":1,"method":"ping"}`).Code
 }
 
-type change struct{ name, method, path, body, server, key string }
+// A change is one admin tool call.
+type change struct{ name, tool, args, server, key string }
 
 // next picks a change to the current config.
 func (h *harness) next(cfg *config.Config) change {
@@ -437,7 +449,7 @@ func (h *harness) next(cfg *config.Config) change {
 	other := func(srv *config.Server) string { return h.upstreams[(slices.Index(h.upstreams, srv.URL)+1)%2] }
 	if len(cfg.Servers) == 0 {
 		h.seq++
-		return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), h.someProfilesJSON(cfg)), "", ""}
+		return change{"add", "set_server", fmt.Sprintf(`{"name":"n%d","url":%q,"profiles":%s}`, h.seq, url(), h.someProfilesJSON(cfg)), "", ""}
 	}
 	srv := cfg.Servers[pick(len(cfg.Servers))]
 	profile := ""
@@ -448,27 +460,33 @@ func (h *harness) next(cfg *config.Config) change {
 	case 0:
 		if len(cfg.Servers) < 4 {
 			h.seq++
-			return change{"add", "PUT", fmt.Sprintf("/v1/servers/n%d", h.seq), fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), h.someProfilesJSON(cfg)), "", ""}
+			return change{"add", "set_server", fmt.Sprintf(`{"name":"n%d","url":%q,"profiles":%s}`, h.seq, url(), h.someProfilesJSON(cfg)), "", ""}
 		}
-		return change{"remove", "DELETE", "/v1/servers/" + srv.Name, "", srv.Name, ""}
+		return change{"remove", "remove_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, ""}
 	case 1:
-		return change{"retarget", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q}`, other(srv)), srv.Name, ""}
+		return change{"retarget", "set_server", fmt.Sprintf(`{"server":%q,"url":%q}`, srv.Name, other(srv)), srv.Name, ""}
 	case 2:
-		return change{"replace", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profiles":%s}`, url(), h.someProfilesJSON(cfg)), srv.Name, ""}
+		return change{"replace", "set_server", fmt.Sprintf(`{"server":%q,"url":%q,"profiles":%s}`, srv.Name, url(), h.someProfilesJSON(cfg)), srv.Name, ""}
 	case 3:
-		return change{"remove", "DELETE", "/v1/servers/" + srv.Name, "", srv.Name, ""}
+		return change{"remove", "remove_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, ""}
 	case 4:
-		return change{"tag", "PUT", "/v1/servers/" + srv.Name, fmt.Sprintf(`{"url":%q,"profiles":%s}`, srv.URL, h.someProfilesJSON(cfg)), srv.Name, srv.ID}
+		if profile != "" && pick(2) == 0 {
+			return change{"tag", "link", fmt.Sprintf(`{"server":%q,"profile":%q,"unlink":%t}`, srv.Name, profile, pick(2) == 0), srv.Name, srv.ID}
+		}
+		return change{"tag", "set_server", fmt.Sprintf(`{"server":%q,"profiles":%s}`, srv.Name, h.someProfilesJSON(cfg)), srv.Name, srv.ID}
 	case 5:
 		if len(cfg.Profiles) < 4 || profile == "" {
 			h.seq++
-			return change{"new profile", "PUT", fmt.Sprintf("/v1/profiles/q%d", h.seq), "{}", "", ""}
+			return change{"new profile", "set_profile", fmt.Sprintf(`{"name":"q%d"}`, h.seq), "", ""}
 		}
-		return change{"drop profile", "DELETE", "/v1/profiles/" + profile, "", profile, ""}
+		return change{"drop profile", "remove_profile", fmt.Sprintf(`{"profile":%q}`, profile), profile, ""}
 	case 6:
-		return change{"sign out", "POST", "/v1/sign-out/" + srv.Name, "", srv.Name, srv.ID}
+		return change{"sign out", "sign_out", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID}
 	default:
-		return change{"reload", "POST", "/v1/reload", "", "", ""}
+		if len(cfg.Servers) < 4 {
+			return change{"duplicate", "duplicate_server", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, ""}
+		}
+		return change{"sign out", "sign_out", fmt.Sprintf(`{"server":%q}`, srv.Name), srv.Name, srv.ID}
 	}
 }
 
@@ -517,14 +535,14 @@ func (h *harness) step(i int) {
 	if ids := slices.Sorted(maps.Values(references(cfg))); len(ids) > 0 && h.rng.Intn(2) == 0 {
 		failAt, keep = 0, ids[h.rng.Intn(len(ids))]
 	}
-	readOnly := c.name != "reload" && h.rng.Intn(10) == 0
-	h.note("%d %s %s %s fail=%s#%d keep=%s hold=%d readonly=%v", i, c.method, c.path, c.body, failKind, failAt, keep, holdAt, readOnly)
+	readOnly := h.rng.Intn(10) == 0
+	h.note("%d %s %s fail=%s#%d keep=%s hold=%d readonly=%v", i, c.tool, c.args, failKind, failAt, keep, holdAt, readOnly)
 	if readOnly {
 		os.Chmod(filepath.Dir(h.path), 0o500)
 	}
 	h.keychain.arm(failKind, failAt, keep, holdAt)
 	done := make(chan int, 1)
-	go func() { done <- h.request(c.method, c.path, c.body).Code }()
+	go func() { done <- h.tool(c.tool, c.args) }()
 	var others sync.WaitGroup
 	var code int
 	select {
@@ -545,10 +563,10 @@ func (h *harness) step(i int) {
 	if code >= 300 && (h.configFile() != before || h.stateFile() != state) {
 		h.fail("a failed change (%d) changed the saved config or state", code)
 	}
-	if (c.name == "sign out" || c.name == "reload") && h.configFile() != before {
+	if c.name == "sign out" && h.configFile() != before {
 		h.fail("%s rewrote the config:\n%s", c.name, h.configFile())
 	}
-	if code < 300 && c.name != "reload" {
+	if code < 300 {
 		saved := h.load()
 		for id := range h.entries() {
 			if saved.Server(id) == nil {
@@ -610,8 +628,7 @@ func (h *harness) deletedOnly(items map[string]string, dropped []string) {
 }
 
 // alongside sends a request to one server and maybe to every server the
-// change names, and maybe a reload
-// while a Keychain call is held, and gives them a moment to reach the
+// change names, and reads the status, while a Keychain call is held, and gives them a moment to reach the
 // Keychain or a lock.
 func (h *harness) alongside(cfg *config.Config, focus string, wg *sync.WaitGroup) {
 	var paths, focused []string
@@ -637,10 +654,7 @@ func (h *harness) alongside(cfg *config.Config, focus string, wg *sync.WaitGroup
 	for _, path := range focused {
 		run(func() { h.ping(path) })
 	}
-	if h.rng.Intn(3) == 0 {
-		run(func() { h.request("POST", "/v1/reload", "") })
-	}
-	run(func() { h.request("GET", "/v1/status", "") })
+	run(func() { h.tool("status", "{}") })
 	// A request blocked on a lock never reaches the Keychain; this bounded wait
 	// only decides when to release the held call, never what to assert.
 	settle := time.After(10 * time.Millisecond)
@@ -684,7 +698,14 @@ type statusServer struct {
 
 func (h *harness) status() Status {
 	var out Status
-	if err := json.Unmarshal(h.request("GET", "/v1/status", "").Body.Bytes(), &out); err != nil {
+	var response struct {
+		Result struct{ StructuredContent json.RawMessage }
+	}
+	w := h.request("POST", "/v1/admin/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}`)
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		h.fail("status: %v", err)
+	}
+	if err := json.Unmarshal(response.Result.StructuredContent, &out); err != nil {
 		h.fail("status: %v", err)
 	}
 	return out
@@ -723,10 +744,9 @@ func (h *harness) check() {
 		}
 	}
 	if unavailable(h.status()) {
-		// A failed read is reported until the next reload retries it.
-		if code := h.request("POST", "/v1/reload", "").Code; code != http.StatusNoContent {
-			h.fail("reload with a working Keychain = %d", code)
-		}
+		// A failed read is reported until the next change retries it.
+		h.tool("set_profile", `{"name":"retry"}`)
+		h.tool("remove_profile", `{"profile":"retry"}`)
 	}
 
 	var disk, memory []string

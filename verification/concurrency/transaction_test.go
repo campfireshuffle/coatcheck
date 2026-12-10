@@ -52,10 +52,10 @@ func (h *harness) refuse(id string) {
 	h.keychain.stuck = id
 }
 
-func (h *harness) expect(code int, method, path, body string) {
+func (h *harness) expect(code int, tool, args string) {
 	h.t.Helper()
-	if got := h.request(method, path, body); got.Code != code {
-		h.t.Fatalf("%s %s = %d %s, want %d", method, path, got.Code, got.Body, code)
+	if got := h.tool(tool, args); got != code {
+		h.t.Fatalf("%s %s = %d, want %d", tool, args, got, code)
 	}
 }
 
@@ -67,11 +67,11 @@ func TestRetargetBackStaysSignedOut(t *testing.T) {
 			h := fixture(t)
 			y := h.credential("work-y")
 			h.refuse(y)
-			body := func(url string) string { return fmt.Sprintf(`{"url":%q}`, url) }
-			h.expect(204, "PUT", "/v1/servers/work-y", body(h.upstreams[1]))
+			body := func(url string) string { return fmt.Sprintf(`{"server":"work-y","url":%q}`, url) }
+			h.expect(204, "set_server", body(h.upstreams[1]))
 			switch between {
 			case "refused sign-out":
-				h.expect(204, "POST", "/v1/sign-out/work-y", "")
+				h.expect(204, "sign_out", `{"server":"work-y"}`)
 			case "restart":
 				h.reopen()
 			case "restart that cannot read":
@@ -79,7 +79,7 @@ func TestRetargetBackStaysSignedOut(t *testing.T) {
 				h.reopen()
 				h.keychain.arm("", 0, "", 0)
 			}
-			h.expect(204, "PUT", "/v1/servers/work-y", body(h.upstreams[0]))
+			h.expect(204, "set_server", body(h.upstreams[0]))
 			h.check()
 			h.reopen()
 			h.check()
@@ -103,10 +103,9 @@ func TestUndeletableSignIn(t *testing.T) {
 	h := fixture(t)
 	y := h.credential("work-y")
 	h.refuse(y)
-	h.expect(204, "DELETE", "/v1/servers/work-y", "")
-	h.expect(204, "PUT", "/v1/profiles/q", "{}")
-	h.expect(204, "DELETE", "/v1/servers/other", "")
-	h.expect(204, "POST", "/v1/reload", "")
+	h.expect(204, "remove_server", `{"server":"work-y"}`)
+	h.expect(204, "set_profile", `{"name":"q"}`)
+	h.expect(204, "remove_server", `{"server":"other"}`)
 	h.check()
 	if n := strings.Count(logs.String(), y); n != 1 {
 		t.Fatalf("the refused sign-in was logged %d times:\n%s", n, logs.String())
@@ -133,7 +132,7 @@ func TestRefreshDuringSignOut(t *testing.T) {
 		t.Fatalf("the request (%d) never reached the Keychain", code)
 	}
 	done := make(chan int, 1)
-	go func() { done <- h.request("POST", "/v1/sign-out/work-x", "").Code }()
+	go func() { done <- h.tool("sign_out", `{"server":"work-x"}`) }()
 	// A sign-out waiting on the lock never finishes; this bounded wait only
 	// decides when to release the held save, never what to assert.
 	select {
@@ -155,30 +154,18 @@ func TestRefreshDuringSignOut(t *testing.T) {
 
 // A change waiting on the Keychain never delays a request to another server.
 func TestUnrelatedRequestNeverWaits(t *testing.T) {
-	for _, c := range [][3]string{
-		{"DELETE", "/v1/servers/work-y", ""},
-		{"PUT", "/v1/servers/work-y", `{"url":"UP"}`},
-		{"POST", "/v1/sign-out/work-y", ""},
-		{"POST", "/v1/reload", ""},
+	for _, c := range [][2]string{
+		{"remove_server", `{"server":"work-y"}`},
+		{"set_server", `{"server":"work-y","url":"UP"}`},
+		{"sign_out", `{"server":"work-y"}`},
 	} {
-		t.Run(c[0]+c[1], func(t *testing.T) {
+		t.Run(c[0], func(t *testing.T) {
 			h := fixture(t)
 			other := h.endpoint("other")
-			if c[0] == "POST" && c[1] == "/v1/reload" {
-				cfg := h.load()
-				cfg.Server("work-y").URL = h.upstreams[1] // reload reads its sign-in again
-				cfg.Save(h.path)
-			}
 			h.ping(other) // warm the connection
 			h.keychain.arm("", 0, "", 1)
 			done := make(chan int, 1)
-			go func() {
-				body := c[2]
-				if body != "" {
-					body = fmt.Sprintf(`{"url":%q}`, h.upstreams[1])
-				}
-				done <- h.request(c[0], c[1], body).Code
-			}()
+			go func() { done <- h.tool(c[0], strings.Replace(c[1], "UP", h.upstreams[1], 1)) }()
 			select {
 			case <-h.keychain.held:
 			case code := <-done:
@@ -187,7 +174,7 @@ func TestUnrelatedRequestNeverWaits(t *testing.T) {
 			start := time.Now()
 			code := h.within("an unrelated request", func() int { return h.ping(other) })
 			took := time.Since(start)
-			h.within("status", func() int { return h.request("GET", "/v1/status", "").Code })
+			h.within("status", func() int { return h.tool("status", "{}") })
 			h.keychain.unhold()
 			if code != 200 || took > 5*time.Millisecond {
 				t.Fatalf("unrelated request = %d after %v", code, took)

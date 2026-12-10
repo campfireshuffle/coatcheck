@@ -102,7 +102,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Not 401: that would make the harness start its own OAuth flow.
 				ev.Status = http.StatusServiceUnavailable
 				ev.Error = "sign-in needed"
-				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck login %s", srv.Name), http.StatusServiceUnavailable)
+				http.Error(w, fmt.Sprintf("coatcheck: sign in first: coatcheck sign-in --server %s", srv.Name), http.StatusServiceUnavailable)
 				return
 			}
 			ev.Status = http.StatusBadGateway

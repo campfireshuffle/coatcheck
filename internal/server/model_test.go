@@ -110,6 +110,23 @@ func TestRequestGuards(t *testing.T) {
 			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body.String())
 		}
 	}
+	// Without the header a browser may still initialize, but not call a tool.
+	for body, want := range map[string]int{
+		`{"jsonrpc":"2.0","id":1,"method":"ping"}`:                                                 200,
+		`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}]`:              403,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}`: 403,
+		`not json`: 403,
+	} {
+		r := httptest.NewRequest("POST", "http://"+config.DefaultListen+"/v1/admin/mcp", strings.NewReader(body))
+		r.Header.Set("Origin", "http://"+config.DefaultListen)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("%s from a browser without the header = %d, want %d", body, w.Code, want)
+		}
+	}
 	for _, path := range []string{"/v1/status", "/v1/servers/x", "/v1/profiles/x", "/v1/sign-in/x", "/v1/reload", "/v1/activity", "/v1/settings"} {
 		for _, method := range []string{"GET", "PUT", "POST", "DELETE"} {
 			w := httptest.NewRecorder()

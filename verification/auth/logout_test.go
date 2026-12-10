@@ -20,7 +20,7 @@ func TestLogoutDuringLogin(t *testing.T) {
 	unblock := func() { release.Do(func() { close(gate.release) }) }
 	defer unblock()
 	done := make(chan int, 1)
-	go func() { status, _ := r.call("POST", "/v1/sign-in/"+serverName("work")); done <- status }()
+	go func() { status, _ := r.tool("sign_in", `{"server":"`+serverName("work")+`"}`); done <- status }()
 	select {
 	case <-gate.entered:
 	case <-time.After(10 * time.Second):
@@ -30,8 +30,8 @@ func TestLogoutDuringLogin(t *testing.T) {
 	unblock()
 	select {
 	case status := <-done:
-		if status != 502 {
-			t.Fatalf("cancelled login = %d, want 502", status)
+		if status != 400 {
+			t.Fatalf("cancelled login = %d, want a failure", status)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("setup: login did not finish after release")

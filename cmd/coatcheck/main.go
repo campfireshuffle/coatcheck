@@ -60,11 +60,7 @@ type profileCmd struct {
 }
 
 func main() {
-	parser := kong.Must(&cli{}, kong.Name("coatcheck"), kong.Description(description),
-		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
-	ctx, err := parser.Parse(os.Args[1:])
-	parser.FatalIfErrorf(err)
-	if err := ctx.Run(&daemon{}); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		if errors.Is(err, errDaemonNotRunning) {
 			fmt.Fprintln(os.Stderr, err)
 		} else {
@@ -72,6 +68,19 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+func run(args []string, options ...kong.Option) error {
+	parser, err := kong.New(&cli{}, append([]kong.Option{kong.Name("coatcheck"), kong.Description(description),
+		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true})}, options...)...)
+	if err != nil {
+		return err
+	}
+	ctx, err := parser.Parse(args)
+	if err != nil {
+		return err
+	}
+	return ctx.Run(&admin{})
 }
 
 type serveCmd struct{}
@@ -100,14 +109,14 @@ func (serveCmd) Run() error {
 	return hs.ListenAndServe()
 }
 
-// daemon calls the running daemon's admin tools.
-type daemon struct {
+// admin calls the running daemon's admin tools.
+type admin struct {
 	listen  string
 	session *mcp.ClientSession
 }
 
 // call runs one tool and decodes its structured result into out.
-func (d *daemon) call(name string, in, out any) error {
+func (d *admin) call(name string, in, out any) error {
 	ctx := context.Background()
 	if d.session == nil {
 		path, err := config.Path()
@@ -163,7 +172,7 @@ type statusCmd struct {
 	JSON bool `help:"Print the status as JSON."`
 }
 
-func (c statusCmd) Run(d *daemon) error {
+func (c statusCmd) Run(d *admin) error {
 	var st server.Status
 	if err := d.call("status", server.StatusInput{}, &st); err != nil {
 		return err
@@ -233,7 +242,7 @@ func (c serverAddCmd) Validate() error {
 	return server.SetServerInput{ServerSpec: c.ServerSpec}.Validate()
 }
 
-func (c serverAddCmd) Run(d *daemon) error {
+func (c serverAddCmd) Run(d *admin) error {
 	var s server.ServerStatus
 	if err := d.call("set_server", server.SetServerInput{ServerSpec: c.ServerSpec}, &s); err != nil {
 		return err
@@ -246,7 +255,14 @@ type serverEditCmd struct {
 	server.SetServerInput `embed:""`
 }
 
-func (c serverEditCmd) Run(d *daemon) error {
+func (c serverEditCmd) Validate() error {
+	if c.Server == "" {
+		return errors.New("missing flags: --server=STRING")
+	}
+	return c.SetServerInput.Validate()
+}
+
+func (c serverEditCmd) Run(d *admin) error {
 	var s server.ServerStatus
 	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
 		return err
@@ -259,7 +275,7 @@ type serverDuplicateCmd struct {
 	server.DuplicateServerInput `embed:""`
 }
 
-func (c serverDuplicateCmd) Run(d *daemon) error {
+func (c serverDuplicateCmd) Run(d *admin) error {
 	var s server.ServerStatus
 	if err := d.call("duplicate_server", c.DuplicateServerInput, &s); err != nil {
 		return err
@@ -272,7 +288,7 @@ type serverRemoveCmd struct {
 	server.ServerInput `embed:""`
 }
 
-func (c serverRemoveCmd) Run(d *daemon) error {
+func (c serverRemoveCmd) Run(d *admin) error {
 	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
 		return err
 	}
@@ -284,7 +300,7 @@ type serverLinkCmd struct {
 	server.LinkInput `embed:""`
 }
 
-func (c serverLinkCmd) Run(d *daemon) error {
+func (c serverLinkCmd) Run(d *admin) error {
 	if err := d.call("link", c.LinkInput, nil); err != nil {
 		return err
 	}
@@ -296,7 +312,7 @@ type serverUnlinkCmd struct {
 	server.LinkInput `embed:""`
 }
 
-func (c serverUnlinkCmd) Run(d *daemon) error {
+func (c serverUnlinkCmd) Run(d *admin) error {
 	c.Unlink = true
 	if err := d.call("link", c.LinkInput, nil); err != nil {
 		return err
@@ -309,7 +325,7 @@ type signInCmd struct {
 	server.ServerInput `embed:""`
 }
 
-func (c signInCmd) Run(d *daemon) error {
+func (c signInCmd) Run(d *admin) error {
 	var out server.Result
 	if err := d.call("sign_in", c.ServerInput, &out); err != nil {
 		return err
@@ -322,7 +338,7 @@ type signOutCmd struct {
 	server.ServerInput `embed:""`
 }
 
-func (c signOutCmd) Run(d *daemon) error {
+func (c signOutCmd) Run(d *admin) error {
 	if err := d.call("sign_out", c.ServerInput, nil); err != nil {
 		return err
 	}
@@ -338,7 +354,7 @@ func (c profileAddCmd) Validate() error {
 	return server.SetProfileInput{ProfileSpec: c.ProfileSpec}.Validate()
 }
 
-func (c profileAddCmd) Run(d *daemon) error {
+func (c profileAddCmd) Run(d *admin) error {
 	if err := d.call("set_profile", server.SetProfileInput{ProfileSpec: c.ProfileSpec}, nil); err != nil {
 		return err
 	}
@@ -350,7 +366,14 @@ type profileEditCmd struct {
 	server.SetProfileInput `embed:""`
 }
 
-func (c profileEditCmd) Run(d *daemon) error {
+func (c profileEditCmd) Validate() error {
+	if c.Profile == "" {
+		return errors.New("missing flags: --profile=STRING")
+	}
+	return c.SetProfileInput.Validate()
+}
+
+func (c profileEditCmd) Run(d *admin) error {
 	var p config.Profile
 	if err := d.call("set_profile", c.SetProfileInput, &p); err != nil {
 		return err
@@ -363,7 +386,7 @@ type profileRemoveCmd struct {
 	server.ProfileInput `embed:""`
 }
 
-func (c profileRemoveCmd) Run(d *daemon) error {
+func (c profileRemoveCmd) Run(d *admin) error {
 	if err := d.call("remove_profile", c.ProfileInput, nil); err != nil {
 		return err
 	}

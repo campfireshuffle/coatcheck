@@ -347,14 +347,23 @@ func load(t *testing.T, f *fixture) {
 	limit(t, "load paired added p99", percentile(added, .99), 5*time.Millisecond)
 }
 
+// statusRequest calls the status tool on the router at base.
+func statusRequest(base string) (*http.Request, error) {
+	req, err := http.NewRequest(http.MethodPost, base+"/v1/admin/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}`))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
+	return req, err
+}
+
 func mockStatus(t *testing.T, f *fixture) {
 	var samples []time.Duration
 	for i := 0; i < 10; i++ {
-		req, err := http.NewRequest(http.MethodGet, f.router+"/v1/status", nil)
+		req, err := statusRequest(f.router)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set(server.APIHeader, "1")
 		start := time.Now()
 		resp, err := f.client.Do(req)
 		if err != nil {
@@ -430,11 +439,10 @@ func daemon(t *testing.T, f *fixture) {
 	client := newClient(t)
 	var samples []time.Duration
 	for i := 0; i < 10; i++ {
-		req, err := http.NewRequest(http.MethodGet, "http://"+address+"/v1/status", nil)
+		req, err := statusRequest("http://" + address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set(server.APIHeader, "1")
 		start := time.Now()
 		resp, err := client.Do(req)
 		if err != nil {
@@ -467,8 +475,8 @@ func daemon(t *testing.T, f *fixture) {
 			t.Fatalf("status returned %d servers, want 30", count)
 		}
 	}
-	t.Logf("real /v1/status: 30 profiles, 10 calls; no Keychain access; p50=%.6f ms p99=%.6f ms", float64(percentile(samples, .5))/1e6, float64(percentile(samples, .99))/1e6)
-	limit(t, "real /v1/status each call (max)", percentile(samples, 1), 20*time.Millisecond)
+	t.Logf("real status tool: 30 profiles, 10 calls; no Keychain access; p50=%.6f ms p99=%.6f ms", float64(percentile(samples, .5))/1e6, float64(percentile(samples, .99))/1e6)
+	limit(t, "real status tool each call (max)", percentile(samples, 1), 20*time.Millisecond)
 }
 
 func BenchmarkJSON(b *testing.B) {
@@ -500,15 +508,13 @@ func BenchmarkSSE(b *testing.B) {
 
 func BenchmarkStatus30MockKeychain(b *testing.B) {
 	f := newFixture(b)
-	endpoint := f.router + "/v1/status"
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+		req, err := statusRequest(f.router)
 		if err != nil {
 			b.Fatal(err)
 		}
-		req.Header.Set(server.APIHeader, "1")
 		resp, err := f.client.Do(req)
 		if err != nil {
 			b.Fatal(err)
