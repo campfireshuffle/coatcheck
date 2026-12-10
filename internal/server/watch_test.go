@@ -107,7 +107,9 @@ func TestWatchKeepsConfigOnBadEdit(t *testing.T) {
 func TestWatchSignsOutWhatAnEditDrops(t *testing.T) {
 	for name, edit := range map[string]func(string) string{
 		"removed": func(string) string { return "[[profiles]]\nid = '" + xID + "'\nname = 'x'\n" },
-		"moved":   func(body string) string { return strings.Replace(body, "https://example.com/mcp", "https://other.example/mcp", 1) },
+		"moved": func(body string) string {
+			return strings.Replace(body, "https://example.com/mcp", "https://other.example/mcp", 1)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			keyring.MockInit()
