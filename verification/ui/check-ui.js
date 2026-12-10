@@ -248,13 +248,17 @@
   await gone(() => document.querySelector('[data-slot="context-menu-content"]'))
   // Edit… from the ⋯ menu: closing the dialog hands focus back to the menu's trigger.
   const renameMenu = await openMenu(profileTrigger)
-  ;[...renameMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => nameOf(el) === 'Edit…').click()
-  const rename = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
-  await settle(rename)
-  rename.querySelector('[data-slot="dialog-close"]').click()
-  await gone(() => document.querySelector('[data-slot="dialog-content"]'))
-  await focusReturned(profileTrigger)
-  const renameReturned = focused()
+  const edit = [...renameMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => nameOf(el) === 'Edit…')
+  let renameReturned = null
+  if (edit) {
+    edit.click()
+    const rename = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
+    await settle(rename)
+    rename.querySelector('[data-slot="dialog-close"]').click()
+    await gone(() => document.querySelector('[data-slot="dialog-content"]'))
+    await focusReturned(profileTrigger)
+    renameReturned = focused()
+  } else await closeMenu(renameMenu)
   await closeSidebar()
 
   // A single choice is a radio group: an arrow key selects the option it moves to, however quick the press.

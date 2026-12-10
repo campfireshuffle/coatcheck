@@ -17,6 +17,7 @@
   trigger.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))
   const menu = await until(() => document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]'))
   const item = [...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => el.textContent.trim() === 'Edit…')
+  if (!item) return JSON.stringify({opened: false, items: [...menu.querySelectorAll('[data-slot="dropdown-menu-item"]')].map(el => el.textContent.trim())})
   item.focus()
   item.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))
   const dialog = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
