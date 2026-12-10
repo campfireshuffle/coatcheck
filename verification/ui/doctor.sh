@@ -220,7 +220,7 @@ elif case == 'settings':
 elif case == 'folder-status':
     # A folder that cannot load shows the sign-in text and no reason.
     mutate('shared.tsx', "(server.dir ? 'Folder unavailable' : 'Unavailable')", "'Unavailable'")
-    mutate('shared.tsx', 'aria-description={reason || undefined}', '')
+    mutate('shared.tsx', "aria-description={reason || skipped.join('. ') || undefined}", '')
 elif case == 'autofill':
     # The emoji search is left open to password managers.
     mutate('components/ui/emoji-picker.tsx', '          {...noAutofill}\n', '          {...noAutofill}\n          autoComplete="on"\n')
