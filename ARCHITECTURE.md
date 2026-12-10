@@ -14,7 +14,7 @@ flowchart LR
   O --> C[(config.toml)]
   O --> S[(sessions/)]
   E[Editor or git] --> C
-  C -->|fsnotify| W[Watcher]
+  C -->|kqueue| W[Watcher]
   W --> O
 ```
 
@@ -70,11 +70,14 @@ without is signed out.
 ~/.local/state/coatcheck/sessions/01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f
 ```
 
-The daemon watches the config file with fsnotify and applies an edit made
+The daemon watches the config file with kqueue and applies an edit made
 outside CoatCheck (by hand, an editor or a `git pull`) once the file has been
-quiet for 100 ms. It watches the folders of the file and of its symlink
-target, so an editor or git that renames a new file over the old one is seen
-too. A file that is missing (or a symlink to one), unreadable or invalid
+quiet for 100 ms. It watches the file it reaches and the folder of each
+symlink on the way, one watch per folder. After each event it follows the
+chain again and applies the file when the chain or the file changed. So an
+editor or git that renames a new file over the old one is seen, and so is a
+link (or any link in a chain) pointed at another file; edits of the old file
+are not. A file that is missing (or a symlink to one), unreadable or invalid
 keeps the running config: the reason is logged once and shown as
 `configError` in `status` until a good edit applies. Only startup treats a
 missing file as an empty config. Every change reads the file first, so it
@@ -83,8 +86,10 @@ missing; restore it first`) or does not load (the parse error).
 
 ```mermaid
 flowchart LR
-  F[config.toml saved] --> Q{quiet 100 ms}
-  Q --> L{loads?}
+  F[config.toml or a link on its way changed] --> Q{quiet 100 ms}
+  Q --> R{chain or file changed?}
+  R -->|no| N[nothing to do]
+  R -->|yes| L{loads?}
   L -->|yes| A[apply: swap config, stop using dropped servers' sign-ins]
   L -->|no| E[keep running config, show configError]
 ```

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -213,5 +214,92 @@ func TestChangeRefusedWithoutAConfig(t *testing.T) {
 				t.Fatalf("written: running %v, file %q, lstat %v", s.config().Servers, after, lerr)
 			}
 		})
+	}
+}
+
+// servers writes a config with one server per name.
+func servers(t *testing.T, path string, names ...string) {
+	t.Helper()
+	var body strings.Builder
+	for i, name := range names {
+		fmt.Fprintf(&body, "[[servers]]\nid = '01900000-0000-7000-8000-%012x'\nname = '%s'\nurl = 'https://example.com/%s'\n", i+1, name, name)
+	}
+	if err := os.WriteFile(path, []byte(body.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func names(s *Server) string {
+	var out []string
+	for _, srv := range s.config().Servers {
+		out = append(out, srv.Name)
+	}
+	return strings.Join(out, ",")
+}
+
+// link points path at target, replacing what is there.
+func link(t *testing.T, how, target, path string) {
+	t.Helper()
+	switch how {
+	case "ln -sfn": // remove the link and make a new one under the same name
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	case "rename": // a new link renamed over the old one, as mv -h does
+		tmp := filepath.Join(filepath.Dir(path), ".link")
+		if err := os.Symlink(target, tmp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Pointing the config link, or any link in a chain, at another file applies
+// that file, and so do later edits of it in place; edits of the old file don't.
+func TestWatchFollowsARetargetedLink(t *testing.T) {
+	for _, how := range []string{"ln -sfn", "rename"} {
+		for _, middle := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s middle=%v", how, middle), func(t *testing.T) {
+				keyring.MockInit()
+				root := t.TempDir()
+				for _, dir := range []string{"c", "x", "y"} {
+					if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				one, two := filepath.Join(root, "y", "one.toml"), filepath.Join(root, "y", "two.toml")
+				servers(t, one, "a")
+				servers(t, two, "a", "c")
+				path, retarget := filepath.Join(root, "c", "config.toml"), filepath.Join(root, "c", "config.toml")
+				if middle {
+					retarget = filepath.Join(root, "x", "l2")
+				}
+				if err := os.Symlink(one, retarget); err != nil {
+					t.Fatal(err)
+				}
+				if middle {
+					if err := os.Symlink(retarget, path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				s, reloads := watched(t, path)
+				link(t, how, two, retarget)
+				reload(t, reloads)
+				if got := names(s); got != "a,c" {
+					t.Fatalf("retargeted: %s", got)
+				}
+				servers(t, one, "z")
+				servers(t, two, "a", "c", "h")
+				reload(t, reloads)
+				if got := names(s); got != "a,c,h" {
+					t.Fatalf("edited in place: %s", got)
+				}
+			})
+		}
 	}
 }

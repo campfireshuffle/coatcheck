@@ -116,7 +116,8 @@ renamed, a sign-in saved after its server changed, a reload or a file at another
 origin that deletes a sign-in, a missing config read as empty by the watcher,
 by a change or by the CLI, a save that replaces a symlink to nothing, no file written on
 first run, a watcher that
-misses a save renamed over the config or the return of a symlink target, a sign-out
+misses a save renamed over the config, a link pointed at another file or the
+return of a symlink target, a sign-out
 that rewrites the config, saving the running listen address instead of the
 file's, cached status, refresh errors, routing by name, links to missing
 servers, the registration metadata and more); each must fail its named test.
