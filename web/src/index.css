@@ -178,3 +178,7 @@
     transition-property: transform, opacity !important;
     }
 }
+/* A selected row is darker than the page: its secondary text darkens with it, to keep its contrast. */
+[data-slot="table-row"][data-state="selected"] .text-muted-foreground {
+  color: color-mix(in oklab, var(--muted-foreground), var(--foreground) 25%);
+}

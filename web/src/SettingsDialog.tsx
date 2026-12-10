@@ -1,10 +1,9 @@
-import { mcpJSON, type Status } from '@/api'
-import { Button } from '@/components/ui/button'
+import { type Status } from '@/api'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { settingsDialog } from '@/dialogs'
-import { copyText, CopyButton } from '@/shared'
+import { CopyButton } from '@/shared'
 
-/** Where CoatCheck listens and keeps its files, the admin MCP, and Export. */
+/** Where CoatCheck listens and keeps its files, and the admin MCP. */
 export function SettingsDialog({ status }: { status: Status }) {
   const request = settingsDialog.use()
   return (
@@ -27,9 +26,6 @@ export function SettingsDialog({ status }: { status: Status }) {
           <Setting label="State" value={status.state} />
           <Setting label="Admin" value={`http://${status.listen}/v1/admin/mcp`} />
         </dl>
-        <Button variant="outline" onClick={() => void copyText(mcpJSON(status.servers), 'MCP JSON')}>
-          Copy MCP JSON
-        </Button>
       </DialogContent>
     </Dialog>
   )

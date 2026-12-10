@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import { useDroppable } from '@dnd-kit/react'
-import { CircleDashedIcon, LayersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SettingsIcon, SmileIcon, Trash2Icon } from 'lucide-react'
+import { CircleDashedIcon, CopyIcon, LayersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SettingsIcon, Trash2Icon } from 'lucide-react'
 
 import { type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -15,13 +15,14 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
 import { profileDialog, settingsDialog } from '@/dialogs'
-import { ProfileIcon } from '@/shared'
+import { copyMCP, ProfileIcon } from '@/shared'
 import { defer } from '@/store'
 
 /** What the list shows: every server, those in no profile, or one profile's. */
@@ -94,7 +95,7 @@ export function AppSidebar({
                 <ProfileItem
                   key={p.id}
                   profile={p}
-                  count={servers.filter((s) => s.profiles.includes(p.id)).length}
+                  servers={servers.filter((s) => s.profiles.includes(p.id))}
                   active={selected === p.id}
                   over={drag.over === p.id && drag.servers?.some((s) => !s.profiles.includes(p.id)) === true}
                   onSelect={() => pick(p.id)}
@@ -122,32 +123,36 @@ export function AppSidebar({
   )
 }
 
-/** A profile: select it, drop a server on it, or open its menu by right-click or ⋯. */
-function ProfileItem({ profile, count, active, over, onSelect }: { profile: Profile; count: number; active: boolean; over: boolean; onSelect: () => void }) {
+/** A profile: select it, drop a server on it, or open its menu by right-click or ⋯, which shows on hover. */
+function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Profile; servers: Server[]; active: boolean; over: boolean; onSelect: () => void }) {
   const drop = useDroppable({ id: `profile:${profile.id}`, data: { profile: profile.id } })
+  // A dialog opened from a menu keeps focus; the trigger sits behind it.
+  const keepFocus = (e: Event) => profileDialog.isOpen() && e.preventDefault()
   return (
-    <SidebarMenuItem ref={drop.ref} data-profile={profile.name} data-over={over || undefined} className="flex items-center rounded-md data-over:ring-2 data-over:ring-sidebar-ring">
+    <SidebarMenuItem ref={drop.ref} data-profile={profile.name} data-over={over || undefined} className="rounded-md data-over:ring-2 data-over:ring-sidebar-ring">
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <SidebarMenuButton isActive={active} onClick={onSelect}>
             <ProfileIcon profile={profile} className="size-6 rounded-md text-sm" />
             <span className="font-name truncate">{profile.name}</span>
-            <SidebarMenuBadge aria-hidden>{count}</SidebarMenuBadge>
+            {/* Where the ⋯ shows on hover, it takes the count's place. */}
+            <SidebarMenuBadge aria-hidden className="md:pointer-fine:group-hover/menu-item:opacity-0 md:pointer-fine:group-has-focus-visible/menu-item:opacity-0 md:pointer-fine:group-has-aria-expanded/menu-item:opacity-0">
+              {servers.length}
+            </SidebarMenuBadge>
           </SidebarMenuButton>
         </ContextMenuTrigger>
-        <ContextMenuContent className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>
-          <ProfileActions profile={profile} Item={ContextMenuItem} Separator={ContextMenuSeparator} />
+        <ContextMenuContent className="min-w-44" onCloseAutoFocus={keepFocus}>
+          <ProfileActions profile={profile} servers={servers} Item={ContextMenuItem} Separator={ContextMenuSeparator} />
         </ContextMenuContent>
       </ContextMenu>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={`Actions for ${profile.name}`} className="text-muted-foreground shrink-0">
+          <SidebarMenuAction showOnHover aria-label={`Actions for ${profile.name}`}>
             <MoreHorizontalIcon aria-hidden />
-          </Button>
+          </SidebarMenuAction>
         </DropdownMenuTrigger>
-        {/* A dialog opened from the menu keeps focus; the trigger sits behind it. */}
-        <DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>
-          <ProfileActions profile={profile} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} />
+        <DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={keepFocus}>
+          <ProfileActions profile={profile} servers={servers} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} />
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>
@@ -156,15 +161,15 @@ function ProfileItem({ profile, count, active, over, onSelect }: { profile: Prof
 
 type MenuItem = (props: { onSelect: () => void; variant?: 'destructive'; children: ReactNode }) => ReactNode
 
-/** Rename, Icon and Delete, in either menu. */
-function ProfileActions({ profile, Item, Separator }: { profile: Profile; Item: MenuItem; Separator: (props: object) => ReactNode }) {
+/** Edit…, Copy MCP JSON and Delete, in either menu. */
+function ProfileActions({ profile, servers, Item, Separator }: { profile: Profile; servers: Server[]; Item: MenuItem; Separator: (props: object) => ReactNode }) {
   return (
     <>
       <Item onSelect={() => profileDialog.open({ profile: profile.id })}>
-        <PencilIcon aria-hidden /> Rename
+        <PencilIcon aria-hidden /> Edit…
       </Item>
-      <Item onSelect={() => profileDialog.open({ profile: profile.id, icon: true })}>
-        <SmileIcon aria-hidden /> Icon
+      <Item onSelect={() => void copyMCP(servers)}>
+        <CopyIcon aria-hidden /> Copy MCP JSON
       </Item>
       <Separator />
       <Item variant="destructive" onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>

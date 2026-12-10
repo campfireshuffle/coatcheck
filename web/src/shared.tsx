@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, SignInFailed, type Profile, type Server } from '@/api'
+import { api, describe, mcpJSON, SignInFailed, type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -44,6 +44,9 @@ export async function copyText(text: string, what: string) {
     toast.error(`Couldn't copy ${what}. Select it and copy by hand.`)
   }
 }
+
+/** Copies the mcpServers JSON that `coatcheck export` prints for these servers. */
+export const copyMCP = (servers: Server[]) => copyText(mcpJSON(servers), 'MCP JSON')
 
 /** An icon button that copies; its accessible name always says "Copy". */
 export function CopyButton({ text, what, variant = 'ghost' }: { text: string; what: string; variant?: 'ghost' | 'outline' }) {

@@ -129,10 +129,11 @@ async function commit(p: Pending) {
   toast.dismiss(toastId(p))
   try {
     await run(p)
-    await refreshStatus()
   } catch (e) {
     toast.error(describe(e, `${words[p.kind][1]} ${p.label}`))
   }
+  // Some requests may have gone through before one failed.
+  await refreshStatus()
   pending = pending.filter((q) => q !== p)
   emit()
 }

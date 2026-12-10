@@ -46,7 +46,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
-import { copyText, CopyButton, shownOf, source, StatusCell, useShown } from '@/shared'
+import { copyMCP, copyText, CopyButton, shownOf, source, StatusCell, useShown } from '@/shared'
 import { defer, duplicate, named, setProfiles } from '@/store'
 
 /**
@@ -83,6 +83,7 @@ const columns = helper.columns([
       header: ({ table }) => (
         <Checkbox
           aria-label="Select all"
+          data-select-all
           className={hit}
           checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
           onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}
@@ -219,7 +220,7 @@ export function Lifted({ servers }: { servers: Server[] }) {
   )
 }
 
-/** Shown while rows are selected: what can be done to all of them at once. */
+/** Shown while rows are selected: what can be done to all of them at once. On a phone the buttons show only their icons. */
 export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; profiles: Profile[]; clear: () => void }) {
   const signedIn = servers.filter((s) => shownOf(s) === 'signedIn')
   const label = named(servers)
@@ -229,16 +230,22 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
       (ids) => (on ? [...new Set([...ids, p.id])] : ids.filter((id) => id !== p.id)),
       on ? `Added ${label} to ${p.name}` : `Took ${label} out of ${p.name}`,
     )
+  // The bar leaves with the selection; focus moves to Select all instead of the page.
+  const done = () => {
+    clear()
+    document.querySelector<HTMLElement>('[data-select-all]')?.focus()
+  }
   return (
-    <div role="toolbar" aria-label="Selected servers" data-bar className="bg-popover text-popover-foreground flex items-center gap-1 rounded-xl border p-1 shadow-lg">
-      <span className="px-2 text-sm tabular-nums" data-selected>
+    <div role="group" aria-label="Selected servers" data-bar className="bg-popover text-popover-foreground flex max-w-full items-center gap-1 rounded-xl border p-1 shadow-lg">
+      <span className="px-2 text-sm whitespace-nowrap tabular-nums" data-selected>
         {servers.length} selected
       </span>
-      <Separator orientation="vertical" className="h-6" />
+      <Separator orientation="vertical" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" disabled={profiles.length === 0}>
-            <TagsIcon aria-hidden /> Profiles
+          <Button variant="ghost" disabled={profiles.length === 0} aria-label="Profiles">
+            <TagsIcon aria-hidden />
+            <span className="max-sm:sr-only">Profiles</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="center" side="top" className="min-w-40">
@@ -258,22 +265,30 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
           })}
         </DropdownMenuContent>
       </DropdownMenu>
+      <Button variant="ghost" aria-label="Copy MCP JSON" onClick={() => void copyMCP(servers)}>
+        <CopyIcon aria-hidden />
+            <span className="max-sm:sr-only">Copy MCP JSON</span>
+      </Button>
       {signedIn.length > 0 && (
-        <Button variant="ghost" onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))}>
-          <LogOutIcon aria-hidden /> Sign out
+        <Button variant="ghost" aria-label="Sign out" onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))}>
+          <LogOutIcon aria-hidden />
+            <span className="max-sm:sr-only">Sign out</span>
         </Button>
       )}
       <Button
-        variant="destructive"
+        variant="ghost"
+        aria-label="Delete"
+        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={() => {
           defer('remove', servers.map((s) => s.id), label)
-          clear()
+          done()
         }}
       >
-        <Trash2Icon aria-hidden /> Delete
+        <Trash2Icon aria-hidden />
+            <span className="max-sm:sr-only">Delete</span>
       </Button>
-      <Separator orientation="vertical" className="h-6" />
-      <Button variant="ghost" size="icon" aria-label="Clear selection" onClick={clear}>
+      <Separator orientation="vertical" />
+      <Button variant="ghost" size="icon" aria-label="Clear selection" onClick={done}>
         <XIcon aria-hidden />
       </Button>
     </div>

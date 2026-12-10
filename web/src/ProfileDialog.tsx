@@ -34,19 +34,11 @@ export function ProfileDialog({ status }: { status: Status }) {
   if (request && request !== last) setLast(request)
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && profileDialog.close()}>
-      <DialogContent {...profileDialog.focus} onOpenAutoFocus={(e) => (last?.icon ? openPicker(e) : profileDialog.focus.onOpenAutoFocus(e))}>
+      <DialogContent {...profileDialog.focus}>
         {last && <ProfileForm key={last.seq} status={status} request={last} />}
       </DialogContent>
     </Dialog>
   )
-}
-
-/** Opened onto its icon, the dialog opens the picker as a click on the icon tile would. */
-function openPicker(e: Event) {
-  e.preventDefault()
-  const tile = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('#profile-icon')
-  tile?.focus()
-  tile?.click()
 }
 
 function ProfileForm({ status, request }: { status: Status; request: ProfileRequest }) {

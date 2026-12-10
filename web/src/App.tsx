@@ -1,16 +1,17 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
+import { CopyIcon, MoreHorizontalIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Modifier, type DragOperation } from '@dnd-kit/abstract'
 import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
 import { type RowSelectionState } from '@tanstack/react-table'
-import { useDefaultLayout, usePanelRef } from 'react-resizable-panels'
+import { usePanelRef } from 'react-resizable-panels'
 import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
 import { api, ApiError, type Server, type Status } from '@/api'
 import { AppSidebar, type Drag, type Selection } from '@/AppSidebar'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -21,6 +22,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
 import { SettingsDialog } from '@/SettingsDialog'
+import { copyMCP } from '@/shared'
 import { isDeleting, isRemoving, refreshStatus, tag, usePending } from '@/store'
 
 const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
@@ -84,15 +86,18 @@ const sensors = [
   }),
 ]
 
+/** The sidebar's width in pixels, as last dragged: a window of another width shows it as wide. */
+const widthKey = 'coatcheck-sidebar'
+
 /**
- * Sidebar | list. On a desktop the two sit in resizable panels whose widths are kept across visits,
- * and the sidebar hides for the visit by collapsing its panel; on a phone the sidebar is a sheet.
+ * Sidebar | list. On a desktop the two sit in resizable panels; the sidebar keeps its dragged width
+ * across visits and hides for the visit, by the trigger or a drag to its edge. On a phone it is a sheet.
  */
 function Shell({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
   const isMobile = useIsMobile()
   const panel = usePanelRef()
   const [open, setOpen] = useState(true)
-  const layout = useDefaultLayout({ id: 'coatcheck-layout', storage: localStorage, onlySaveAfterUserInteractions: true })
+  const [width] = useState(() => Number(localStorage.getItem(widthKey)) || 256)
   return (
     <SidebarProvider open={open} onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}>
       {isMobile ? (
@@ -101,8 +106,15 @@ function Shell({ sidebar, children }: { sidebar: ReactNode; children: ReactNode 
           {children}
         </>
       ) : (
-        <ResizablePanelGroup orientation="horizontal" className="h-svh" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
-          <ResizablePanel id="sidebar" panelRef={panel} collapsible minSize="12rem" maxSize="24rem" defaultSize="16rem" groupResizeBehavior="preserve-pixel-size" onResize={(size) => setOpen(size.inPixels > 0)}
+        <ResizablePanelGroup
+          orientation="horizontal"
+          className="h-svh"
+          onLayoutChanged={(_, { isUserInteraction }) => {
+            const px = Math.round(panel.current?.getSize().inPixels ?? 0)
+            if (isUserInteraction && px > 0) localStorage.setItem(widthKey, String(px))
+          }}
+        >
+          <ResizablePanel id="sidebar" panelRef={panel} collapsible minSize="12rem" maxSize="24rem" defaultSize={`${width}px`} groupResizeBehavior="preserve-pixel-size" onResize={(size) => setOpen(size.inPixels > 0)}
             // A hidden sidebar takes no focus and draws nothing past its edge.
             inert={!open}
             className="overflow-hidden"
@@ -151,10 +163,10 @@ function Workspace({ status }: { status: Status }) {
       sensors={sensors}
       modifiers={[FollowPointer]}
       plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}
-      // A selected row carries the whole selection with it.
+      // A selected row carries the whole selection with it, itself first.
       onDragStart={({ operation }) => {
         const server = operation.source?.data.server as Server
-        setDrag({ servers: picked[server.id] ? chosen : [server] })
+        setDrag({ servers: picked[server.id] ? [...chosen].sort((a, b) => Number(b.id === server.id) - Number(a.id === server.id)) : [server] })
       }}
       onDragOver={({ operation }) => setDrag((d) => ({ ...d, over: operation.target?.data.profile as string | undefined }))}
       onDragEnd={({ operation, canceled }) => {
@@ -186,6 +198,18 @@ function Workspace({ status }: { status: Status }) {
           <h1 className="font-name mr-auto truncate font-semibold" data-title>
             {title}
           </h1>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
+                <MoreHorizontalIcon aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuItem onSelect={() => void copyMCP(listed)} disabled={listed.length === 0}>
+                <CopyIcon aria-hidden /> Copy MCP JSON
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button aria-label="Add server" onClick={() => serverDialog.open({ profiles: profile ? [profile.id] : [] })}>
             <PlusIcon aria-hidden />
             Server
