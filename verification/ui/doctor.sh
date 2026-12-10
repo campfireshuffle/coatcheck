@@ -20,7 +20,8 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
-    emoji-focus server-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-hide \
+    emoji-focus server-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
+    bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
@@ -288,9 +289,31 @@ elif case == 'edit-add':
 elif case == 'undo-hover':
     # The undo window runs on its own timer, whatever Sonner's toast does.
     mutate('store.ts', '  emit()\n}\n\n// A closing tab', '  window.setTimeout(() => void commit(p), UNDO_MS)\n  emit()\n}\n\n// A closing tab')
-elif case == 'bar-sign-out-hide':
+elif case == 'bar-sign-out-off':
     # The bar offers Sign out again during its own undo window.
     mutate('Grid.tsx', "&& !isSigningOut(pending, s.id))", "&& (!isSigningOut(pending, s.id) || pending.length >= 0))")
+elif case == 'bar-steady':
+    # Sign out leaves the bar instead of turning off, so the buttons after it move.
+    mutate('Grid.tsx', 'disabled={signedIn.length === 0}', 'hidden={signedIn.length === 0}')
+elif case == 'signin-undo':
+    # A sign-in leaves the pending sign-out in place, which then undoes it.
+    mutate('shared.tsx', '      keepSignedIn(server.id)\n', '')
+    mutate('shared.tsx', 'isSigningOut, keepSignedIn,', 'isSigningOut,')
+elif case == 'undo-keys':
+    # Focus leaving the toast after the hotkey leaves Sonner's timer paused.
+    mutate('components/ui/sonner.tsx', '    document.addEventListener("focusout", resume)\n', '')
+elif case == 'emoji-preload':
+    # The picker's code loads only when its tile is pressed.
+    mutate('ProfileDialog.tsx', '  useEffect(() => void loadPicker(), [])\n', '')
+    mutate('ProfileDialog.tsx', 'import { lazy, Suspense, useEffect, useState }', 'import { lazy, Suspense, useState }')
+elif case == 'emoji-cold':
+    # Keys typed before the picker loads land nowhere.
+    mutate('ProfileDialog.tsx', 'value={search}\n                  onChange={(e) => setSearch(e.target.value)}', 'value=""\n                  readOnly')
+    mutate('ProfileDialog.tsx', '  useEffect(() => void loadPicker(), [])\n', '')
+    mutate('ProfileDialog.tsx', 'import { lazy, Suspense, useEffect, useState }', 'import { lazy, Suspense, useState }')
+elif case == 'sidebar-toggle':
+    # The open sidebar's toggle looks pressed at rest.
+    mutate('components/ui/sidebar.tsx', 'className={cn("aria-expanded:bg-transparent", className)}', 'className={cn(className)}')
 elif case == 'delete-focus':
     # Focus follows the deleted item off the page.
     mutate('shared.tsx', '      next.current.focus()\n', '      next.current.blur()\n')
@@ -435,7 +458,8 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != sidebar-expanded ]] || property=header
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
-    case $case_name in emoji-focus|server-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-hide|delete-focus|status-sort|drag-dim|empty-copy|source)
+    [[ $case_name != emoji-cold ]] || property=emoji-focus
+    case $case_name in emoji-focus|emoji-preload|server-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then

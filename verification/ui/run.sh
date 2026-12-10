@@ -184,6 +184,9 @@ for mode in normal reduced; do
     ab eval --stdin < "$checks/check-profile.js" > "$scratch/profile.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-signin.js" > "$scratch/signin.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-tags.js" > "$scratch/tags.json"
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -219,7 +222,7 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-dialogs.js" > "$scratch/dialogs.json"
-    # Edit… on work in a fresh page, then the icon tile and real keys: they search, they never rename.
+    # Edit… on work in a fresh page, then the icon tile and at once real keys: they search, they never rename.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval '(async () => { const t = document.querySelector("[aria-label=\"Actions for work\"]"); t.focus()
@@ -228,11 +231,14 @@ for mode in normal reduced; do
       ;[...document.querySelectorAll("[role=menuitem]")].find(el => el.textContent.trim() === "Edit…")?.click() })()' >/dev/null
     # A variant without the dialog or the picker fails on the reading below, not here.
     ab wait '#profile-icon' >/dev/null || true
-    ab eval "(async () => { $settle })()" >/dev/null
+    # The picker's code loads with the dialog, before its tile is pressed.
+    ab eval '(async () => { const loaded = () => performance.getEntriesByType("resource").some(e => /emoji-picker/.test(e.name))
+      for (let i = 0; i < 120 && !loaded(); i++) await new Promise(requestAnimationFrame)
+      return JSON.stringify(loaded()) })()' > "$scratch/emoji-preload.json"
     ab click '#profile-icon' >/dev/null || true
-    ab wait '[aria-label="Search emoji"]' >/dev/null || true
-    ab keyboard type pizza >/dev/null
-    ab eval 'JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[aria-label=\"Search emoji\"]")?.value ?? null})' > "$scratch/emoji.json"
+    for key in p i z z a; do ab press "$key" >/dev/null; done
+    ab eval '(async () => { for (let i = 0; i < 180 && !document.querySelector("[frimousse-root]"); i++) await new Promise(requestAnimationFrame)
+      return JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[frimousse-root] [aria-label=\"Search emoji\"]")?.value ?? null}) })()' > "$scratch/emoji.json"
     # Delete research, then hold the pointer on its toast for 8 s: nothing is sent. Off the toast, the undo window runs out.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -249,6 +255,24 @@ for mode in normal reduced; do
     ab mouse move 2 2 >/dev/null
     ab eval '(async () => { const start = performance.now(); while (performance.now() - start < 9000 && !window.__mcp.sent.length) await new Promise(r => setTimeout(r, 50))
       return JSON.stringify({sent: window.__mcp.sent, ms: Math.round(performance.now() - start)}) })()' > "$scratch/undo-leave.json"
+    # Delete research, then ⌥T to its toast and Tab away: the undo window runs out as it does for a pointer.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval '(async () => { window.__mcp.sent = []; const b = document.querySelector("[data-profile=research] [data-sidebar=menu-button]"), {left, top} = b.getBoundingClientRect()
+      b.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10, button: 2}))
+      for (let i = 0; i < 120 && !document.querySelector("[data-slot=context-menu-content][data-state=open]"); i++) await new Promise(requestAnimationFrame)
+      ;[...document.querySelectorAll("[data-slot=context-menu-item]")].find(el => el.textContent.trim() === "Delete")?.click()
+      for (let i = 0; i < 120 && !document.querySelector("[data-sonner-toast][data-mounted=true]"); i++) await new Promise(requestAnimationFrame)
+      for (let i = 0; i < 120 && document.querySelector("[data-slot=context-menu-content]"); i++) await new Promise(requestAnimationFrame) })()' >/dev/null
+    ab press Alt+t >/dev/null
+    ab eval 'JSON.stringify(Boolean(document.activeElement?.closest("[data-sonner-toaster]")))' > "$scratch/undo-keys-in.json"
+    for _ in 1 2 3; do
+      [[ $(ab eval 'Boolean(document.activeElement?.closest("[data-sonner-toaster]"))') == true ]] || break
+      ab press Tab >/dev/null
+    done
+    ab eval '(async () => { const start = performance.now(); while (performance.now() - start < 9000 && !window.__mcp.sent.length) await new Promise(r => setTimeout(r, 50))
+      return JSON.stringify({sent: window.__mcp.sent, ms: Math.round(performance.now() - start)}) })()' > "$scratch/undo-keys.json"
     # Accessibility rules on Settings.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null

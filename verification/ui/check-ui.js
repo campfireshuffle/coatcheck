@@ -191,7 +191,7 @@
   }
   measure(document, 'page')
   const header = Object.fromEntries([...document.querySelectorAll('header button')].filter(visible).map(b =>
-    [nameOf(b), {text: visibleText(b), icons: [...b.querySelectorAll('svg')].filter(seen).length, expanded: b.getAttribute('aria-expanded')}]))
+    [nameOf(b), {text: visibleText(b), icons: [...b.querySelectorAll('svg')].filter(seen).length, expanded: b.getAttribute('aria-expanded'), fill: getComputedStyle(b).backgroundColor}]))
   // Dragging a row adds no tab stop and no role: a row is still a row.
   const rowStops = [...document.querySelectorAll('tbody tr')].filter(tr => tr.hasAttribute('tabindex') || tr.hasAttribute('role')).length
   const statuses = [...document.querySelectorAll('[data-status]')].filter(visible)

@@ -39,7 +39,7 @@
   const errorOf = id => dialog()?.querySelector(`#${id}`)?.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"]')?.textContent.trim() ?? null
 
   // 1. Edit from the row menu.
-  item(await openMenu(document.querySelector('[aria-label="Actions for relay"]')), 'Edit')?.click()
+  item(await openMenu(document.querySelector('[aria-label="Actions for relay"]')), 'Edit…')?.click()
   await until(() => dialog()?.querySelector('#address'))
   await settle()
   const editFocus = document.activeElement.id || document.activeElement.tagName

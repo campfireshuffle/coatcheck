@@ -63,12 +63,17 @@
   await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
 
   const start = sent.length
+  // Sign out turns off during its own undo window; the buttons stay where they are.
+  const deleteAt = () => barButton('Delete')?.getBoundingClientRect().left
+  const before = deleteAt()
   barButton('Sign out')?.click()
-  const signOutGone = Boolean(await until(() => !barButton('Sign out'), 1000))
+  const signOutOff = Boolean(await until(() => barButton('Sign out')?.disabled, 1000))
+  await settle()
+  const steady = before !== undefined && Math.abs(deleteAt() - before) < .5
   barButton('Delete')?.click()
   const hidden = Boolean(await until(() => !['demo', 'relay', 'solo'].some(name => box(`Select ${name}`))))
   const cleared = Boolean(await until(() => !bar()))
   await until(() => sent.length >= start + 5, 9000)
   await new Promise(resolve => setTimeout(resolve, 300))
-  return JSON.stringify({signOutGone, selectAll, range, picked, ticks, tagged, hidden, cleared, after: sent.slice(start).sort()})
+  return JSON.stringify({signOutOff, steady, selectAll, range, picked, ticks, tagged, hidden, cleared, after: sent.slice(start).sort()})
 })()

@@ -19,7 +19,7 @@ def check(condition, message):
 REQUIRED = {
     'page': {'Add server', 'Sign in to demo', 'Actions for demo', 'Actions for relay', 'Actions for docs'},
     'sidebar': {'All servers', 'No profile', 'example', 'research', 'work', 'New profile', 'Actions for work', 'Settings'},
-    'menu': {'Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete'},
+    'menu': {'Edit…', 'Profiles', 'Duplicate', 'Sign out', 'Delete'},
     'tags': {'example', 'research', 'work'},
     'profile-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
     'context-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
@@ -79,7 +79,7 @@ for mode in ("normal", "reduced"):
           f"status {mode}: an unavailable folder showed {result['statuses']}")
     check(result["profileItems"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and result["contextItems"] == ['Edit…', 'Copy MCP JSON', 'Delete'],
           f"profile-menu {mode}: ⋯ holds {result['profileItems']}, right-click {result['contextItems']}")
-    check(result["rowItems"][-5:] == ['Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete'],
+    check(result["rowItems"][-5:] == ['Edit…', 'Profiles', 'Duplicate', 'Sign out', 'Delete'],
           f"row-menu {mode}: a row's menu holds {result['rowItems']}")
     check(result["tagItems"] == ['example', 'research', 'work ✓'], f"tag-menu {mode}: Profiles offers {result['tagItems']}")
     check(result["preselected"] == 'research' and result["picked"] == 'research work' and result["stays"] and result["editProfiles"] == 'work',
@@ -118,6 +118,7 @@ for mode in ("normal", "reduced"):
     check(sorted(header) == ['Add server', 'Copy MCP JSON', 'Toggle sidebar'] and header['Add server']['text'] == 'Server'
           and header['Toggle sidebar']['expanded'] == ('false' if coarse else 'true'),
           f"header {mode}: the top bar shows {result['header']}")
+    check(header['Toggle sidebar']['fill'] == 'rgba(0, 0, 0, 0)', f"sidebar-toggle {mode}: the toggle at rest is filled {header['Toggle sidebar']['fill']}")
     check(result["phone"] == coarse, f"phone {mode}: the sidebar is a sheet: {result['phone']}")
     check(result["sheetFocus"] == (['Escape', 'choice'] if coarse else []),
           f"sheet-focus {mode}: closing the sheet left focus on {result['sheetFocus']}")
@@ -181,7 +182,8 @@ check(select["ticks"] == {'example': 'mixed', 'research': 'false', 'work': 'mixe
                                                        {'server': IDS['lid'], 'profiles': [IDS['wid'], IDS['rid']]},
                                                        {'server': oid, 'profiles': [IDS['rid']]}],
       f"bar-profiles: offered {select['ticks']}, sent {select['tagged']}")
-check(select["signOutGone"], "bar-sign-out-hide: Sign out stayed in the bar during its own undo window")
+check(select["signOutOff"], "bar-sign-out-off: Sign out stayed on in the bar during its own undo window")
+check(select["steady"], "bar-steady: the bar's buttons moved when Sign out turned off")
 check(select["hidden"] and select["cleared"] and select["after"] == sorted(
           [f'remove_server {{"server":"{s}"}}' for s in (IDS['sid'], IDS['lid'], oid)] +
           [f'sign_out {{"server":"{s}"}}' for s in (IDS['lid'], oid)]),
@@ -236,9 +238,17 @@ check(dialogs["emptyName"] == 'Enter a name.', f"server-empty: an empty name say
 check(dialogs["refused"] == {'address': 'url must not contain a query', 'name': None}, f"server-error: a refused URL shows {dialogs['refused']}")
 check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
 check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")
-# Typing after the icon tile opens the picker on a fresh page searches, and never renames.
+check(json.loads((scratch / "emoji-preload.json").read_text()) == "true", "emoji-preload: the picker's code had not loaded when its tile was pressed")
+# Typing at once after the icon tile opens the picker on a fresh page searches, and never renames.
 emoji = json.loads(json.loads((scratch / "emoji.json").read_text()))
 check(emoji == {'name': 'work', 'search': 'pizza'}, f"emoji-focus: typed into the picker, got {emoji}")
+# Signing in during a sign-out's undo window keeps the sign-in: the sign-out is never sent.
+signin = json.loads(json.loads((scratch / "signin.json").read_text()))
+check(signin == {'offered': True, 'sent': [f'sign_in {{"server":"{IDS["lid"]}"}}'], 'shown': 'signedIn'}, f"signin-undo: {signin}")
+# ⌥T takes focus to the toast; once focus leaves it, the undo window runs out.
+keys = json.loads(json.loads((scratch / "undo-keys.json").read_text()))
+check(json.loads((scratch / "undo-keys-in.json").read_text()) == "true" and keys["sent"] == [f'remove_profile {{"profile":"{IDS["rid"]}"}}'] and keys["ms"] < 6000,
+      f"undo-keys: after Tab left the toast {keys}")
 # The undo window holds while the pointer is on the toast, and runs out once it leaves.
 held = json.loads(json.loads((scratch / "undo-hover.json").read_text()))
 leave = json.loads(json.loads((scratch / "undo-leave.json").read_text()))
@@ -254,7 +264,7 @@ locked = json.loads(json.loads((scratch / "locked.json").read_text()))
 check(locked.get("role") == "status" and "config.toml is missing; restore it first" in (locked.get("banner") or ""), f"config-error: banner {locked.get('banner')!r} ({locked.get('role')})")
 check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not locked["dialog"] and locked["sent"] == [],
       f"config-error: add {locked['add']}, new profile {locked['newProfile']}, sign in {locked['signIn']}, dialog {locked['dialog']}, sent {locked['sent']}")
-check(locked["row"] == {"Edit": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
+check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
