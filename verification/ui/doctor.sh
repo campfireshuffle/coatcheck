@@ -15,7 +15,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
     drag-follow drag-a11y duplicate icon-field icon-open icon-stays-open settings \
-    focus-return radio touch-dialog touch-edit select-motion select-reduced \
+    focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
@@ -113,7 +113,7 @@ elif case == 'drag-move':
     mutate('App.tsx', 'const from = alt.current ? profile : undefined', 'const from = alt.current && !alt ? profile : undefined')
 elif case == 'drag-follow':
     # The lifted card keeps its place in the row, so a row grabbed mid-way drags a card the pointer has left.
-    mutate('App.tsx', 'if (!shape) return transform', 'if (shape) return transform')
+    mutate('App.tsx', 'if (!shape) return transform', 'if (!shape || transform) return transform')
 elif case == 'drag-a11y':
     # dnd-kit's own accessibility makes every row a focusable button around its controls.
     mutate('App.tsx', '      plugins={(defaults) => defaults.filter((plugin) => plugin !== Accessibility)}\n', '')
@@ -143,6 +143,9 @@ elif case == 'autofill':
 elif case == 'focus-return':
     # Focus goes back to the menu item that opened the dialog, which is gone by then.
     mutate('dialogs.ts', "active?.closest('[role=\"menu\"]')", "active?.closest('[role=\"none\"]')")
+elif case == 'sheet-focus':
+    # The sheet drops focus on the page when it closes.
+    mutate('components/ui/sidebar.tsx', '            e.preventDefault()\n            opener.current.focus()\n', '')
 elif case == 'radio':
     # Only Radix selects on arrow keys, which needs the key still down when focus moves.
     mutate('components/ui/segmented-control.tsx', 'e.currentTarget.contains(from)) to.click()', 'false) to.click()')
@@ -260,6 +263,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != icon-field && $case_name != icon-open && $case_name != icon-stays-open ]] || property=icon-control
     [[ $case_name != settings ]] || property=settings
     [[ $case_name != focus-return ]] || property=focus-return
+    [[ $case_name != sheet-focus ]] || property='sheet-focus reduced'
     [[ $case_name != autofill ]] || property='autofill autofill-profile'
     [[ $case_name != radio ]] || property=radio
     [[ $case_name != touch-* ]] || property='autofocus reduced'

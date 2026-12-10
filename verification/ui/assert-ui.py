@@ -100,6 +100,8 @@ for mode in ("normal", "reduced"):
     check(list(header) == ['Add server'] and header['Add server']['text'] == 'Server',
           f"header {mode}: the top bar shows {result['header']}")
     check(result["phone"] == coarse, f"phone {mode}: the sidebar is a sheet: {result['phone']}")
+    check(result["sheetFocus"] == (['Escape', 'choice'] if coarse else []),
+          f"sheet-focus {mode}: closing the sheet left focus on {result['sheetFocus']}")
     # Rows rest within 300 ms of a choice; under reduced motion nothing outlasts a frame or two.
     limit = 50 if coarse else 300
     check(len(result["selectMs"]) == 5 and max(result["selectMs"]) <= limit,

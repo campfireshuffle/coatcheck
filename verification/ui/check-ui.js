@@ -196,6 +196,17 @@
   measure(document.querySelector('[data-mobile="true"]') ?? document.querySelector('[data-slot="sidebar"]'), 'sidebar')
   const sidebar = [...document.querySelectorAll('[data-sidebar="menu-button"]')].filter(visible).map(shown)
   await closeSidebar()
+  // Closing the sheet, by Escape or by a choice, hands focus back to its trigger.
+  const sheetFocus = []
+  for (const close of phone ? ['Escape', 'choice'] : []) {
+    trigger.focus()
+    await openSidebar()
+    if (close === 'Escape') press(document.querySelector('[data-mobile="true"]'), 'Escape')
+    else sidebarItem('All servers').click()
+    await gone(() => document.querySelector('[data-mobile="true"]'))
+    await focusReturned(trigger)
+    sheetFocus.push(document.activeElement === trigger ? close : focused())
+  }
   // What each sidebar item lists, and how long the rows take to rest after a choice.
   const listed = {all: rows()}
   for (const [label, key] of [['work', 'work'], ['No profile', 'none'], ['research', 'research'], ['All servers', 'all']]) listed[key] = await choose(label)
@@ -356,7 +367,7 @@
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
 
   return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
-    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, adminSwitch,
+    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, adminSwitch, sheetFocus,
     openFocus, editFocus, profileFocus, renameReturned, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}
 })()

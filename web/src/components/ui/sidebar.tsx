@@ -162,6 +162,8 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  // The sheet has no trigger of its own, so it hands focus back to whatever opened it.
+  const opener = React.useRef<Element | null>(null)
 
   if (collapsible === "none") {
     return (
@@ -193,6 +195,12 @@ function Sidebar({
             } as React.CSSProperties
           }
           side={side}
+          onOpenAutoFocus={() => (opener.current = document.activeElement)}
+          onCloseAutoFocus={(e) => {
+            if (!(opener.current instanceof HTMLElement) || !opener.current.isConnected) return
+            e.preventDefault()
+            opener.current.focus()
+          }}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
