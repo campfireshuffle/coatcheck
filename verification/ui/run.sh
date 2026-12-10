@@ -167,6 +167,12 @@ for mode in normal reduced; do
   ab eval "(async () => { $settle })()" >/dev/null
   ab a11y --json --selector '[data-slot=dropdown-menu-content]' > "$scratch/$mode-picker-axe.json"
   ab eval "$unguarded" > "$scratch/$mode-autofill-server.json"
+  # The action bar with demo and relay selected, and the colour contrast of the page around it.
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval --stdin < "$checks/check-bar.js" > "$scratch/$mode-bar.json"
+  ab a11y --json > "$scratch/$mode-bar-axe.json"
+  if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/$mode-bar.png" >/dev/null; fi
   if [[ $mode == normal ]]; then
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -202,6 +208,23 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-icon.js" > "$scratch/icon.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-copy.js" > "$scratch/copy.json"
+    # Sidebar rows at rest with work chosen, with the pointer on example's ⋯, then on work's.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab click '[data-profile="work"] [data-sidebar="menu-button"]' >/dev/null
+    ab hover '[data-title]' >/dev/null
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab eval --stdin < "$checks/check-hover.js" > "$scratch/hover-0.json"
+    ab hover '[aria-label="Actions for example"]' >/dev/null
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab eval --stdin < "$checks/check-hover.js" > "$scratch/hover-1.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/hover.png" >/dev/null; fi
+    ab hover '[aria-label="Actions for work"]' >/dev/null
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab eval --stdin < "$checks/check-hover.js" > "$scratch/hover-2.json"
     # Drag the sidebar's edge 80 px right with a real pointer, reload, hide it, reload, hide and show it.
     # Each step reads the sidebar's width and whether it can take focus.
     sidebar='JSON.stringify({width: document.querySelector("[data-slot=resizable-panel]#sidebar")?.getBoundingClientRect().width,
@@ -221,6 +244,14 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval "$sidebar" > "$scratch/resize-2.json"
+    # A wider window shows the sidebar as wide in pixels.
+    ab set viewport 1500 850 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval "$sidebar" > "$scratch/resize-wide.json"
+    ab set viewport 1100 850 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
     ab click 'header [data-sidebar="trigger"]' >/dev/null
     ab eval "(async () => { $settle; $agree; return $sidebar })()" > "$scratch/resize-3.json"
     ab open "$url" >/dev/null

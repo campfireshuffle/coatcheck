@@ -3,6 +3,7 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const selector = [
     'button[data-size]:not([role="switch"])',
+    '[data-sidebar="menu-action"]',
     'input[data-slot="input"]',
     '[data-slot="input-group"]',
     '[data-slot="segmented-control-item"]',
@@ -102,7 +103,10 @@
       .map(el => ({name: `status ${el.dataset.status} ${el.closest('[data-row]')?.dataset.row ?? ''}`, rect: el.getBoundingClientRect()}))
     const pairs = [...elements.flatMap((a, i) => elements.slice(i + 1).map(b => [a, b])),
       ...badges.flatMap(a => elements.map(b => [a, b]))]
+    // A row's ⋯ sits on its row, as one item: the row is the part the ⋯ leaves.
+    const action = el => el.matches('[data-sidebar="menu-button"]') && el.closest('[data-sidebar="menu-item"]')?.querySelector('[data-sidebar="menu-action"]')
     for (const [a, b] of pairs) {
+      if (a.el && (action(a.el) === b.el || action(b.el) === a.el)) continue
       if (Math.min(a.rect.right, b.rect.right) > Math.max(a.rect.left, b.rect.left) &&
           Math.min(a.rect.bottom, b.rect.bottom) > Math.max(a.rect.top, b.rect.top)) {
         overlaps.push([a.name, b.name])
@@ -110,7 +114,8 @@
     }
     for (const [i, {el}] of elements.entries()) {
       el.scrollIntoView({block: 'nearest', inline: 'nearest'})
-      const {top, right, bottom, left} = el.getBoundingClientRect()
+      const {top, bottom, left} = el.getBoundingClientRect()
+      const right = action(el) ? action(el).getBoundingClientRect().left : el.getBoundingClientRect().right
       const x = (left + right) / 2
       const y = (top + bottom) / 2
       controls[controls.length - elements.length + i].hits = [[left + 1, y], [right - 1, y], [x, top + 1], [x, bottom - 1]]
@@ -241,9 +246,9 @@
   const contextItems = [...context.querySelectorAll('[data-slot="context-menu-item"]')].map(nameOf)
   press(context, 'Escape')
   await gone(() => document.querySelector('[data-slot="context-menu-content"]'))
-  // Rename from the ⋯ menu: closing the dialog hands focus back to the menu's trigger.
+  // Edit… from the ⋯ menu: closing the dialog hands focus back to the menu's trigger.
   const renameMenu = await openMenu(profileTrigger)
-  ;[...renameMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => nameOf(el) === 'Rename').click()
+  ;[...renameMenu.querySelectorAll('[data-slot="dropdown-menu-item"]')].find(el => nameOf(el) === 'Edit…').click()
   const rename = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
   await settle(rename)
   rename.querySelector('[data-slot="dialog-close"]').click()

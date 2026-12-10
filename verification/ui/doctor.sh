@@ -14,7 +14,9 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
-    drag-follow drag-a11y drag-multi select-all bar-profiles bar-sign-out bar-delete resize hide duplicate icon-field icon-open icon-stays-open settings \
+    drag-follow drag-a11y drag-multi drag-first select-all bar-profiles bar-sign-out bar-delete bar-fit bar-dividers bar-focus \
+    contrast-row contrast-delete export-header export-profile export-bar settings-export edit-item row-gap hover-row hover-lighter \
+    hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill fixed; do
@@ -63,15 +65,15 @@ elif case == 'sidebar':
     start = text.index("              <SidebarMenuItem>\n                <SidebarMenuButton isActive={selected === 'none'}")
     end = text.index('</SidebarMenuItem>\n', start) + len('</SidebarMenuItem>\n')
     path.write_text(text[:start] + text[end:])
-    mutate('AppSidebar.tsx', 'import { CircleDashedIcon, LayersIcon,', 'import { LayersIcon,')
+    mutate('AppSidebar.tsx', 'import { CircleDashedIcon, ', 'import { ')
 elif case == 'profile-menu':
     # A profile's menu has no Delete.
     mutate('AppSidebar.tsx', "      <Item variant=\"destructive\" onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>\n        <Trash2Icon aria-hidden /> Delete\n      </Item>\n", '')
-    mutate('AppSidebar.tsx', 'SmileIcon, Trash2Icon }', 'SmileIcon }')
+    mutate('AppSidebar.tsx', 'SettingsIcon, Trash2Icon }', 'SettingsIcon }')
     mutate('AppSidebar.tsx', "import { defer } from '@/store'\n", '')
 elif case == 'context-menu':
     # A right-click on a profile opens an empty menu.
-    mutate('AppSidebar.tsx', '          <ProfileActions profile={profile} Item={ContextMenuItem} Separator={ContextMenuSeparator} />\n', '')
+    mutate('AppSidebar.tsx', '          <ProfileActions profile={profile} servers={servers} Item={ContextMenuItem} Separator={ContextMenuSeparator} />\n', '')
     mutate('AppSidebar.tsx', 'ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger', 'ContextMenuContent, ContextMenuTrigger')
 elif case == 'row-menu':
     # A row's menu has no Duplicate.
@@ -123,7 +125,56 @@ elif case == 'drag-a11y':
     mutate('App.tsx', 'import { Accessibility, PointerSensor }', 'import { PointerSensor }')
 elif case == 'drag-multi':
     # Dragging a selected row takes only that row.
-    mutate('App.tsx', 'setDrag({ servers: picked[server.id] ? chosen : [server] })', 'setDrag({ servers: picked[server.id] && !chosen ? chosen : [server] })')
+    mutate('App.tsx', 'setDrag({ servers: picked[server.id] ? [...chosen]', 'setDrag({ servers: picked[server.id] && !chosen ? [...chosen]')
+elif case == 'drag-first':
+    # The card and the changes start from the first selected row, not the one grabbed.
+    mutate('App.tsx', '[...chosen].sort((a, b) => Number(b.id === server.id) - Number(a.id === server.id))', 'chosen')
+elif case == 'bar-fit':
+    # On a phone the bar's Copy MCP JSON keeps its label, so the bar runs off the screen.
+    mutate('Grid.tsx', '<span className="max-sm:sr-only">Copy MCP JSON</span>', '<span>Copy MCP JSON</span>')
+elif case == 'bar-dividers':
+    # Short dividers stretch from the top, not the middle.
+    path = src / 'Grid.tsx'
+    text = path.read_text()
+    assert text.count('<Separator orientation="vertical" />') == 2
+    path.write_text(text.replace('<Separator orientation="vertical" />', '<Separator orientation="vertical" className="h-6" />'))
+elif case == 'bar-focus':
+    # Delete drops focus on the page.
+    mutate('Grid.tsx', "    document.querySelector<HTMLElement>('[data-select-all]')?.focus()\n", '')
+elif case == 'contrast-row':
+    # A selected row's secondary text keeps its colour on the darker row.
+    mutate('index.css', '[data-slot="table-row"][data-state="selected"] .text-muted-foreground', '[data-slot="table-row"][data-state="gone"] .text-muted-foreground')
+elif case == 'contrast-delete':
+    mutate('Grid.tsx', 'variant="ghost"\n        aria-label="Delete"\n        className="text-destructive hover:bg-destructive/10 hover:text-destructive"', 'variant="destructive"\n        aria-label="Delete"')
+elif case == 'export-header':
+    mutate('App.tsx', 'copyMCP(listed)', 'copyMCP(listed.slice(1))')
+elif case == 'export-profile':
+    mutate('AppSidebar.tsx', 'copyMCP(servers)', 'copyMCP(servers.slice(1))')
+elif case == 'export-bar':
+    mutate('Grid.tsx', 'copyMCP(servers)', 'copyMCP(servers.slice(1))')
+elif case == 'settings-export':
+    # Settings offer Copy MCP JSON again.
+    mutate('SettingsDialog.tsx', '        </dl>\n', '        </dl>\n        <CopyButton text="{}" what="MCP JSON" />\n')
+elif case == 'edit-item':
+    # Rename stands where Edit… was.
+    mutate('AppSidebar.tsx', '<PencilIcon aria-hidden /> Edit…', '<PencilIcon aria-hidden /> Rename')
+elif case == 'row-gap':
+    mutate('components/ui/sidebar.tsx', '"flex w-full min-w-0 flex-col gap-1"', '"flex w-full min-w-0 flex-col gap-0"')
+elif case == 'hover-row':
+    # Only the row's own button lights on hover, so the pointer on its ⋯ leaves the row dark.
+    mutate('components/ui/sidebar.tsx', 'group-hover/menu-item:bg-sidebar-accent/50 group-hover/menu-item:text-sidebar-accent-foreground', 'hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground')
+elif case == 'hover-lighter':
+    mutate('components/ui/sidebar.tsx', 'data-active:bg-sidebar-accent!', 'data-active:bg-sidebar-accent/50!')
+elif case == 'hover-active':
+    mutate('components/ui/sidebar.tsx', 'data-active:bg-sidebar-accent!', 'data-active:bg-sidebar-accent')
+elif case == 'hover-shows':
+    mutate('components/ui/sidebar.tsx', 'group-hover/menu-item:opacity-100 ', '')
+elif case == 'action-hit':
+    mutate('components/ui/sidebar.tsx', 'flex size-10 items-center', 'flex size-6 items-center')
+elif case == 'resize-px':
+    # Widths are kept as a share of the window.
+    mutate('App.tsx', 'panel.current?.getSize().inPixels', 'panel.current?.getSize().asPercentage')
+    mutate('App.tsx', 'defaultSize={`${width}px`}', 'defaultSize={`${width}%`}')
 elif case == 'select-all':
     # The header checkbox only ever clears.
     mutate('Grid.tsx', 'onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}', 'onCheckedChange={() => table.toggleAllPageRowsSelected(false)}')
@@ -138,7 +189,7 @@ elif case == 'bar-delete':
     mutate('Grid.tsx', "defer('remove', servers.map((s) => s.id), label)", "defer('remove', servers.slice(0, -1).map((s) => s.id), label)")
 elif case == 'resize':
     # The saved widths are never read back.
-    mutate('App.tsx', 'defaultLayout={layout.defaultLayout}', 'defaultLayout={undefined}')
+    mutate('App.tsx', 'Number(localStorage.getItem(widthKey)) || 256', '256')
 elif case == 'hide':
     # The trigger only ever shows the sidebar.
     mutate('App.tsx', 'onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}', 'onOpenChange={() => panel.current?.expand()}')
@@ -148,12 +199,9 @@ elif case == 'duplicate':
 elif case == 'icon-field':
     # A second icon control: the text field beside the tile is back.
     mutate('ProfileDialog.tsx', '            <IconPicker\n', '            <Input id="icon-text" aria-label="Icon text" value={icon} onChange={(e) => setIcon(e.target.value)} placeholder="🙂" {...noAutofill} className="w-14" />\n            <IconPicker\n')
-elif case == 'icon-open':
-    # A profile's Icon opens the dialog but not the picker.
-    mutate('ProfileDialog.tsx', 'last?.icon ? openPicker(e)', 'false ? openPicker(e)')
 elif case == 'icon-stays-open':
     # The profile menu hands focus back to its trigger behind the dialog, which closes the picker.
-    mutate('AppSidebar.tsx', '<DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={(e) => profileDialog.isOpen() && e.preventDefault()}>', '<DropdownMenuContent align="start" className="min-w-44">')
+    mutate('AppSidebar.tsx', '<DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={keepFocus}>', '<DropdownMenuContent align="start" className="min-w-44">')
 elif case == 'settings':
     # Settings show the address where the admin MCP should be.
     mutate('SettingsDialog.tsx', 'value={`http://${status.listen}/v1/admin/mcp`}', 'value={`http://${status.listen}`}')
@@ -289,9 +337,22 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != bar-profiles ]] || property=bar-profiles
     [[ $case_name != bar-sign-out && $case_name != bar-delete ]] || property=bar-actions
     [[ $case_name != resize ]] || property=resize
+    [[ $case_name != resize-px ]] || property=resize-px
+    [[ $case_name != drag-first ]] || property=drag-multi
+    [[ $case_name != bar-fit ]] || property='bar-fit reduced'
+    [[ $case_name != bar-dividers ]] || property=bar-dividers
+    [[ $case_name != bar-focus ]] || property=bar-focus
+    [[ $case_name != contrast-* ]] || property='axe [a-z]*/bar'
+    [[ $case_name != export-* ]] || property=export
+    [[ $case_name != settings-export ]] || property=settings
+    [[ $case_name != edit-item ]] || property=profile-menu
+    [[ $case_name != row-gap ]] || property=row-gap
+    [[ $case_name != hover-row && $case_name != hover-lighter && $case_name != hover-shows ]] || property=hover-row
+    [[ $case_name != hover-active ]] || property=hover-active
+    [[ $case_name != action-hit ]] || property='hit-area [a-z]*/sidebar/Actions for work'
     [[ $case_name != hide ]] || property=hide
     [[ $case_name != duplicate ]] || property=duplicate
-    [[ $case_name != icon-field && $case_name != icon-open && $case_name != icon-stays-open ]] || property=icon-control
+    [[ $case_name != icon-field && $case_name != icon-stays-open ]] || property=icon-control
     [[ $case_name != settings ]] || property=settings
     [[ $case_name != focus-return ]] || property=focus-return
     [[ $case_name != sheet-focus ]] || property='sheet-focus reduced'

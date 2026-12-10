@@ -21,14 +21,14 @@ REQUIRED = {
     'sidebar': {'All servers', 'No profile', 'example', 'research', 'work', 'New profile', 'Actions for work', 'Settings'},
     'menu': {'Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete server'},
     'tags': {'example', 'research', 'work'},
-    'profile-menu': {'Rename', 'Icon', 'Delete'},
-    'context-menu': {'Rename', 'Icon', 'Delete'},
+    'profile-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
+    'context-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
     'dialog': {'name', 'address', 'Remote', 'Skills', 'Cancel', 'Add', 'Close'},
     'picker': {'example', 'research', 'work'},
     'exists': {'name', 'Edit', 'Add'},
     'edit': {'address', 'Save', 'Close'},
     'profile': {'profile-name', 'Choose icon', 'Cancel', 'Create', 'Close'},
-    'settings': {'Copy MCP JSON', 'Copy address', 'Copy config', 'Copy state', 'Close'},
+    'settings': {'Copy address', 'Copy admin', 'Copy config', 'Copy state', 'Close'},
 }
 
 for mode in ("normal", "reduced"):
@@ -77,7 +77,7 @@ for mode in ("normal", "reduced"):
     check('Folder unavailable | folder ~/docs not found' in result["statuses"] and
           not any("sign-in" in status for status in result["statuses"]),
           f"status {mode}: an unavailable folder showed {result['statuses']}")
-    check(result["profileItems"] == ['Rename', 'Icon', 'Delete'] and result["contextItems"] == ['Rename', 'Icon', 'Delete'],
+    check(result["profileItems"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and result["contextItems"] == ['Edit…', 'Copy MCP JSON', 'Delete'],
           f"profile-menu {mode}: ⋯ holds {result['profileItems']}, right-click {result['contextItems']}")
     check(result["rowItems"][-5:] == ['Edit', 'Profiles', 'Duplicate', 'Sign out', 'Delete server'],
           f"row-menu {mode}: a row's menu holds {result['rowItems']}")
@@ -87,6 +87,21 @@ for mode in ("normal", "reduced"):
     check(result["settingsText"] == ['http://' + result_listen, '/home/me/.config/coatcheck/config.toml', '/home/me/.local/state/coatcheck',
                                      'http://' + result_listen + '/v1/admin/mcp'],
           f"settings {mode}: shows {result['settingsText']}")
+    check('Copy MCP JSON' not in surfaces.get('settings', set()), f"settings {mode}: offers {sorted(surfaces.get('settings', set()))}")
+    # The action bar with a signed-in row selected: inside the viewport, every button whole and at the floor;
+    # each divider as tall as the buttons, centred on them, with even space on each side.
+    bar = json.loads(json.loads((scratch / f"{mode}-bar.json").read_text()))
+    width, height = bar["viewport"]
+    inside = lambda b: b["left"] >= 0 and b["right"] <= width and b["top"] >= 0 and b["bottom"] <= height
+    check(inside(bar["bar"]) and all(inside(b) and min(b["width"], b["height"]) >= floor for b in bar["buttons"])
+          and [b["name"] for b in bar["buttons"]] == ['Profiles', 'Copy MCP JSON', 'Sign out', 'Delete', 'Clear selection'],
+          f"bar-fit {mode}: bar {bar['bar']}, buttons {bar['buttons']}, viewport {bar['viewport']}")
+    check(len(bar["dividers"]) == 2 and all(abs(d["height"] - bar["button"]["height"]) < .5 and abs(d["middle"] - bar["button"]["middle"]) < .5
+                                            and abs(d["before"] - d["after"]) < .5 for d in bar["dividers"]),
+          f"bar-dividers {mode}: {bar['dividers']}, buttons {bar['button']}")
+    axe = json.loads((scratch / f"{mode}-bar-axe.json").read_text())["data"]
+    contrast = [n["html"] for v in axe["violations"] if v["id"] == "color-contrast" for n in v["nodes"]]
+    check(axe["counts"]["passes"] > 0 and not contrast, f"axe {mode}/bar: color-contrast {contrast}")
     check(result["rowStops"] == 0, f"drag-a11y {mode}: {result['rowStops']} rows became focusable controls")
     check(result["iconControls"] == 1, f"icon-control {mode}: the profile dialog has {result['iconControls']} icon controls")
     check(result["arrowKind"], f"radio {mode}: an arrow key did not select the server type")
@@ -98,7 +113,7 @@ for mode in ("normal", "reduced"):
     check(result["iconLabel"] == 'Icon' and result["emptyName"] == 'name: Enter a name.',
           f"profile-fields {mode}: icon label {result['iconLabel']!r}, empty name {result['emptyName']!r}")
     header = {k: v for k, v in result["header"].items() if k != 'Toggle Sidebar'}
-    check(list(header) == ['Add server'] and header['Add server']['text'] == 'Server',
+    check(list(header) == ['Actions for All servers', 'Add server'] and header['Add server']['text'] == 'Server',
           f"header {mode}: the top bar shows {result['header']}")
     check(result["phone"] == coarse, f"phone {mode}: the sidebar is a sheet: {result['phone']}")
     check(result["sheetFocus"] == (['Escape', 'choice'] if coarse else []),
@@ -141,7 +156,7 @@ check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) ==
 # Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research; with ⌥ from work,
 # one that moves it; with demo selected too, a card counting two and one set_server for each.
 for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('move', [(IDS['lid'], [IDS['rid']])]),
-                   ('multi', [(IDS['sid'], [IDS['pid'], IDS['rid']]), (IDS['lid'], [IDS['wid'], IDS['rid']])])):
+                   ('multi', [(IDS['lid'], [IDS['wid'], IDS['rid']]), (IDS['sid'], [IDS['pid'], IDS['rid']])])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
     check(over["lifted"] and over["over"] == ['research'] and over["count"] == ('2' if drag == 'multi' else None), f"drag-{drag}: during the drag {over}")
@@ -169,6 +184,8 @@ check(select["hidden"] and select["cleared"] and select["after"] == sorted(
 resize = [json.loads(json.loads((scratch / f"resize-{step}.json").read_text())) for step in range(7)]
 widths = [round(r['width'] or 0) for r in resize]
 check(widths[1] - widths[0] >= 60 and abs(widths[2] - widths[1]) <= 1, f"resize: widths {widths}")
+wide = json.loads(json.loads((scratch / "resize-wide.json").read_text()))
+check(abs(wide["width"] - widths[1]) <= 1, f"resize-px: {widths[1]} px wide, then {wide['width']} px in a wider window")
 shown = [r['width'] > 0 and not r['inert'] for r in resize]
 check(widths[3] == widths[5] == 0 and resize[3]['inert'] and resize[5]['inert'] and abs(widths[4] - widths[1]) <= 1
       and abs(widths[6] - widths[1]) <= 1 and shown[4] and shown[6], f"hide: widths {widths}, inert {[r['inert'] for r in resize]}")
@@ -177,10 +194,27 @@ icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
       and len(icon["sent"]) == 1 and body(icon["sent"][0]).get("icon") == icon["pick"],
       f"icon-control: {icon}")
+# Copy MCP JSON: every server from the header, work's from both its menus, the selection from the bar;
+# then Delete in the bar hands focus to Select all.
+copy = json.loads(json.loads((scratch / "copy.json").read_text()))
+check(copy["copied"] == [['demo', 'docs', 'relay', 'solo'], ['docs', 'relay'], ['docs', 'relay'], ['demo', 'relay']],
+      f"export: copied {copy['copied']}")
+check(copy["focus"] == 'Select all', f"bar-focus: after Delete focus is on {copy['focus']}")
+# Sidebar rows: 4 px apart; hovering example's ⋯ shows it and lights the whole row, less than the
+# chosen work; hovering work's ⋯ leaves work as it was.
+hover = [json.loads(json.loads((scratch / f"hover-{step}.json").read_text())) for step in range(3)]
+rest, over, active = hover
+order = sorted(rest.values(), key=lambda row: row["top"])
+gaps = [round(b["top"] - a["bottom"], 1) for a, b in zip(order, order[1:]) if b["top"] - a["bottom"] < 20]
+check(gaps and all(g >= 4 for g in gaps), f"row-gap: gaps {gaps}")
+lit = lambda row: sum(abs(a - b) for a, b in zip(row["color"], rest["research"]["color"]))
+check(over["example"]["action"] == '1' and rest["example"]["action"] == '0' and 0 < lit(over["example"]) < lit(rest["work"]),
+      f"hover-row: at rest {rest['example']}, hovered {over['example']}, chosen {rest['work']}")
+check(active["work"]["color"] == rest["work"]["color"], f"hover-active: chosen {rest['work']['color']}, hovered {active['work']['color']}")
 # Deleting the chosen profile from its right-click menu: gone at once, the list falls back to all,
 # its servers count as in no profile; Undo sends nothing; without Undo remove_profile follows.
 delete = json.loads(json.loads((scratch / "delete.json").read_text()))
-check(delete["items"] == ['Rename', 'Icon', 'Delete'] and delete["hidden"] and delete["fellBack"] == 'All servers'
+check(delete["items"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and delete["hidden"] and delete["fellBack"] == 'All servers'
       and delete["before"] == '1' and delete["orphans"] == '3' and delete["back"] and delete["undone"] == [],
       f"undo-delete: {delete}")
 check(delete["waited"] == [f'remove_profile {{"profile":"{IDS["wid"]}"}}'], f"undo-delete: without Undo sent {delete['waited']}")
