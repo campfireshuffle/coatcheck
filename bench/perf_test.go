@@ -454,13 +454,18 @@ func daemon(t *testing.T, f *fixture) {
 		if err != nil || resp.StatusCode != 200 {
 			t.Fatalf("status failed: %d %v", resp.StatusCode, err)
 		}
-		var status struct {
-			Servers []struct {
-				SignedIn    bool
-				Unavailable string
+		var response struct {
+			Result struct {
+				StructuredContent struct {
+					Servers []struct {
+						SignedIn    bool
+						Unavailable string
+					}
+				}
 			}
 		}
-		if err := json.Unmarshal(body, &status); err != nil {
+		status := &response.Result.StructuredContent
+		if err := json.Unmarshal(body, &response); err != nil {
 			t.Fatal(err)
 		}
 		for _, srv := range status.Servers {
