@@ -29,6 +29,12 @@ func Sessions(path string) string {
 	return filepath.Join(StateDir(path), "sessions")
 }
 
+// DaemonFile is where the daemon for the config at path holds its lock and
+// writes the address it listens on.
+func DaemonFile(path string) string {
+	return filepath.Join(StateDir(path), "daemon")
+}
+
 // writeFile replaces path atomically, through a symlink to its target, keeping
 // the file's mode. Unchanged contents are not written. A symlink to nothing is
 // refused, never replaced.

@@ -24,14 +24,16 @@ coatcheck sign-in --server linear
 coatcheck status
 ```
 
-`sign-in` prints "Opening your browser to sign in to linear…" and opens it.
+`sign-in` prints "Signing in to linear…" and opens your browser.
 CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
 refreshes them, also when the server rejects one early. If the server ends the
 sign-in, the server shows as not signed in until you sign in again. `status`
-prints each server's profiles, sign-in state and endpoint. Before `sign-in`, it looks like this:
+prints each server's profiles, sign-in state, endpoint and the harnesses that
+used it lately, after any reason the config is not applied. Before `sign-in`, it
+looks like this:
 
 ```
-linear           -                not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+linear  -  not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
 
 ## Use it in a harness
@@ -111,7 +113,9 @@ calls one of them; run `coatcheck --help` for the list.
 in a dotfiles repo. Only a change you make rewrites it. Edit it by hand or pull
 it with git and the running daemon applies it at once. If the edit doesn't
 load, or the file goes missing, CoatCheck keeps running the last good config
-and shows why; the UI and the CLI refuse changes until you restore it. A sign-in is deleted
+and shows why; the UI and the CLI still show it, export and sign in, and
+refuse changes until you restore it. A new `listen` applies when you restart
+the daemon; `status` says so until then. A sign-in is deleted
 only by signing out, removing its server, or changing the server's URL to
 another origin (a token works only where it was issued), so undoing a hand
 edit brings it back. Sign-ins live apart, one file per server in `~/.local/state/coatcheck/sessions`, which

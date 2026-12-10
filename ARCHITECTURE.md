@@ -64,11 +64,19 @@ in `$XDG_STATE_HOME/coatcheck` (by default `~/.local/state/coatcheck`;
 state in a `state` folder beside it, so a throwaway `COATCHECK_CONFIG` never
 touches the real sign-ins. The state is `sessions/`: one encrypted file per
 signed-in server, named by its id. A server with a file is signed in; one
-without is signed out.
+without is signed out. Beside it is `daemon`, which the running daemon locks
+and where it writes the address it listens on.
 
 ```
 ~/.local/state/coatcheck/sessions/01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f
+~/.local/state/coatcheck/daemon
 ```
+
+`serve` locks `daemon` before it reads or binds anything, so a second `serve`
+on the same state refuses and names the running daemon's address. Once it
+listens, it writes that address into the file. The listener never moves: a
+`listen` changed in the file applies at the next start, and until then
+`status` shows `restart` and the log says so.
 
 The daemon watches the config file with kqueue and applies an edit made
 outside CoatCheck (by hand, an editor or a `git pull`) once the file has been
@@ -263,13 +271,15 @@ UI starts in. Tools that can change URLs or forget sign-ins are marked
 destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
-Every command but `serve` and `ui` calls one tool and prints the result. It
-reads only `listen` from the config, to find the daemon, and says how to
-start it when nothing listens. While the file is missing (or a symlink to
-nothing) every command says `config.toml is missing; restore it first`, or
-gives the parse error when it does not load, rather than trying the default
-address, where another daemon may listen. Options are named; there are no positional
-arguments.
+Every command but `serve` and `ui` calls a tool and prints the result; a
+command that names a server or profile in its message, or an edit that may
+sign one out, calls `status` first. The CLI finds the daemon at the address
+in the state's `daemon` file, never in the config, so while the config is
+missing or does not load, reads, export, sign-in and sign-out still work, and
+changes get the daemon's refusal (`config.toml is missing; restore it first`,
+or the parse error). With no `daemon` file, or nothing answering there, it
+says how to start the daemon. A call gives up after 10 seconds, a sign-in
+after 6 minutes. Options are named; there are no positional arguments.
 
 ## Web UI
 

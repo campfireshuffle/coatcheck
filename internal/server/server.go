@@ -34,7 +34,9 @@ type Server struct {
 	cfg    *config.Config
 	// Why the config file could not be applied, until it can.
 	configError string
-	reloaded    func() // runs after each reload by Watch; tests wait on it
+	// Why the listen address the file sets is not in use yet.
+	restart  string
+	reloaded func() // runs after each reload by Watch; tests wait on it
 	// By URL of a server in cfg: what an unauthenticated initialize got, as
 	// auth.Manager.Check returns it, and the checks still running.
 	upstreams map[string]error
@@ -172,10 +174,12 @@ type Status struct {
 	Listen string `json:"listen"`
 	Config string `json:"config"`
 	// Why edits to the config file are not applied; the last good config runs.
-	ConfigError string           `json:"configError,omitempty"`
-	State       string           `json:"state"`
-	Profiles    []config.Profile `json:"profiles"`
-	Servers     []ServerStatus   `json:"servers"`
+	ConfigError string `json:"configError,omitempty"`
+	// A listen address in the file that applies only after a restart.
+	Restart  string           `json:"restart,omitempty"`
+	State    string           `json:"state"`
+	Profiles []config.Profile `json:"profiles"`
+	Servers  []ServerStatus   `json:"servers"`
 }
 
 func (s *Server) statusData() Status {
@@ -193,9 +197,9 @@ func (s *Server) statusData() Status {
 	}
 	var recheck []string // upstreams that were unavailable
 	s.mu.RLock()
-	configError := s.configError
+	configError, restart := s.configError, s.restart
 	s.mu.RUnlock()
-	out := Status{Listen: cfg.Listen, Config: s.configPath, ConfigError: configError, State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
+	out := Status{Listen: cfg.Listen, Config: s.configPath, ConfigError: configError, Restart: restart, State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
 	for _, profile := range cfg.Profiles {
 		out.Profiles = append(out.Profiles, *profile)
 	}

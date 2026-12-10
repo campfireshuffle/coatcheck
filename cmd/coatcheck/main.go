@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,9 +13,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -23,6 +26,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 )
 
 var version = "dev"
@@ -90,8 +94,24 @@ func (serveCmd) Run() error {
 	if err != nil {
 		return err
 	}
+	daemon, err := lock(config.DaemonFile(path))
+	if err != nil {
+		return err
+	}
+	defer daemon.Close()
 	cfg, err := config.Load(path)
 	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	address := l.Addr().String()
+	if err := daemon.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := daemon.WriteAt([]byte(address+"\n"), 0); err != nil {
 		return err
 	}
 	auth.Version = version
@@ -100,9 +120,33 @@ func (serveCmd) Run() error {
 		return err
 	}
 	srv.CheckUpstreams()
-	slog.Info("coatcheck listening", "addr", "http://"+cfg.Listen, "version", version)
-	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	return hs.ListenAndServe()
+	slog.Info("coatcheck listening", "addr", "http://"+address, "version", version)
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	return hs.Serve(l)
+}
+
+// lock opens the daemon file and locks it for as long as this process runs,
+// so only one daemon uses a state. The running one's address is in the file.
+func lock(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, err
+		}
+		raw, _ := os.ReadFile(path)
+		if address := strings.TrimSpace(string(raw)); address != "" {
+			return nil, fmt.Errorf("already running at http://%s", address)
+		}
+		return nil, errors.New("already running")
+	}
+	return f, nil
 }
 
 // admin calls the running daemon's admin tools.
@@ -111,14 +155,37 @@ type admin struct {
 	session *mcp.ClientSession
 }
 
+// timeout bounds each call to the daemon; a sign-in waits for the browser.
+var timeout = map[string]time.Duration{"": 10 * time.Second, "sign_in": 6 * time.Minute}
+
 // call runs one tool and decodes its structured result into out.
 func (d *admin) call(name string, in, out any) error {
-	ctx := context.Background()
-	if d.session == nil {
+	if d.listen == "" {
 		var err error
 		if d.listen, err = listen(); err != nil {
 			return err
 		}
+	}
+	wait := cmp.Or(timeout[name], timeout[""])
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	// Closing a session can wait for the request still in flight, so the
+	// call ends at the deadline even while the SDK is cleaning up.
+	done := make(chan error, 1)
+	go func() { done <- d.run(ctx, name, in, out) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	return fmt.Errorf("CoatCheck at http://%s didn't answer within %s", d.listen, wait)
+}
+
+func (d *admin) run(ctx context.Context, name string, in, out any) error {
+	if d.session == nil {
+		var err error
 		client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck", Version: version}, nil)
 		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + d.listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
 		d.session, err = client.Connect(ctx, transport, nil)
@@ -159,37 +226,19 @@ func (d *admin) call(name string, in, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-// listen is the daemon's address, from the config file.
+// listen is the running daemon's address, which it writes into its state,
+// so the CLI finds it whatever the config file holds.
 func listen() (string, error) {
 	path, err := config.Path()
 	if err != nil {
 		return "", err
 	}
-	cfg, err := config.Reread(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", missing(path, err)
+	raw, err := os.ReadFile(config.DaemonFile(path))
+	if errors.Is(err, os.ErrNotExist) || err == nil && strings.TrimSpace(string(raw)) == "" {
+		return "", errDaemonNotRunning
 	}
-	if err != nil {
-		return "", err
-	}
-	return cfg.Listen, nil
+	return strings.TrimSpace(string(raw)), err
 }
-
-// missing explains a config file that is not there: before the first serve
-// there is none, and nothing listens on the default address.
-func missing(path string, refusal error) error {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		conn, err := net.DialTimeout("tcp", defaultListen, time.Second)
-		if err != nil {
-			return errDaemonNotRunning
-		}
-		conn.Close()
-	}
-	return refusal
-}
-
-// defaultListen is replaced in tests.
-var defaultListen = config.DefaultListen
 
 type statusCmd struct {
 	JSON bool `help:"Print the status as JSON."`
@@ -203,14 +252,24 @@ func (c statusCmd) Run(d *admin) error {
 	if c.JSON {
 		return printJSON(os.Stdout, st)
 	}
+	for _, problem := range []string{st.ConfigError, st.Restart} {
+		if problem != "" {
+			fmt.Println(problem)
+		}
+	}
 	if len(st.Servers) == 0 {
 		fmt.Println("no servers")
 		return nil
 	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, s := range st.Servers {
-		fmt.Printf("%-16s %-16s %-14s %s\n", s.Name, profileNames(st, s.Profiles), state(s), s.Endpoint)
+		row := []string{s.Name, profileNames(st, s.Profiles), state(s), s.Endpoint}
+		if len(s.Clients) > 0 {
+			row = append(row, strings.Join(s.Clients, ","))
+		}
+		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
-	return nil
+	return w.Flush()
 }
 
 func printJSON(w io.Writer, v any) error {
@@ -242,6 +301,8 @@ func state(s server.ServerStatus) string {
 		return "ready"
 	case s.SignedIn:
 		return "signed in"
+	case s.SignInError != nil:
+		return "sign-in failed: " + s.SignInError.Cause
 	}
 	return "not signed in"
 }
@@ -286,12 +347,48 @@ func (c serverEditCmd) Validate() error {
 }
 
 func (c serverEditCmd) Run(d *admin) error {
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
+		return err
+	}
 	var s server.ServerStatus
 	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
 		return err
 	}
 	fmt.Printf("changed %s\n", s.Name)
+	if before := find(st, c.Server); before != nil && before.SignedIn && !s.SignedIn && s.Dir == "" {
+		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
+	}
 	return nil
+}
+
+// find is the server ref names, by name or ID, or nil.
+func find(st server.Status, ref string) *server.ServerStatus {
+	for i, s := range st.Servers {
+		if s.Name == ref || s.ID == ref {
+			return &st.Servers[i]
+		}
+	}
+	return nil
+}
+
+// names are the names of the server and the profile the refs point at, by
+// name or ID, before a change. A ref that points at nothing stays as typed;
+// the change then says so.
+func (d *admin) names(serverRef, profileRef string) (string, string, error) {
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
+		return "", "", err
+	}
+	if s := find(st, serverRef); s != nil {
+		serverRef = s.Name
+	}
+	for _, p := range st.Profiles {
+		if p.Name == profileRef || p.ID == profileRef {
+			profileRef = p.Name
+		}
+	}
+	return serverRef, profileRef, nil
 }
 
 type serverDuplicateCmd struct {
@@ -312,10 +409,14 @@ type serverRemoveCmd struct {
 }
 
 func (c serverRemoveCmd) Run(d *admin) error {
+	name, _, err := d.names(c.Server, "")
+	if err != nil {
+		return err
+	}
 	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
 		return err
 	}
-	fmt.Printf("removed %s\n", c.Server)
+	fmt.Printf("removed %s\n", name)
 	return nil
 }
 
@@ -324,10 +425,14 @@ type serverLinkCmd struct {
 }
 
 func (c serverLinkCmd) Run(d *admin) error {
+	server, profile, err := d.names(c.Server, c.Profile)
+	if err != nil {
+		return err
+	}
 	if err := d.call("link", c.LinkInput, nil); err != nil {
 		return err
 	}
-	fmt.Printf("put %s in %s\n", c.Server, c.Profile)
+	fmt.Printf("put %s in %s\n", server, profile)
 	return nil
 }
 
@@ -337,10 +442,14 @@ type serverUnlinkCmd struct {
 
 func (c serverUnlinkCmd) Run(d *admin) error {
 	c.Unlink = true
+	server, profile, err := d.names(c.Server, c.Profile)
+	if err != nil {
+		return err
+	}
 	if err := d.call("link", c.LinkInput, nil); err != nil {
 		return err
 	}
-	fmt.Printf("took %s out of %s\n", c.Server, c.Profile)
+	fmt.Printf("took %s out of %s\n", server, profile)
 	return nil
 }
 
@@ -353,16 +462,18 @@ func (c signInCmd) Run(d *admin) error {
 	if err := d.call("status", server.StatusInput{}, &st); err != nil {
 		return err
 	}
-	for _, s := range st.Servers {
-		if (s.Name == c.Server || s.ID == c.Server) && s.Dir == "" && !s.Available {
-			fmt.Printf("Opening your browser to sign in to %s…\n", s.Name)
+	name := c.Server
+	if s := find(st, c.Server); s != nil {
+		name = s.Name
+		if s.Dir == "" && !s.Available {
+			fmt.Printf("Signing in to %s…\n", s.Name)
 		}
 	}
 	var out server.Result
 	if err := d.call("sign_in", c.ServerInput, &out); err != nil {
 		return err
 	}
-	fmt.Printf("%s: %s\n", c.Server, out.Result)
+	fmt.Printf("%s: %s\n", name, out.Result)
 	return nil
 }
 
@@ -371,10 +482,19 @@ type signOutCmd struct {
 }
 
 func (c signOutCmd) Run(d *admin) error {
-	if err := d.call("sign_out", c.ServerInput, nil); err != nil {
+	name, _, err := d.names(c.Server, "")
+	if err != nil {
 		return err
 	}
-	fmt.Printf("signed out of %s\n", c.Server)
+	var out server.Result
+	if err := d.call("sign_out", c.ServerInput, &out); err != nil {
+		return err
+	}
+	if out.Result == "signed out" {
+		fmt.Printf("signed out of %s\n", name)
+	} else {
+		fmt.Printf("%s: %s\n", name, out.Result)
+	}
 	return nil
 }
 
@@ -419,10 +539,14 @@ type profileRemoveCmd struct {
 }
 
 func (c profileRemoveCmd) Run(d *admin) error {
+	_, name, err := d.names("", c.Profile)
+	if err != nil {
+		return err
+	}
 	if err := d.call("remove_profile", c.ProfileInput, nil); err != nil {
 		return err
 	}
-	fmt.Printf("removed %s\n", c.Profile)
+	fmt.Printf("removed %s\n", name)
 	return nil
 }
 

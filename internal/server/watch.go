@@ -192,6 +192,16 @@ func (s *Server) reload() {
 		}
 		return
 	}
+	restart := ""
+	if cfg.Listen != current.Listen {
+		restart = "listen " + cfg.Listen + ": restart to apply"
+	}
+	s.mu.Lock()
+	if s.restart != restart && restart != "" {
+		slog.Warn("restart to apply", "listen", cfg.Listen)
+	}
+	s.restart = restart
+	s.mu.Unlock()
 	cfg.Listen = current.Listen // the listener cannot move
 	for _, srv := range keepSkills(cfg, current) {
 		srv.Skills, err = skills.Load(srv.Dir)

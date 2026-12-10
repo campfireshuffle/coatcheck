@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alecthomas/kong"
 	"github.com/campfireshuffle/coatcheck/internal/config"
@@ -35,6 +36,12 @@ func daemon(t *testing.T, cfg *config.Config) string {
 		t.Fatal(err)
 	}
 	t.Setenv("COATCHECK_CONFIG", path)
+	if err := os.MkdirAll(filepath.Dir(config.DaemonFile(path)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.DaemonFile(path), []byte(cfg.Listen+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h := server.New(path, cfg, nil).Handler()
 	previous := http.DefaultTransport
 	http.DefaultTransport = routeTransport(func(r *http.Request) (*http.Response, error) {
@@ -98,7 +105,7 @@ func TestCommands(t *testing.T) {
 	}
 	mustCLI(t, "server", "edit", "--server", "linear-2", "--name", "second", "--icon", "2")
 	out = mustCLI(t, "status")
-	if !strings.Contains(out, "linear           home             not signed in") || !strings.Contains(out, "second           home") {
+	if !strings.Contains(out, "linear  home  not signed in  http") || !strings.Contains(out, "second  home  not signed in  http") {
 		t.Errorf("status:\n%s", out)
 	}
 	var st server.Status
@@ -197,11 +204,14 @@ func TestSignIn(t *testing.T) {
 	if out := mustCLI(t, "sign-in", "--server", "echo"); out != "echo: no sign-in needed\n" {
 		t.Errorf("sign-in = %q", out)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "echo             -                ready") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "echo   -  ready          http") {
 		t.Errorf("status = %q", out)
 	}
-	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Opening your browser to sign in to oauth…\n" || err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
+	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
 		t.Errorf("failed sign-in = %q %v", out, err)
+	}
+	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  -  sign-in failed: authorization failed  http") {
+		t.Errorf("status after a failed sign-in = %q", out)
 	}
 }
 
@@ -291,45 +301,145 @@ func TestStatusShowsUnavailableReason(t *testing.T) {
 	}
 }
 
-// Without its config file the CLI reaches no daemon: the default address may be another one's.
-func TestConfigMissing(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("linear", "work", "https://linear.example.com/mcp"); err != nil {
-		t.Fatal(err)
-	}
-	path := daemon(t, cfg)
-	other, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-	previous := defaultListen
-	t.Cleanup(func() { defaultListen = previous })
-	commands := [][]string{{"status"}, {"export"}, {"ui"}, {"sign-in", "--server", "linear"}, {"sign-out", "--server", "linear"},
-		{"server", "add", "--name", "a", "--url", "https://a.example.com/mcp"}, {"server", "edit", "--server", "linear", "--name", "b"},
+// Without a config file that loads, the CLI still reaches the daemon at the
+// address it wrote: reads, export and sign-ins work, and changes are refused
+// with the reason.
+func TestConfigDoesNotLoad(t *testing.T) {
+	reads := [][]string{{"status"}, {"export"}, {"sign-out", "--server", "linear"}}
+	changes := [][]string{{"server", "add", "--name", "a", "--url", "https://a.example.com/mcp"}, {"server", "edit", "--server", "linear", "--name", "b"},
 		{"server", "duplicate", "--server", "linear"}, {"server", "remove", "--server", "linear"},
 		{"server", "link", "--server", "linear", "--profile", "work"}, {"server", "unlink", "--server", "linear", "--profile", "work"},
 		{"profile", "add", "--name", "x"}, {"profile", "edit", "--profile", "work", "--name", "y"}, {"profile", "remove", "--profile", "work"}}
-	expect := func(want error) {
-		t.Helper()
-		for _, args := range commands {
-			if out, err := runCLI(t, args...); err == nil || err.Error() != want.Error() || out != "" {
-				t.Errorf("%v = %v %q, want %v", args, err, out, want)
+	for name, breakIt := range map[string]func(path string) string{
+		"dangling": func(path string) string {
+			os.Rename(path, path+".real")
+			os.Symlink(path+".gone", path)
+			return "config.toml is missing; restore it first"
+		},
+		"missing": func(path string) string {
+			os.Remove(path)
+			return "config.toml is missing; restore it first"
+		},
+		"invalid": func(path string) string {
+			os.WriteFile(path, []byte("listen = ["), 0o600)
+			return "read " + path
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{Listen: config.DefaultListen}
+			if err := cfg.SetServer("linear", "work", "https://linear.example.com/mcp"); err != nil {
+				t.Fatal(err)
 			}
+			want := breakIt(daemon(t, cfg))
+			for _, args := range reads {
+				mustCLI(t, args...)
+			}
+			for _, args := range changes {
+				if out, err := runCLI(t, args...); err == nil || !strings.HasPrefix(err.Error(), want) || out != "" {
+					t.Errorf("%v = %v %q, want %q", args, err, out, want)
+				}
+			}
+		})
+	}
+}
+
+// Before the first serve there is no daemon file; after the daemon stops its
+// address answers no more. Either way the CLI says to start it.
+func TestDaemonNotRunningAnywhere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("COATCHECK_CONFIG", path)
+	if _, err := runCLI(t, "status"); !errors.Is(err, errDaemonNotRunning) {
+		t.Fatalf("no daemon file: %v", err)
+	}
+	os.MkdirAll(filepath.Dir(config.DaemonFile(path)), 0o700)
+	os.WriteFile(config.DaemonFile(path), []byte("127.0.0.1:1\n"), 0o600)
+	if _, err := runCLI(t, "status"); !errors.Is(err, errDaemonNotRunning) {
+		t.Fatalf("stopped daemon: %v", err)
+	}
+}
+
+// A second serve on the same state refuses before it binds or reads anything,
+// and names the running daemon's address.
+func TestOneDaemonPerState(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("listen = '"+busy.Addr().String()+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COATCHECK_CONFIG", path)
+	running, err := lock(config.DaemonFile(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+	running.WriteString("127.0.0.1:7123\n")
+	if _, err := runCLI(t, "serve"); err == nil || err.Error() != "already running at http://127.0.0.1:7123" {
+		t.Fatalf("second serve: %v", err)
+	}
+}
+
+// A daemon that takes the connection but never answers gives an error, not a hang.
+func TestCallTimesOut(t *testing.T) {
+	hung, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hung.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("COATCHECK_CONFIG", path)
+	os.MkdirAll(filepath.Dir(config.DaemonFile(path)), 0o700)
+	os.WriteFile(config.DaemonFile(path), []byte(hung.Addr().String()+"\n"), 0o600)
+	previous := timeout[""]
+	timeout[""] = 200 * time.Millisecond
+	t.Cleanup(func() { timeout[""] = previous })
+	want := "CoatCheck at http://" + hung.Addr().String() + " didn't answer within 200ms"
+	done := make(chan error, 1)
+	go func() {
+		done <- run([]string{"status"})
+	}()
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != want {
+			t.Fatalf("status = %v, want %q", err, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("status still waiting")
+	}
+}
+
+// Messages name what changed, whether it was given by name or ID, and say
+// what happened to its sign-in.
+func TestMessagesNameTheServer(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("linear", "work", "https://example.com/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	os.MkdirAll(filepath.Join(folder, "hello"), 0o700)
+	os.WriteFile(filepath.Join(folder, "hello", "SKILL.md"), []byte("---\nname: hello\ndescription: Says hello.\n---\nHello.\n"), 0o600)
+	path := daemon(t, cfg)
+	mustCLI(t, "server", "add", "--name", "skills", "--dir", folder)
+	id, profile := cfg.Server("linear").ID, cfg.Profile("work").ID
+	store := vault.NewStore(config.Sessions(path))
+	if err := store.Save(id, &vault.Session{ResourceOrigin: "https://example.com:443", Token: &oauth2.Token{AccessToken: "session"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ args, want string }{
+		{"server unlink --server " + id + " --profile " + profile, "took linear out of work\n"},
+		{"server link --server " + id + " --profile " + profile, "put linear in work\n"},
+		{"sign-out --server skills", "skills: no sign-in needed\n"},
+		{"server edit --server " + id + " --url https://other.example/mcp", "changed linear\n  signed out: the URL is on another origin\n    next: coatcheck sign-in --server linear\n"},
+		{"server edit --server " + id + " --icon L", "changed linear\n"},
+		{"sign-out --server " + id, "signed out of linear\n"},
+		{"server remove --server " + id, "removed linear\n"},
+		{"profile remove --profile " + profile, "removed work\n"},
+	} {
+		if out := mustCLI(t, strings.Fields(tc.args)...); out != tc.want {
+			t.Errorf("%s = %q, want %q", tc.args, out, tc.want)
 		}
 	}
-	if err := os.Rename(path, path+".real"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(path+".gone", path); err != nil {
-		t.Fatal(err)
-	}
-	defaultListen = "127.0.0.1:1"
-	expect(errors.New("config.toml is missing; restore it first"))
-
-	os.Remove(path)
-	defaultListen = other.Addr().String()
-	expect(errors.New("config.toml is missing; restore it first"))
-	defaultListen = "127.0.0.1:1"
-	expect(errDaemonNotRunning)
 }

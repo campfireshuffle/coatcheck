@@ -303,3 +303,29 @@ func TestWatchFollowsARetargetedLink(t *testing.T) {
 		}
 	}
 }
+
+// A listen address edited by hand keeps the running listener; status and the
+// log say a restart applies it, until the file is back to the running one.
+func TestWatchListenNeedsARestart(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	keyring.MockInit()
+	_, path := credentialConfig(t, "https://example.com/mcp")
+	original := string(must(os.ReadFile(path)))
+	s, reloads := watched(t, path)
+	save(t, path, "listen = '127.0.0.1:7778'\n"+original)
+	reload(t, reloads)
+	if got := s.statusData(); got.Restart != "listen 127.0.0.1:7778: restart to apply" || got.Listen != config.DefaultListen {
+		t.Fatalf("edited: %+v", got)
+	}
+	if !strings.Contains(logs.String(), "restart to apply") {
+		t.Fatalf("not logged:\n%s", logs.String())
+	}
+	save(t, path, original)
+	reload(t, reloads)
+	if got := s.statusData().Restart; got != "" {
+		t.Fatalf("back: %q", got)
+	}
+}

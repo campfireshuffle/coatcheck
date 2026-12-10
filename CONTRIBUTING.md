@@ -113,8 +113,10 @@ refused refresh that is asked again or shown as signed in, an upstream
 `Location` relayed to the harness, an empty body sent chunked, a refresh after
 sign-out that writes the file back, a sign-in written in place instead of
 renamed, a sign-in saved after its server changed, a reload or a file at another
-origin that deletes a sign-in, a missing config read as empty by the watcher,
-by a change or by the CLI, a save that replaces a symlink to nothing, no file written on
+origin that deletes a sign-in, a missing config read as empty by the watcher
+or by a change, a CLI that finds the daemon through the config, a second
+daemon on one state, a CLI call that never times out, a `listen` edit that
+status does not show, a save that replaces a symlink to nothing, no file written on
 first run, a watcher that
 misses a save renamed over the config, a link pointed at another file or the
 return of a symlink target, a sign-out
