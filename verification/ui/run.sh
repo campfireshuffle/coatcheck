@@ -240,7 +240,9 @@ for mode in normal reduced; do
       b.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10, button: 2}))
       for (let i = 0; i < 120 && !document.querySelector("[data-slot=context-menu-content][data-state=open]"); i++) await new Promise(requestAnimationFrame)
       ;[...document.querySelectorAll("[data-slot=context-menu-item]")].find(el => el.textContent.trim() === "Delete")?.click()
-      for (let i = 0; i < 120 && !document.querySelector("[data-sonner-toast]"); i++) await new Promise(requestAnimationFrame) })()' >/dev/null
+      for (let i = 0; i < 120 && !document.querySelector("[data-sonner-toast][data-mounted=true]"); i++) await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))) })()' >/dev/null
+    # The toast has stopped moving, so the pointer lands on it.
     ab hover '[data-sonner-toast]' >/dev/null || true
     ab eval '(async () => { await new Promise(r => setTimeout(r, 8000))
       return JSON.stringify({sent: window.__mcp.sent, toast: Boolean(document.querySelector("[data-sonner-toast]")), hidden: !document.querySelector("[data-profile=research]")}) })()' > "$scratch/undo-hover.json"
