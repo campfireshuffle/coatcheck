@@ -319,6 +319,7 @@ nothing but another program answering there, it says how to start the daemon.
 stdout. `export --file` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at a loopback host, so
 `listen = "localhost:PORT"` and the `127.0.0.1:PORT` it binds are one daemon.
+An update sets only `type` and `url` in such an entry; its other keys stay.
 A call gives up after 10 seconds, a sign-in after 6 minutes. Options are
 named; there are no positional arguments.
 

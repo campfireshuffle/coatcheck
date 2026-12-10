@@ -56,8 +56,9 @@ coatcheck export --file ~/.cursor/mcp.json -p work # merge into a file
 The daemon gives the entries; the CLI writes the file.
 
 `--file` adds and updates CoatCheck's servers, removes ones you deleted or
-left out with `-p`, and keeps everything else, except an entry of yours with
-the same name as one of CoatCheck's: that one is replaced and reported as
+left out with `-p`, and keeps everything else. An update sets only `type` and
+`url`, so settings you add to an entry stay. An entry of yours with the same
+name as one of CoatCheck's is replaced and reported as
 `replaced NAME (not CoatCheck's)`. `--dry-run` shows the change first;
 `--overwrite` makes the file only CoatCheck's servers.
 

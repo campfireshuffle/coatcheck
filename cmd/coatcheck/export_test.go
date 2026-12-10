@@ -190,9 +190,18 @@ func TestExportUpdatesItsOwnEntries(t *testing.T) {
 	cfg := exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	old := strings.Replace(cfg.Endpoint(cfg.Server("linear")), "linear-", "renamed-", 1)
-	writeJSON(t, file, `{"mcpServers": {"linear": {"type": "http", "url": "`+old+`"}}}`, 0o600)
+	writeJSON(t, file, `{"mcpServers": {"linear": {"alwaysAllow": ["search"], "type": "http", "url": "`+old+`", "disabled": false}}}`, 0o600)
 	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "updated linear\n" {
 		t.Fatalf("update = %v %q", err, out)
+	}
+	// The user's own settings in the entry stay, in their place.
+	want := `{"alwaysAllow": ["search"], "type": "http", "url": "` + cfg.Endpoint(cfg.Server("linear")) + `", "disabled": false}`
+	servers, _ := parsed(t, file)
+	if !sameJSON(servers["linear"], json.RawMessage(want)) || !strings.HasPrefix(string(servers["linear"]), "{\n      \"alwaysAllow\"") {
+		t.Errorf("entry = %s", servers["linear"])
+	}
+	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "no changes\n" {
+		t.Errorf("repeat = %v %q", err, out)
 	}
 }
 

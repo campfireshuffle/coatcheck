@@ -146,8 +146,12 @@ func merge(doc []byte, existing, servers []member, address string, overwrite boo
 		switch {
 		case exported && sameJSON(m.value, value):
 		case exported && owned(m.value, address):
-			changes = append(changes, change{"update", m.name, ""})
-			doc, err = setRaw(doc, path, value)
+			// Only type and url are CoatCheck's; other keys are the user's settings.
+			var updated []byte
+			if updated, err = patch(m.value, value); err == nil && !sameJSON(m.value, updated) {
+				changes = append(changes, change{"update", m.name, ""})
+				doc, err = setRaw(doc, path, updated)
+			}
 		case exported:
 			changes = append(changes, change{"replace", m.name, " (not CoatCheck's)"})
 			doc, err = setRaw(doc, path, value)
@@ -169,6 +173,17 @@ func merge(doc []byte, existing, servers []member, address string, overwrite boo
 		}
 	}
 	return doc, changes, nil
+}
+
+// patch sets each key of fields in entry, leaving entry's other keys in place.
+func patch(entry, fields json.RawMessage) ([]byte, error) {
+	set, err := members(fields)
+	for _, f := range set {
+		if entry, err = setRaw(entry, key(f.name), f.value); err != nil {
+			return nil, err
+		}
+	}
+	return entry, err
 }
 
 // key is the sjson path of one literal object key. A leading colon is
