@@ -311,7 +311,7 @@ func TestExportWriteFailureKeepsFile(t *testing.T) {
 		return errors.New("disk full")
 	}
 	t.Cleanup(func() { writeTemp = previous })
-	if _, err := runExport(t, "-f", file); err == nil || !strings.Contains(err.Error(), "disk full") {
+	if _, err := runExport(t, "-f", file); err == nil || !strings.HasSuffix(err.Error(), "/mcp.json: disk full") {
 		t.Fatalf("want the write error, got %v", err)
 	}
 	if raw, _ := os.ReadFile(file); string(raw) != content {
@@ -341,6 +341,9 @@ func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 	out, err := runExport(t, "--file", filepath.Join(dir, "mcp.json"))
 	if err == nil {
 		t.Fatal("wrote into a read-only directory")
+	}
+	if msg := err.Error(); !strings.HasSuffix(msg, "/locked/mcp.json: permission denied") || strings.Contains(msg, ".mcp.json.") {
+		t.Errorf("error = %v, want the file and the cause", err)
 	}
 	if out != "" {
 		t.Errorf("reported changes that were not written:\n%s", out)
@@ -373,5 +376,36 @@ func TestExportOddNames(t *testing.T) {
 	raw, _ := os.ReadFile(file)
 	if servers, _ := parsed(t, file); len(servers) != 3 || servers["0"] == nil || servers["*"] == nil || strings.Count(string(raw), `inear": {`) != 1 {
 		t.Errorf("file:\n%s", raw)
+	}
+}
+
+// A leading colon is part of the name too: the entry reported removed is gone.
+func TestExportColonNames(t *testing.T) {
+	cfg := exportConfig(t)
+	stale := strings.Replace(cfg.Endpoint(cfg.Server("alpha")), "alpha-", "gone-", 1)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	writeJSON(t, file, `{":top": 1, "mcpServers": {":x": {"url": "`+stale+`"}, ":1": {"command": "y"}}}`, 0o600)
+	out, err := runExport(t, "-f", file, "-p", "work")
+	if err != nil || out != "removed :x\nadded linear\n" {
+		t.Fatalf("export = %v %q", err, out)
+	}
+	if servers, top := parsed(t, file); len(servers) != 2 || servers[":1"] == nil || servers["linear"] == nil || top[":top"] == nil {
+		t.Errorf("file: %v %v", top, servers)
+	}
+	out, err = runExport(t, "-f", file, "-p", "work", "--overwrite")
+	if err != nil || out != "removed :1\nremoved :top (top-level key)\n" {
+		t.Fatalf("overwrite = %v %q", err, out)
+	}
+	if servers, top := parsed(t, file); len(top) != 1 || len(servers) != 1 {
+		t.Errorf("file: %v %v", top, servers)
+	}
+}
+
+func TestExportMissingFolder(t *testing.T) {
+	exportConfig(t)
+	dir := filepath.Join(t.TempDir(), "nodir")
+	_, err := runExport(t, "-f", filepath.Join(dir, "x.json"))
+	if err == nil || err.Error() != "folder "+dir+" not found" {
+		t.Fatalf("export = %v", err)
 	}
 }

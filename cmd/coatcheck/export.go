@@ -47,8 +47,11 @@ func (c exportCmd) Run(d *admin) error {
 	}
 	slices.SortFunc(servers, func(a, b member) int { return strings.Compare(a.name, b.name) })
 	if c.File == "" {
-		doc, _ := merge([]byte(`{"mcpServers": {}}`), nil, servers, "", false)
-		_, err := os.Stdout.Write(document(doc))
+		doc, _, err := merge([]byte(`{"mcpServers": {}}`), nil, servers, "", false)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(document(doc))
 		return err
 	}
 	return exportFile(c.File, "http://"+d.listen+"/v1/mcp/", servers, c.Overwrite, c.DryRun)
@@ -88,14 +91,21 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 		for _, m := range top {
 			if m.name != "mcpServers" {
 				dropped = append(dropped, change{"remove", m.name, " (top-level key)"})
-				raw, _ = sjson.DeleteBytes(raw, gjson.Escape(m.name)) // the key was just read from raw
+				if raw, err = sjson.DeleteBytes(raw, key(m.name)); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	if at < 0 {
-		raw = setRaw(raw, "mcpServers", []byte("{}"))
+		if raw, err = setRaw(raw, "mcpServers", []byte("{}")); err != nil {
+			return err
+		}
 	}
-	raw, changes := merge(raw, existing, servers, base, overwrite)
+	raw, changes, err := merge(raw, existing, servers, base, overwrite)
+	if err != nil {
+		return err
+	}
 	changes = append(changes, dropped...)
 	if len(changes) == 0 {
 		fmt.Println("no changes")
@@ -120,46 +130,61 @@ func exportFile(path, base string, servers []member, overwrite, dry bool) error 
 
 // merge edits doc's mcpServers: existing entries keep their place and new
 // ones follow in order.
-func merge(doc []byte, existing, servers []member, base string, overwrite bool) ([]byte, []change) {
+func merge(doc []byte, existing, servers []member, base string, overwrite bool) ([]byte, []change, error) {
 	want := map[string]json.RawMessage{}
 	for _, s := range servers {
 		want[s.name] = s.value
 	}
 	var changes []change
+	var err error
 	done := map[string]bool{}
 	for _, m := range existing {
 		value, exported := want[m.name]
-		key := "mcpServers." + gjson.Escape(m.name)
+		path := "mcpServers." + key(m.name)
 		switch {
 		case exported && sameJSON(m.value, value):
 		case exported && owned(m.value, base):
 			changes = append(changes, change{"update", m.name, ""})
-			doc = setRaw(doc, key, value)
+			doc, err = setRaw(doc, path, value)
 		case exported:
 			changes = append(changes, change{"replace", m.name, " (not CoatCheck's)"})
-			doc = setRaw(doc, key, value)
+			doc, err = setRaw(doc, path, value)
 		case overwrite || owned(m.value, base):
 			changes = append(changes, change{"remove", m.name, ""})
-			doc, _ = sjson.DeleteBytes(doc, key) // the key was just read from doc
+			doc, err = sjson.DeleteBytes(doc, path)
+		}
+		if err != nil {
+			return nil, nil, err
 		}
 		done[m.name] = true
 	}
 	for _, s := range servers {
 		if !done[s.name] {
 			changes = append(changes, change{"add", s.name, ""})
-			doc = setRaw(doc, "mcpServers."+gjson.Escape(s.name), s.value)
+			if doc, err = setRaw(doc, "mcpServers."+key(s.name), s.value); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	return doc, changes
+	return doc, changes, nil
+}
+
+// key is the sjson path of one literal object key. A leading colon is
+// sjson's "force a key" modifier, so it is escaped like the rest.
+func key(name string) string {
+	escaped := gjson.Escape(name)
+	if strings.HasPrefix(escaped, ":") {
+		escaped = `\` + escaped
+	}
+	return escaped
 }
 
 // setRaw sets the value at a key path that exists or whose parent object does.
-func setRaw(doc []byte, key string, value []byte) []byte {
+func setRaw(doc []byte, path string, value []byte) ([]byte, error) {
 	if len(bytes.TrimSpace(doc)) == 0 {
 		doc = []byte("{}")
 	}
-	doc, _ = sjson.SetRawBytes(doc, key, value) // doc is a valid object
-	return doc
+	return sjson.SetRawBytes(doc, path, value)
 }
 
 func owned(value json.RawMessage, base string) bool {
@@ -201,8 +226,26 @@ var writeTemp = func(f *os.File, data []byte) error {
 	return err
 }
 
-// replace swaps target for data in one rename, so readers see the old file or the new one.
+// replace swaps target for data in one rename, so readers see the old file
+// or the new one. Its errors name target, never the temporary file.
 func replace(target string, mode fs.FileMode, data []byte) error {
+	err := swap(target, mode, data)
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("folder %s not found", filepath.Dir(target))
+	case errors.As(err, &pathErr):
+		err = pathErr.Err
+	case errors.As(err, &linkErr):
+		err = linkErr.Err
+	}
+	return fmt.Errorf("write %s: %w", target, err)
+}
+
+func swap(target string, mode fs.FileMode, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
 	if err != nil {
 		return err
