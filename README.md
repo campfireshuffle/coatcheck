@@ -84,7 +84,8 @@ in. Profiles in a row's menu does the same by keyboard. Tick rows (Shift-click
 for a range) to change several at once: drag them together, or use the bar
 below the list to set their profiles, copy their MCP JSON, sign out or delete.
 Deleting a profile keeps its servers. A delete or sign-out can be undone until
-its toast closes; the toast stays while the pointer is on it. Copy MCP JSON, the
+its toast closes; the toast stays while the pointer or focus (⌥T) is on it.
+Signing in again cancels a sign-out that is still waiting. Copy MCP JSON, the
 button beside the title or in a profile's menu, copies what `coatcheck export`
 prints for those servers.
 Drag the sidebar's edge to resize it; the button beside the title hides it.

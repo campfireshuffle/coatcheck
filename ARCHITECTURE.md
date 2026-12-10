@@ -328,7 +328,8 @@ the daemon's message.
 The sidebar chooses what the list shows: every server, those in no profile,
 or one profile's. A profile's menu (right-click, or the ⋯ that takes the
 count's place on hover) edits its name and icon, copies its MCP JSON or deletes
-it. On a desktop the sidebar and the list are two `react-resizable-panels`
+it. The emoji picker's code loads when the profile dialog opens; until it
+arrives, a plain search field takes the keys typed into it. On a desktop the sidebar and the list are two `react-resizable-panels`
 panels; the sidebar's width in pixels is saved in `localStorage` after a drag,
 so a wider window shows it as wide. The trigger, or a drag to the edge,
 collapses it for the visit. On a phone the sidebar is a sheet. The list is one TanStack Table sorted by name or status,
@@ -336,16 +337,19 @@ with a checkbox column for selection (select all, Shift for a range). A row's
 menu edits the server, ticks its profiles, duplicates it, signs it out or
 deletes it. While rows are selected a bar below the list does the same to all
 of them: Profiles, Copy MCP JSON, Sign out, Delete; on a phone it shows only
-icons. Dropping a row (`@dnd-kit/react`) on a
+icons. Sign out turns off rather than leaving, so the bar keeps its width. Dropping a row (`@dnd-kit/react`) on a
 profile adds it there, and a selected row carries the whole selection, itself first;
 holding Option moves them out of the chosen profile. Drags start from a mouse
 or pen only; on touch, selection and the bar do the same. Profile changes are
 one admin call per server, sent one after another. Changes show at once and
 the request follows. Deleting a server, signing out and deleting a profile are
 undoable until their toast closes. Sonner's timer is the undo window: it pauses
-while the toast is hovered or focused and while the tab is hidden. Then the
+while the toast is hovered or focused and while the tab is hidden. Sonner
+resumes it only when a pointer leaves, so focus leaving the toast after ⌥T
+resumes it the same way. Then the
 calls for all their targets go at once, and the list is read again whether or
-not they all succeed. A Delete from a menu moves focus to the next item. An
+not they all succeed. Starting a sign-in takes the server out of a sign-out
+still waiting, as Undo does. A Delete from a menu moves focus to the next item. An
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
 says so; the server dialog shows a refusal in the daemon's words under its
 field. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`

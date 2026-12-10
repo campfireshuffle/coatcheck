@@ -210,11 +210,15 @@ sidebar that keeps its width in pixels after a reload in a wider window, the
 sidebar hidden and shown, Duplicate, the profile picker in the dialog, the
 single icon control, Settings, the taken-name stop, the origin-change
 warning, undoable deletes of servers and profiles with focus moving to a
-neighbour, an undo window that holds while the pointer is on its toast, Sign
-out leaving the bar during its own undo window, field-specific save errors in
+neighbour, an undo window that holds while the pointer is on its toast and
+runs out once Tab leaves it after ⌥T, a sign-in during a sign-out's undo window
+that sends only the sign-in, Sign out turning off in the bar during its own
+undo window without moving the other buttons, the sidebar toggle unfilled at
+rest, field-specific save errors in
 the daemon's words, Edit starting at the address, Edit dialogs that close when
-their server or profile changes elsewhere, real keys into the emoji search on a
-fresh page, the first Status sort, a dimmed dragged row, axe on the page and on
+their server or profile changes elsewhere, the emoji picker's code loading
+with the profile dialog, real keys pressed straight after the icon tile landing
+in the emoji search on a fresh page, the first Status sort, a dimmed dragged row, axe on the page and on
 Settings, a config file that does not load (its reason in a banner, every change to the
 config off while Copy and sign-in stay), and fuzzed profile icon labels that must stay inside their tile
 (`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
