@@ -125,7 +125,7 @@ elif case == 'drag-a11y':
     mutate('App.tsx', 'import { Accessibility, PointerSensor }', 'import { PointerSensor }')
 elif case == 'drag-multi':
     # Dragging a selected row takes only that row.
-    mutate('App.tsx', 'setDrag({ servers: picked[server.id] ? [...chosen]', 'setDrag({ servers: picked[server.id] && !chosen ? [...chosen]')
+    mutate('App.tsx', 'setDrag({ servers: picked[server.id] ? [...chosen]', 'setDrag({ servers: picked[server.id] && chosen.length < 0 ? [...chosen]')
 elif case == 'drag-first':
     # The card and the changes start from the first selected row, not the one grabbed.
     mutate('App.tsx', '[...chosen].sort((a, b) => Number(b.id === server.id) - Number(a.id === server.id))', 'chosen')
