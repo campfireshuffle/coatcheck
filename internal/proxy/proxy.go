@@ -80,7 +80,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Origin")
-			pr.Out.Body = io.NopCloser(bytes.NewReader(body))
+			pr.Out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+			pr.Out.Body, _ = pr.Out.GetBody()
 			pr.Out.ContentLength = int64(len(body))
 		},
 		Transport: &tokenTransport{proxy: p, server: srv.ID, origin: upstream.Scheme + "://" + upstream.Host},
@@ -146,20 +147,52 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, errors.New("credential store unavailable")
 	}
-	if src != nil {
-		tok, err := src.Token()
-		if err != nil {
-			var rejected *oauth2.RetrieveError
-			if errors.As(err, &rejected) && rejected.ErrorCode == "invalid_grant" {
-				return nil, errSignIn
-			}
-			// Token endpoint errors may echo credentials in their response bodies.
-			if errors.As(err, &rejected) && rejected.ErrorCode == "temporarily_unavailable" {
-				return nil, errors.New("refresh upstream token: temporarily_unavailable")
-			}
-			return nil, errors.New("refresh upstream token failed")
-		}
-		tok.SetAuthHeader(req)
+	if src == nil {
+		return t.send(req)
 	}
+	tok, err := src.Token()
+	if err != nil {
+		return nil, refreshFailed(err)
+	}
+	resp, err := t.send(signed(req, tok))
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	// The server rejected a token before it expired, as when it was revoked.
+	// Refresh it and send the request once more.
+	resp.Body.Close()
+	tok, err = src.Renew(tok)
+	if err != nil {
+		return nil, refreshFailed(err)
+	}
+	again := req.Clone(req.Context())
+	if req.GetBody != nil {
+		if again.Body, err = req.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	return t.send(signed(again, tok))
+}
+
+func (t *tokenTransport) send(req *http.Request) (*http.Response, error) {
 	return auth.Guard{Listen: t.proxy.Config().Listen, Base: transport}.RoundTrip(req)
+}
+
+// signed is req with tok as its only credential.
+func signed(req *http.Request, tok *oauth2.Token) *http.Request {
+	req = req.Clone(req.Context())
+	tok.SetAuthHeader(req)
+	return req
+}
+
+func refreshFailed(err error) error {
+	if errors.Is(err, auth.ErrSignedOut) {
+		return errSignIn
+	}
+	// Token endpoint errors may echo credentials in their response bodies.
+	var rejected *oauth2.RetrieveError
+	if errors.As(err, &rejected) && rejected.ErrorCode == "temporarily_unavailable" {
+		return errors.New("refresh upstream token: temporarily_unavailable")
+	}
+	return errors.New("refresh upstream token failed")
 }

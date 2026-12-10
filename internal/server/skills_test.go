@@ -28,7 +28,7 @@ func TestDirServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(path, cfg, nil)
-	if _, err := s.auth.State(alphaID); err != nil {
+	if _, _, err := s.auth.State(alphaID); err != nil {
 		t.Fatalf("auth loaded a dir server's sign-in: %v", err)
 	}
 	h := s.Handler()

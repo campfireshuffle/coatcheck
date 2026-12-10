@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -51,7 +52,8 @@ func (t resourceTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return t.base.RoundTrip(req)
 }
 
-// refreshDetail describes a failed refresh without its token values.
+// refreshDetail describes a failed refresh without its token values or the
+// authorization server's own text, which may quote them.
 func refreshDetail(err error) string {
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) && re.Response != nil {
@@ -59,10 +61,22 @@ func refreshDetail(err error) string {
 		if re.ErrorCode != "" {
 			detail += " " + re.ErrorCode
 		}
-		if re.ErrorDescription != "" {
-			detail += ": " + re.ErrorDescription
-		}
 		return detail
 	}
 	return err.Error()
+}
+
+// refusal says why the authorization server turned a refresh down, or is nil
+// if it failed to answer it.
+func refusal(err error) *Error {
+	var re *oauth2.RetrieveError
+	if !errors.As(err, &re) || re.Response == nil || re.Response.StatusCode/100 != 4 ||
+		re.Response.StatusCode == http.StatusTooManyRequests || re.ErrorCode == "temporarily_unavailable" {
+		return nil
+	}
+	detail := re.ErrorCode
+	if detail == "" {
+		detail = fmt.Sprintf("HTTP %d", re.Response.StatusCode)
+	}
+	return &Error{Cause: "sign-in expired", Detail: detail}
 }

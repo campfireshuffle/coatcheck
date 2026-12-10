@@ -63,8 +63,19 @@ type account struct {
 	// gen counts sign-ins and sign-outs, so a refresh that started before
 	// one never writes its file back.
 	gen    int
-	source oauth2.TokenSource // nil: signed out
-	err    error              // why the file could not be read or saved
+	source Source // nil: signed out
+	err    error  // why the file could not be read or saved
+	// refused says why the authorization server turned down a refresh. The
+	// file is kept, but no token is handed out until a sign-in.
+	refused *Error
+}
+
+// Source hands out a sign-in's access token, refreshing it when it expires.
+type Source interface {
+	oauth2.TokenSource
+	// Renew refreshes stale, a token the server rejected before it expired.
+	// Calls for the same stale token refresh once.
+	Renew(stale *oauth2.Token) (*oauth2.Token, error)
 }
 
 // Manager keeps one sign-in per server ID, as a file in the store. Configure
@@ -197,14 +208,14 @@ func (m *Manager) load(id string, a *account) {
 
 // TokenSource returns the source of the server's sign-in, if it has one for
 // this resource origin, and none if it is signed out.
-func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (oauth2.TokenSource, error) {
+func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (Source, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[id]
 	if a == nil {
 		return nil, nil
 	}
-	if a.origin == "" || a.origin != vault.Origin(serverURL) {
+	if a.origin == "" || a.origin != vault.Origin(serverURL) || a.refused != nil {
 		return nil, ErrSignedOut // an invalid URL matches no origin
 	}
 	if a.source == nil && a.err != nil {
@@ -215,14 +226,15 @@ func (m *Manager) TokenSource(ctx context.Context, id, serverURL string) (oauth2
 }
 
 // State reports the server's sign-in as last read or saved, without I/O.
-func (m *Manager) State(id string) (bool, error) {
+// refused says why a sign-in that has a file needs a new one.
+func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[id]
 	if a == nil {
-		return false, nil
+		return false, nil, nil
 	}
-	return a.source != nil, a.err
+	return a.source != nil && a.refused == nil, a.refused, a.err
 }
 
 // SignOut deletes the server's file. A refresh already running finishes but
@@ -242,7 +254,7 @@ func (m *Manager) SignOut(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.source, a.err = nil, nil
+	a.source, a.err, a.refused = nil, nil, nil
 	return nil
 }
 
@@ -271,8 +283,10 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 	}
 	trail := &trail{base: Guard{Listen: m.listen}}
 	client := &http.Client{Timeout: m.client.Timeout, Transport: trail}
-	var saveErr error
-	saved := false
+	// A refresh must name the resource the authorization request named.
+	var resource string
+	var issued *grant
+	coded := -1 // requests sent before the code came back
 	h, err := mcpauth.NewAuthorizationCodeHandler(&mcpauth.AuthorizationCodeHandlerConfig{
 		DynamicClientRegistrationConfig: &mcpauth.DynamicClientRegistrationConfig{
 			Metadata: &oauthex.ClientRegistrationMetadata{
@@ -289,14 +303,23 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 		},
 		RedirectURL: m.redirectURL,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *mcpauth.AuthorizationArgs) (*mcpauth.AuthorizationResult, error) {
-			return m.fetchCode(ctx, args, done)
+			if u, err := url.Parse(args.URL); err == nil {
+				resource = u.Query().Get("resource")
+			}
+			res, err := m.fetchCode(ctx, args, done)
+			if err == nil {
+				coded = trail.sent()
+			}
+			return res, err
 		},
 		RequestRefreshToken: true,
 		Client:              client,
+		// The session is saved once the whole flow succeeds. Until then the
+		// SDK reads the issued token as it is, and never refreshes it.
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
-			src, err := m.signIn(ctx, id, a, serverURL, cfg, tok)
-			saveErr, saved = err, err == nil
-			return src, err
+			refresher, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+			issued = &grant{cfg, tok, refresher}
+			return oauth2.StaticTokenSource(tok), nil
 		},
 	})
 	if err != nil {
@@ -311,14 +334,22 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 	}
 	err = h.Authorize(ctx, req, resp)
 	switch {
-	case saveErr != nil:
-		return saveErr
+	case err != nil && coded >= 0 && trail.sent() == coded:
+		// Nothing but the authorization response was checked since the code came back.
+		return failure(err, "authorization response refused: issuer (iss) not accepted")
 	case err != nil:
 		return failure(err, trail.failed())
-	case !saved:
+	case issued == nil:
 		return &Error{Cause: "authorization failed", Detail: "no token issued"}
 	}
-	return nil
+	return m.signIn(ctx, id, a, resource, issued)
+}
+
+// grant is what a code exchange issued, and the client that refreshes it.
+type grant struct {
+	cfg    *oauth2.Config
+	token  *oauth2.Token
+	client *http.Client
 }
 
 // Check asks serverURL to initialize without credentials. It returns nil if
@@ -333,11 +364,11 @@ func (m *Manager) Check(ctx context.Context, serverURL string) error {
 }
 
 // signIn saves the session over a's file, if a is still the server's sign-in
-// and the flow's context is live.
-func (m *Manager) signIn(ctx context.Context, id string, a *account, serverURL string, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
-	session := vault.NewSession(cfg, tok)
+// and the flow's context is live. resource is what the authorization named.
+func (m *Manager) signIn(ctx context.Context, id string, a *account, resource string, issued *grant) error {
+	session := vault.NewSession(issued.cfg, issued.token)
 	session.ResourceOrigin = a.origin
-	session.Resource = serverURL
+	session.Resource = resource
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	m.mu.Lock()
@@ -345,24 +376,24 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, serverURL s
 	m.mu.Unlock()
 	switch {
 	case ctx.Err() != nil:
-		return nil, errors.New("sign-in canceled")
+		return errors.New("sign-in canceled")
 	case !current:
-		return nil, errServerChanged
+		return errServerChanged
 	}
 	if err := m.store.Save(id, session); err != nil {
-		return nil, storeUnavailable(err)
+		return storeUnavailable(err)
 	}
-	// The flow's context ends with the sign-in request; refreshes outlive it.
-	client, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if !ok {
+	client := issued.client
+	if client == nil {
 		client = m.client
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.err = nil
+	a.err, a.refused = nil, nil
+	// The flow's context ends with the sign-in request; refreshes outlive it.
 	a.source = m.refreshing(id, a, session, context.WithoutCancel(ctx), client)
-	return a.source, nil
+	return nil
 }
 
 // Callback receives the OAuth redirect and completes a pending sign-in. The
@@ -545,13 +576,16 @@ func failure(err error, failed string) error {
 	return &Error{Cause: "authorization failed", Detail: detail}
 }
 
-// trail remembers a sign-in's last failed request, without its query.
+// trail remembers a sign-in's last failed request, without its query. A
+// request that succeeds after it, as discovery does after a 404, clears it.
 type trail struct {
-	base http.RoundTripper
-	last atomic.Pointer[string]
+	base  http.RoundTripper
+	last  atomic.Pointer[string]
+	count atomic.Int32
 }
 
 func (t *trail) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.count.Add(1)
 	resp, err := t.base.RoundTrip(req)
 	what := req.Method + " " + req.URL.Host + req.URL.Path
 	var op *net.OpError
@@ -561,6 +595,7 @@ func (t *trail) RoundTrip(req *http.Request) (*http.Response, error) {
 	case err != nil:
 		what += ": failed"
 	case resp.StatusCode < 400:
+		t.last.Store(nil)
 		return resp, nil
 	default:
 		what += fmt.Sprintf(": HTTP %d", resp.StatusCode)
@@ -568,6 +603,9 @@ func (t *trail) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.last.Store(&what)
 	return resp, err
 }
+
+// sent counts the requests sent so far.
+func (t *trail) sent() int { return int(t.count.Load()) }
 
 func (t *trail) failed() string {
 	if last := t.last.Load(); last != nil {
@@ -578,11 +616,11 @@ func (t *trail) failed() string {
 
 // refreshing persists refreshed tokens so restarts keep the newest refresh
 // token. The caller holds m.mu.
-func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx context.Context, client *http.Client) oauth2.TokenSource {
+func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx context.Context, client *http.Client) Source {
 	cfg := session.Config()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
 	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
-	return &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, src: cfg.TokenSource(ctx, session.Token), last: string(last)}
+	return &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, ctx: ctx, src: cfg.TokenSource(ctx, session.Token), last: string(last)}
 }
 
 type savingSource struct {
@@ -592,17 +630,59 @@ type savingSource struct {
 	gen      int
 	resource string
 	cfg      *oauth2.Config
-	src      oauth2.TokenSource
+	ctx      context.Context // refreshes run in it
 	mu       sync.Mutex
+	src      oauth2.TokenSource
 	last     string
+	refused  error // the refusal of a refresh, answered from then on
 }
 
 func (s *savingSource) Token() (*oauth2.Token, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.token()
+}
+
+func (s *savingSource) Renew(stale *oauth2.Token) (*oauth2.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tok, err := s.token()
+	if err != nil || tok.AccessToken != stale.AccessToken {
+		return tok, err // refreshed since, or refused
+	}
+	if tok.RefreshToken == "" {
+		return nil, s.refuse(&Error{Cause: "sign-in expired", Detail: "no refresh token"})
+	}
+	expired := *tok
+	expired.Expiry = time.Unix(1, 0)
+	s.src = s.cfg.TokenSource(s.ctx, &expired)
+	return s.token()
+}
+
+// refuse answers every later call with why, and marks the account as needing
+// a sign-in, if this is still its source.
+func (s *savingSource) refuse(why *Error) error {
+	s.refused = fmt.Errorf("%w: %s", ErrSignedOut, why.Cause)
+	m, a := s.manager, s.account
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.accounts[s.id] == a && a.gen == s.gen {
+		a.refused = why
+	}
+	return s.refused
+}
+
+// The caller holds s.mu.
+func (s *savingSource) token() (*oauth2.Token, error) {
+	if s.refused != nil {
+		return nil, s.refused
+	}
 	tok, err := s.src.Token()
 	if err != nil {
 		slog.Warn("refresh failed", "server", s.id, "detail", refreshDetail(err))
+		if why := refusal(err); why != nil {
+			return nil, s.refuse(why)
+		}
 		return nil, err
 	}
 	session := vault.NewSession(s.cfg, tok)

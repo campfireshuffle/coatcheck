@@ -59,7 +59,7 @@ func TestUnavailableFolderDoesNotBlockManagement(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := New(path, cfg, nil)
-			if _, err := s.auth.State(workID + "/" + alphaID); err != nil {
+			if _, _, err := s.auth.State(workID + "/" + alphaID); err != nil {
 				t.Fatalf("folder accessed credential store: %v", err)
 			}
 			h := s.Handler()

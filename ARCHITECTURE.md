@@ -131,7 +131,10 @@ For a URL server the proxy:
 1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers.
 2. Rewrites scheme, host and path to the upstream URL. The harness's query
    string passes through byte for byte. Upstream URLs with a query are refused.
-3. Adds the server's access token, refreshing it first if needed.
+3. Adds the server's access token, refreshing it first if needed. If the
+   upstream answers 401 anyway, as after a revoked token, it refreshes once
+   and sends the request again with the same body. Requests that get the same
+   token rejected share that one refresh.
 4. Streams the response back unbuffered, SSE included. It never asks for
    compression the harness did not, so encoding and `Content-Length` pass through.
 5. Makes `Location` absolute and relays it only if it stays on the upstream's
@@ -141,6 +144,10 @@ For a URL server the proxy:
 
 A missing or rejected sign-in returns 503 with `coatcheck sign-in --server <server>`.
 It never returns 401, which would make the harness start its own OAuth flow.
+A refresh that the authorization server refuses (any 4xx but 429 or
+`temporarily_unavailable`) ends the sign-in until the next one: `status` shows
+the server signed out, with `signInError` "sign-in expired" and the error code,
+and the token endpoint is not asked again. The file stays.
 
 Each call is recorded in a bounded in-memory activity log. On `initialize`
 it also records `clientInfo.name`, which `status` shows as recent clients.
@@ -155,9 +162,14 @@ to 45 seconds, for the code exchange and the saved session, then says
 "Signed in" or why not.
 
 - A failed sign-in is a tool error whose structured content is `{cause,
-  detail}`: one plain line and the failed request, never a body, query, token
-  or the credential store's own error. The server's `signInError` in `status`
+  detail}`: one plain line and the step that failed, never a body, query, token
+  or the credential store's own error. A discovery request that failed before
+  a later one succeeded is not that step. The server's `signInError` in `status`
   keeps it until the next sign-in, a sign-out, or a change to the server's URL.
+- The session is saved only once the whole flow succeeds, with the
+  `resource` that the authorization request and the code exchange named (the
+  protected-resource metadata's, which may be the origin). Every refresh
+  names the same one.
 
 - A sign-in is the file `sessions/<server id>`. Sign-in writes a temporary
   file and renames it over that path; the rename is the commit. Renames and
@@ -307,10 +319,11 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
-  adds it to refresh requests only.
+  adds the one the sign-in used to refresh requests only.
 - **The proxy's policy** (`internal/proxy`). `ReverseProxy` moves the bytes;
-  ours picks the target, adds the server's token and turns a missing sign-in
-  into a 503. `oauth2.Transport` has no per-request token source or error mapping.
+  ours picks the target, adds the server's token, refreshes it once on a 401
+  and turns a missing sign-in into a 503. `oauth2.Transport` has no per-request token source,
+  forced refresh or error mapping.
 - **The sign-in probe** (`probe` in `internal/auth`). It reads the first answer
   to a bare `initialize`, including a 401 challenge that the SDK client would
   hide by starting its own flow.
@@ -319,9 +332,10 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 - **Locks.** `Server.commit` orders config changes and reloads; `Server.mu`
   guards the running config and its maps; `signInsMu` the running sign-ins.
   In `auth`, `Manager.mu` guards the accounts, each account's lock orders its
-  file writes against a sign-out, and `savingSource.mu` saves one refresh at
-  a time. The vault's lock reads the Keychain key once but retries after a
-  failure, which `sync.Once` cannot. The activity log's guards its ring.
+  file writes against a sign-out, and `savingSource.mu` runs one refresh at
+  a time, so a forced refresh happens once for a rejected token. The vault's
+  lock reads the Keychain key once but retries after a failure, which
+  `sync.Once` cannot. The activity log's guards its ring.
 
 ## Not done on purpose
 

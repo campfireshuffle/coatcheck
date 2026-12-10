@@ -92,8 +92,10 @@ waves, token expiry, restarts, logins and logouts. After every step:
 A reference client does the same OAuth steps without the product's auth code.
 Further tests cover two accounts on the same upstream, a refresh that keeps the
 access token but rotates the refresh token, logout racing a refresh or a
-sign-in, and a deleted profile whose server keeps its sign-in and its pasted
-endpoint.
+sign-in, a deleted profile whose server keeps its sign-in and its pasted
+endpoint, and a server whose metadata is only at the root: its authorization
+server takes a refresh only with the `resource` the sign-in named, and once it
+refuses one, `status` must show the server signed out with the reason.
 
 ```sh
 verification/auth/run.sh -v

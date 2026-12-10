@@ -22,7 +22,7 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 			token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if failure == "refresh-generic" {
-					w.WriteHeader(http.StatusBadRequest)
+					w.WriteHeader(http.StatusInternalServerError)
 					w.Write([]byte(`{"error":"server_error","error_description":"only-for-first-origin private-refresh-secret"}`))
 					return
 				}

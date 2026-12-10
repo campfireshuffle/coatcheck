@@ -273,7 +273,14 @@ func newRig(t *testing.T, profiles int, reference bool) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	// curl follows only local redirects from our auto-approving authorization endpoint.
+	browser(t, dir)
+	return r
+}
+
+// browser puts an open command first on PATH that approves every sign-in:
+// curl follows only local redirects from an auto-approving authorization endpoint.
+func browser(t *testing.T, dir string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "open"), []byte("#!/bin/sh\nexec /usr/bin/curl --fail --silent --show-error --location --max-time 8 --proto '=http' \"$1\" >/dev/null 2>\"$COATCHECK_AUTH_SHIM_STDERR\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +294,6 @@ func newRig(t *testing.T, profiles int, reference bool) *rig {
 			}
 		}
 	})
-	return r
 }
 func profileName(i int) string { return []string{"work", "personal", "third"}[i] }
 

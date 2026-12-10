@@ -82,7 +82,7 @@ func TestTokenSourceRejectsStaleOrigin(t *testing.T) {
 	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
 	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "bound", Expiry: time.Now().Add(time.Hour)})
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	if signedIn, err := m.State(serverID); err != nil || !signedIn {
+	if signedIn, _, err := m.State(serverID); err != nil || !signedIn {
 		t.Fatalf("the stored session was not read: %v %v", signedIn, err)
 	}
 	for _, rawURL := range []string{"https://other.example/mcp", "not a URL"} {
@@ -108,7 +108,7 @@ func TestUnboundSessionRequiresSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	if signedIn, err := m.State(serverID); err != nil || signedIn {
+	if signedIn, _, err := m.State(serverID); err != nil || signedIn {
 		t.Fatalf("unbound session accepted: %v %v", signedIn, err)
 	}
 	if src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp"); err != nil || src != nil {
@@ -141,7 +141,7 @@ func TestSaveFailureRetriesBeforeUse(t *testing.T) {
 	if tok, err := src.Token(); err == nil || tok != nil {
 		t.Fatalf("token used despite failed save: %v %v", tok, err)
 	}
-	if _, err := m.State(serverID); err == nil {
+	if _, _, err := m.State(serverID); err == nil {
 		t.Fatal("failed credential write not exposed in status")
 	}
 	os.Chmod(dir, 0o700)
@@ -149,7 +149,7 @@ func TestSaveFailureRetriesBeforeUse(t *testing.T) {
 	if _, err := src.Token(); err != nil {
 		t.Fatal(err)
 	}
-	if signedIn, err := m.State(serverID); err != nil || !signedIn {
+	if signedIn, _, err := m.State(serverID); err != nil || !signedIn {
 		t.Fatalf("successful retry did not restore status: %v %v", signedIn, err)
 	}
 	saved, err := store.Load(serverID)
@@ -170,7 +170,7 @@ func TestSignInAfterChangeIsRefused(t *testing.T) {
 			a := m.accounts[serverID]
 			m.mu.Unlock()
 			m.Configure(after)
-			if _, err := m.signIn(context.Background(), serverID, a, "https://example.com/mcp", &oauth2.Config{}, &oauth2.Token{AccessToken: "new"}); !errors.Is(err, errServerChanged) {
+			if err := m.signIn(context.Background(), serverID, a, "https://example.com/mcp", &grant{cfg: &oauth2.Config{}, token: &oauth2.Token{AccessToken: "new"}}); !errors.Is(err, errServerChanged) {
 				t.Fatalf("signIn = %v", err)
 			}
 			if saved, _ := store.Load(serverID); saved != nil {
@@ -215,7 +215,7 @@ func TestRefreshAfterSignOut(t *testing.T) {
 			if saved, _ := store.Load(serverID); saved != nil && (name == "sign-out" || saved.Token.AccessToken != "old") {
 				t.Fatal("the refresh wrote the session back")
 			}
-			if signedIn, _ := m.State(serverID); signedIn {
+			if signedIn, _, _ := m.State(serverID); signedIn {
 				t.Fatal("still signed in")
 			}
 		})
@@ -235,7 +235,7 @@ func TestConfigureKeepsDroppedFiles(t *testing.T) {
 			t.Fatalf("dropped to %v: handed out", drop)
 		}
 		m.Configure(targets)
-		if signedIn, err := m.State(serverID); !signedIn || err != nil {
+		if signedIn, _, err := m.State(serverID); !signedIn || err != nil {
 			t.Fatalf("back from %v: signed in %v, %v", drop, signedIn, err)
 		}
 	}

@@ -26,8 +26,9 @@ coatcheck status
 
 `sign-in` prints "Opening your browser to sign in to linear…" and opens it.
 CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
-refreshes them. `status` prints each server's profiles,
-sign-in state and endpoint. Before `sign-in`, it looks like this:
+refreshes them, also when the server rejects one early. If the server ends the
+sign-in, the server shows as not signed in until you sign in again. `status`
+prints each server's profiles, sign-in state and endpoint. Before `sign-in`, it looks like this:
 
 ```
 linear           -                not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3

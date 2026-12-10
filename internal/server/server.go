@@ -163,7 +163,7 @@ type ServerStatus struct {
 	SignedIn    bool     `json:"signedIn"`
 	Available   bool     `json:"available,omitempty"` // usable without sign-in
 	Unavailable string   `json:"unavailable,omitempty"`
-	// Why the last sign-in failed.
+	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	Clients     []string    `json:"clients,omitempty"`
 }
@@ -212,7 +212,10 @@ func (s *Server) statusData() Status {
 			view.SignInError = failed.err
 		}
 		s.mu.RUnlock()
-		signedIn, err := s.auth.State(srv.ID)
+		signedIn, refused, err := s.auth.State(srv.ID)
+		if view.SignInError == nil {
+			view.SignInError = refused
+		}
 		switch {
 		case srv.Dir != "":
 			view.Available = srv.Skills != nil
