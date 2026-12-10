@@ -92,7 +92,32 @@ func (s *Store) Save(id string, session *Session) error {
 	}
 	nonce := make([]byte, a.NonceSize())
 	rand.Read(nonce)
-	sealed := a.Seal(nonce, nonce, plain, []byte(id))
+	return s.write(path, a.Seal(nonce, nonce, plain, []byte(id)))
+}
+
+// Sealed is id's file as it is, nil if there is none, for Restore.
+func (s *Store) Sealed(id string) ([]byte, error) {
+	path, err := s.path(id)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return sealed, err
+}
+
+// Restore puts back id's file as Sealed read it.
+func (s *Store) Restore(id string, sealed []byte) error {
+	path, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	return s.write(path, sealed)
+}
+
+func (s *Store) write(path string, sealed []byte) error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}

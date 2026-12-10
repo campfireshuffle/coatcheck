@@ -96,6 +96,29 @@ func TestSignOutAndRemoveDeleteTheFile(t *testing.T) {
 	}
 }
 
+// A change that would sign out but cannot be saved keeps the sign-in.
+func TestRefusedChangeKeepsTheSignIn(t *testing.T) {
+	for _, tc := range []struct{ tool, args string }{
+		{"remove_server", `{"server":"work"}`},
+		{"set_server", `{"server":"work","url":"https://other.example.com/mcp"}`},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			keyring.MockInit()
+			cfg, path := credentialConfig(t, "https://example.com/mcp")
+			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			h := New(path, cfg, nil).Handler()
+			os.Chmod(filepath.Dir(path), 0o555)
+			t.Cleanup(func() { os.Chmod(filepath.Dir(path), 0o755) })
+			if _, err := callTool(h, tc.tool, tc.args); err == nil || !strings.Contains(err.Error(), "config.toml") {
+				t.Fatalf("change saved or not named: %v", err)
+			}
+			if !signedIn(t, path, workSrvID) || !readStatus(t, h).Servers[0].SignedIn {
+				t.Fatal("a refused change signed out")
+			}
+		})
+	}
+}
+
 func TestRetargetOrigin(t *testing.T) {
 	for _, route := range []string{"api", "change", "restart"} {
 		t.Run(route, func(t *testing.T) {

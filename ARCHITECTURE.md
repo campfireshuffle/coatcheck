@@ -47,7 +47,6 @@ one sign-in. Two accounts on one upstream are two servers with the same `url`.
   id = "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"
   name = "linear"
   url = "https://mcp.linear.app/mcp"
-  icon = "auto"
 
 [[profiles]]
   id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
@@ -62,7 +61,10 @@ refreshing and signing out never do; starting writes the file only when
 nothing is there yet. Writes are atomic, go through a symlink to its target
 and never replace the link (a symlink to nothing refuses the write), keep
 the file's mode, and give the same declarations the same bytes, so a dotfiles
-repo sees only what changed.
+repo sees only what changed. A write encodes the whole file: comments and
+hand layout are not kept, and values equal to their defaults (`listen =
+"127.0.0.1:7777"`, server icon `auto`, profile icon `•`, empty lists) are
+left out. A failed write names the config file.
 
 The **state** is what CoatCheck records for itself and never syncs. It lives
 in `$XDG_STATE_HOME/coatcheck` (by default `~/.local/state/coatcheck`;
@@ -115,7 +117,8 @@ Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or its URL changes, coatcheck sends it an `initialize` without
 credentials: an MCP answer means Ready, an OAuth challenge means it needs a
 sign-in, and anything else marks it unavailable with the reason. Reading the
-status checks unavailable servers again.
+status checks unavailable servers again. `set_server` waits up to 3 seconds for
+its check, then answers with `checking` set; the change is saved either way.
 
 Each server has one endpoint:
 
@@ -160,8 +163,9 @@ For a URL server the proxy:
    the sign-in.
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
-   the upstream without the token. A redirect to another origin returns 502
-   "server moved to <path>; update its URL".
+   the upstream without the token. A redirect to another origin, or a 301,
+   302 or 303 on any origin (it would turn the POST into a GET without its
+   body), returns 502 "server moved to <path>; update its URL".
 5. Streams the response back unbuffered, SSE included. It never asks for
    compression the harness did not, so encoding and `Content-Length` pass through.
    A request with no body goes up with `Content-Length: 0`.
@@ -218,8 +222,9 @@ to 45 seconds, for the code exchange and the saved session, then says
   command has (about 4 KB).
 - Sign-out removes the file. `remove_server`, and `set_server` moving a
   server to another origin (or to a skills folder), sign it out before the config is saved,
-  since a token is bound to the origin that issued it; if the file cannot be
-  removed, the change is refused and nothing changes.
+  since a token is bound to the origin that issued it. If the file cannot be
+  removed, or the config then cannot be saved, the change is refused, the
+  file is put back and nothing changes.
 - CoatCheck never deletes a sign-in on its own: only `sign_out`,
   `remove_server` and that `set_server` do. A file whose server the config no longer has, or has at
   another origin, is never read or sent. It stays, so a server that comes

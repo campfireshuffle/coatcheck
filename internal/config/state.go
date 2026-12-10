@@ -2,6 +2,8 @@ package config
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -37,8 +39,23 @@ func DaemonFile(path string) string {
 
 // writeFile replaces path atomically, through a symlink to its target, keeping
 // the file's mode. Unchanged contents are not written. A symlink to nothing is
-// refused, never replaced.
+// refused, never replaced. An error names path, never the temporary file.
 func writeFile(path string, data []byte) error {
+	if err := replace(path, data); err != nil {
+		var failed *fs.PathError
+		var renamed *os.LinkError
+		switch {
+		case errors.As(err, &failed):
+			err = failed.Err
+		case errors.As(err, &renamed):
+			err = renamed.Err
+		}
+		return fmt.Errorf("save %s: %w", path, err)
+	}
+	return nil
+}
+
+func replace(path string, data []byte) error {
 	target, err := filepath.EvalSymlinks(path)
 	if err == nil {
 		path = target

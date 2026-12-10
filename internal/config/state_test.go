@@ -119,3 +119,44 @@ func onlyAdds(before, after string) bool {
 	}
 	return true
 }
+
+// A save writes what the file declares and nothing more: no defaults.
+func TestSaveWritesNoDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	declared := "[[servers]]\n  id = \"01a25ff8-5c2e-75ef-89e8-6cc2e9327217\"\n  name = \"up\"\n  url = \"https://example.com/mcp\"\n"
+	os.WriteFile(path, []byte(declared), 0o600)
+	cfg, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.SetProfile("work", Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(path)
+	for _, value := range []string{"listen", "icon", "servers = []"} {
+		if strings.Contains(string(saved), value) {
+			t.Errorf("wrote a default %s:\n%s", value, saved)
+		}
+	}
+	if !onlyAdds(declared, string(saved)) {
+		t.Errorf("changed what was declared:\n%s", saved)
+	}
+}
+
+// A save that fails names the config file, not a temporary one.
+func TestSaveErrorNamesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	os.WriteFile(path, nil, 0o600)
+	os.Chmod(dir, 0o555)
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	cfg := &Config{}
+	cfg.SetServer("up", "", "https://example.com/mcp")
+	err := cfg.Save(path)
+	if err == nil || !strings.Contains(err.Error(), path+":") || strings.Contains(err.Error(), ".config.toml-") {
+		t.Fatalf("Save = %v", err)
+	}
+}

@@ -23,15 +23,21 @@ import (
 
 const DefaultListen = "127.0.0.1:7777"
 
+// The icons an entity has when the file sets none.
+const (
+	defaultServerIcon  = "auto"
+	defaultProfileIcon = "•"
+)
+
 // ErrSelf refuses a server URL that would route coatcheck's requests back into itself.
 var ErrSelf = errors.New("url is CoatCheck itself")
 
 // Config is what the user declares. Sign-ins are state, kept apart so the
 // config file can live in a dotfiles repo.
 type Config struct {
-	Listen   string     `toml:"listen"`
-	Servers  []*Server  `toml:"servers"`
-	Profiles []*Profile `toml:"profiles"`
+	Listen   string     `toml:"listen,omitempty"`
+	Servers  []*Server  `toml:"servers,omitempty"`
+	Profiles []*Profile `toml:"profiles,omitempty"`
 }
 
 // Profile is a tag: it names a set of servers by ID. A server may be in any
@@ -39,8 +45,8 @@ type Config struct {
 type Profile struct {
 	ID      string   `toml:"id" json:"id"`
 	Name    string   `toml:"name" json:"name"`
-	Icon    string   `toml:"icon" json:"icon"` // short text, usually one emoji
-	Servers []string `toml:"servers" json:"servers"`
+	Icon    string   `toml:"icon,omitempty" json:"icon"` // short text, usually one emoji
+	Servers []string `toml:"servers,omitempty" json:"servers"`
 }
 
 // Server is an upstream (URL) or a local skills folder (Dir), never both.
@@ -49,7 +55,7 @@ type Server struct {
 	Name string `toml:"name"`
 	URL  string `toml:"url,omitempty"`
 	Dir  string `toml:"dir,omitempty"`
-	Icon string `toml:"icon"`
+	Icon string `toml:"icon,omitempty"`
 
 	// Skills is the folder snapshot taken by Load; edits show after a restart or a save of the folder.
 	Skills      *skills.Set `toml:"-"`
@@ -207,11 +213,29 @@ func (c *Config) Save(path string) error {
 	return writeFile(path, declared)
 }
 
-// encode is the config file for c. The same declarations
-// always give the same bytes.
+// encode is the config file for c, without the values that are defaults.
+// The same declarations always give the same bytes.
 func (c *Config) encode() ([]byte, error) {
+	file := Config{Listen: c.Listen}
+	if file.Listen == DefaultListen {
+		file.Listen = ""
+	}
+	for _, s := range c.Servers {
+		s := *s
+		if s.Icon == defaultServerIcon {
+			s.Icon = ""
+		}
+		file.Servers = append(file.Servers, &s)
+	}
+	for _, p := range c.Profiles {
+		p := *p
+		if p.Icon == defaultProfileIcon {
+			p.Icon = ""
+		}
+		file.Profiles = append(file.Profiles, &p)
+	}
 	var b bytes.Buffer
-	err := toml.NewEncoder(&b).Encode(c)
+	err := toml.NewEncoder(&b).Encode(file)
 	return b.Bytes(), err
 }
 
@@ -410,7 +434,7 @@ func (c *Config) validate() error {
 			return err
 		}
 		if s.Icon == "" {
-			s.Icon = "auto"
+			s.Icon = defaultServerIcon
 		}
 		if err := IconError("server", s.Name, s.Icon); err != nil {
 			return err
@@ -434,7 +458,7 @@ func (c *Config) validateLinks() error {
 		}
 		names[p.Name] = true
 		if p.Icon == "" {
-			p.Icon = "•"
+			p.Icon = defaultProfileIcon
 		}
 		if err := IconError("profile", p.Name, p.Icon); err != nil {
 			return err

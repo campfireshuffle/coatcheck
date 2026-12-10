@@ -324,7 +324,7 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // commits the change; only then is it swapped in. A config file that is
 // missing or does not load refuses every change. A server the change removes
 // or moves to another origin is signed out first, so a sign-in that cannot be
-// deleted refuses the change.
+// deleted refuses the change; a save that fails puts the sign-ins back.
 func (s *Server) mutate(change func(*config.Config) error) error {
 	s.commit.Lock()
 	defer s.commit.Unlock()
@@ -344,17 +344,26 @@ func (s *Server) mutate(change func(*config.Config) error) error {
 	if err := change(cfg); err != nil {
 		return err
 	}
+	var withdrawn []func(commit bool)
+	finish := func(err error) error {
+		for _, done := range withdrawn {
+			done(err == nil)
+		}
+		return err
+	}
 	for id, origin := range origins {
 		if srv := cfg.Server(id); srv == nil || srv.Dir != "" || vault.Origin(srv.URL) != origin {
-			if err := s.auth.SignOut(id); err != nil {
-				return err
+			done, err := s.auth.Withdraw(id)
+			if err != nil {
+				return finish(err)
 			}
+			withdrawn = append(withdrawn, done)
 		}
 	}
 	cfg.Listen = listen // the file keeps its own, even while the listener cannot move
 	err = cfg.Save(s.configPath)
 	cfg.Listen = current.Listen
-	if err != nil {
+	if err := finish(err); err != nil {
 		return err
 	}
 	s.apply(cfg)

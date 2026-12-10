@@ -76,7 +76,7 @@ coatcheck server unlink --server linear --profile work
 ```
 
 `server edit --server linear` changes only the options you give; `-p` there
-replaces its profiles.
+replaces its profiles. An edit that changes nothing says "nothing to change".
 
 In the UI, choose a profile in the sidebar to see its servers. Drop a row on
 a profile to add it there, or hold Option to move it out of the one you are
@@ -117,7 +117,8 @@ call them; run `coatcheck` (or `coatcheck help`) for the list.
 ## Config and state
 
 `~/.config/coatcheck/config.toml` holds only what you declare, so it can live
-in a dotfiles repo. Only a change you make rewrites it. Edit it by hand or pull
+in a dotfiles repo. Only a change you make rewrites it, without comments and
+without values left at their defaults. Edit it by hand or pull
 it with git and the running daemon applies it at once. If the edit doesn't
 load, or the file goes missing, CoatCheck keeps running the last good config
 and shows why; the UI and the CLI still show it, export and sign in, and
