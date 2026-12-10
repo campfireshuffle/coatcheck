@@ -119,7 +119,7 @@ daemon on one state, a CLI call that never times out, a `listen` edit that
 status does not show, a skills folder written as typed or rewritten when
 saved again, an unchecked server icon, a save that replaces a symlink to nothing, no file written on
 first run, a watcher that
-misses a save renamed over the config, a link pointed at another file or the
+does not poll, misses a save renamed over the config, a link pointed at another file or the
 return of a symlink target, a sign-out
 that rewrites the config, saving the running listen address instead of the
 file's, cached status, refresh errors, routing by name, links to missing
