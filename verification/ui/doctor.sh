@@ -180,7 +180,7 @@ elif case == 'select-all':
     mutate('Grid.tsx', 'onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}', 'onCheckedChange={() => table.toggleAllPageRowsSelected(false)}')
 elif case == 'config-banner':
     # The reason the config does not load never shows.
-    mutate('App.tsx', '          {status.configError && <ConfigError message={status.configError} />}\n', '')
+    mutate('App.tsx', '{status.configError && <ConfigError', '{false && <ConfigError')
 elif case == 'config-row':
     # Delete server stays on while the config does not load.
     mutate('Grid.tsx', 'variant="destructive" disabled={locked} onSelect', 'variant="destructive" onSelect')
