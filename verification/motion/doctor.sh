@@ -19,9 +19,10 @@ expect() {
     filter) echo 'property add row' ;;
     slow-colour) echo 'colour-duration remove and undo' ;;
     theme-fade) echo 'transitions theme switch' ;;
+    load-jank) echo 'long-frame first-load' ;;
   esac
 }
-cases=(fixed height rerender status-shift filter slow-colour theme-fade)
+cases=(fixed height rerender status-shift filter slow-colour theme-fade load-jank)
 for case_name in "${cases[@]}"; do
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD web | tar -x -C "$scratch/$case_name"
@@ -52,6 +53,11 @@ elif case == 'filter':
 elif case == 'slow-colour':
     # A row's open-menu highlight fades in over 300 ms instead of at once.
     mutate('components/ui/table.tsx', 'border-b transition-colors hover:bg-muted/50', 'border-b transition-colors duration-300 hover:bg-muted/50')
+elif case == 'load-jank':
+    # The first status blocks the page for 120 ms.
+    mutate('App.tsx', '  const reduced = useReducedMotion()\n',
+           '  const reduced = useReducedMotion()\n'
+           '  useEffect(() => { for (const end = performance.now() + 120; data && performance.now() < end; ); }, [data])\n')
 elif case == 'theme-fade':
     # A system theme switch cross-fades every colour to the new theme.
     mutate('index.css', '    transition-duration: 0s;\n', '')

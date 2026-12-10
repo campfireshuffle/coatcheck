@@ -1,5 +1,5 @@
-// First load: every layout shift and long animation frame since navigation, once the grid
-// shows and the fonts are in.
+// Load: every layout shift and long animation frame since navigation, once the grid shows
+// and the fonts are in.
 (async () => {
   const entries = type => new Promise(resolve => {
     const observer = new PerformanceObserver(list => { observer.disconnect(); resolve(list.getEntries()) })

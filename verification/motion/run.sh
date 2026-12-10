@@ -73,7 +73,11 @@ ab open >/dev/null
 ab set viewport 1280 800 >/dev/null
 ab set media light no-preference >/dev/null
 ab network requests --clear >/dev/null
+# Load once to warm Chrome's caches, then measure a reload: what is left is the page's own work,
+# not the machine compiling the bundle for the first time.
 ab open "$url" >/dev/null
+ab wait '[data-row]' >/dev/null
+ab reload >/dev/null
 ab eval --stdin < "$checks/load.js" > "$scratch/load.json"
 # On a fresh page, the system switches to dark and back; each step reports what moved.
 ab eval --stdin < "$checks/theme.js" > "$scratch/theme-0.json"
