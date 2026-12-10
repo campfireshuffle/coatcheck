@@ -12,7 +12,7 @@ trap 'exit 1' HUP INT TERM
 start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit sub-hit \
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
-    selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick \
+    selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick tag-hold \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
     drag-follow drag-a11y drag-multi drag-first select-all bar-profiles bar-sign-out bar-delete bar-fit bar-dividers bar-focus \
     contrast-row contrast-delete export-header export-profile export-bar settings-export edit-item row-gap hover-row hover-lighter \
@@ -96,10 +96,13 @@ elif case == 'tag-keyboard':
     mutate('Grid.tsx', 'onCheckedChange={(on) => void toggle(p, on === true)}', 'onCheckedChange={() => toggle !== undefined}')
 elif case == 'tag-optimistic':
     # The sidebar waits for the daemon before it counts the tag.
-    mutate('store.ts', "queryClient.setQueryData<Status>(['status'], (status) =>", "queryClient.setQueryData<Status>(['later'], (status) =>")
+    mutate('store.ts', '      optimistic((status) => ({', '      ;((status: Status) => ({')
 elif case == 'tag-quick':
     # Each tick starts from the profiles the row was drawn with, so a second quick tick drops the first.
-    mutate('store.ts', 'change(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)', 'change(server.profiles ?? shown?.find((s) => s.id === server.id)?.profiles)')
+    mutate('store.ts', 'edit(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)', 'edit(server.profiles ?? shown?.find((s) => s.id === server.id)?.profiles)')
+elif case == 'tag-hold':
+    # The status poll runs while a tag is saving and shows the daemon's profiles without it.
+    mutate('App.tsx', 'enabled: !changing', 'enabled: changing || !changing')
 elif case == 'tag-picker':
     # The dialog's picker ignores ticks.
     mutate('ServerDialog.tsx', 'onCheckedChange={(on) => onChange(on ? [...value, p.id] : value.filter((id) => id !== p.id))}', 'onCheckedChange={() => onChange(value)}')
@@ -215,7 +218,7 @@ elif case == 'hide':
     mutate('App.tsx', 'onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}', 'onOpenChange={() => panel.current?.expand()}')
 elif case == 'duplicate':
     # Duplicate sends the server as a new one under its own name instead of copying it.
-    mutate('store.ts', 'const copy = await api.duplicateServer(server.id)', 'const copy = await api.setServer(undefined, { name: server.name, url: server.url })')
+    mutate('store.ts', 'mutationFn: () => api.duplicateServer(server.id)', 'mutationFn: () => api.setServer(undefined, { name: server.name, url: server.url })')
 elif case == 'icon-field':
     # A second icon control: the text field beside the tile is back.
     mutate('ProfileDialog.tsx', '            <IconPicker\n', '            <Input id="icon-text" aria-label="Icon text" value={icon} onChange={(e) => setIcon(e.target.value)} placeholder="🙂" {...noAutofill} className="w-14" />\n            <IconPicker\n')
@@ -411,6 +414,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != tag-menu ]] || property=tag-menu
     [[ $case_name != tag-keyboard && $case_name != tag-optimistic ]] || property=tag-keyboard
     [[ $case_name != tag-quick ]] || property=tag-quick
+    [[ $case_name != tag-hold ]] || property=tag-hold
     [[ $case_name != tag-picker* ]] || property=tag-picker
     [[ $case_name != icon-clip ]] || property='icon-clip [a-z]*/'
     [[ $case_name != undo-cancel && $case_name != undo-hide ]] || property=undo-remove
