@@ -135,7 +135,9 @@ func redirects(next http.RoundTripper, upstream *url.URL) http.RoundTripper {
 	client := &http.Client{
 		Transport: next,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != upstream.Scheme || req.URL.Host != upstream.Host {
+			// Follow only within the upstream's origin, and only when the method is
+			// kept: a 301, 302 or 303 turns a POST into a GET and drops the body.
+			if req.URL.Scheme != upstream.Scheme || req.URL.Host != upstream.Host || req.Method != via[0].Method {
 				return http.ErrUseLastResponse
 			}
 			if len(via) >= 10 {

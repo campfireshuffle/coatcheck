@@ -220,7 +220,11 @@ func TestRedirectsAreFollowed(t *testing.T) {
 		switch r.URL.Path {
 		case "/mcp":
 			w.Header().Set("Location", r.URL.Query().Get("to"))
-			w.WriteHeader(http.StatusTemporaryRedirect)
+			code := http.StatusTemporaryRedirect
+			if c := r.URL.Query().Get("code"); c != "" {
+				fmt.Sscan(c, &code)
+			}
+			w.WriteHeader(code)
 		case "/loop":
 			http.Redirect(w, r, "/loop", http.StatusTemporaryRedirect)
 		default:
@@ -232,6 +236,11 @@ func TestRedirectsAreFollowed(t *testing.T) {
 	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
 	for _, tc := range []struct{ to, code, body string }{
 		{"/moved", "200", `POST /moved {"id":1}`},
+		{"/moved&code=308", "200", `POST /moved {"id":1}`},
+		// These would replay the call as a GET without its body.
+		{"/moved&code=302", "502", "server moved to /moved; update its URL"},
+		{"/moved&code=303", "502", "server moved to /moved; update its URL"},
+		{"/moved&code=301", "502", "server moved to /moved; update its URL"},
 		{"moved", "200", `POST /moved {"id":1}`},
 		{p.URL + "/moved", "200", `POST /moved {"id":1}`},
 		{elsewhere.URL + "/moved?key=private", "502", "server moved to /moved; update its URL"},

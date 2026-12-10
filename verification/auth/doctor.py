@@ -34,6 +34,7 @@ mutants=[
 ('watch-misses-rename','internal/server/watch.go','if files[filepath.Clean(ev.Name)] {','if files[filepath.Clean(ev.Name)] && ev.Has(fsnotify.Write) {','./internal/server','TestWatchAppliesEdits'),
 ('watch-bad-edit','internal/server/watch.go','\t\tif s.configError != err.Error() {','\t\tif true {','./internal/server','TestWatchKeepsConfigOnBadEdit'),
 ('watch-sign-out','internal/auth/manager.go','if rawURL, ok := targets[id]; !ok || vault.Origin(rawURL) != a.origin {','if _, ok := targets[id]; !ok || a == nil {','./internal/server','TestWatchKeepsWhatAnEditDrops'),
+('redirect-method-change','internal/proxy/proxy.go',' || req.Method != via[0].Method {',' {','./internal/proxy','TestRedirectsAreFollowed'),
 ('refresh-without-resource','internal/auth/resource.go','form.Set("resource", t.resource)','_ = t.resource','./internal/auth','TestRefreshSendsResource'),
 ('status-unavailable','internal/auth/manager.go','return a.source != nil && a.refused == nil, a.refused, a.err','return a.source != nil && a.refused == nil, a.refused, nil','./internal/server','TestCredentialStoreUnavailable'),
 ('status-cache','internal/auth/manager.go','return a.source != nil && a.refused == nil, a.refused, a.err','session, err := m.store.Load(id)\n\treturn session != nil, nil, err','./internal/server','TestStatusUsesLoadedState'),
@@ -99,7 +100,7 @@ mutants=[
 ('no-renew-on-401','internal/proxy/proxy.go','if err != nil || resp.StatusCode != http.StatusUnauthorized {','if true {','./internal/proxy','TestRejectedTokenIsRenewed'),
 ('renew-not-single-flight','internal/auth/manager.go','if err != nil || tok.AccessToken != stale.AccessToken {','if err != nil {','./internal/proxy','TestRenewIsSingleFlight'),
 ('location-relayed','internal/proxy/proxy.go','\tresp.Header.Del("Location")\n','\tif target, err := resp.Request.URL.Parse(location); err == nil {\n\t\tresp.Header.Set("Location", target.String())\n\t\treturn nil\n\t}\n','./internal/proxy','TestRedirectsAreFollowed'),
-('redirect-not-followed','internal/proxy/proxy.go','if req.URL.Scheme != upstream.Scheme || req.URL.Host != upstream.Host {','if true {','./internal/proxy','TestRedirectsAreFollowed'),
+('redirect-not-followed','internal/proxy/proxy.go','if req.URL.Scheme != upstream.Scheme || req.URL.Host != upstream.Host || req.Method != via[0].Method {','if true {','./internal/proxy','TestRedirectsAreFollowed'),
 ('empty-body-chunked','internal/proxy/proxy.go','\t\t\t\tif len(body) == 0 {','\t\t\t\tif false {','./internal/proxy','TestEmptyBodyHasALength'),
 ('error-names-url','internal/proxy/proxy.go','\t\t\t\terr = inner.Err','\t\t\t\t_ = inner','./internal/proxy','TestUpstreamErrorKeepsTheQuery'),
 ]
