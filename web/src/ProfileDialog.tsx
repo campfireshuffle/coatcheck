@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { SmileIcon } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
 import { toast } from '@/toast'
@@ -42,7 +42,10 @@ export function ProfileDialog({ status }: { status: Status }) {
 }
 
 function ProfileForm({ status, request }: { status: Status; request: ProfileRequest }) {
-  const editing = request.profile ? status.profiles.find((p) => p.id === request.profile) : undefined
+  // The profile as it was when the dialog opened, so the form never turns into New profile.
+  const [opened] = useState(() => status.profiles.find((p) => p.id === request.profile))
+  const current = request.profile ? status.profiles.find((p) => p.id === request.profile) : undefined
+  const editing = current ?? opened
   const [name, setName] = useState(editing?.name ?? '')
   const [icon, setIcon] = useState(editing?.icon ?? '')
   const [problem, setProblem] = useState<Problem>(null)
@@ -64,6 +67,14 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
       setProblem({ field, message: field ? e.message : describe(e, `save ${next}`) })
     },
   })
+
+  // Deleted or renamed elsewhere: saving would bring it back or undo the rename.
+  const changed = request.profile !== undefined && (!current || current.name !== opened?.name)
+  useEffect(() => {
+    if (!changed || save.isPending || !profileDialog.isOpen()) return
+    profileDialog.close()
+    toast(current ? `${opened?.name} is now ${current.name}` : `${opened?.name ?? 'The profile'} was deleted`)
+  }, [changed, current, opened, save.isPending])
 
   return (
     <form

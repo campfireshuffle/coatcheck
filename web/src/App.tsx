@@ -1,6 +1,6 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { CopyIcon, FileWarningIcon, MoreHorizontalIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
+import { FileWarningIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Modifier, type DragOperation } from '@dnd-kit/abstract'
 import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
@@ -8,11 +8,10 @@ import { type RowSelectionState } from '@tanstack/react-table'
 import { usePanelRef } from 'react-resizable-panels'
 import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
-import { api, ApiError, type Server, type Status } from '@/api'
+import { api, ApiError, mcpJSON, type Server, type Status } from '@/api'
 import { AppSidebar, type Drag, type Selection } from '@/AppSidebar'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -23,7 +22,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
 import { SettingsDialog } from '@/SettingsDialog'
-import { copyMCP, Locked } from '@/shared'
+import { CopyButton, Locked } from '@/shared'
 import { isDeleting, isRemoving, refreshStatus, tag, usePending } from '@/store'
 
 const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
@@ -201,18 +200,7 @@ function Workspace({ status }: { status: Status }) {
           <h1 className="font-name mr-auto truncate font-semibold" data-title>
             {title}
           </h1>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
-                <MoreHorizontalIcon aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuItem onSelect={() => void copyMCP(listed)} disabled={listed.length === 0}>
-                <CopyIcon aria-hidden /> Copy MCP JSON
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <CopyButton text={listed.length > 0 ? mcpJSON(listed) : ''} what="MCP JSON" />
           <Button aria-label="Add server" disabled={locked} onClick={() => serverDialog.open({ profiles: profile ? [profile.id] : [] })}>
             <PlusIcon aria-hidden />
             Server

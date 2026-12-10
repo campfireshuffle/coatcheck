@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { createContext, useState } from 'react'
+import { createContext, useRef, useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
@@ -12,16 +12,6 @@ import { isSigningOut, refreshStatus, usePending } from '@/store'
 
 /** Whether the config file fails to load: no control offers a change to it. */
 export const Locked = createContext(false)
-
-/** The upstream host or folder, without ever throwing on odd input. */
-export function source(server: Server) {
-  if (server.dir) return server.dir
-  try {
-    return new URL(server.url).host || server.url
-  } catch {
-    return server.url
-  }
-}
 
 /** The profile's label, clipped to its tile: no string can widen or wrap the row. A grid isolates its bidi text. */
 export function ProfileIcon({ profile, className = '', ...rest }: { profile: Pick<Profile, 'icon'>; className?: string; 'data-icon'?: boolean }) {
@@ -74,6 +64,28 @@ export function CopyButton({ text, what, variant = 'ghost' }: { text: string; wh
       <TooltipContent>Copy {what}</TooltipContent>
     </Tooltip>
   )
+}
+
+/**
+ * For a menu whose action removes its own item: `leave` names the item before it goes, and the
+ * menu's onCloseAutoFocus then moves focus to the same control on the next item, else the
+ * previous one, else `fallback`, never to the page.
+ */
+export function useFocusAfterLeaving(control: string, fallback: string) {
+  const next = useRef<HTMLElement | null>(null)
+  return {
+    leave: (item: Element | null) => {
+      next.current = (item?.nextElementSibling?.querySelector(control) ??
+        item?.previousElementSibling?.querySelector(control) ??
+        document.querySelector(fallback)) as HTMLElement | null
+    },
+    onCloseAutoFocus: (e: Event) => {
+      if (!next.current) return
+      e.preventDefault()
+      next.current.focus()
+      next.current = null
+    },
+  }
 }
 
 /** Keeps password managers off fields that hold names, URLs and paths, never credentials. */
@@ -174,7 +186,7 @@ export function StatusCell({ server }: { server: Server }) {
         </span>
       </TooltipTrigger>
       <TooltipContent>
-        {reason || name}
+        {reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : name}
         {skipped.map((line) => (
           <p key={line}>{line}</p>
         ))}

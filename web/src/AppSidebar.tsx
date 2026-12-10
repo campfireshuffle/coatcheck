@@ -22,7 +22,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { profileDialog, settingsDialog } from '@/dialogs'
-import { copyMCP, Locked, ProfileIcon } from '@/shared'
+import { copyMCP, Locked, ProfileIcon, useFocusAfterLeaving } from '@/shared'
 import { defer } from '@/store'
 
 /** What the list shows: every server, those in no profile, or one profile's. */
@@ -52,7 +52,7 @@ export function AppSidebar({
   const count = (list: Server[]) => <SidebarMenuBadge aria-hidden>{list.length}</SidebarMenuBadge>
   return (
     // On a desktop the sidebar sits in App's resizable panel, which also hides it.
-    <Sidebar collapsible={isMobile ? 'offcanvas' : 'none'} className="w-full">
+    <Sidebar collapsible={isMobile ? 'offcanvas' : 'none'} className="w-full" role="navigation" aria-label="Sidebar">
       <SidebarHeader className="h-14 flex-row items-center gap-2 px-4">
         <img src="/favicon.svg" alt="" className="size-7" />
         <span className="font-semibold">CoatCheck</span>
@@ -126,8 +126,9 @@ export function AppSidebar({
 /** A profile: select it, drop a server on it, or open its menu by right-click or ⋯, which shows on hover. */
 function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Profile; servers: Server[]; active: boolean; over: boolean; onSelect: () => void }) {
   const drop = useDroppable({ id: `profile:${profile.id}`, data: { profile: profile.id } })
-  // A dialog opened from a menu keeps focus; the trigger sits behind it.
-  const keepFocus = (e: Event) => profileDialog.isOpen() && e.preventDefault()
+  // A dialog opened from a menu keeps focus; the trigger sits behind it. After a Delete, focus moves to a neighbour.
+  const focus = useFocusAfterLeaving('[data-sidebar="menu-button"]', '[data-sidebar="menu-button"]')
+  const keepFocus = (e: Event) => (profileDialog.isOpen() ? e.preventDefault() : focus.onCloseAutoFocus(e))
   return (
     <SidebarMenuItem ref={drop.ref} data-profile={profile.name} data-over={over || undefined} className="rounded-md data-over:ring-2 data-over:ring-sidebar-ring">
       <ContextMenu>
@@ -142,7 +143,7 @@ function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Pr
           </SidebarMenuButton>
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-44" onCloseAutoFocus={keepFocus}>
-          <ProfileActions profile={profile} servers={servers} Item={ContextMenuItem} Separator={ContextMenuSeparator} />
+          <ProfileActions profile={profile} servers={servers} leave={focus.leave} Item={ContextMenuItem} Separator={ContextMenuSeparator} />
         </ContextMenuContent>
       </ContextMenu>
       <DropdownMenu>
@@ -152,7 +153,7 @@ function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Pr
           </SidebarMenuAction>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={keepFocus}>
-          <ProfileActions profile={profile} servers={servers} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} />
+          <ProfileActions profile={profile} servers={servers} leave={focus.leave} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} />
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>
@@ -162,18 +163,31 @@ function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Pr
 type MenuItem = (props: { onSelect: () => void; variant?: 'destructive'; disabled?: boolean; children: ReactNode }) => ReactNode
 
 /** Edit…, Copy MCP JSON and Delete, in either menu. */
-function ProfileActions({ profile, servers, Item, Separator }: { profile: Profile; servers: Server[]; Item: MenuItem; Separator: (props: object) => ReactNode }) {
+function ProfileActions({ profile, servers, leave, Item, Separator }: {
+  profile: Profile
+  servers: Server[]
+  leave: (item: Element | null) => void
+  Item: MenuItem
+  Separator: (props: object) => ReactNode
+}) {
   const locked = use(Locked)
   return (
     <>
       <Item disabled={locked} onSelect={() => profileDialog.open({ profile: profile.id })}>
         <PencilIcon aria-hidden /> Edit…
       </Item>
-      <Item onSelect={() => void copyMCP(servers)}>
+      <Item disabled={servers.length === 0} onSelect={() => void copyMCP(servers)}>
         <CopyIcon aria-hidden /> Copy MCP JSON
       </Item>
       <Separator />
-      <Item variant="destructive" disabled={locked} onSelect={() => defer('deleteProfile', [profile.id], profile.name)}>
+      <Item
+        variant="destructive"
+        disabled={locked}
+        onSelect={() => {
+          leave(document.querySelector(`[data-profile="${CSS.escape(profile.name)}"]`))
+          defer('deleteProfile', [profile.id], profile.name)
+        }}
+      >
         <Trash2Icon aria-hidden /> Delete
       </Item>
     </>

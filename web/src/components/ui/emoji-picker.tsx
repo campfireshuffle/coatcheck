@@ -1,6 +1,7 @@
 import { EmojiPicker as Picker, type Emoji } from "frimousse"
 import { cn } from "cn"
 import { noAutofill } from "@/shared"
+import { touch } from "@/dialogs"
 
 /** Emoji data ships with the app (see vite.config.ts), so the picker never fetches from a CDN. */
 const EMOJIBASE_URL = "/emojibase"
@@ -19,6 +20,8 @@ function EmojiPicker({ onEmojiSelect, className }: { onEmojiSelect: (emoji: Emoj
           aria-label="Search emoji"
           placeholder="Search"
           {...noAutofill}
+          // The picker loads after its popover has taken focus; typing must still reach the search. On touch no keyboard rises unasked.
+          autoFocus={!touch()}
           className="h-10 min-w-0 flex-1 rounded-md bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
         />
         <Picker.SkinToneSelector className="grid size-10 shrink-0 place-items-center rounded-md text-lg hover:bg-muted" />

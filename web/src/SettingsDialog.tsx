@@ -35,10 +35,12 @@ function Setting({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-w-0 items-center gap-3">
       <dt className="text-muted-foreground w-16 shrink-0">{label}</dt>
-      <dd className="font-name min-w-0 flex-1 truncate" title={value}>
-        {value}
+      <dd className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="font-name min-w-0 flex-1 truncate" title={value}>
+          {value}
+        </span>
+        <CopyButton text={value} what={label.toLowerCase()} />
       </dd>
-      <CopyButton text={value} what={label.toLowerCase()} />
     </div>
   )
 }

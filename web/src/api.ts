@@ -173,6 +173,16 @@ export function mcpJSON(servers: Server[]) {
   return JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2) + '\n'
 }
 
+/** The upstream host, or the folder with a home folder written as ~, without ever throwing on odd input. */
+export function source(server: Server) {
+  if (server.dir) return server.dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
+  try {
+    return new URL(server.url).host || server.url
+  } catch {
+    return server.url
+  }
+}
+
 /** Lowercase letters, digits and dashes, and not something that reads as an ID. */
 export const validName = (name: string) =>
   /^[a-z0-9][a-z0-9-]*$/.test(name) && !/^[0-9a-f]{12}$/.test(name)
@@ -206,6 +216,7 @@ export function planServer(
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
+    if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }
     if (!validName(form.name))
       return { kind: 'invalid', field: 'name', message: 'Use lowercase letters, digits and dashes.' }
     const taken = status.servers.find((s) => s.name === form.name && s.id !== editing?.id)
@@ -218,12 +229,18 @@ export function planServer(
     } catch {}
     if (!ok) return { kind: 'invalid', field: 'address', message: 'Enter a URL starting with https://.' }
   } else if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a folder path.' }
-  const source = form.kind === 'url' ? { url: form.address } : { dir: form.address }
+  const upstream = form.kind === 'url' ? { url: form.address } : { dir: form.address }
   return {
     kind: 'save',
     target: editing?.id,
-    spec: { ...(!editing || renamed ? { name: form.name } : {}), ...source, profiles: form.profiles },
+    spec: { ...(!editing || renamed ? { name: form.name } : {}), ...upstream, profiles: form.profiles },
   }
+}
+
+/** Why the daemon refused a server, without the "server NAME: " it starts with, and the field it is about. */
+export function serverProblem(message: string): { field: 'name' | 'address'; message: string } {
+  const reason = message.replace(/^server [^\s:]+: /, '')
+  return { field: /\bnames?\b/.test(reason) ? 'name' : 'address', message: reason }
 }
 
 /** One sentence for any failure; the daemon's own words only when it refused the request. */

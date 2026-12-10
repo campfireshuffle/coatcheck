@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { api, ApiError, clearsSignIn, describe, planServer, type Profile, type Server, type ServerSpec, type Status } from '@/api'
+import { api, ApiError, clearsSignIn, describe, planServer, serverProblem, type Profile, type Server, type ServerSpec, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -33,14 +33,28 @@ export function ServerDialog({ status }: { status: Status }) {
   if (request && request !== last) setLast(request)
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && serverDialog.close()}>
-      <DialogContent {...serverDialog.focus}>{last && <ServerForm key={last.seq} status={status} request={last} />}</DialogContent>
+      <DialogContent
+        {...serverDialog.focus}
+        onOpenAutoFocus={(e) => {
+          serverDialog.focus.onOpenAutoFocus(e)
+          // Editing starts at the address, the field most edits change.
+          if (e.defaultPrevented || !request?.server) return
+          e.preventDefault()
+          ;(e.currentTarget as HTMLElement).querySelector<HTMLElement>('#address')?.focus()
+        }}
+      >
+        {last && <ServerForm key={last.seq} status={status} request={last} />}
+      </DialogContent>
     </Dialog>
   )
 }
 
 function ServerForm({ status, request }: { status: Status; request: ServerRequest }) {
   const pending = usePending()
-  const editing = request.server ? status.servers.find((s) => s.id === request.server) : undefined
+  // The server as it was when the dialog opened, so the form never turns into Add.
+  const [opened] = useState(() => status.servers.find((s) => s.id === request.server))
+  const current = request.server ? status.servers.find((s) => s.id === request.server) : undefined
+  const editing = current ?? opened
   const [name, setName] = useState(editing?.name ?? '')
   const [kind, setKind] = useState<Kind>(editing?.dir ? 'dir' : 'url')
   const [address, setAddress] = useState(editing ? editing.dir || editing.url : '')
@@ -64,14 +78,19 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       void refreshStatus()
     },
     onError: (e) => {
-      const server = editing?.name ?? name
-      setProblem(
-        e instanceof ApiError && e.kind === 'tool'
-          ? { field: 'address', message: `Couldn't ${verb} ${server}. Check the ${kind === 'url' ? 'URL' : 'folder'}.` }
-          : { field: 'address', message: describe(e, `${verb} ${server}`) },
-      )
+      // The daemon's reason, under its field; describe() words a server that has gone.
+      const refused = e instanceof ApiError && e.kind === 'tool' && !/^no (server|profile) "/.test(e.message)
+      setProblem(refused ? serverProblem(e.message) : { field: 'address', message: describe(e, `${verb} ${editing?.name ?? name}`) })
     },
   })
+
+  // Removed or renamed elsewhere: saving would bring it back or undo the rename.
+  const changed = request.server !== undefined && (!current || current.name !== opened?.name)
+  useEffect(() => {
+    if (!changed || save.isPending || !serverDialog.isOpen()) return
+    serverDialog.close()
+    toast(current ? `${opened?.name} is now ${current.name}` : `${opened?.name ?? 'The server'} was deleted`)
+  }, [changed, current, opened, save.isPending])
 
   const edit = (server: Server) => serverDialog.open({ server: server.id, profiles: server.profiles })
   const errorFor = (field: 'name' | 'address') =>

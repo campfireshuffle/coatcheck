@@ -66,7 +66,7 @@ export async function duplicate(server: Server) {
 }
 
 /**
- * A destructive change waits here, undoable, until its toast times out. `targets` are server
+ * A destructive change waits here, undoable, until its toast closes. `targets` are server
  * IDs, or profile IDs for deleteProfile; `label` names them as they were when the change was
  * asked for. An entry lives until it is undone or its requests settle.
  */
@@ -75,7 +75,7 @@ type Pending = {
   kind: 'remove' | 'signOut' | 'deleteProfile'
   targets: string[]
   label: string
-  timer?: number
+  sending?: boolean
 }
 
 export const UNDO_MS = 5000
@@ -109,7 +109,7 @@ export const isRemoving = (list: Pending[], server: string) => has(list, 'remove
 export const isSigningOut = (list: Pending[], server: string) => has(list, 'signOut', server)
 
 const words: Record<Pending['kind'], [done: string, failed: string]> = {
-  remove: ['Removed', 'remove'],
+  remove: ['Deleted', 'delete'],
   signOut: ['Signed out of', 'sign out of'],
   deleteProfile: ['Deleted', 'delete'],
 }
@@ -118,15 +118,9 @@ const calls = { signOut: api.signOut, remove: api.removeServer, deleteProfile: a
 
 const run = (p: Pending, keepalive = false) => Promise.all(p.targets.map((target) => calls[p.kind](target, keepalive)))
 
-function start(p: Pending) {
-  window.clearTimeout(p.timer)
-  p.timer = window.setTimeout(() => void commit(p), UNDO_MS)
-}
-
 async function commit(p: Pending) {
-  window.clearTimeout(p.timer)
-  p.timer = undefined
-  toast.dismiss(toastId(p))
+  if (p.sending || !pending.includes(p)) return
+  p.sending = true
   try {
     await run(p)
   } catch (e) {
@@ -138,7 +132,11 @@ async function commit(p: Pending) {
   emit()
 }
 
-/** Hides the change's targets at once and sends the requests only after the undo window. */
+/**
+ * Hides the change's targets at once and sends the requests when the toast closes. Sonner's timer
+ * is the undo window: it pauses while the toast is hovered or focused and while the tab is hidden.
+ * Swiping the toast away sends at once.
+ */
 export function defer(kind: Pending['kind'], targets: string[], label: string) {
   targets = targets.filter((target) => !has(pending, kind, target))
   if (targets.length === 0) return
@@ -147,30 +145,20 @@ export function defer(kind: Pending['kind'], targets: string[], label: string) {
   toast(`${words[kind][0]} ${p.label}`, {
     id: toastId(p),
     duration: UNDO_MS,
+    onAutoClose: () => void commit(p),
+    onDismiss: () => void commit(p),
     action: {
       label: 'Undo',
       onClick: () => {
-        window.clearTimeout(p.timer)
         pending = pending.filter((q) => q !== p)
         emit()
       },
     },
   })
-  if (document.hidden) p.timer = -1
-  else start(p)
   emit()
 }
 
-// The undo window pauses while the tab is hidden, and a closing tab still sends what it owes.
-document.addEventListener('visibilitychange', () => {
-  for (const p of pending) {
-    if (p.timer === undefined) continue // already sending
-    if (document.hidden) {
-      window.clearTimeout(p.timer)
-      p.timer = -1
-    } else if (p.timer === -1) start(p)
-  }
-})
+// A closing tab still sends what it owes.
 window.addEventListener('pagehide', () => {
-  pending.filter((p) => p.timer !== undefined).forEach((p) => void run(p, true).catch(() => {}))
+  pending.filter((p) => !p.sending).forEach((p) => void run(p, true).catch(() => {}))
 })

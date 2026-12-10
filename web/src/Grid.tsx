@@ -29,7 +29,7 @@ import {
   XIcon,
 } from 'lucide-react'
 
-import { type Profile, type Server } from '@/api'
+import { source, type Profile, type Server } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -46,15 +46,15 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
-import { copyMCP, copyText, CopyButton, Locked, shownOf, source, StatusCell, useShown } from '@/shared'
-import { defer, duplicate, named, setProfiles } from '@/store'
+import { copyMCP, copyText, CopyButton, Locked, shownOf, StatusCell, useFocusAfterLeaving, useShown } from '@/shared'
+import { defer, duplicate, isSigningOut, named, setProfiles, usePending } from '@/store'
 
 /**
  * Rows glide to a new place and fade in, with App's MotionConfig transition. A leaving row goes
  * in the same frame the rest start moving, so nothing waits for it.
  */
 const MotionRow = motion.create(TableRow)
-const rowMotion = { layout: 'position', animate: { opacity: 1 } } as const
+const rowMotion = { layout: 'position' } as const
 /** Rows on the first screen are simply there; only rows that arrive later fade in. */
 const Arriving = createContext(false)
 const useRowMotion = () => ({ ...rowMotion, initial: use(Arriving) ? { opacity: 0 } : false })
@@ -110,10 +110,12 @@ const columns = helper.columns([
       id: 'status',
       header: 'Status',
       sortFn: 'basic',
+      sortDescFirst: false,
       cell: ({ row: { original: r } }) => <StatusCell server={r} />,
     }),
     helper.display({
       id: 'actions',
+      header: () => <span className="sr-only">Actions</span>,
       cell: ({ row }) => <RowActions server={row.original} />,
     }),
   ])
@@ -171,7 +173,7 @@ export function Grid({
                   className={cellClass[h.column.id]}
                   aria-sort={h.column.getCanSort() ? (sorted === 'desc' ? 'descending' : sorted ? 'ascending' : 'none') : undefined}
                 >
-                  {h.column.id === 'select' && <table.FlexRender header={h} />}
+                  {!h.column.getCanSort() && <table.FlexRender header={h} />}
                   {h.column.getCanSort() && (
                     <Button variant="ghost" size="sm" className="-ml-1 text-muted-foreground" onClick={h.column.getToggleSortingHandler()}>
                       <table.FlexRender header={h} />
@@ -222,7 +224,8 @@ export function Lifted({ servers }: { servers: Server[] }) {
 
 /** Shown while rows are selected: what can be done to all of them at once. On a phone the buttons show only their icons. */
 export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; profiles: Profile[]; clear: () => void }) {
-  const signedIn = servers.filter((s) => shownOf(s) === 'signedIn')
+  const pending = usePending()
+  const signedIn = servers.filter((s) => shownOf(s) === 'signedIn' && !isSigningOut(pending, s.id))
   const label = named(servers)
   const locked = use(Locked)
   const toggle = (p: Profile, on: boolean) =>
@@ -306,11 +309,13 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
   return (
     <MotionRow
       {...useRowMotion()}
+      // A dragged row dims where it was; motion owns the row's opacity.
+      animate={{ opacity: drag.isDragging ? 0.4 : 1 }}
       ref={drag.ref}
       data-row={row.id}
       data-dragging={drag.isDragging || undefined}
       data-state={row.getIsSelected() ? 'selected' : undefined}
-      className="h-(--row-height) data-dragging:opacity-40"
+      className="h-(--row-height)"
     >
       {row.getAllCells().map((cell) => (
         <TableCell key={cell.id} className={`py-0 ${cellClass[cell.column.id]}`}>
@@ -338,6 +343,7 @@ function RowActions({ server }: { server: Server }) {
   const profiles = use(Profiles)
   const locked = use(Locked)
   const shown = useShown(server)
+  const focus = useFocusAfterLeaving('[aria-label^="Actions for "]', '[data-select-all]')
   const toggle = (p: Profile, on: boolean) =>
     setProfiles(
       [server],
@@ -355,7 +361,7 @@ function RowActions({ server }: { server: Server }) {
             <MoreHorizontalIcon aria-hidden />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={focus.onCloseAutoFocus}>
           <DropdownMenuItem className="sm:hidden" onSelect={() => void copyText(server.endpoint, `${server.name} URL`)} disabled={!server.endpoint}>
             <CopyIcon aria-hidden /> Copy URL
           </DropdownMenuItem>
@@ -389,8 +395,15 @@ function RowActions({ server }: { server: Server }) {
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => defer('remove', [server.id], server.name)}>
-            <Trash2Icon aria-hidden /> Delete server
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={locked}
+            onSelect={() => {
+              focus.leave(document.querySelector(`[data-row="${server.id}"]`))
+              defer('remove', [server.id], server.name)
+            }}
+          >
+            <Trash2Icon aria-hidden /> Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

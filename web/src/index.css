@@ -116,9 +116,9 @@
     --sidebar-ring: oklch(0.708 0 0);
 }
 
-/* The theme follows the system. Controls ease only while pointed at, pressed, focused or open,
+/* The theme follows the system. Controls ease only while pointed at, pressed, focused or their menu is open,
    so a theme switch, which touches none of them, repaints at once. Toasts move on their own. */
-:not(:hover, :active, :focus-visible, [aria-expanded="true"], :has([aria-expanded="true"]), [data-sonner-toaster], [data-sonner-toaster] *) {
+:not(:hover, :active, :focus-visible, [aria-haspopup][aria-expanded="true"], :has([aria-haspopup][aria-expanded="true"]), [data-sonner-toaster], [data-sonner-toaster] *) {
     transition-duration: 0s;
 }
 @media (prefers-color-scheme: dark) {
