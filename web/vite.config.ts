@@ -25,6 +25,8 @@ function servePackaged(): Plugin {
     },
     generateBundle() {
       for (const fileName of Object.keys(packaged)) this.emitFile({ type: 'asset', fileName, source: read(fileName) })
+      // The build empties dist/; the Go embed and git both need this file back.
+      this.emitFile({ type: 'asset', fileName: '.gitkeep', source: '' })
     },
   }
 }
