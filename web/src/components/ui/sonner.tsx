@@ -1,7 +1,19 @@
+import { useEffect } from "react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
 const Toaster = ({ ...props }: ToasterProps) => {
+  // Sonner's hotkey pauses the toasts, and only a pointer leaving them resumes them.
+  // Focus leaving them, with no pointer on them, resumes them the same way.
+  useEffect(() => {
+    const resume = (e: FocusEvent) => {
+      const list = e.target instanceof Element ? e.target.closest("[data-sonner-toaster]") : null
+      if (!list || list.contains(e.relatedTarget as Node | null) || list.matches(":hover")) return
+      list.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }))
+    }
+    document.addEventListener("focusout", resume)
+    return () => document.removeEventListener("focusout", resume)
+  }, [])
   return (
     <Sonner
       theme="system"
