@@ -6,6 +6,13 @@ import subprocess
 import sys
 import tempfile
 
+# Each mutation is a fresh build; keep them out of the shared Go build cache.
+import atexit as _atexit, os as _os, shutil as _shutil, tempfile as _tempfile
+_cache = _tempfile.mkdtemp(prefix="coatcheck-doctor-gocache-")
+_os.environ["GOCACHE"] = _cache
+_atexit.register(_shutil.rmtree, _cache, True)
+
+
 root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-export-mutants-", dir=os.environ.get("COATCHECK_EXPORT_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)

@@ -122,6 +122,8 @@ Needs Python 3 and `/usr/bin/curl`; uses ports 18101 to 18103. go-keyring's
 mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
+The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
+
 `python3 verification/auth/doctor.py` applies 140 source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
 the proxy (query passthrough, origin binding, redirects, empty bodies), the
