@@ -28,7 +28,7 @@ type ServerSpec struct {
 	URL      string   `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
 	Dir      string   `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
 	Icon     string   `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
-	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more."`
+	Profiles []string `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more."`
 }
 
 func (in ServerSpec) Validate() error {
@@ -118,7 +118,7 @@ type ProfileInput struct {
 }
 
 type ExportInput struct {
-	Profiles []string `json:"profiles,omitempty" name:"profile" short:"p" sep:"none" help:"Only servers in this profile. Repeat for more."`
+	Profiles []string `json:"profiles,omitempty" name:"profile" sep:"none" help:"Only servers in this profile. Repeat for more."`
 }
 
 // ExportEntry is one server as harnesses read it from an mcpServers file.
