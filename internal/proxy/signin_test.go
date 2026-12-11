@@ -628,6 +628,8 @@ func TestOnlyOAuthErrorsEndASignIn(t *testing.T) {
 func TestCloseSavesARefreshInFlight(t *testing.T) {
 	p := newProvider(t, 3600, echo)
 	p.hold = make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(p.hold) }) })
 	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
 	called := make(chan int)
 	go func() { called <- s.call(`{}`, "").Code }()
@@ -641,7 +643,7 @@ func TestCloseSavesARefreshInFlight(t *testing.T) {
 		t.Fatalf("Close returned before the refresh was answered: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	close(p.hold)
+	release.Do(func() { close(p.hold) })
 	if err := <-closed; err != nil {
 		t.Fatal(err)
 	}
@@ -651,6 +653,18 @@ func TestCloseSavesARefreshInFlight(t *testing.T) {
 	}
 	if w := s.restart(t, p).call(`{}`, ""); w.Code != 200 {
 		t.Fatalf("call after a restart = %d %s", w.Code, w.Body)
+	}
+}
+
+// After Close, a call starts no refresh.
+func TestNoRefreshAfterClose(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	if err := s.auth.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w := s.call(`{}`, ""); w.Code != 502 || p.refreshed() != 0 {
+		t.Fatalf("call after Close = %d %s, %d refreshes", w.Code, w.Body, p.refreshed())
 	}
 }
 
@@ -697,7 +711,7 @@ func TestUnsavedTokenIsUsed(t *testing.T) {
 	}
 }
 
-// A failed refresh is logged once, by the server's name, with the refusal's
+// A failed refresh is logged once, by the server's name, with the error
 // code but not the authorization server's own text.
 func TestRefreshFailureIsLoggedByName(t *testing.T) {
 	var logged bytes.Buffer
@@ -705,13 +719,18 @@ func TestRefreshFailureIsLoggedByName(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	p := newProvider(t, 3600, echo)
-	p.answers = []answer{{400, "application/json", `{"error":"invalid_grant","error_description":"private-provider-text"}`}}
+	p.answers = []answer{{403, "application/json", `{"error":"invalid_grant","error_description":"private-provider-text"}`}}
 	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
 	for range 3 {
 		s.call(`{}`, "")
 	}
-	got := logged.String()
-	if strings.Count(got, "refresh failed") != 1 || !strings.Contains(got, "server=work") || !strings.Contains(got, "invalid_grant") || strings.Contains(got, "private-provider-text") {
-		t.Fatalf("log: %s", got)
+	var failed []string
+	for _, line := range strings.Split(logged.String(), "\n") {
+		if strings.Contains(line, "refresh failed") {
+			failed = append(failed, line)
+		}
+	}
+	if len(failed) != 1 || !strings.Contains(failed[0], "server=work ") || !strings.Contains(failed[0], "invalid_grant") || strings.Contains(logged.String(), "private-provider-text") {
+		t.Fatalf("log: %s", logged.String())
 	}
 }

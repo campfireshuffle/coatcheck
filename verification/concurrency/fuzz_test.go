@@ -660,6 +660,15 @@ func (h *harness) upstream401(i int) {
 	if h.t.Failed() {
 		h.fail("a call failed")
 	}
+	// Every rejection met a call, so the next one works and ends any backoff.
+	if code := h.ping(path); code != http.StatusOK {
+		h.fail("%s answered %d after the upstream stopped rejecting it", srv.Name, code)
+	}
+	for _, st := range h.status().Servers {
+		if st.ID == srv.ID && (!st.SignedIn || st.SignInError != nil) {
+			h.fail("status shows %s as %v %+v once a token works", srv.Name, st.SignedIn, st.SignInError)
+		}
+	}
 	h.renewedOncePerWait()
 }
 

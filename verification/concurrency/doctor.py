@@ -11,10 +11,10 @@ scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-concurrency-mutants-",
 print("Mutation logs:", scratch, flush=True)
 manager, source, health, server, operations, config = "internal/auth/manager.go", "internal/auth/source.go", "internal/auth/health.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
 mutants = [
-    ("keep-file-on-sign-out", [(manager, "\tif err := m.store.Delete(id); err != nil {\n\t\treturn storeUnavailable(err)\n\t}\n", "\tif err := error(nil); err != nil {\n\t\treturn storeUnavailable(err)\n\t}\n")]),
+    ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
     ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
-    ("move-signs-out", [(server, "case vault.Origin(now) != vault.Origin(was):\n\t\t\tstranded = s.auth.Moved(id, now)", "default:\n\t\t\tstranded = s.auth.SignOut(id + now[:0] + was[:0])")]),
-    ("move-keeps-sign-in", [(server, "case vault.Origin(now) != vault.Origin(was):", "case was == \"-\":"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" && a != nil {")]),
+    ("move-signs-out", [(server, "case wasProxied && vault.Origin(now) != vault.Origin(was):\n\t\t\tstranded = s.auth.Moved(id, now)", "case wasProxied:\n\t\t\tstranded = s.auth.SignOut(id + now[:0] + was[:0])")]),
+    ("move-keeps-sign-in", [(server, "case wasProxied && vault.Origin(now) != vault.Origin(was):", "case was == \"-\":"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" && a != nil {")]),
     ("sign-out-skipped", [(server, "\t\t\tstranded = s.auth.SignOut(id) != nil || stranded\n", "\t\t\t_ = id\n")]),
     ("drop-deletes", [(manager, "\t\t\tdelete(m.accounts, id)", "\t\t\tdelete(m.accounts, id)\n\t\t\tm.store.Delete(id)")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
