@@ -115,7 +115,7 @@ func TestCommands(t *testing.T) {
 	path := daemon(t, &config.Config{Listen: config.DefaultListen})
 	mustCLI(t, "profile", "add", "--name", "work")
 	mustCLI(t, "profile", "add", "--name", "home", "--icon", "🏡")
-	out := mustCLI(t, "server", "add", "--name", "linear", "--url", "https://example.com/mcp", "-p", "work")
+	out := mustCLI(t, "server", "add", "--name", "linear", "--url", "https://example.com/mcp", "--profile", "work")
 	cfg, _ := config.Load(path)
 	if want := "added linear\n  " + cfg.Endpoint(cfg.Server("linear")) + "\n    next: coatcheck sign-in --server linear\n"; out != want {
 		t.Errorf("add = %q, want %q", out, want)
@@ -184,7 +184,7 @@ func TestValidatesBeforeSending(t *testing.T) {
 		"server edit --url https://example.com/mcp":              "missing flags: --server",
 		"profile add --icon x":                                   "a new profile needs a name",
 		"export --dry-run":                                       "export: --dry-run needs --path",
-		"export -o":                                              "export: --overwrite needs --path",
+		"export --overwrite":                                     "export: --overwrite needs --path",
 	} {
 		if _, err := runCLI(t, strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", args, err, want)
@@ -264,7 +264,7 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 			if err := store.Save(id, session); err != nil {
 				t.Fatal(err)
 			}
-			mustCLI(t, "server", "edit", "--server", "work", "--url", tc.url, "-p", "y")
+			mustCLI(t, "server", "edit", "--server", "work", "--url", tc.url, "--profile", "y")
 			if saved, err := store.Load(id); tc.keep != (err == nil && saved != nil) {
 				t.Fatalf("session: %v %v, want kept %t", saved, err, tc.keep)
 			}
@@ -274,7 +274,7 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 			}
 			mustCLI(t, "server", "edit", "--server", "work", "--icon", "W")
 			if got, _ := config.Load(path); len(got.ProfilesOf(got.Server("work"))) != 1 || got.Server("work").URL != tc.url {
-				t.Fatalf("edit without -p or --url changed them: %+v", got.Server("work"))
+				t.Fatalf("edit without --profile or --url changed them: %+v", got.Server("work"))
 			}
 		})
 	}
@@ -300,7 +300,7 @@ func TestHelp(t *testing.T) {
 		t.Fatalf("help = %q", out)
 	}
 	out, _ = runCLI(t, "server", "add", "--help")
-	for _, flag := range []string{"--name=STRING", "--url=STRING", "--dir=STRING", "--icon=STRING", "-p, --profile=PROFILE"} {
+	for _, flag := range []string{"--name=STRING", "--url=STRING", "--dir=STRING", "--icon=STRING", "--profile=PROFILE"} {
 		if !strings.Contains(out, flag) {
 			t.Errorf("server add help lacks %s:\n%s", flag, out)
 		}
@@ -315,17 +315,17 @@ func TestEditHelp(t *testing.T) {
 Change a server. Options left out stay as they are.
 
 Flags:
-  -h, --help               Show context-sensitive help.
-  -v, --version            Print the version.
+  --help               Show help.
+  --version            Print the version.
 
-      --server=STRING      The server to change, by name or id.
-      --name=STRING        Name: lowercase letters, digits and dashes.
-      --url=STRING         Upstream MCP server URL (https, or http on loopback).
-      --dir=STRING         Folder of skills to serve instead of a URL: absolute
-                           or under ~/. Setting it reads the folder again.
-      --icon=STRING        Icon: auto, or a short label such as one emoji.
-  -p, --profile=PROFILE    Profiles (names or ids) to put the server in; on a
-                           change, in place of the ones it has. Repeat for more.
+  --server=STRING      The server to change, by name or id.
+  --name=STRING        Name: lowercase letters, digits and dashes.
+  --url=STRING         Upstream MCP server URL (https, or http on loopback).
+  --dir=STRING         Folder of skills to serve instead of a URL: absolute or
+                       under ~/. Setting it reads the folder again.
+  --icon=STRING        Icon: auto, or a short label such as one emoji.
+  --profile=PROFILE    Profiles (names or ids) to put the server in; on a
+                       change, in place of the ones it has. Repeat for more.
 `
 	if out != want {
 		t.Errorf("server edit --help:\n%s", out)
@@ -337,14 +337,14 @@ Flags:
 
 // A bare command, or a group without its command, prints its help.
 func TestBareCommandsShowHelp(t *testing.T) {
-	for _, args := range [][]string{{}, {"help"}, {"server"}, {"profile"}} {
+	for _, args := range [][]string{{}, {"--help"}, {"server"}, {"profile"}} {
 		out, err := runCLI(t, args...)
 		if err != nil || !strings.HasPrefix(out, "Usage: coatcheck ") || !strings.Contains(out, "Commands:") {
 			t.Errorf("%v = %v:\n%s", args, err, out)
 		}
 	}
-	if out, err := runCLI(t, "version"); err != nil || out != version+"\n" {
-		t.Errorf("version = %v %q", err, out)
+	if out, err := runCLI(t, "--version"); err != nil || !strings.HasPrefix(out, version+"\n") {
+		t.Errorf("--version = %v %q", err, out)
 	}
 }
 

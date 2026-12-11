@@ -375,7 +375,7 @@ UI starts in. Tools that change or remove what exists (`set_server`,
 destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
-Every command but `serve`, `ui`, `help` and `version` calls a tool and prints
+Every command but `serve` and `ui` calls a tool and prints
 the result; a command that names a server or profile in its message, or an
 edit that may sign one out, calls `status` first. `coatcheck`, or a group such
 as `coatcheck server`, with no command prints its help. The CLI finds the

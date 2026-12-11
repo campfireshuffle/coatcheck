@@ -43,4 +43,4 @@ brews:
       log_path var/"log/coatcheck.log"
       error_log_path var/"log/coatcheck.log"
     test: |
-      system "#{bin}/coatcheck", "version"
+      system "#{bin}/coatcheck", "--version"

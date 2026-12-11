@@ -52,7 +52,7 @@ For a harness that reads an `mcpServers` JSON file, export them all:
 
 ```sh
 coatcheck export                                    # print the JSON
-coatcheck export --path ~/.cursor/mcp.json -p work  # merge into a file
+coatcheck export --path ~/.cursor/mcp.json --profile work  # merge into a file
 ```
 
 `--path` adds, updates and removes CoatCheck's own entries and leaves the rest
@@ -70,7 +70,7 @@ changes an endpoint.
 
 ```sh
 coatcheck profile add --name work --icon 💼
-coatcheck server add --name sentry --url https://mcp.sentry.dev/mcp -p work
+coatcheck server add --name sentry --url https://mcp.sentry.dev/mcp --profile work
 coatcheck server link --server linear --profile work
 coatcheck server unlink --server linear --profile work
 ```
@@ -131,7 +131,7 @@ its state, so give both the same variables.
 `http://127.0.0.1:7777/v1/admin/mcp` is how everything manages CoatCheck. The
 CLI and the UI call its tools, and an agent can too: `status`, `set_server`,
 `duplicate_server`, `remove_server`, `link`, `sign_in`, `sign_out`,
-`set_profile`, `remove_profile` and `export`. Run `coatcheck help` for the
+`set_profile`, `remove_profile` and `export`. Run `coatcheck --help` for the
 commands.
 
 ## Security

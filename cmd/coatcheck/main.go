@@ -37,7 +37,8 @@ var errDaemonNotRunning = errors.New("CoatCheck isn't running — start it with:
 const description = "Sign in to MCP servers once, use them from every harness."
 
 type cli struct {
-	Version kong.VersionFlag `short:"v" help:"Print the version."`
+	Help    helpFlag         `help:"Show help."`
+	Version kong.VersionFlag `help:"Print the version."`
 
 	Serve   serveCmd   `cmd:"" help:"Run the daemon."`
 	Status  statusCmd  `cmd:"" help:"Show servers, profiles, endpoints and sign-in state."`
@@ -47,23 +48,6 @@ type cli struct {
 	Profile profileCmd `cmd:"" help:"Add, change and remove profiles."`
 	Export  exportCmd  `cmd:"" help:"Print MCP JSON for your servers, or write it into a harness's file."`
 	UI      uiCmd      `cmd:"" name:"ui" help:"Open the web UI."`
-	Help    helpCmd    `cmd:"" help:"Show this help."`
-	Show    versionCmd `cmd:"" name:"version" help:"Print the version."`
-}
-
-type helpCmd struct{}
-
-func (helpCmd) Run(parser *kong.Kong) error {
-	_, err := parser.Parse(nil)
-	_, printed := usage(err)
-	return printed
-}
-
-type versionCmd struct{}
-
-func (versionCmd) Run() error {
-	fmt.Println(version)
-	return nil
 }
 
 type serverCmd struct {
@@ -94,7 +78,7 @@ func main() {
 
 func run(args []string, options ...kong.Option) error {
 	parser, err := kong.New(&cli{}, append([]kong.Option{kong.Name("coatcheck"), kong.Description(description),
-		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true})}, options...)...)
+		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}), kong.NoDefaultHelp()}, options...)...)
 	if err != nil {
 		return err
 	}
@@ -106,6 +90,19 @@ func run(args []string, options ...kong.Option) error {
 		return err
 	}
 	return ctx.Run(&admin{}, parser)
+}
+
+// helpFlag is --help. Options are only ever spelled out, so it has no -h.
+type helpFlag bool
+
+func (helpFlag) IgnoreDefault() {}
+
+func (helpFlag) BeforeReset(ctx *kong.Context) error {
+	if err := ctx.PrintUsage(false); err != nil {
+		return err
+	}
+	ctx.Kong.Exit(0)
+	return nil
 }
 
 // usage prints the help of a group run without its command, such as

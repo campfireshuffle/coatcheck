@@ -26,8 +26,8 @@ import (
 type exportCmd struct {
 	server.ExportInput `embed:""`
 	Path               string `type:"path" help:"Merge into the mcpServers in this file. A key there that isn't CoatCheck's is an error."`
-	Overwrite          bool   `short:"o" help:"Replace the whole file with CoatCheck's servers."`
-	DryRun             bool   `short:"d" help:"Show the change to the file without writing it."`
+	Overwrite          bool   `help:"Replace the whole file with CoatCheck's servers."`
+	DryRun             bool   `help:"Show the change to the file without writing it."`
 }
 
 func (c exportCmd) Validate() error {
