@@ -344,13 +344,15 @@ Needs Node.js; uses port 18109.
 
 ### Export
 
-Proves `export --file` edits only what it reports: it adds, updates and
-removes CoatCheck's entries, sets only `type` and `url` in them, replaces a
-same-name entry and says so, keeps everything else byte for byte, treats every name as a literal key (dots,
+Proves `export --file` edits only what it reports: it adds, updates, renames
+and removes CoatCheck's entries, sets only `type` and `url` in them, keeps a
+user's own name for an endpoint, replaces a same-name entry and says so, keeps
+everything else as written, ends the file in one newline, sorts names
+naturally, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. The tests are in
-`cmd/coatcheck`; the doctor applies 23 source mutations to `export.go`, each
+`cmd/coatcheck`; the doctor applies 27 source mutations to `export.go`, each
 of which must fail its test.
 
 ```sh
