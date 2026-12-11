@@ -18,7 +18,7 @@ def uid(n):
 
 
 PROFILES = [(uid(0xa001), 'example', '🧭'), (uid(0xa002), 'work', '💼'), (uid(0xa003), 'research', '🧪')]
-# work holds many servers; example a few; research none.
+# work holds many servers; example a few; research none; one server is in no profile.
 servers = []
 for i in range(43):
     servers.append({'id': uid(0xb000 + i), 'name': f'svc-{i:02d}', 'url': f'https://mcp{i}.example.com/mcp',
@@ -26,6 +26,7 @@ for i in range(43):
 for i, name in enumerate(['alpha', 'demo', 'notes']):
     servers.append({'id': uid(0xc000 + i), 'name': name, 'url': f'https://{name}.example.com/mcp',
                     'profiles': [PROFILES[0][0], PROFILES[1][0]] if name == 'alpha' else [PROFILES[0][0]], 'signedIn': False})
+servers.append({'id': uid(0xc003), 'name': 'loose', 'url': 'https://loose.example.com/mcp', 'profiles': [], 'signedIn': False})
 profiles = [{'id': pid, 'name': name, 'icon': icon} for pid, name, icon in PROFILES]
 
 

@@ -125,6 +125,8 @@
         ms: Math.round(performance.now() - started),
         frames: frames.length,
         maxFrame: Math.round(intervals.at(-1) ?? 0),
+        // A frame a 60 Hz display had to skip.
+        dropped: intervals.filter(t => t > 25).length,
         p95Frame: Math.round(intervals[Math.floor(intervals.length * 0.95)] ?? 0),
         longFrames: loafs.map(e => Math.round(e.duration)).filter(d => d > 50),
         shifts: shifts.filter(e => !e.hadRecentInput)
@@ -172,7 +174,7 @@
   }
   const idle = async () => { await watch()() }
 
-  // Choosing a sidebar item: rows that stay glide to their place, the rest come and go.
+  // Choosing a sidebar item shows its list at once.
   const choose = async label => {
     const item = document.querySelector(`[data-profile="${label}"] [data-sidebar="menu-button"]`) ??
       [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => b.textContent.trim().startsWith(label))
@@ -181,6 +183,14 @@
   }
   await idle()
   for (const to of ['example', 'All servers']) await measure(`select ${to}`, () => choose(to))
+  // Clicking through every item quickly: each list replaces the last at once, and no row glides across it.
+  await measure('select every item', async () => {
+    for (const to of ['No profile', 'example', 'work', 'research', 'All servers', 'work', 'All servers']) {
+      await choose(to)
+      await frame()
+      await frame()
+    }
+  })
 
   const sortButton = () => [...document.querySelectorAll('thead button')].find(b => b.textContent.trim() === 'Name')
   await measure('sort', async () => {
