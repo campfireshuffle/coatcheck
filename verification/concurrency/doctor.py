@@ -13,8 +13,8 @@ manager, source, health, server, operations, config = "internal/auth/manager.go"
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
     ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
-    ("move-signs-out", [(server, "case wasProxied && vault.Origin(now) != vault.Origin(was):\n\t\t\tstranded = s.auth.Moved(id, now)", "case wasProxied:\n\t\t\tstranded = s.auth.SignOut(id + now[:0] + was[:0])")]),
-    ("move-keeps-sign-in", [(server, "case wasProxied && vault.Origin(now) != vault.Origin(was):", "case was == \"-\":"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" && a != nil {")]),
+    ("move-signs-out", [(server, "case was != \"\" && vault.Origin(now) != vault.Origin(was):\n\t\t\tstranded = s.auth.Moved(id, now)", "case was != \"\":\n\t\t\tstranded = s.auth.SignOut(id + now[:0] + was[:0])")]),
+    ("move-keeps-sign-in", [(server, "case was != \"\" && vault.Origin(now) != vault.Origin(was):", "case was == \"-\":"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" && a != nil {")]),
     ("sign-out-skipped", [(server, "\t\t\tstranded = s.auth.SignOut(id) != nil || stranded\n", "\t\t\t_ = id\n")]),
     ("drop-deletes", [(manager, "\t\t\tdelete(m.accounts, id)", "\t\t\tdelete(m.accounts, id)\n\t\t\tm.store.Delete(id)")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",

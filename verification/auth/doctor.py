@@ -132,7 +132,7 @@ mutants=[
 ('moved-unread-signs-out','internal/auth/manager.go','case err != nil && !errors.Is(err, vault.ErrDamaged):','case false:','./internal/server','TestMoveWithLockedStoreKeepsTheSignIn'),
 ('refusal-forgotten','internal/auth/manager.go','\tcase session.Refused != nil:\n','\tcase false:\n','./internal/proxy','TestRefusalSurvivesRestart'),
 ('damaged-is-store-failure','internal/auth/manager.go','\tcase errors.Is(err, vault.ErrDamaged):\n','\tcase false:\n','./internal/auth','TestDamagedSessionNeedsSignIn'),
-('delete-before-save','internal/server/server.go','\tcfg.Listen = listen // the file keeps its own, even while the listener cannot move\n','\tfor id := range before {\n\t\tif _, ok := proxiedURLs(cfg)[id]; !ok {\n\t\t\ts.auth.SignOut(id)\n\t\t}\n\t}\n\tcfg.Listen = listen // the file keeps its own, even while the listener cannot move\n','./internal/server','TestRefusedChangeKeepsTheSignIn'),
+('delete-before-save','internal/server/server.go','\tcfg.Listen = listen // the file keeps its own, even while the listener cannot move\n','\tfor id := range before {\n\t\tif proxiedURLs(cfg)[id] == "" {\n\t\t\ts.auth.SignOut(id)\n\t\t}\n\t}\n\tcfg.Listen = listen // the file keeps its own, even while the listener cannot move\n','./internal/server','TestRefusedChangeKeepsTheSignIn'),
 ('stranded-not-reported','internal/server/server.go','stranded = s.auth.SignOut(id) != nil || stranded','s.auth.SignOut(id)','./internal/server','TestUndeletableSignInIsReported'),
 ('refusal-signed-in','internal/auth/health.go','\tcase h.phase == ended:\n\t\treturn false, h.why','\tcase h.phase == ended:\n\t\treturn true, h.why','./internal/proxy','TestRefusedRenewNeedsSignIn'),
 ('renewal-failure-signed-out','internal/auth/health.go','\tcase h.phase == backingOff && h.why != nil:\n\t\treturn true,','\tcase h.phase == backingOff && h.why != nil:\n\t\treturn false,','./internal/proxy','TestRejectedRenewedTokenIsBackedOff'),
@@ -150,7 +150,7 @@ mutants=[
 ('close-refreshes-after','internal/auth/source.go','\tif s.manager.closing.Load() {','\tif false {','./internal/proxy','TestNoRefreshAfterClose'),
 ('serve-exits-at-once','cmd/coatcheck/main.go','\treturn srv.Close(saving)','\t_ = saving\n\treturn nil','./cmd/coatcheck','TestStopDuringRefreshKeepsTheSignIn'),
 ('sign-out-by-kind','internal/auth/manager.go','\tif a == nil {\n\t\tif err := m.store.Delete(id); err != nil {','\tif a == nil {\n\t\treturn nil\n\t\tif err := m.store.Delete(id); err != nil {','./internal/server','TestHandEditedFolderLosesTheSignIn'),
-('removal-by-proxied','internal/server/server.go','for id, ok := range kept {','for id := range before {\n\t\tok := kept[id]','./internal/server','TestHandEditedFolderLosesTheSignIn'),
+('removal-by-proxied','internal/server/server.go','\t\turls[srv.ID] = ""\n','','./internal/server','TestHandEditedFolderLosesTheSignIn'),
 ('guard-case-insensitive','internal/server/admin.go','json.DontMatchCaseInsensitiveStructFields','0','./internal/server','TestRequestGuards'),
 ('refresh-log-by-id','internal/proxy/proxy.go','"refresh failed", "server", t.name','"refresh failed", "server", t.server','./internal/proxy','TestRefreshFailureIsLoggedByName'),
 ]

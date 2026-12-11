@@ -346,10 +346,6 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	listen := cfg.Listen
 	cfg.Listen = current.Listen
 	keepSkills(cfg, current)
-	kept := map[string]bool{}
-	for _, srv := range cfg.Servers {
-		kept[srv.ID] = false
-	}
 	before := proxiedURLs(cfg)
 	if err := change(cfg); err != nil {
 		return false, err
@@ -360,18 +356,13 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	if err != nil {
 		return false, err
 	}
-	for _, srv := range cfg.Servers {
-		kept[srv.ID] = true
-	}
 	after := proxiedURLs(cfg)
-	for id, ok := range kept {
-		// A server hand-edited to a folder may still have a sign-in file.
-		now, proxied := after[id]
-		was, wasProxied := before[id]
-		switch {
-		case !ok || wasProxied && !proxied:
+	for id, was := range before {
+		// A folder server may have a sign-in file left by a hand edit.
+		switch now, ok := after[id]; {
+		case !ok || was != "" && now == "":
 			stranded = s.auth.SignOut(id) != nil || stranded
-		case wasProxied && vault.Origin(now) != vault.Origin(was):
+		case was != "" && vault.Origin(now) != vault.Origin(was):
 			stranded = s.auth.Moved(id, now) != nil || stranded
 		}
 	}
@@ -379,11 +370,12 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	return stranded, nil
 }
 
-// proxiedURLs is the URL of each server cfg proxies, by ID: the servers that
-// can have a sign-in.
+// proxiedURLs is the URL of each server cfg proxies, by ID, and "" for
+// each folder server.
 func proxiedURLs(cfg *config.Config) map[string]string {
 	urls := map[string]string{}
 	for _, srv := range cfg.Servers {
+		urls[srv.ID] = ""
 		if srv.Dir == "" {
 			urls[srv.ID] = srv.URL
 		}
