@@ -18,6 +18,31 @@ flowchart LR
   W --> O
 ```
 
+## Invariants
+
+Every change keeps these rules. Each one has a check in `CONTRIBUTING.md`.
+
+1. **A sign-in has one state, moved by one table.** Its state changes only
+   along `transitions` in `internal/auth/health.go`. Only a refusal from the
+   token endpoint (an OAuth error such as `invalid_grant`) ends a sign-in. An
+   upstream 401 is transient: renew, then back off.
+2. **The saved file is the truth.** A change reads `config.toml`, applies
+   itself, saves, and only then runs its side effects (sign-outs, checks,
+   reloads), worked out from the file as read and as saved. The running
+   config is never the source.
+3. **Nothing is dropped silently.** Every skip or refusal carries its reason
+   in the data, and `status`, the UI and the CLI show it: skipped skills,
+   a config that doesn't load, a refused change, an ended sign-in.
+4. **Ownership is compared, not guessed.** An entry is CoatCheck's when its
+   URL is `http`, its host is any loopback name, and its port and
+   `/v1/mcp/` path are the daemon's. An edit
+   to an entry CoatCheck owns sets only `type` and `url`.
+5. **The UI changes through mutations.** Every change is a TanStack Query
+   mutation: it cancels status reads in flight and shows its result at once.
+   The poll holds while any change is pending, and the last change to settle
+   reads the status again, which replaces a failed change's guess. There is
+   no hand-written reconciliation.
+
 ## Model
 
 The config file (`$XDG_CONFIG_HOME/coatcheck/config.toml`, by default
@@ -137,9 +162,9 @@ changing a server's profiles never changes what a pasted endpoint reaches.
 Suffixes are unique; a clash when creating an id rolls a new one. Any other
 path under `/v1/mcp/` is not found.
 
-A config in any other shape, such as one from before profiles were tags, is
-refused with one line that names this one. A config that still has `admin`
-is refused with one line that says to remove it: the admin MCP is always on.
+A config in any other shape is refused with one line that names this one. A
+config with an `admin` key is refused with one line that says to remove it:
+the admin MCP is always on.
 
 ## Request path
 
@@ -163,15 +188,13 @@ For a URL server the proxy:
    string passes through byte for byte. Upstream URLs with a query are refused.
 3. Adds the server's access token, refreshing it first if needed. If the
    upstream answers 401 anyway, as after a revoked token, it refreshes once
-   and sends the request again with the same body. Requests that get the same
-   token rejected share that one refresh. After it, a 401 does not refresh
-   again for 30 seconds, whatever other calls answer; the harness gets the
-   401 without its `WWW-Authenticate` challenge. If the upstream rejects the
-   refreshed token before it took it once, the next wait doubles, up to 30
-   minutes, and `status` shows "renewing: server rejected a renewed token"
-   until the upstream takes a token. Only a refreshed token the upstream
-   takes before any call rejects it makes the next wait 30 seconds again. The
-   sign-in stays: a 401 never ends it (see the states below).
+   and resends the same body. Requests rejected with the same token share
+   that refresh. Then no 401 renews until a wait is over, whatever other
+   calls answer: 30 seconds, doubled at each renewal up to 30 minutes, and
+   reset only when the upstream takes a renewed token. Meanwhile the harness
+   gets the 401 without its `WWW-Authenticate` challenge, and `status` shows
+   "renewing: server rejected a renewed token" until a token works. A 401
+   never ends the sign-in (see the states below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -211,10 +234,9 @@ moves start or reset the wait between refreshes after a 401:
 stateDiagram-v2
   working --> unproven: renewed after a 401
   unproven --> working: upstream takes it
-  working --> backingOff: rejected, no refresh token, or token endpoint down
-  unproven --> backingOff: upstream rejects the renewed token
+  working --> backingOff: upstream rejects it, or token endpoint down
+  unproven --> backingOff: upstream rejects it, or token endpoint down
   backingOff --> unproven: renewed after the wait
-  unproven --> unproven: renewed after the wait
   backingOff --> working: upstream takes a token
   working --> ended: refresh refused
   unproven --> ended: refresh refused

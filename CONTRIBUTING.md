@@ -26,6 +26,23 @@ property it tests, not on a setup error or a timeout. Run every command from the
 root. Checks that bind fixed loopback ports must not run at the same time as
 another check using the same ports.
 
+| Check | Run | Doctor |
+|---|---|---|
+| Config validation | `go test -race ./internal/config -count=1` | |
+| Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 140 mutations |
+| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
+| Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
+| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 103 variants |
+| Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 8 variants |
+| Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
+| Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
+| Admin MCP | `go test ./verification/admin -count=1 -v` | |
+| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 27 mutations |
+
+`make test` runs `go vet`, every Go package's tests, and the auth and
+concurrency checks.
+
 ### Config validation
 
 Proves the config refuses what it must and accepts what it should: listen
@@ -106,38 +123,11 @@ mock is not safe for concurrent use, so `run.sh` builds against a copy with a
 mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 `python3 verification/auth/doctor.py` applies 140 source mutations through Go
-overlays (raw query passthrough, origin binding, persistence, a refresh that
-any 4xx or a 4xx without an OAuth error code ends, a daemon that exits during
-a refresh, a refreshed token refused because it could not be saved, a sign-in
-file kept for a server hand-edited to a folder, a browser guard that reads
-keys case-insensitively, a refresh that
-names the server's URL instead of the granted resource, a session saved before
-the sign-in succeeds, no refresh on an upstream 401 or one per request, a
-refused refresh that is asked again or shown as signed in, an upstream 401
-that ends or is saved with the sign-in, renewals that never back off or never
-recover, a wait between renewals that a call that works resets or that only
-holds after a rejected renewal, a sign-in deleted when a change moves its
-server back to its origin or while the Keychain cannot read it,
-a Keychain failure never retried or logged on every call, an upstream
-`Location` relayed to the harness, an empty body sent chunked, a sign-in
-deleted before the change that drops it is saved, a sign-in left behind
-without saying so, a refresh after
-sign-out that writes the file back, a sign-in written in place instead of
-renamed, a sign-in saved after its server changed, a reload or a file at another
-origin that deletes a sign-in, a missing config read as empty by the watcher
-or by a change, a CLI that finds the daemon through the config, a CLI that
-follows a stopped daemon's file or reaches another state's daemon, a daemon
-file left with an address, problems printed to stdout, a second daemon on one
-state, a CLI call that never times out, a `listen` edit that
-status does not show, a skills folder written as typed or rewritten when
-saved again, an unchecked server icon, a save that replaces a symlink to nothing, no file written on
-first run, a watcher that
-resolves a relative link from the link's path instead of its real folder, does
-not poll, misses a save renamed over the config, a link pointed at another file or the
-return of a symlink target, a sign-out
-that rewrites the config, saving the running listen address instead of the
-file's, cached status, refresh errors, routing by name, links to missing
-servers, the registration metadata and more); each must fail its named test.
+overlays, each of which must fail the test it names in `doctor.py`. They cover
+the proxy (query passthrough, origin binding, redirects, empty bodies), the
+sign-in states (what ends a sign-in, renewal and its wait), persistence (what
+deletes or rewrites a session file, and when), the config watcher and writes,
+how the CLI finds its daemon, skills folders and the registration metadata.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
 with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
 
@@ -173,7 +163,7 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` keeps the file on sign-out, lets a refresh
+verification/concurrency/doctor.py` applies 14 mutations. It keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
@@ -259,9 +249,9 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 95 broken
-variants from `git archive HEAD` and requires each to fail on its own property. It
-runs five at a time on ports 17991–17995 (about twenty minutes).
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 102 broken
+variants from `git archive HEAD` and requires each to fail on its own property,
+while the product passes. It runs five at a time on ports 17991–17995 (about twenty minutes).
 
 ### Motion
 
