@@ -168,8 +168,10 @@ export const api = {
 }
 
 /** The mcpServers JSON that `coatcheck export` prints, for these servers. */
+const natural = new Intl.Collator('und', { numeric: true })
+
 export function mcpJSON(servers: Server[]) {
-  const entries = [...servers].sort((a, b) => (a.name < b.name ? -1 : 1)).map((s) => [s.name, { type: 'http', url: s.endpoint }])
+  const entries = [...servers].sort((a, b) => natural.compare(a.name, b.name)).map((s) => [s.name, { type: 'http', url: s.endpoint }])
   return JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2) + '\n'
 }
 
@@ -243,12 +245,11 @@ export function serverProblem(message: string): { field: 'name' | 'address'; mes
   return { field: /\bnames?\b/.test(reason) ? 'name' : 'address', message: reason }
 }
 
-/** One sentence for any failure; the daemon's own words only when it refused the request. */
+/** One sentence for any failure, with the daemon's reason when it gave one. */
 export function describe(e: unknown, action: string) {
-  if (e instanceof ApiError && e.kind === 'offline')
-    return `Couldn't ${action}: CoatCheck isn't running. Start it with \`coatcheck serve\`.`
-  if (e instanceof ApiError && e.kind === 'refused') return `Couldn't ${action}: ${e.message}`
-  if (e instanceof ApiError && /^no (server|profile) "/.test(e.message)) return `Couldn't ${action}: it no longer exists.`
+  if (!(e instanceof ApiError) || e.kind === 'shape') return `Couldn't ${action}.`
+  if (e.kind === 'offline') return `Couldn't ${action}: CoatCheck isn't running. Start it with \`coatcheck serve\`.`
   if (e instanceof SignInFailed) return `Couldn't ${action}: ${e.why.cause}.`
-  return `Couldn't ${action}.`
+  if (/^no (server|profile) "/.test(e.message)) return `Couldn't ${action}: it no longer exists.`
+  return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`
 }

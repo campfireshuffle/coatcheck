@@ -112,6 +112,8 @@ await check('profile', 'create, rename and delete by ID', async () => {
 await check('export', 'MCP JSON as coatcheck export prints it', () =>
   assert.equal(mcpJSON([{ ...skills, endpoint: 'http://e/s' }, { ...alpha, endpoint: 'http://e/a' }]),
     '{\n  "mcpServers": {\n    "alpha": {\n      "type": "http",\n      "url": "http://e/a"\n    },\n    "skills": {\n      "type": "http",\n      "url": "http://e/s"\n    }\n  }\n}\n'))
+await check('export', 'MCP JSON sorts numbers by value, as status does', () =>
+  assert.deepEqual(Object.keys(JSON.parse(mcpJSON(['svc-10', 'svc-2'].map((name) => ({ ...alpha, name })))).mcpServers), ['svc-2', 'svc-10']))
 await check('remove', 'removing a row removes the server', async () => {
   await api.removeServer('sid-alpha')
   assert.deepEqual(sent(), ['remove_server', { server: 'sid-alpha' }])
@@ -177,6 +179,13 @@ await check('profile-error', 'preserve the tool validation error', async () => {
       return true
     }))
 })
+await check('tool-error', 'a refused change keeps the daemon\'s reason', async () => {
+  await failing({ content: [{ type: 'text', text: 'save config.toml: permission denied' }] }, () =>
+    assert.rejects(api.setServer('sid-alpha', { profiles: [] }), (error) => {
+      assert.equal(describe(error, 'change the profiles of alpha'), "Couldn't change the profiles of alpha: save config.toml: permission denied")
+      return true
+    }))
+})
 await check('gone', 'a target that no longer exists says so', async () => {
   await failing({ content: [{ type: 'text', text: 'no server "sid-alpha"' }] }, () =>
     assert.rejects(api.removeServer('sid-alpha'), (error) => {
@@ -235,4 +244,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, gone, refused, server-empty, server-error, source)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source)')
