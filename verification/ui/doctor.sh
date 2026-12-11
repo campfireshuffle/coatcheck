@@ -20,7 +20,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
-    emoji-focus server-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
+    emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
@@ -278,6 +278,9 @@ elif case == 'server-error':
     # Every refusal reads as a bad URL.
     mutate('ServerDialog.tsx', 'setProblem(refused ? serverProblem(e.message)', "setProblem(refused ? { field: 'address', message: `Couldn't ${verb}. Check the URL.` }")
     mutate('ServerDialog.tsx', 'planServer, serverProblem,', 'planServer,')
+elif case == 'tool-error':
+    # A refused change drops the daemon's reason.
+    mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
 elif case == 'server-empty':
     mutate('api.ts', "    if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }\n", '')
 elif case == 'edit-focus':
@@ -463,7 +466,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
     [[ $case_name != emoji-cold ]] || property=emoji-focus
-    case $case_name in emoji-focus|emoji-preload|server-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source)
+    case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
