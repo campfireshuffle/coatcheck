@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -13,6 +12,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/segmentio/encoding/json"
 )
 
 // BrowserHeader must be on every tool call that carries an Origin. A page
@@ -86,11 +86,15 @@ func (s *Server) adminMCP() http.Handler {
 }
 
 // callsTool reports a body that may call a tool: a tools/call, a batch, or
-// anything that is not one JSON-RPC message.
+// anything that is not one JSON-RPC message. It decodes as the SDK does,
+// with case-sensitive keys, so "METHOD" never hides a "method".
 func callsTool(body []byte) bool {
-	var msg struct{ Method string }
+	var msg struct {
+		Method string `json:"method"`
+	}
 	body = bytes.TrimSpace(body)
-	return len(body) > 0 && (body[0] == '[' || json.Unmarshal(body, &msg) != nil || msg.Method == "tools/call")
+	rest, err := json.Parse(body, &msg, json.DontMatchCaseInsensitiveStructFields)
+	return len(body) > 0 && (body[0] == '[' || err != nil || len(bytes.TrimSpace(rest)) > 0 || msg.Method == "tools/call")
 }
 
 // tool adds a tool whose input In validates before run and whose

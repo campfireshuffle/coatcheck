@@ -113,6 +113,8 @@ func TestRequestGuards(t *testing.T) {
 		`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}]`:              403,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}`: 403,
 		`not json`: 403,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","METHOD":"ping","params":{"name":"status","arguments":{}}}`: 403,
+		`{"jsonrpc":"2.0","id":1,"method":"ping"} {"jsonrpc":"2.0","id":2,"method":"tools/call"}`:                  403,
 	} {
 		r := httptest.NewRequest("POST", "http://"+config.DefaultListen+"/v1/admin/mcp", strings.NewReader(body))
 		r.Header.Set("Origin", "http://"+config.DefaultListen)
