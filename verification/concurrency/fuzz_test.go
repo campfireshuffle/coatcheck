@@ -636,8 +636,8 @@ func (h *harness) upstream401(i int) {
 			h.fail("%s answered %d, challenge %q, while the upstream rejects it", srv.Name, w.Code, w.Header().Get("WWW-Authenticate"))
 		}
 		for _, st := range h.status().Servers {
-			if st.ID == srv.ID && st.SignedIn {
-				h.fail("status shows %s signed in while the upstream rejects it", srv.Name)
+			if st.ID == srv.ID && (!st.SignedIn || st.SignInError == nil || st.SignInError.Cause != "renewing") {
+				h.fail("status shows %s as %v %+v while the upstream rejects it, want renewing", srv.Name, st.SignedIn, st.SignInError)
 			}
 		}
 	}
@@ -720,6 +720,9 @@ type statusServer struct {
 	Profiles    []string `json:"profiles"`
 	SignedIn    bool     `json:"signedIn"`
 	Unavailable string   `json:"unavailable"`
+	SignInError *struct {
+		Cause string `json:"cause"`
+	} `json:"signInError"`
 }
 
 func (h *harness) status() Status {
