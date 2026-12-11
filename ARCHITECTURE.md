@@ -108,7 +108,7 @@ and where it writes the address it listens on.
 `serve` locks `daemon` before it reads or binds anything, so a second `serve`
 on the same state refuses and names the running daemon's address. Once it
 listens, it writes that address into the file, and empties it when it stops.
-On SIGINT or SIGTERM it stops accepting requests, then waits up to 35
+On SIGINT or SIGTERM it stops accepting requests, then waits up to 15
 seconds for refreshes in flight to save their tokens, since the
 authorization server may already have retired the old refresh token, and
 then exits.

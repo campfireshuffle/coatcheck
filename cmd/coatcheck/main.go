@@ -177,9 +177,10 @@ func serve(ctx context.Context) error {
 	return srv.Close(saving)
 }
 
-// closeWait bounds how long a stopping daemon waits for refreshes in flight,
-// each bounded by the token client's 30-second timeout.
-var closeWait = 35 * time.Second
+// closeWait bounds how long a stopping daemon waits for refreshes in flight.
+// launchd kills a service 20 seconds after asking it to stop, so the wait
+// ends well before that.
+var closeWait = 15 * time.Second
 
 // lock opens the daemon file and locks it for as long as this process runs,
 // so only one daemon uses a state. The running one's address is in the file.
