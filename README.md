@@ -58,7 +58,9 @@ The daemon gives the entries; the CLI writes the file.
 
 `--file` adds and updates CoatCheck's servers, removes ones you deleted or
 left out with `-p`, and keeps everything else. An update sets only `type` and
-`url`, so settings you add to an entry stay. An entry of yours with the same
+`url`, so settings you add to an entry stay. A renamed server keeps its
+entry and its settings (`renamed one → uno`), and an entry you named yourself
+for a CoatCheck endpoint stays under your name. An entry of yours with the same
 name as one of CoatCheck's is replaced and reported as
 `replaced NAME (not CoatCheck's)`. `--dry-run` shows the change first;
 `--overwrite` makes the file only CoatCheck's servers.

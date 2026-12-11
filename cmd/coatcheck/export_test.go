@@ -150,7 +150,7 @@ func TestExportUpsert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "replaced linear (not CoatCheck's)\nremoved gone\nadded alpha\n" {
+	if out != "replaced linear (not CoatCheck's)\nrenamed gone → alpha\n" {
 		t.Errorf("output:\n%s", out)
 	}
 	raw, _ := os.ReadFile(file)
@@ -178,7 +178,7 @@ func TestExportUpsert(t *testing.T) {
 	if out, err := runExport(t, "-f", file, "-p", "work", "-p", "home"); err != nil || out != "no changes\n" {
 		t.Errorf("repeat = %v %q", err, out)
 	}
-	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "removed notion\nremoved alpha\n" {
+	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "removed alpha\nremoved notion\n" {
 		t.Errorf("filtered = %v %q", err, out)
 	}
 	if servers, _ := parsed(t, file); len(servers) != 4 || servers["local"] == nil || servers["linear"] == nil || servers["boundary"] == nil {
@@ -438,7 +438,7 @@ func TestExportOnLocalhost(t *testing.T) {
 		t.Errorf("after remove = %q", out)
 	}
 	mustCLI(t, "server", "edit", "--server", "one", "--name", "uno")
-	if out := mustCLI(t, "export", "-f", file); out != "removed one\nadded uno\n" {
+	if out := mustCLI(t, "export", "-f", file); out != "renamed one → uno\n" {
 		t.Errorf("after rename = %q", out)
 	}
 	if servers, _ := parsed(t, file); len(servers) != 1 || servers["uno"] == nil {
@@ -453,5 +453,83 @@ func TestExportOnLocalhost(t *testing.T) {
 	}}`, 0o600)
 	if out := mustCLI(t, "export", "-f", file); out != "removed upper\nremoved ipv6\nremoved loop\nadded uno\n" {
 		t.Errorf("loopback names = %q", out)
+	}
+}
+
+// Every write ends the file in one newline, whatever it ended in before.
+func TestExportEndsInOneNewline(t *testing.T) {
+	exportConfig(t)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	writeJSON(t, file, "{\"mcpServers\": {}}\n\n \n", 0o600)
+	for _, profile := range []string{"work", "home"} {
+		mustCLI(t, "export", "-f", file, "-p", profile)
+		if raw, _ := os.ReadFile(file); !strings.HasSuffix(string(raw), "}\n") || strings.HasSuffix(string(raw), "\n\n") {
+			t.Fatalf("after -p %s the file ends %q", profile, raw[max(0, len(raw)-6):])
+		}
+	}
+}
+
+// A renamed server keeps its entry, and the entry keeps the user's settings.
+func TestExportFollowsRename(t *testing.T) {
+	cfg := exportConfig(t)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	writeJSON(t, file, `{"mcpServers": {"local": {"command": "x"}, "solo": {"type": "http", "url": "`+cfg.Endpoint(cfg.Server("solo"))+`", "alwaysAllow": ["read"]}, "zz": {"command": "y"}}}`, 0o600)
+	mustCLI(t, "server", "edit", "--server", "solo", "--name", "uno")
+	out := mustCLI(t, "export", "-f", file)
+	if out != "renamed solo → uno\nadded alpha\nadded linear\nadded notion\n" {
+		t.Fatalf("export = %q", out)
+	}
+	raw, _ := os.ReadFile(file)
+	if strings.Index(string(raw), `"local"`) > strings.Index(string(raw), `"uno"`) || strings.Index(string(raw), `"uno"`) > strings.Index(string(raw), `"zz"`) {
+		t.Errorf("the renamed entry moved:\n%s", raw)
+	}
+	servers, _ := parsed(t, file)
+	var uno struct {
+		URL         string   `json:"url"`
+		AlwaysAllow []string `json:"alwaysAllow"`
+	}
+	json.Unmarshal(servers["uno"], &uno)
+	if servers["solo"] != nil || len(uno.AlwaysAllow) != 1 || !strings.Contains(uno.URL, "/uno-") {
+		t.Errorf("file:\n%s", raw)
+	}
+	if out := mustCLI(t, "export", "-f", file); out != "no changes\n" {
+		t.Errorf("repeat = %q", out)
+	}
+}
+
+// A name the user gave a CoatCheck endpoint stays while its server is exported.
+func TestExportKeepsAliases(t *testing.T) {
+	cfg := exportConfig(t)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	writeJSON(t, file, `{"mcpServers": {"my-linear": {"type": "http", "url": "`+cfg.Endpoint(cfg.Server("linear"))+`", "headers": {"X": "1"}}}}`, 0o600)
+	if out := mustCLI(t, "export", "-f", file, "-p", "work"); out != "no changes\n" {
+		t.Fatalf("export = %q", out)
+	}
+	mustCLI(t, "server", "edit", "--server", "linear", "--name", "lin")
+	if out := mustCLI(t, "export", "-f", file, "-p", "work"); out != "updated my-linear\n" {
+		t.Fatalf("after rename = %q", out)
+	}
+	servers, _ := parsed(t, file)
+	if len(servers) != 1 || !strings.Contains(string(servers["my-linear"]), `"headers"`) || !strings.Contains(string(servers["my-linear"]), "/lin-") {
+		t.Errorf("servers: %v", servers)
+	}
+	mustCLI(t, "server", "remove", "--server", "lin")
+	if out := mustCLI(t, "export", "-f", file, "-p", "work"); out != "removed my-linear\n" {
+		t.Errorf("after remove = %q", out)
+	}
+}
+
+// Keys sort as status sorts names, numbers by value.
+func TestExportNaturalOrder(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	for _, name := range []string{"svc-10", "svc-2", "svc-1"} {
+		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	daemon(t, cfg)
+	out := mustCLI(t, "export")
+	if a, b, c := strings.Index(out, `"svc-1"`), strings.Index(out, `"svc-2"`), strings.Index(out, `"svc-10"`); a > b || b > c {
+		t.Errorf("order:\n%s", out)
 	}
 }
