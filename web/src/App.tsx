@@ -212,6 +212,7 @@ function Workspace({ status }: { status: Status }) {
           {status.configError && <ConfigError message={status.configError} />}
           <GridBoundary>
             <Grid
+              list={shown}
               servers={listed}
               profiles={profiles}
               empty={shown === 'all' ? 'No servers' : 'No servers here'}

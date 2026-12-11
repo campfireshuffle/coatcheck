@@ -14,7 +14,7 @@ start=$SECONDS
 expect() {
   case $1 in
     height) echo 'property add row' ;;
-    rerender) echo 'rows-replaced select' ;;
+    glide) echo 'row-motion select' ;;
     status-shift) echo 'row-motion sign-in state' ;;
     filter) echo 'property add row' ;;
     slow-colour) echo 'colour-duration remove and undo' ;;
@@ -23,7 +23,7 @@ expect() {
     bar-height) echo 'property select rows' ;;
   esac
 }
-cases=(fixed height rerender status-shift filter slow-colour theme-fade load-jank bar-height)
+cases=(fixed height glide status-shift filter slow-colour theme-fade load-jank bar-height)
 for case_name in "${cases[@]}"; do
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD web | tar -x -C "$scratch/$case_name"
@@ -41,9 +41,9 @@ if case == 'height':
     # Rows grow open instead of fading in.
     mutate('Grid.tsx', "animate={{ opacity: drag.isDragging ? 0.4 : 1 }}", "animate={{ opacity: drag.isDragging ? 0.4 : 1, height: drag.isDragging ? 40 : 56 }}")
     mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, height: 0 } : false")
-elif case == 'rerender':
-    # A new selection builds a new list, so no row can glide to its new place.
-    mutate('App.tsx', '<Grid\n              servers={listed}', '<Grid\n              key={shown}\n              servers={listed}')
+elif case == 'glide':
+    # Choosing another sidebar item keeps the rows both lists share, and they glide across the new ones.
+    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals>')
 elif case == 'status-shift':
     # A ready row's status is taller than a Sign in button, so signing in pushes the rows below.
     mutate('shared.tsx', 'inline-flex h-10 max-w-full', 'inline-flex h-16 max-w-full')

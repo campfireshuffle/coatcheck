@@ -50,8 +50,9 @@ import { copyMCP, copyText, CopyButton, Locked, shownOf, StatusCell, useFocusAft
 import { defer, duplicate, isSigningOut, named, setProfiles, usePending } from '@/store'
 
 /**
- * Rows glide to a new place and fade in, with App's MotionConfig transition. A leaving row goes
- * in the same frame the rest start moving, so nothing waits for it.
+ * Within one list, rows glide to a new place and fade in, with App's MotionConfig transition. A leaving
+ * row goes in the same frame the rest start moving, so nothing waits for it. Another list replaces
+ * this one at once: no row glides across the rows of the other.
  */
 const MotionRow = motion.create(TableRow)
 const rowMotion = { layout: 'position' } as const
@@ -134,12 +135,15 @@ const cellClass: Record<string, string> = {
 
 /** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
 export function Grid({
+  list,
   servers,
   profiles,
   empty,
   selection,
   onSelectionChange,
 }: {
+  /** Which list the servers are; a new one mounts new rows. */
+  list: string
   servers: Server[]
   profiles: Profile[]
   empty: ReactNode
@@ -186,7 +190,7 @@ export function Grid({
           </TableRow>
         </TableHeader>
         <TableBody>
-          <Arrivals>
+          <Arrivals key={list}>
             {rows.map((row) => (
               <Leaf key={row.id} row={row} Flex={table.FlexRender} />
             ))}
