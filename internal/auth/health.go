@@ -67,13 +67,27 @@ type health struct {
 	why   *Error
 }
 
-// signedIn reports whether status shows the sign-in as working.
-func (h health) signedIn() bool { return h.phase == working || h.phase == unproven }
+// shown is how status shows the sign-in: signed in until it ends, and
+// while backing off, renewing and why.
+func (h health) shown() (signedIn bool, why *Error) {
+	switch {
+	case h.phase == ended:
+		return false, h.why
+	case h.phase == backingOff && h.why != nil:
+		return true, &Error{Cause: "renewing", Detail: h.why.Line()}
+	case h.phase == backingOff:
+		return true, &Error{Cause: "renewing"}
+	}
+	return true, nil
+}
 
 // firstWait and lastWait bound the wait between renewals.
 var firstWait, lastWait = 30 * time.Second, 30 * time.Minute
 
-var rejectedRenewed = &Error{Cause: "server rejected a renewed token"}
+var (
+	rejectedRenewed = &Error{Cause: "server rejected a renewed token"}
+	rejectedLast    = &Error{Cause: "server rejected the token", Detail: "no refresh token"}
+)
 
 // on moves the sign-in on e. An ended sign-in is saved as ended, so a
 // restart keeps it; nothing else is saved. The caller holds s.mu.

@@ -1,11 +1,16 @@
 package proxy_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +34,10 @@ type provider struct {
 	expiresIn int // 0: no expires_in
 	refuse    bool
 	down      bool // the token endpoint answers 503
+	// answers are the token endpoint's next answers, each status and body.
+	answers []answer
+	// hold, when set, keeps each refresh until it is closed.
+	hold chan struct{}
 
 	mu        sync.Mutex
 	seq       int
@@ -59,11 +68,31 @@ func newProvider(t *testing.T, expiresIn int, mcp http.HandlerFunc) *provider {
 	return p
 }
 
+type answer struct {
+	status      int
+	contentType string
+	body        string
+}
+
 func (p *provider) token(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	hold := p.hold
 	p.refreshes++
+	p.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.answers) > 0 {
+		a := p.answers[0]
+		p.answers = p.answers[1:]
+		w.Header().Set("Content-Type", a.contentType)
+		w.WriteHeader(a.status)
+		fmt.Fprint(w, a.body)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	rt := r.PostForm.Get("refresh_token")
 	if p.down {
@@ -99,6 +128,7 @@ type signedIn struct {
 	endpoint string
 	auth     *auth.Manager
 	store    *vault.Store
+	dir      string // the store's
 	id       string
 	log      *activity.Log
 }
@@ -111,7 +141,8 @@ func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 		t.Fatal(err)
 	}
 	srv := cfg.Server("work")
-	store := vault.NewStore(t.TempDir())
+	dir := t.TempDir()
+	store := vault.NewStore(dir)
 	session := vault.NewSession(&oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: p.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}, tok)
 	session.ResourceOrigin = vault.Origin(p.URL)
 	if err := store.Save(srv.ID, session); err != nil {
@@ -122,7 +153,7 @@ func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 	log := activity.NewLog(100)
 	mux := http.NewServeMux()
 	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m, Log: log, Now: time.Now})
-	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, store, srv.ID, log}
+	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, store, dir, srv.ID, log}
 }
 
 func (s *signedIn) call(body, query string) *httptest.ResponseRecorder {
@@ -290,7 +321,7 @@ func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
 	m.Configure(map[string]string{s.id: p.URL + "/mcp"})
 	mux := http.NewServeMux()
 	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m, Log: s.log, Now: time.Now})
-	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), m, s.store, s.id, s.log}
+	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), m, s.store, s.dir, s.id, s.log}
 }
 
 // ended checks that calls get 503 with why the sign-in ended, as status
@@ -364,7 +395,7 @@ func TestRejectedRenewedTokenIsBackedOff(t *testing.T) {
 	if n := p.refreshed(); n != 1 {
 		t.Fatalf("%d refreshes, want 1", n)
 	}
-	if signedIn, why, err := s.auth.State(s.id); signedIn || err != nil || why == nil || why.Cause != "server rejected a renewed token" {
+	if signedIn, why, err := s.auth.State(s.id); !signedIn || err != nil || why == nil || why.Line() != "renewing: server rejected a renewed token" {
 		t.Fatalf("State = %v %#v %v", signedIn, why, err)
 	}
 	if saved, _ := s.store.Load(s.id); saved == nil || saved.Refused != nil || saved.Token.RefreshToken != "refresh-1" {
@@ -414,7 +445,7 @@ func TestFailedRenewalBacksOff(t *testing.T) {
 			t.Fatalf("call %d = %d %s, want %d", i, w.Code, w.Body, want)
 		}
 	}
-	if signedIn, why, _ := s.auth.State(s.id); signedIn || why == nil || why.Cause != "sign-in renewal failed" {
+	if signedIn, why, _ := s.auth.State(s.id); !signedIn || why == nil || !strings.HasPrefix(why.Line(), "renewing: sign-in renewal failed") {
 		t.Fatalf("State = %v %#v", signedIn, why)
 	}
 	if n := p.refreshed(); n != 1 {
@@ -540,4 +571,147 @@ func TestRefusalSurvivesRestart(t *testing.T) {
 	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
 	s.call(`{}`, "")
 	ended(t, p, s, "sign-in expired", "invalid_grant")
+}
+
+// Only an OAuth error response refuses a refresh. Any other answer, as a
+// proxy's 403 page or a 404 during a deploy, is retried, and the sign-in
+// stays, also after a restart.
+func TestOnlyOAuthErrorsEndASignIn(t *testing.T) {
+	page := "<html>Forbidden</html>"
+	for _, tc := range []struct {
+		name string
+		answer
+		ends string // the refusal's detail, or "" if it is retried
+	}{
+		{"403 page", answer{403, "text/html", page}, ""},
+		{"404 page", answer{404, "text/html", page}, ""},
+		{"400 page", answer{400, "text/html", page}, ""},
+		{"403 with a code", answer{403, "application/json", `{"error":"invalid_grant"}`}, ""},
+		{"400 temporarily_unavailable", answer{400, "application/json", `{"error":"temporarily_unavailable"}`}, ""},
+		{"400 invalid_grant", answer{400, "application/json", `{"error":"invalid_grant"}`}, "invalid_grant"},
+		{"401 invalid_client", answer{401, "application/json", `{"error":"invalid_client"}`}, "invalid_client"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProvider(t, 3600, echo)
+			p.answers = []answer{tc.answer}
+			s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+			if tc.ends != "" {
+				if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable {
+					t.Fatalf("refused call = %d %s", w.Code, w.Body)
+				}
+				ended(t, p, s, "sign-in expired", tc.ends)
+				return
+			}
+			if w := s.call(`{}`, ""); w.Code != 502 {
+				t.Fatalf("call = %d %s", w.Code, w.Body)
+			}
+			if signedIn, why, _ := s.auth.State(s.id); !signedIn || why == nil || !strings.HasPrefix(why.Line(), "renewing: ") {
+				t.Fatalf("State = %v %#v", signedIn, why)
+			}
+			if w := s.call(`{}`, ""); w.Code != 200 {
+				t.Fatalf("call after the endpoint recovered = %d %s", w.Code, w.Body)
+			}
+			again := s.restart(t, p)
+			if w := again.call(`{}`, ""); w.Code != 200 {
+				t.Fatalf("call after a restart = %d %s", w.Code, w.Body)
+			}
+			if signedIn, why, _ := again.auth.State(s.id); !signedIn || why != nil {
+				t.Fatalf("State after a restart = %v %#v", signedIn, why)
+			}
+		})
+	}
+}
+
+// A daemon that stops during a refresh waits for its answer and saves the
+// new refresh token, which the old one was traded for. Calls after the stop
+// start no refresh.
+func TestCloseSavesARefreshInFlight(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	p.hold = make(chan struct{})
+	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	called := make(chan int)
+	go func() { called <- s.call(`{}`, "").Code }()
+	for p.refreshed() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	closed := make(chan error)
+	go func() { closed <- s.auth.Close(context.Background()) }()
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned before the refresh was answered: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(p.hold)
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	<-called
+	if saved, _ := s.store.Load(s.id); saved == nil || saved.Token.RefreshToken != "refresh-1" {
+		t.Fatalf("saved %+v", saved)
+	}
+	if w := s.restart(t, p).call(`{}`, ""); w.Code != 200 {
+		t.Fatalf("call after a restart = %d %s", w.Code, w.Body)
+	}
+}
+
+// Close gives up on a refresh that is never answered once its context ends.
+func TestCloseIsBounded(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	p.hold = make(chan struct{})
+	t.Cleanup(func() { close(p.hold) })
+	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	go s.call(`{}`, "")
+	for p.refreshed() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.auth.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Close = %v", err)
+	}
+}
+
+// A refreshed token that cannot be saved is still used, and saved on the
+// next call once the store works again. Status says it is not saved.
+func TestUnsavedTokenIsUsed(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	dir := s.dir
+	os.Chmod(dir, 0o500)
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if w := s.call(`{}`, ""); w.Code != 200 {
+		t.Fatalf("call = %d %s", w.Code, w.Body)
+	}
+	if signedIn, why, err := s.auth.State(s.id); !signedIn || err != nil || why == nil || why.Cause != "could not save the sign-in" {
+		t.Fatalf("State = %v %#v %v", signedIn, why, err)
+	}
+	os.Chmod(dir, 0o700)
+	if w := s.call(`{}`, ""); w.Code != 200 {
+		t.Fatalf("call = %d %s", w.Code, w.Body)
+	}
+	if signedIn, why, _ := s.auth.State(s.id); !signedIn || why != nil {
+		t.Fatalf("State after the save = %v %#v", signedIn, why)
+	}
+	if saved, _ := s.store.Load(s.id); saved == nil || saved.Token.RefreshToken != "refresh-1" {
+		t.Fatalf("saved %+v", saved)
+	}
+}
+
+// A failed refresh is logged once, by the server's name, with the refusal's
+// code but not the authorization server's own text.
+func TestRefreshFailureIsLoggedByName(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	p := newProvider(t, 3600, echo)
+	p.answers = []answer{{400, "application/json", `{"error":"invalid_grant","error_description":"private-provider-text"}`}}
+	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	for range 3 {
+		s.call(`{}`, "")
+	}
+	got := logged.String()
+	if strings.Count(got, "refresh failed") != 1 || !strings.Contains(got, "server=work") || !strings.Contains(got, "invalid_grant") || strings.Contains(got, "private-provider-text") {
+		t.Fatalf("log: %s", got)
+	}
 }

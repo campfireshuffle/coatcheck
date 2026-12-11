@@ -148,7 +148,7 @@ removals, servers dropped from the file by hand, restarts that sign in again,
 leave a file no server has or cannot read the Keychain, proxy requests that
 refresh tokens, and upstream 401s: a revoked token, which must be renewed and
 answered, and an upstream that rejects the renewed token too, which must
-answer 401 and show the server not signed in until a token works, never
+answer 401 and show the server signed in and "renewing" until a token works, never
 ending the sign-in, then many calls at once of which the upstream rejects
 some. The token server counts refreshes of tokens that had not expired:
 two within 30 seconds of each other, since the daemon started, fail. Every

@@ -303,7 +303,8 @@ func (s *Server) signOut(in ServerInput) (Result, error) {
 		return Result{}, fmt.Errorf("no server %q", in.Server)
 	}
 	if srv.Dir != "" {
-		return Result{"no sign-in needed"}, nil
+		// A server hand-edited to a folder may still have a sign-in file.
+		return Result{"no sign-in needed"}, s.auth.SignOut(srv.ID)
 	}
 	s.fail(srv.ID, srv.URL, nil)
 	s.signInsMu.Lock()

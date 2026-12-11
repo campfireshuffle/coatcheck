@@ -220,7 +220,7 @@ func TestRefusedRefreshNeedsSignIn(t *testing.T) {
 	if saved, _ := m.store.Load(serverID); saved == nil {
 		t.Fatal("the refused sign-in's file is gone")
 	}
-	if strings.Contains(logged.String(), "private-provider-secret") || !strings.Contains(logged.String(), "invalid_target") {
+	if strings.Contains(logged.String(), "private-provider-secret") {
 		t.Fatalf("log: %s", logged.String())
 	}
 	if err := signInAgain(m, s); err != nil {

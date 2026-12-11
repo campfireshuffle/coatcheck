@@ -83,7 +83,7 @@ func TestTokenSourceRejectsStaleOrigin(t *testing.T) {
 	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
 	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "bound", Expiry: time.Now().Add(time.Hour)})
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	if signedIn, _, err := m.State(serverID); err != nil || !signedIn {
+	if signedIn, why, err := m.State(serverID); err != nil || !signedIn || why != nil {
 		t.Fatalf("the stored session was not read: %v %v", signedIn, err)
 	}
 	for _, rawURL := range []string{"https://other.example/mcp", "not a URL"} {
@@ -138,7 +138,7 @@ func TestDamagedSessionNeedsSignIn(t *testing.T) {
 	}
 }
 
-func TestSaveFailureRetriesBeforeUse(t *testing.T) {
+func TestUnsavedTokenIsSavedLater(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
@@ -157,18 +157,18 @@ func TestSaveFailureRetriesBeforeUse(t *testing.T) {
 	}
 	os.Chmod(dir, 0o500)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	if tok, err := src.Token(); err == nil || tok != nil {
-		t.Fatalf("token used despite failed save: %v %v", tok, err)
+	if tok, err := src.Token(); err != nil || tok.AccessToken != "new" {
+		t.Fatalf("refreshed token not used after a failed save: %v %v", tok, err)
 	}
-	if _, _, err := m.State(serverID); err == nil {
-		t.Fatal("failed credential write not exposed in status")
+	if signedIn, why, err := m.State(serverID); !signedIn || err != nil || why == nil || why.Cause != "could not save the sign-in" {
+		t.Fatalf("failed save not shown in status: %v %#v %v", signedIn, why, err)
 	}
 	os.Chmod(dir, 0o700)
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
 	if _, err := src.Token(); err != nil {
 		t.Fatal(err)
 	}
-	if signedIn, _, err := m.State(serverID); err != nil || !signedIn {
+	if signedIn, why, err := m.State(serverID); err != nil || !signedIn || why != nil {
 		t.Fatalf("successful retry did not restore status: %v %v", signedIn, err)
 	}
 	saved, err := store.Load(serverID)
@@ -309,7 +309,7 @@ func TestRenewalBacksOff(t *testing.T) {
 	over()
 	renew(nil)
 	src.Reject(tok)
-	if signedIn, why, _ := m.State(serverID); signedIn || why == nil || refreshes != 3 || s.wait != 2*firstWait {
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != "renewing: server rejected a renewed token" || refreshes != 3 || s.wait != 2*firstWait {
 		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
 	}
 	over()

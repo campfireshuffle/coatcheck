@@ -91,7 +91,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Body, _ = pr.Out.GetBody()
 			pr.Out.ContentLength = int64(len(body))
 		},
-		Transport: redirects(&tokenTransport{proxy: p, server: srv.ID, origin: upstream.Scheme + "://" + upstream.Host}, upstream),
+		Transport: redirects(&tokenTransport{proxy: p, server: srv.ID, name: srv.Name, origin: upstream.Scheme + "://" + upstream.Host}, upstream),
 		ModifyResponse: func(resp *http.Response) error {
 			if err := rebase(resp); err != nil {
 				resp.Body.Close()
@@ -108,7 +108,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ev.Error = "sign-in needed"
 				advice := "sign in first"
 				if ended := (*auth.Ended)(nil); errors.As(err, &ended) {
-					advice = ended.Why.Line() + "; sign in again"
+					advice = ended.Why.Line()
 				}
 				http.Error(w, fmt.Sprintf("coatcheck: %s: coatcheck sign-in --server %s", advice, srv.Name), http.StatusServiceUnavailable)
 				return
@@ -177,6 +177,7 @@ func rebase(resp *http.Response) error {
 type tokenTransport struct {
 	proxy  *Proxy
 	server string
+	name   string
 	origin string
 }
 
@@ -198,7 +199,7 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	tok, err := src.Token()
 	if err != nil {
-		return nil, refreshFailed(err)
+		return nil, t.refreshFailed(err)
 	}
 	resp, err := t.send(signed(req, tok))
 	if err != nil {
@@ -216,7 +217,7 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp.Body.Close()
 	if err != nil {
-		return nil, refreshFailed(err)
+		return nil, t.refreshFailed(err)
 	}
 	again := req.Clone(req.Context())
 	if req.GetBody != nil {
@@ -254,7 +255,8 @@ func signed(req *http.Request, tok *oauth2.Token) *http.Request {
 	return req
 }
 
-func refreshFailed(err error) error {
+func (t *tokenTransport) refreshFailed(err error) error {
+	slog.Warn("refresh failed", "server", t.name, "detail", auth.RefreshDetail(err))
 	if errors.Is(err, auth.ErrSignedOut) {
 		return err
 	}

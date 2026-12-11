@@ -97,6 +97,30 @@ func TestSignOutAndRemoveDeleteTheFile(t *testing.T) {
 	}
 }
 
+// A server hand-edited from a URL to a folder loses its sign-in file on
+// sign_out and remove_server.
+func TestHandEditedFolderLosesTheSignIn(t *testing.T) {
+	for _, tool := range []string{"sign_out", "remove_server"} {
+		t.Run(tool, func(t *testing.T) {
+			keyring.MockInit()
+			_, path := credentialConfig(t, "https://example.com/mcp")
+			credentialSession(t, path, "https://example.com", "", time.Now().Add(time.Hour))
+			body := "[[servers]]\nid = '" + workSrvID + "'\nname = 'work'\ndir = '" + t.TempDir() + "'\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustTool(t, New(path, cfg, nil).Handler(), tool, `{"server":"work"}`)
+			if signedIn(t, path, workSrvID) {
+				t.Fatal("the file is kept")
+			}
+		})
+	}
+}
+
 // A change that would sign out but cannot be saved keeps the sign-in.
 func TestRefusedChangeKeepsTheSignIn(t *testing.T) {
 	for _, tc := range []struct{ tool, args string }{

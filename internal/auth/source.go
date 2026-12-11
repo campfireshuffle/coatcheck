@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -61,7 +60,7 @@ func (s *savingSource) Renew(stale *oauth2.Token) (*oauth2.Token, error) {
 	case time.Now().Before(s.retryAt):
 		return nil, ErrRenewLater
 	case tok.RefreshToken == "":
-		s.on(rejected, noRefreshToken)
+		s.on(rejected, rejectedLast)
 		return nil, ErrRenewLater
 	}
 	s.on(renewing, nil)
@@ -121,15 +120,17 @@ func (s *savingSource) token(issued event) (*oauth2.Token, error) {
 	if s.health.phase == ended {
 		return nil, &Ended{s.health.why}
 	}
+	if s.manager.closing.Load() {
+		return nil, errClosing
+	}
 	tok, err := s.src.Token()
 	if err != nil {
-		slog.Warn("refresh failed", "server", s.id, "detail", refreshDetail(err))
 		why := refusal(err)
 		if s.tok.RefreshToken == "" {
 			why = noRefreshToken
 		}
 		if why == nil {
-			s.on(unanswered, &Error{Cause: "sign-in renewal failed", Detail: refreshDetail(err)})
+			s.on(unanswered, &Error{Cause: "sign-in renewal failed", Detail: RefreshDetail(err)})
 			return nil, err
 		}
 		s.on(refused, why)
@@ -163,10 +164,14 @@ func (s *savingSource) token(issued event) (*oauth2.Token, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {
-		a.err = err
-		return nil, fmt.Errorf("save refreshed token: %w", err)
+		// The token works: hand it out, and save it again on the next call.
+		if !a.unsaved {
+			slog.Warn("could not save the sign-in", "error", err)
+		}
+		a.unsaved = true
+		return tok, nil
 	}
-	a.err = nil
+	a.unsaved = false
 	s.last = string(raw)
 	return tok, nil
 }

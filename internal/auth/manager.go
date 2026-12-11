@@ -78,7 +78,9 @@ type account struct {
 	// one never writes its file back.
 	gen    int
 	source Source // nil: signed out
-	err    error  // why the file could not be read or saved
+	err    error  // why the file could not be read
+	// unsaved says the source's newest token is not in the file yet.
+	unsaved bool
 	// health is the source's, or ended if the file is damaged. An ended
 	// sign-in's file is kept, but no token is handed out until a sign-in.
 	health health
@@ -117,6 +119,39 @@ type Manager struct {
 	open func(ctx context.Context, url string) error
 	// wait bounds how long the callback page waits for the sign-in to finish.
 	wait time.Duration
+	// closing stops new refreshes once Close is called.
+	closing atomic.Bool
+}
+
+var errClosing = errors.New("coatcheck is stopping")
+
+// Close waits, until ctx ends, for every refresh in flight to finish and
+// save its token: the authorization server may have retired the old one.
+// No refresh starts after Close.
+func (m *Manager) Close(ctx context.Context) error {
+	m.closing.Store(true)
+	var sources []*savingSource
+	m.mu.Lock()
+	for _, a := range m.accounts {
+		if s, ok := a.source.(*savingSource); ok {
+			sources = append(sources, s)
+		}
+	}
+	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		for _, s := range sources {
+			s.mu.Lock() // held for a whole refresh and its save
+			s.mu.Unlock()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // callback joins a sign-in to the browser tab it redirects to: the tab
@@ -226,7 +261,7 @@ func (m *Manager) load(id string, a *account) {
 	if err != nil && a.err == nil && !errors.Is(err, vault.ErrDamaged) {
 		slog.Warn("credential store failed", "server", id, "error", err)
 	}
-	a.err, a.health = err, health{}
+	a.err, a.unsaved, a.health = err, false, health{}
 	switch {
 	case errors.Is(err, vault.ErrDamaged):
 		slog.Warn("stored sign-in is damaged", "server", id)
@@ -291,16 +326,26 @@ func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
 	if a == nil {
 		return false, nil, nil
 	}
-	return a.source != nil && a.health.signedIn(), a.health.why, a.err
+	if a.source == nil {
+		return false, a.health.why, a.err
+	}
+	signedIn, why := a.health.shown()
+	if signedIn && why == nil && a.unsaved {
+		why = &Error{Cause: "could not save the sign-in"}
+	}
+	return signedIn, why, a.err
 }
 
-// SignOut deletes the server's file. A refresh already running finishes but
-// never writes it back.
+// SignOut deletes the server's file, whatever kind the server is. A refresh
+// already running finishes but never writes it back.
 func (m *Manager) SignOut(id string) error {
 	m.mu.Lock()
 	a := m.accounts[id]
 	m.mu.Unlock()
 	if a == nil {
+		if err := m.store.Delete(id); err != nil {
+			return storeUnavailable(err)
+		}
 		return nil
 	}
 	a.mu.Lock()
@@ -311,7 +356,7 @@ func (m *Manager) SignOut(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.source, a.err, a.health = nil, nil, health{}
+	a.source, a.err, a.unsaved, a.health = nil, nil, false, health{}
 	return nil
 }
 
@@ -469,7 +514,7 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, resource st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.err, a.health = nil, health{}
+	a.err, a.unsaved, a.health = nil, false, health{}
 	// The flow's context ends with the sign-in request; refreshes outlive it.
 	a.source = m.refreshing(id, a, session, context.WithoutCancel(ctx), client)
 	return nil

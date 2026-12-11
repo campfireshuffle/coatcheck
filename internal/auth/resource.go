@@ -3,7 +3,6 @@ package auth
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -52,9 +51,13 @@ func (t resourceTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return t.base.RoundTrip(req)
 }
 
-// refreshDetail describes a failed refresh without its token values or the
+// RefreshDetail describes a failed refresh without its token values or the
 // authorization server's own text, which may quote them.
-func refreshDetail(err error) string {
+func RefreshDetail(err error) string {
+	var ended *Ended
+	if errors.As(err, &ended) {
+		return ended.Why.Line()
+	}
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) && re.Response != nil {
 		detail := re.Response.Status
@@ -67,16 +70,15 @@ func refreshDetail(err error) string {
 }
 
 // refusal says why the authorization server turned a refresh down, or is nil
-// if it failed to answer it.
+// if it failed to answer it. Only an OAuth error response (RFC 6749 §5.2)
+// refuses: any other answer, as a proxy's 403 page, is retried.
 func refusal(err error) *Error {
 	var re *oauth2.RetrieveError
-	if !errors.As(err, &re) || re.Response == nil || re.Response.StatusCode/100 != 4 ||
-		re.Response.StatusCode == http.StatusTooManyRequests || re.ErrorCode == "temporarily_unavailable" {
+	if !errors.As(err, &re) || re.Response == nil || re.ErrorCode == "" || re.ErrorCode == "temporarily_unavailable" {
 		return nil
 	}
-	detail := re.ErrorCode
-	if detail == "" {
-		detail = fmt.Sprintf("HTTP %d", re.Response.StatusCode)
+	if code := re.Response.StatusCode; code != http.StatusBadRequest && code != http.StatusUnauthorized {
+		return nil
 	}
-	return &Error{Cause: "sign-in expired", Detail: detail}
+	return &Error{Cause: "sign-in expired", Detail: re.ErrorCode}
 }

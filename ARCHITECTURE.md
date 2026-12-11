@@ -83,6 +83,10 @@ and where it writes the address it listens on.
 `serve` locks `daemon` before it reads or binds anything, so a second `serve`
 on the same state refuses and names the running daemon's address. Once it
 listens, it writes that address into the file, and empties it when it stops.
+On SIGINT or SIGTERM it stops accepting requests, then waits up to 35
+seconds for refreshes in flight to save their tokens, since the
+authorization server may already have retired the old refresh token, and
+then exits.
 The lock, not the file, says a daemon is running: the CLI uses the address
 only while the file is locked, so an address left by a daemon that stopped
 never leads to whatever listens there now. The listener never moves: a
@@ -164,10 +168,10 @@ For a URL server the proxy:
    again for 30 seconds, whatever other calls answer; the harness gets the
    401 without its `WWW-Authenticate` challenge. If the upstream rejects the
    refreshed token before it took it once, the next wait doubles, up to 30
-   minutes, and `status` shows "server rejected a renewed token" until the
-   upstream takes a token. Only a refreshed token the upstream takes makes
-   the next wait 30 seconds again. The sign-in stays: a 401 never ends it
-   (see the states below).
+   minutes, and `status` shows "renewing: server rejected a renewed token"
+   until the upstream takes a token. Only a refreshed token the upstream
+   takes before any call rejects it makes the next wait 30 seconds again. The
+   sign-in stays: a 401 never ends it (see the states below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -185,13 +189,19 @@ Only these end a sign-in until the next one:
 
 | What happened | `signInError` |
 |---|---|
-| The authorization server refused a refresh (any 4xx but 429 or `temporarily_unavailable`) | "sign-in expired", the error code |
+| The authorization server refused a refresh: a 400 or 401 with an OAuth `error` code other than `temporarily_unavailable` | "sign-in expired", the error code |
 | The token expired and there is no refresh token | "sign-in expired", "no refresh token" |
 | The session file does not decrypt or parse | "stored sign-in is damaged", "sign in again" |
 
 `status` shows the server signed out with that reason, and the 503 says it too.
 Neither the token endpoint nor the upstream is asked again. The file stays,
-marked with the reason, so a restart keeps it.
+marked with the reason, so a restart keeps it. Any other failed refresh, such
+as a proxy's 403 page, a 5xx or no answer, is retried; meanwhile `status`
+shows the server signed in and "renewing: <reason>".
+
+A refreshed token that cannot be saved is used anyway. The failure is logged
+once, the save is tried again on each call, and `status` shows "could not save
+the sign-in" until one works.
 
 Each sign-in is in one of four states, and moves only along the
 `transitions` table in `internal/auth/health.go`, which also says which
@@ -212,7 +222,8 @@ stateDiagram-v2
 ```
 
 A token refreshed on expiry puts any state but ended back to working.
-`status` shows working and unproven as signed in. Only ended is saved, and
+`status` shows every state but ended as signed in, and backingOff as
+"renewing" with its reason. Only ended is saved, and
 only a sign-in leaves it.
 
 Each call is recorded in a bounded in-memory activity log. On `initialize`
@@ -248,7 +259,9 @@ to 45 seconds, for the code exchange and the saved session, then says
   `coatcheck`. Each file is bound to its id, so a file renamed to another id
   does not decrypt. Files have no size limit, which the Keychain's `security`
   command has (about 4 KB).
-- Sign-out removes the file. `remove_server`, and `set_server` moving a
+- Sign-out removes the file, whatever the server's kind: a server
+  hand-edited to a skills folder loses its file on `sign_out` or
+  `remove_server`. `remove_server`, and `set_server` moving a
   server to an origin its file is not for (or to a skills folder), save the
   config first and then sign it out, since a token is bound to the origin
   that issued it. Moving a server back to its file's origin, after a hand
@@ -307,7 +320,8 @@ Under `/v1` there are three routes: `/v1/mcp/<server>`, `/v1/oauth/callback`
 and `/v1/admin/mcp`. Anything else under `/v1` is not found. Every request
 needs a loopback `Host` and, when present, a local `Origin`, which blocks DNS
 rebinding and requests from other web pages. A tool call that carries an
-`Origin` also needs `X-Coatcheck: 1`, which a page on another origin cannot
+`Origin` also needs `X-Coatcheck: 1` (the body is read with case-sensitive
+keys, as the SDK reads it, so `"METHOD"` never hides a `"method"`), which a page on another origin cannot
 add without a CORS preflight that CoatCheck never grants. Clients without an
 `Origin`, such as the CLI and agents, need no header.
 

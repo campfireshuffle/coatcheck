@@ -171,8 +171,15 @@ func serve(ctx context.Context) error {
 	if err := hs.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	return nil
+	// A refresh in flight may have retired the old refresh token: save the new one.
+	saving, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	return srv.Close(saving)
 }
+
+// closeWait bounds how long a stopping daemon waits for refreshes in flight,
+// each bounded by the token client's 30-second timeout.
+var closeWait = 35 * time.Second
 
 // lock opens the daemon file and locks it for as long as this process runs,
 // so only one daemon uses a state. The running one's address is in the file.
@@ -413,6 +420,8 @@ func state(s server.ServerStatus) string {
 		return s.Unavailable
 	case s.Available:
 		return "ready"
+	case s.SignedIn && s.SignInError != nil:
+		return s.SignInError.Line()
 	case s.SignedIn:
 		return "signed in"
 	case s.SignInError != nil:

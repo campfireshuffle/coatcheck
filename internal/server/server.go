@@ -81,6 +81,9 @@ func (s *Server) configureAuth(cfg *config.Config) {
 	s.auth.Configure(targets)
 }
 
+// Close lets the sign-in refreshes in flight save their tokens, until ctx ends.
+func (s *Server) Close(ctx context.Context) error { return s.auth.Close(ctx) }
+
 func (s *Server) config() *config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -343,6 +346,10 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	listen := cfg.Listen
 	cfg.Listen = current.Listen
 	keepSkills(cfg, current)
+	kept := map[string]bool{}
+	for _, srv := range cfg.Servers {
+		kept[srv.ID] = false
+	}
 	before := proxiedURLs(cfg)
 	if err := change(cfg); err != nil {
 		return false, err
@@ -353,12 +360,18 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	if err != nil {
 		return false, err
 	}
+	for _, srv := range cfg.Servers {
+		kept[srv.ID] = true
+	}
 	after := proxiedURLs(cfg)
-	for id, was := range before {
-		switch now, ok := after[id]; {
-		case !ok:
+	for id, ok := range kept {
+		// A server hand-edited to a folder may still have a sign-in file.
+		now, proxied := after[id]
+		was, wasProxied := before[id]
+		switch {
+		case !ok || wasProxied && !proxied:
 			stranded = s.auth.SignOut(id) != nil || stranded
-		case vault.Origin(now) != vault.Origin(was):
+		case wasProxied && vault.Origin(now) != vault.Origin(was):
 			stranded = s.auth.Moved(id, now) != nil || stranded
 		}
 	}
