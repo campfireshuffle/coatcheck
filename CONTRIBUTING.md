@@ -340,9 +340,9 @@ Needs Node.js; uses port 18109.
 
 ### Export
 
-Proves `export --file` edits only what it reports: it adds, updates, renames
+Proves `export --path` edits only what it reports: it adds, updates, renames
 and removes CoatCheck's entries, sets only `type` and `url` in them, keeps a
-user's own name for an endpoint, replaces a same-name entry and says so, keeps
+user's own name for an endpoint, refuses a same-name entry that isn't CoatCheck's and writes nothing, keeps
 everything else as written, ends the file in one newline, sorts names
 naturally, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,

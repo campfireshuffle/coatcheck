@@ -25,20 +25,20 @@ import (
 
 type exportCmd struct {
 	server.ExportInput `embed:""`
-	File               string `short:"f" type:"path" help:"Merge into the mcpServers in this file."`
+	Path               string `type:"path" help:"Merge into the mcpServers in this file. A key there that isn't CoatCheck's is an error."`
 	Overwrite          bool   `short:"o" help:"Replace the whole file with CoatCheck's servers."`
 	DryRun             bool   `short:"d" help:"Show the change to the file without writing it."`
 }
 
 func (c exportCmd) Validate() error {
 	switch {
-	case c.File != "":
+	case c.Path != "":
 	case c.Overwrite && c.DryRun:
-		return errors.New("--overwrite and --dry-run need --file")
+		return errors.New("--overwrite and --dry-run need --path")
 	case c.Overwrite:
-		return errors.New("--overwrite needs --file")
+		return errors.New("--overwrite needs --path")
 	case c.DryRun:
-		return errors.New("--dry-run needs --file")
+		return errors.New("--dry-run needs --path")
 	}
 	return c.ExportInput.Validate()
 }
@@ -59,11 +59,11 @@ func (c exportCmd) Run(d *admin) error {
 	// Names sort as status sorts them, numbers by value: svc-2 before svc-10.
 	order := collate.New(language.Und, collate.Numeric)
 	slices.SortFunc(servers, func(a, b member) int { return order.CompareString(a.name, b.name) })
-	if c.File == "" {
+	if c.Path == "" {
 		_, err := os.Stdout.Write(document([]byte(`{"mcpServers": ` + string(object(servers)) + `}`)))
 		return err
 	}
-	return exportFile(c.File, d.listen, servers, c.Overwrite, c.DryRun)
+	return exportFile(c.Path, d.listen, servers, c.Overwrite, c.DryRun)
 }
 
 // member is one key of a JSON object, in file order, with its value as written.
@@ -172,8 +172,11 @@ func merge(existing, servers []member, address string, overwrite bool) ([]member
 				changes = append(changes, change{"update", m.name, ""})
 				m.value = updated
 			}
+		case exported && !overwrite:
+			// Never take over an entry someone else wrote.
+			return nil, nil, fmt.Errorf("%s in the file isn't CoatCheck's; rename or remove it, or use --overwrite", m.name)
 		case exported:
-			changes = append(changes, change{"replace", m.name, " (not CoatCheck's)"})
+			changes = append(changes, change{"replace", m.name, ""})
 			m.value = value
 		case routed && ours && (present[name] || served[name]):
 			changes = append(changes, change{"remove", m.name, ""})

@@ -366,7 +366,7 @@ again, after the SDK has checked the schema.
 | `sign_out` | Forgets a sign-in | `sign-out` |
 | `set_profile` | Adds a profile, or renames it or changes its icon | `profile add`, `profile edit` |
 | `remove_profile` | Removes a profile; its servers stay | `profile remove` |
-| `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--file` itself |
+| `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--path` itself |
 
 Servers and profiles are named by name or id. `status` lists them by name,
 numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
@@ -387,15 +387,17 @@ work, and changes get the daemon's refusal (`config.toml is missing; restore
 it first`, or the parse error). With no `daemon` file, an unlocked one, or
 nothing but another program answering there, it says how to start the daemon.
 `status` prints problems (`configError`, `restart`) to stderr and the table to
-stdout. `export --file` counts an entry as CoatCheck's when its URL is an
+stdout. `export --path` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at a loopback host, so
 `listen = "localhost:PORT"` and the `127.0.0.1:PORT` it binds are one daemon.
 An update sets only `type` and `url` in such an entry; its other keys stay.
 Such an entry under another key stands for the server its endpoint's suffix
 routes to. If the key is the name in that endpoint, CoatCheck wrote it, so it
 moves to the server's current name in place; otherwise it is the user's alias
-and keeps its key. Servers are written in natural order, as `status` lists
-them, and the file always ends in one newline.
+and keeps its key. A key that isn't CoatCheck's but has a CoatCheck server's
+name stops the export before anything is written; `--overwrite` replaces it.
+Servers are written in natural order, as `status` lists them, and the file
+always ends in one newline.
 A call gives up after 10 seconds, a sign-in after 6 minutes. Options are
 named; there are no positional arguments.
 
@@ -461,7 +463,7 @@ signing in and signing out still work, since they never write it.
 Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
 sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 (proxying), Kong (flags), `gopkg.in/yaml.v3` (frontmatter) and gjson/sjson
-(`export --file`). What stays ours, and why:
+(`export --path`). What stays ours, and why:
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
@@ -490,5 +492,5 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 - **No merging.** Each endpoint is one upstream server. Combining servers or
   renaming tools would change what the harness sees.
 - **No client configuration.** The daemon never edits a harness's file. You
-  paste the endpoint, or run `coatcheck export --file`, which writes the one
+  paste the endpoint, or run `coatcheck export --path`, which writes the one
   file you name and only when you ask.

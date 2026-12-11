@@ -85,7 +85,7 @@ func TestExportPrints(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--dry-run"}, {"--overwrite"}} {
 		if _, err := runExport(t, args...); err == nil {
-			t.Errorf("%v without --file must fail", args)
+			t.Errorf("%v without --path must fail", args)
 		}
 	}
 }
@@ -137,7 +137,6 @@ func TestExportUpsert(t *testing.T) {
 	"theme": {"a": [1, 2.0, "\u2603"]},
 	"mcpServers": {
 		"local": `+other+`,
-		"linear": {"type": "sse", "url": "https://example.com/sse"},
 		"gone": {"type": "http", "url": "`+stale+`"},
 		"notion": `+entry(cfg, "notion")+`,
 		"elsewhere": {"type": "http", "url": "http://127.0.0.1:9/v1/mcp/default-000000000000/x-a58755c853a3"},
@@ -146,11 +145,11 @@ func TestExportUpsert(t *testing.T) {
 	"zeta": null
 }`, 0o640)
 
-	out, err := runExport(t, "--file", file, "-p", "work", "-p", "home")
+	out, err := runExport(t, "--path", file, "-p", "work", "-p", "home")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "replaced linear (not CoatCheck's)\nrenamed gone → alpha\n" {
+	if out != "renamed gone → alpha\nadded linear\n" {
 		t.Errorf("output:\n%s", out)
 	}
 	raw, _ := os.ReadFile(file)
@@ -175,10 +174,10 @@ func TestExportUpsert(t *testing.T) {
 	}
 
 	// A second run finds nothing to do; a narrower one drops what -p filters out.
-	if out, err := runExport(t, "-f", file, "-p", "work", "-p", "home"); err != nil || out != "no changes\n" {
+	if out, err := runExport(t, "--path", file, "-p", "work", "-p", "home"); err != nil || out != "no changes\n" {
 		t.Errorf("repeat = %v %q", err, out)
 	}
-	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "removed alpha\nremoved notion\n" {
+	if out, err := runExport(t, "--path", file, "-p", "work"); err != nil || out != "removed alpha\nremoved notion\n" {
 		t.Errorf("filtered = %v %q", err, out)
 	}
 	if servers, _ := parsed(t, file); len(servers) != 4 || servers["local"] == nil || servers["linear"] == nil || servers["boundary"] == nil {
@@ -191,7 +190,7 @@ func TestExportUpdatesItsOwnEntries(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	old := strings.Replace(cfg.Endpoint(cfg.Server("linear")), "linear-", "renamed-", 1)
 	writeJSON(t, file, `{"mcpServers": {"linear": {"alwaysAllow": ["search"], "type": "http", "url": "`+old+`", "disabled": false}}}`, 0o600)
-	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "updated linear\n" {
+	if out, err := runExport(t, "--path", file, "-p", "work"); err != nil || out != "updated linear\n" {
 		t.Fatalf("update = %v %q", err, out)
 	}
 	// The user's own settings in the entry stay, in their place.
@@ -200,7 +199,7 @@ func TestExportUpdatesItsOwnEntries(t *testing.T) {
 	if !sameJSON(servers["linear"], json.RawMessage(want)) || !strings.HasPrefix(string(servers["linear"]), "{\n      \"alwaysAllow\"") {
 		t.Errorf("entry = %s", servers["linear"])
 	}
-	if out, err := runExport(t, "-f", file, "-p", "work"); err != nil || out != "no changes\n" {
+	if out, err := runExport(t, "--path", file, "-p", "work"); err != nil || out != "no changes\n" {
 		t.Errorf("repeat = %v %q", err, out)
 	}
 }
@@ -209,7 +208,7 @@ func TestExportOverwrite(t *testing.T) {
 	cfg := exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	writeJSON(t, file, `{"theme": 1, "mcpServers": {"local": {"command": "x"}, "alpha": `+entry(cfg, "alpha")+`}}`, 0o600)
-	out, err := runExport(t, "--file", file, "--overwrite", "-p", "work")
+	out, err := runExport(t, "--path", file, "--overwrite", "-p", "work")
 	if err != nil || out != "removed local\nremoved alpha\nadded linear\nremoved theme (top-level key)\n" {
 		t.Fatalf("overwrite = %v %q", err, out)
 	}
@@ -226,7 +225,7 @@ func TestExportDryRun(t *testing.T) {
 	file := filepath.Join(dir, "mcp.json")
 	const content = `{"mcpServers": {"local": {"command": "x"}}}`
 	writeJSON(t, file, content, 0o600)
-	out, err := runExport(t, "-f", file, "-d", "-p", "work")
+	out, err := runExport(t, "--path", file, "-d", "-p", "work")
 	if err != nil || out != "would add linear\n" {
 		t.Fatalf("dry run = %v %q", err, out)
 	}
@@ -234,7 +233,7 @@ func TestExportDryRun(t *testing.T) {
 		t.Errorf("dry run wrote: %s", raw)
 	}
 	missing := filepath.Join(dir, "new.json")
-	if _, err := runExport(t, "-f", missing, "--dry-run"); err != nil {
+	if _, err := runExport(t, "--path", missing, "--dry-run"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
@@ -248,7 +247,7 @@ func TestExportDryRun(t *testing.T) {
 func TestExportCreatesFile(t *testing.T) {
 	exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
-	if out, err := runExport(t, "-f", file); err != nil || out != "added alpha\nadded linear\nadded notion\nadded solo\n" {
+	if out, err := runExport(t, "--path", file); err != nil || out != "added alpha\nadded linear\nadded notion\nadded solo\n" {
 		t.Fatalf("create = %v %q", err, out)
 	}
 	if servers, _ := parsed(t, file); len(servers) != 4 {
@@ -268,7 +267,7 @@ func TestExportThroughSymlink(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runExport(t, "-f", link); err != nil {
+	if _, err := runExport(t, "--path", link); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -285,7 +284,7 @@ func TestExportThroughSymlink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "absent.json"), broken); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runExport(t, "-f", broken); err == nil {
+	if _, err := runExport(t, "--path", broken); err == nil {
 		t.Error("want an error for a link to a missing file")
 	}
 	if info, err := os.Lstat(broken); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -299,7 +298,7 @@ func TestExportRefusesInvalidJSON(t *testing.T) {
 {}`} {
 		file := filepath.Join(t.TempDir(), "mcp.json")
 		writeJSON(t, file, content, 0o600)
-		if out, err := runExport(t, "-f", file); err == nil || !strings.Contains(err.Error(), "left it unchanged") {
+		if out, err := runExport(t, "--path", file); err == nil || !strings.Contains(err.Error(), "left it unchanged") {
 			t.Errorf("%q: want a refusal, got %v %q", content, err, out)
 		}
 		if raw, _ := os.ReadFile(file); string(raw) != content {
@@ -320,7 +319,7 @@ func TestExportWriteFailureKeepsFile(t *testing.T) {
 		return errors.New("disk full")
 	}
 	t.Cleanup(func() { writeTemp = previous })
-	if _, err := runExport(t, "-f", file); err == nil || !strings.HasSuffix(err.Error(), "/mcp.json: disk full") {
+	if _, err := runExport(t, "--path", file); err == nil || !strings.HasSuffix(err.Error(), "/mcp.json: disk full") {
 		t.Fatalf("want the write error, got %v", err)
 	}
 	if raw, _ := os.ReadFile(file); string(raw) != content {
@@ -334,7 +333,7 @@ func TestExportWriteFailureKeepsFile(t *testing.T) {
 func TestExportFlagOrder(t *testing.T) {
 	exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
-	out, err := runCLI(t, "export", "--file", file, "-d", "-p", "work")
+	out, err := runCLI(t, "export", "--path", file, "-d", "-p", "work")
 	if err != nil || out != "would add linear\n" {
 		t.Fatalf("export via the CLI = %v %q", err, out)
 	}
@@ -347,7 +346,7 @@ func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	out, err := runExport(t, "--file", filepath.Join(dir, "mcp.json"))
+	out, err := runExport(t, "--path", filepath.Join(dir, "mcp.json"))
 	if err == nil {
 		t.Fatal("wrote into a read-only directory")
 	}
@@ -364,7 +363,7 @@ func TestExportOverwriteKeepsCurrentEntries(t *testing.T) {
 	cfg := exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	writeJSON(t, file, `{"theme": 1, "mcpServers": {"linear": `+entry(cfg, "linear")+`}}`, 0o600)
-	if out, err := runExport(t, "--file", file, "--overwrite", "-p", "work"); err != nil || out != "removed theme (top-level key)\n" {
+	if out, err := runExport(t, "--path", file, "--overwrite", "-p", "work"); err != nil || out != "removed theme (top-level key)\n" {
 		t.Fatalf("overwrite = %v %q", err, out)
 	}
 	if servers, top := parsed(t, file); len(top) != 1 || len(servers) != 1 || servers["linear"] == nil {
@@ -377,14 +376,34 @@ func TestExportOddNames(t *testing.T) {
 	cfg := exportConfig(t)
 	stale := strings.Replace(cfg.Endpoint(cfg.Server("alpha")), "alpha-", "gone-", 1)
 	file := filepath.Join(t.TempDir(), "mcp.json")
-	writeJSON(t, file, `{"mcpServers": {"0": {"command": "x"}, "a.b": {"url": "`+stale+`"}, "*": {"command": "y"}, "\u006cinear": {"command": "z"}}}`, 0o600)
-	out, err := runExport(t, "-f", file, "-p", "work")
-	if err != nil || out != "removed a.b\nreplaced linear (not CoatCheck's)\n" {
+	writeJSON(t, file, `{"mcpServers": {"0": {"command": "x"}, "a.b": {"url": "`+stale+`"}, "*": {"command": "y"}}}`, 0o600)
+	out, err := runExport(t, "--path", file, "-p", "work")
+	if err != nil || out != "removed a.b\nadded linear\n" {
 		t.Fatalf("export = %v %q", err, out)
 	}
-	raw, _ := os.ReadFile(file)
-	if servers, _ := parsed(t, file); len(servers) != 3 || servers["0"] == nil || servers["*"] == nil || strings.Count(string(raw), `inear": {`) != 1 {
+	if servers, _ := parsed(t, file); len(servers) != 3 || servers["0"] == nil || servers["*"] == nil || servers["linear"] == nil {
+		raw, _ := os.ReadFile(file)
 		t.Errorf("file:\n%s", raw)
+	}
+}
+
+// A key someone else wrote is never taken over, even spelled with an escape:
+// the export fails and the file is left as it was.
+func TestExportRefusesForeignKey(t *testing.T) {
+	exportConfig(t)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	before := `{"mcpServers": {"\u006cinear": {"command": "mine"}}}`
+	writeJSON(t, file, before, 0o600)
+	out, err := runExport(t, "--path", file, "-p", "work")
+	if err == nil || !strings.Contains(err.Error(), "linear in the file isn't CoatCheck's") {
+		t.Fatalf("export = %v %q, want a refusal", err, out)
+	}
+	if raw, _ := os.ReadFile(file); string(raw) != before {
+		t.Errorf("file changed:\n%s", raw)
+	}
+	// --overwrite makes the file only CoatCheck's servers, so it may replace the key.
+	if _, err := runExport(t, "--path", file, "-p", "work", "--overwrite"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -394,14 +413,14 @@ func TestExportColonNames(t *testing.T) {
 	stale := strings.Replace(cfg.Endpoint(cfg.Server("alpha")), "alpha-", "gone-", 1)
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	writeJSON(t, file, `{":top": 1, "mcpServers": {":x": {"url": "`+stale+`"}, ":1": {"command": "y"}}}`, 0o600)
-	out, err := runExport(t, "-f", file, "-p", "work")
+	out, err := runExport(t, "--path", file, "-p", "work")
 	if err != nil || out != "removed :x\nadded linear\n" {
 		t.Fatalf("export = %v %q", err, out)
 	}
 	if servers, top := parsed(t, file); len(servers) != 2 || servers[":1"] == nil || servers["linear"] == nil || top[":top"] == nil {
 		t.Errorf("file: %v %v", top, servers)
 	}
-	out, err = runExport(t, "-f", file, "-p", "work", "--overwrite")
+	out, err = runExport(t, "--path", file, "-p", "work", "--overwrite")
 	if err != nil || out != "removed :1\nremoved :top (top-level key)\n" {
 		t.Fatalf("overwrite = %v %q", err, out)
 	}
@@ -413,7 +432,7 @@ func TestExportColonNames(t *testing.T) {
 func TestExportMissingFolder(t *testing.T) {
 	exportConfig(t)
 	dir := filepath.Join(t.TempDir(), "nodir")
-	_, err := runExport(t, "-f", filepath.Join(dir, "x.json"))
+	_, err := runExport(t, "--path", filepath.Join(dir, "x.json"))
 	if err == nil || err.Error() != "folder "+dir+" not found" {
 		t.Fatalf("export = %v", err)
 	}
@@ -430,15 +449,15 @@ func TestExportOnLocalhost(t *testing.T) {
 	}
 	daemon(t, cfg)
 	file := filepath.Join(t.TempDir(), "mcp.json")
-	mustCLI(t, "export", "-f", file)
+	mustCLI(t, "export", "--path", file)
 	if out := mustCLI(t, "server", "remove", "--server", "two"); out != "removed two\n" {
 		t.Fatalf("remove = %q", out)
 	}
-	if out := mustCLI(t, "export", "-f", file); out != "removed two\n" {
+	if out := mustCLI(t, "export", "--path", file); out != "removed two\n" {
 		t.Errorf("after remove = %q", out)
 	}
 	mustCLI(t, "server", "edit", "--server", "one", "--name", "uno")
-	if out := mustCLI(t, "export", "-f", file); out != "renamed one → uno\n" {
+	if out := mustCLI(t, "export", "--path", file); out != "renamed one → uno\n" {
 		t.Errorf("after rename = %q", out)
 	}
 	if servers, _ := parsed(t, file); len(servers) != 1 || servers["uno"] == nil {
@@ -451,7 +470,7 @@ func TestExportOnLocalhost(t *testing.T) {
 		"ipv6": {"type": "http", "url": "http://[::1]:7777/v1/mcp/gone-2"},
 		"loop": {"type": "http", "url": "http://127.0.0.2:7777/v1/mcp/gone-3"}
 	}}`, 0o600)
-	if out := mustCLI(t, "export", "-f", file); out != "removed upper\nremoved ipv6\nremoved loop\nadded uno\n" {
+	if out := mustCLI(t, "export", "--path", file); out != "removed upper\nremoved ipv6\nremoved loop\nadded uno\n" {
 		t.Errorf("loopback names = %q", out)
 	}
 }
@@ -462,7 +481,7 @@ func TestExportEndsInOneNewline(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	writeJSON(t, file, "{\"mcpServers\": {}}\n\n \n", 0o600)
 	for _, profile := range []string{"work", "home"} {
-		mustCLI(t, "export", "-f", file, "-p", profile)
+		mustCLI(t, "export", "--path", file, "-p", profile)
 		if raw, _ := os.ReadFile(file); !strings.HasSuffix(string(raw), "}\n") || strings.HasSuffix(string(raw), "\n\n") {
 			t.Fatalf("after -p %s the file ends %q", profile, raw[max(0, len(raw)-6):])
 		}
@@ -475,7 +494,7 @@ func TestExportFollowsRename(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	writeJSON(t, file, `{"mcpServers": {"local": {"command": "x"}, "solo": {"type": "http", "url": "`+cfg.Endpoint(cfg.Server("solo"))+`", "alwaysAllow": ["read"]}, "zz": {"command": "y"}}}`, 0o600)
 	mustCLI(t, "server", "edit", "--server", "solo", "--name", "uno")
-	out := mustCLI(t, "export", "-f", file)
+	out := mustCLI(t, "export", "--path", file)
 	if out != "renamed solo → uno\nadded alpha\nadded linear\nadded notion\n" {
 		t.Fatalf("export = %q", out)
 	}
@@ -492,7 +511,7 @@ func TestExportFollowsRename(t *testing.T) {
 	if servers["solo"] != nil || len(uno.AlwaysAllow) != 1 || !strings.Contains(uno.URL, "/uno-") {
 		t.Errorf("file:\n%s", raw)
 	}
-	if out := mustCLI(t, "export", "-f", file); out != "no changes\n" {
+	if out := mustCLI(t, "export", "--path", file); out != "no changes\n" {
 		t.Errorf("repeat = %q", out)
 	}
 }
@@ -502,11 +521,11 @@ func TestExportKeepsAliases(t *testing.T) {
 	cfg := exportConfig(t)
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	writeJSON(t, file, `{"mcpServers": {"my-linear": {"type": "http", "url": "`+cfg.Endpoint(cfg.Server("linear"))+`", "headers": {"X": "1"}}}}`, 0o600)
-	if out := mustCLI(t, "export", "-f", file, "-p", "work"); out != "no changes\n" {
+	if out := mustCLI(t, "export", "--path", file, "-p", "work"); out != "no changes\n" {
 		t.Fatalf("export = %q", out)
 	}
 	mustCLI(t, "server", "edit", "--server", "linear", "--name", "lin")
-	if out := mustCLI(t, "export", "-f", file, "-p", "work"); out != "updated my-linear\n" {
+	if out := mustCLI(t, "export", "--path", file, "-p", "work"); out != "updated my-linear\n" {
 		t.Fatalf("after rename = %q", out)
 	}
 	servers, _ := parsed(t, file)
@@ -514,7 +533,7 @@ func TestExportKeepsAliases(t *testing.T) {
 		t.Errorf("servers: %v", servers)
 	}
 	mustCLI(t, "server", "remove", "--server", "lin")
-	if out := mustCLI(t, "export", "-f", file, "-p", "work"); out != "removed my-linear\n" {
+	if out := mustCLI(t, "export", "--path", file, "-p", "work"); out != "removed my-linear\n" {
 		t.Errorf("after remove = %q", out)
 	}
 }

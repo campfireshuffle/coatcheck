@@ -21,7 +21,7 @@ mutants = [
     ("symlink-replaced", "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
     ("foreign-dropped", "case overwrite || owned:", "case true:", "TestExportUpsert"),
     ("stale-kept", "case overwrite || owned:", "case overwrite:", "TestExportUpsert"),
-    ("replace-unreported", '\t\t\tchanges = append(changes, change{"replace", m.name, " (not CoatCheck\'s)"})\n', "", "TestExportUpsert"),
+    ("foreign-taken-over", "case exported && !overwrite:", "case false && exported:", "TestExportRefusesForeignKey"),
     ("any-coatcheck-owned", "u.Port() == port && ", "port != \"\" && ", "TestExportUpsert"),
     ("localhost-not-own", "(strings.EqualFold(u.Hostname(), host) || loopback(u.Hostname()) && loopback(host))", "strings.EqualFold(u.Hostname(), host)", "TestExportOnLocalhost"),
     ("host-case-matters", 'strings.EqualFold(host, "localhost")', 'host == "localhost"', "TestExportOnLocalhost"),

@@ -183,8 +183,8 @@ func TestValidatesBeforeSending(t *testing.T) {
 		"server add --name a --url https://e.com --dir /tmp":     "not both",
 		"server edit --url https://example.com/mcp":              "missing flags: --server",
 		"profile add --icon x":                                   "a new profile needs a name",
-		"export --dry-run":                                       "export: --dry-run needs --file",
-		"export -o":                                              "export: --overwrite needs --file",
+		"export --dry-run":                                       "export: --dry-run needs --path",
+		"export -o":                                              "export: --overwrite needs --path",
 	} {
 		if _, err := runCLI(t, strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", args, err, want)
