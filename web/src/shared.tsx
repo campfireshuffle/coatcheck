@@ -174,8 +174,12 @@ export function StatusCell({ server }: { server: Server }) {
       </Tooltip>
     )
   }
-  const reason = shown === 'unavailable' ? server.unavailable : ''
-  const name = shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : shown === 'available' ? 'Ready' : 'Signed in'
+  // A sign-in that still works but is renewing or could not be saved shows its reason in amber.
+  const trouble = shown === 'signedIn' ? server.signInError : undefined
+  const reason =
+    shown === 'unavailable' ? server.unavailable : trouble ? (trouble.detail ? `${trouble.cause}: ${trouble.detail}` : trouble.cause) : ''
+  const name =
+    shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : shown === 'available' ? 'Ready' : 'Signed in'
   const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
   return (
     <Tooltip>
