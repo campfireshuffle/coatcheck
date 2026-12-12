@@ -37,6 +37,7 @@ mutants = [
     ("change-keeps", host, "return s.Command == o.Command && maps.Equal(s.Env, o.Env) && s.Cwd == o.Cwd", "return s.Command == o.Command && maps.Equal(s.Env, s.Env)", "TestStopsKillTheGroup"),
     ("operator-dropped", host, "case parser.Position >= 0:", "case false:", "TestWords"),
     ("daemon-path", host, "program, err := lookPath(words[0], path)", "program, err := exec.LookPath(words[0] + path[:0])", "TestCheck"),
+    ("no-start-check", host, "\th.Configure(specs)\n", "\tfor id, spec := range specs {\n\t\th.programs[id] = &program{spec: spec, sessions: map[string]*session{}}\n\t}\n", "TestStartChecks"),
     ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
     ("shutdown-skips", host, "h.closed = true\n\tfor _, p := range h.programs {", "h.closed = true\n\tfor _, p := range []*program{} {", "TestStopsKillTheGroup"),
     ("no-idle", host, "time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, nil) }) })", "time.AfterFunc(h.idle, func() {})", "TestStopsKillTheGroup"),

@@ -100,12 +100,11 @@ type program struct {
 	checkErr error
 }
 
-// New is a host for specs, by server ID, whose children get env plus their own variables.
+// New is a host for specs, by server ID, whose children get env plus
+// their own variables. Each server is checked, as when it is added.
 func New(env func() []string, specs map[string]Spec) *Host {
 	h := &Host{env: env, idle: 8 * time.Hour, programs: map[string]*program{}}
-	for id, spec := range specs {
-		h.programs[id] = &program{spec: spec, sessions: map[string]*session{}}
-	}
+	h.Configure(specs)
 	return h
 }
 

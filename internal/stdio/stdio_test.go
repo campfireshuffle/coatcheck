@@ -48,6 +48,7 @@ type harness struct {
 func newHarness(t *testing.T, spec Spec, configure ...func(*Host)) *harness {
 	t.Helper()
 	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	<-h.Checked(serverID)
 	for _, f := range configure {
 		f(h)
 	}
@@ -427,6 +428,18 @@ func TestLargeMessage(t *testing.T) {
 	result, _ := c.call(c.initialize(), tool(2, "huge", "{}"))["result"].(map[string]any)
 	if content, _ := result["content"].([]any); len(content) != 1 || len(content[0].(map[string]any)["text"].(string)) != 17<<20 {
 		t.Fatalf("huge answered %.300v", result)
+	}
+}
+
+// Servers known at start are checked, like added ones.
+func TestStartChecks(t *testing.T) {
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: childSpec("exit", nil)})
+	if !h.State(serverID).Checking {
+		t.Fatal("no check at start")
+	}
+	<-h.Checked(serverID)
+	if got := h.State(serverID).Trouble; got != "exit status 1: boom" {
+		t.Fatalf("trouble %q", got)
 	}
 }
 
