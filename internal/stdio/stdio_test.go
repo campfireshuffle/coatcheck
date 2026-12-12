@@ -356,6 +356,15 @@ func TestStopsKillTheGroup(t *testing.T) {
 			s := c.host.programs[serverID].sessions[session]
 			c.host.mu.Unlock()
 			s.idle.Reset(0)
+			// The end removes the session after joining the stopping group,
+			// so the Wait below comes after that.
+			deadline := time.Now().Add(10 * time.Second)
+			for gone := false; !gone && time.Now().Before(deadline); runtime.Gosched() {
+				c.host.mu.Lock()
+				_, ok := c.host.programs[serverID].sessions[session]
+				c.host.mu.Unlock()
+				gone = !ok
+			}
 		},
 		"config change": func(c *harness, session string) {
 			spec := c.host.programs[serverID].spec
@@ -427,6 +436,37 @@ func TestStopFailsCalls(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the call hangs after its session stopped")
 	}
+}
+
+// A session that idles out as the host closes is either ended by Close or
+// by its timer, and Close waits for it.
+func TestIdleAtClose(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	session := c.initialize()
+	c.host.mu.Lock()
+	c.host.programs[serverID].sessions[session].idle.Reset(0)
+	waiting := waitLocking("stdio.(*Host).expire(", "stdio.(*Host).end(")
+	c.host.mu.Unlock()
+	if !waiting {
+		t.Fatal("the timer never fired")
+	}
+	if err := c.host.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitLocking reports whether, within 10 seconds, a goroutine running one
+// of these functions waits for a mutex.
+func waitLocking(functions ...string) bool {
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); runtime.Gosched() {
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "[sync.Mutex.Lock") && slices.ContainsFunc(functions, func(f string) bool { return strings.Contains(g, f) }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Requests keep a session alive past the idle timeout; without them it ends.

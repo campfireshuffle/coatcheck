@@ -333,7 +333,7 @@ func (h *Host) start(id string) (*session, error) {
 	}
 	s.http = &mcp.StreamableServerTransport{SessionID: s.id}
 	s.up, _ = s.http.Connect(context.Background()) // fails only when connected twice
-	s.idle = time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, nil) }) })
+	s.idle = time.AfterFunc(h.idle, func() { h.expire(s) })
 	s.settled = time.AfterFunc(quick, func() { h.settled(s) })
 
 	h.mu.Lock()
@@ -687,6 +687,16 @@ func (h *Host) fromChild(s *session) {
 				s.child.conn.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})
 			}
 		}
+	}
+}
+
+// expire ends an idle session, unless Close has taken over: the stopping
+// group only grows under h.mu before Close, so Close waits for all of it.
+func (h *Host) expire(s *session) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.closed {
+		h.stopping.Go(func() { h.end(s, nil) })
 	}
 }
 
