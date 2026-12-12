@@ -173,7 +173,9 @@ missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
 by hand. `coatcheck settings` prints the address in use, then a saved one with
-`restart to apply`.
+`restart to apply`. The command and the dialog need a running daemon, so to
+start on another port, such as when 7777 is taken, put
+`listen = "127.0.0.1:7778"` in the config first.
 
 Removing a server from the file by hand doesn't delete its sign-in, so
 undoing the edit brings it back. Only signing out, removing the server or
