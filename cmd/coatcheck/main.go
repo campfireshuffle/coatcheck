@@ -92,7 +92,14 @@ func run(args []string, options ...kong.Option) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Run(&admin{}, parser)
+	d := &admin{}
+	if err := ctx.Run(d, parser); err != nil {
+		return err
+	}
+	for _, warning := range d.warnings {
+		fmt.Printf("  %s\n", warning)
+	}
+	return nil
 }
 
 // helpFlag is --help. Options are only ever spelled out, so it has no -h.
@@ -214,6 +221,8 @@ type admin struct {
 	listen  string
 	session *mcp.ClientSession
 	checked bool // the daemon there serves this state
+	// What the changes made left undone, to print after the command's own lines.
+	warnings []string
 }
 
 // timeout bounds each call to the daemon; a sign-in waits for the browser.
@@ -315,6 +324,10 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 			}
 		}
 		return errors.New(strings.Join(text, " "))
+	}
+	var result struct{ Warning string }
+	if json.Unmarshal(raw, &result) == nil && result.Warning != "" {
+		d.warnings = append(d.warnings, result.Warning)
 	}
 	if out == nil {
 		return nil
@@ -495,9 +508,6 @@ func (c serverEditCmd) Run(d *admin) error {
 		return nil
 	}
 	fmt.Printf("changed %s\n", s.Name)
-	if s.Warning != "" {
-		fmt.Printf("  %s\n", s.Warning)
-	}
 	switch {
 	case before != nil && before.SignedIn && !s.SignedIn && s.URL != "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
@@ -558,14 +568,10 @@ func (c serverRemoveCmd) Run(d *admin) error {
 	if err != nil {
 		return err
 	}
-	var r server.Result
-	if err := d.call("remove_server", c.ServerInput, &r); err != nil {
+	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
 		return err
 	}
 	fmt.Printf("removed %s\n", name)
-	if _, warning, ok := strings.Cut(r.Result, "; "); ok {
-		fmt.Printf("  %s\n", warning)
-	}
 	return nil
 }
 

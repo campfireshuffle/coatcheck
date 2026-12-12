@@ -182,8 +182,11 @@ type ExportResult struct {
 	MCPServers map[string]ExportEntry `json:"mcpServers"`
 }
 
+// Result is what a change did. Every changing tool's result has Warning
+// beside its other fields.
 type Result struct {
-	Result string `json:"result"`
+	Result  string `json:"result"`
+	Warning string `json:"warning,omitempty"` // what a change that was saved left undone
 }
 
 // fieldError is a refusal about one input field. The tool sends the

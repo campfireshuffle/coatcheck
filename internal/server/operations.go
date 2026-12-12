@@ -200,9 +200,9 @@ func (s *Server) view(id string) ServerStatus {
 func (s *Server) removeServer(in ServerInput) (Result, error) {
 	stranded, err := s.mutate(func(c *config.Config) error { return c.RemoveServer(in.Server) })
 	if stranded {
-		return Result{"removed; " + oldSignIn}, err
+		return Result{"removed", oldSignIn}, err
 	}
-	return Result{"removed"}, err
+	return Result{Result: "removed"}, err
 }
 
 // link puts a server in a profile or takes it out; nothing else about it changes.
@@ -219,9 +219,9 @@ func (s *Server) link(in LinkInput) (Result, error) {
 		return nil
 	})
 	if in.Unlink {
-		return Result{"unlinked"}, err
+		return Result{Result: "unlinked"}, err
 	}
-	return Result{"linked"}, err
+	return Result{Result: "linked"}, err
 }
 
 func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
@@ -254,7 +254,7 @@ func (s *Server) setSettings(in SettingsInput) (Result, error) {
 		*listen = cmp.Or(in.Listen, *listen)
 		return nil
 	})
-	return Result{"saved"}, err
+	return Result{Result: "saved"}, err
 }
 
 // removeProfile deletes a profile; its servers stay, with their sign-ins.
@@ -263,7 +263,7 @@ func (s *Server) removeProfile(in ProfileInput) (Result, error) {
 		_, err := c.RemoveProfile(in.Profile)
 		return err
 	})
-	return Result{"removed"}, err
+	return Result{Result: "removed"}, err
 }
 
 // export lists the servers in the chosen profiles, or all of them, as mcpServers entries.
@@ -292,7 +292,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 		return Result{}, fmt.Errorf("no server %q", in.Server)
 	}
 	if srv.URL == "" {
-		return Result{"no sign-in needed"}, nil
+		return Result{Result: "no sign-in needed"}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -305,7 +305,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 			s.upstreams[srv.URL] = nil
 		}
 		s.mu.Unlock()
-		return Result{"no sign-in needed"}, nil
+		return Result{Result: "no sign-in needed"}, nil
 	}
 	if err != nil {
 		failed := &auth.Error{Cause: err.Error()}
@@ -316,7 +316,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 		}
 		return Result{}, signInError{failed}
 	}
-	return Result{"signed in"}, nil
+	return Result{Result: "signed in"}, nil
 }
 
 // fail records why key's sign-in to rawURL failed, or clears it when err is nil.
@@ -356,7 +356,7 @@ func (s *Server) signOut(in ServerInput) (Result, error) {
 	}
 	if srv.URL == "" {
 		// A server hand-edited to a folder or command may still have a sign-in file.
-		return Result{"no sign-in needed"}, s.auth.SignOut(srv.ID)
+		return Result{Result: "no sign-in needed"}, s.auth.SignOut(srv.ID)
 	}
 	s.fail(srv.ID, srv.URL, nil)
 	s.signInsMu.Lock()
@@ -364,5 +364,5 @@ func (s *Server) signOut(in ServerInput) (Result, error) {
 		(*cancel)()
 	}
 	s.signInsMu.Unlock()
-	return Result{"signed out"}, s.auth.SignOut(srv.ID)
+	return Result{Result: "signed out"}, s.auth.SignOut(srv.ID)
 }

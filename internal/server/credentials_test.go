@@ -160,8 +160,9 @@ func TestUndeletableSignInIsReported(t *testing.T) {
 			os.Chmod(config.Sessions(path), 0o500)
 			t.Cleanup(func() { os.Chmod(config.Sessions(path), 0o700) })
 			out := mustTool(t, h, tc.tool, tc.args)
-			if !strings.Contains(string(out), oldSignIn) {
-				t.Fatalf("result does not say the sign-in is left: %s", out)
+			var result struct{ Result, Warning string }
+			if json.Unmarshal(out, &result) != nil || result.Warning != oldSignIn || strings.Contains(result.Result, oldSignIn) {
+				t.Fatalf("result does not give the left sign-in as its warning: %s", out)
 			}
 			if !signedIn(t, path, workSrvID) {
 				t.Fatal("the file was deleted")

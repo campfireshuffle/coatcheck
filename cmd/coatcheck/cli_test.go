@@ -894,3 +894,29 @@ func TestExportHelp(t *testing.T) {
 		t.Errorf("export --help:\n%s", out)
 	}
 }
+
+// A change that was saved but left something undone says what, after the change.
+func TestWarningPrinted(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetServer("other", "", "https://example.com/other"); err != nil {
+		t.Fatal(err)
+	}
+	path := daemon(t, cfg)
+	store := vault.NewStore(config.Sessions(path))
+	for _, name := range []string{"work", "other"} {
+		if err := store.Save(cfg.Server(name).ID, &vault.Session{ResourceOrigin: "https://example.com:443", Token: &oauth2.Token{AccessToken: "session"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Chmod(config.Sessions(path), 0o500)
+	t.Cleanup(func() { os.Chmod(config.Sessions(path), 0o700) })
+	if out := mustCLI(t, "server", "remove", "--server", "work"); out != "removed work\n  the old sign-in could not be removed\n" {
+		t.Errorf("remove = %q", out)
+	}
+	if out := mustCLI(t, "server", "edit", "--server", "other", "--url", "https://other.example/mcp"); !strings.HasPrefix(out, "changed other\n") || !strings.HasSuffix(out, "\n  the old sign-in could not be removed\n") {
+		t.Errorf("edit = %q", out)
+	}
+}
