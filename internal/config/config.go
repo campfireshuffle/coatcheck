@@ -531,9 +531,6 @@ func (c *Config) validateServer(s *Server) error {
 	if err := ValidateURL(s.URL); err != nil {
 		return fmt.Errorf("server %s: %w", s.Name, err)
 	}
-	if u, _ := url.Parse(s.URL); u.RawQuery != "" {
-		return fmt.Errorf("server %s: url must not contain a query", s.Name)
-	}
 	return nil
 }
 
@@ -619,7 +616,7 @@ func ValidateListen(address string) error {
 	return nil
 }
 
-// ValidateURL checks an upstream URL: http(s), a plain host, https except on loopback.
+// ValidateURL checks an upstream URL: http(s), a plain host, no query, https except on loopback.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
@@ -627,6 +624,9 @@ func ValidateURL(raw string) error {
 	}
 	if u.User != nil || strings.Contains(raw, "#") {
 		return fmt.Errorf("url must not contain a user, password or fragment")
+	}
+	if u.RawQuery != "" {
+		return fmt.Errorf("url must not contain a query")
 	}
 	host, port := u.Hostname(), u.Port()
 	ip := net.ParseIP(host)

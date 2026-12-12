@@ -32,6 +32,9 @@ such as `0.0.0.0:7777` for every network; it applies after a restart, and until
 then `status` shows it as `restart`. Anything that can reach the address can
 use the signed-in servers, so ask first.
 
+A refused call says why. When one input field is at fault, its structured
+content names it: `{"field": "dir"}`.
+
 Confirm destructive changes before using set_server, remove_server, sign_out,
 set_profile, remove_profile or set_settings.
 Tokens stay in the local credential store. These tools never return them.

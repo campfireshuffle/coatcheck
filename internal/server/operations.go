@@ -32,13 +32,14 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 	var id, rawURL string
 	stranded, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Server, &config.Server{Name: in.Name}
+		previous := c.Server(ref)
+		if other := c.Server(in.Name); in.Name != "" && other != nil && other != previous {
+			return refuse("name", fmt.Errorf("server names: %s is already used", in.Name))
+		}
 		if ref == "" {
-			if c.Server(in.Name) != nil {
-				return fmt.Errorf("server names: %s is already used", in.Name)
-			}
 			ref, definition.Name = in.Name, ""
-		} else if previous := c.Server(ref); previous == nil {
-			return fmt.Errorf("no server %q", ref)
+		} else if previous == nil {
+			return refuse("server", fmt.Errorf("no server %q", ref))
 		} else {
 			definition.URL, definition.Dir, definition.Icon = previous.URL, previous.Dir, previous.Icon
 			definition.Command, definition.Env, definition.Cwd = previous.Command, previous.Env, previous.Cwd
@@ -58,7 +59,7 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 		if in.Cwd != "" {
 			cwd, err := config.CanonicalDir(in.Cwd)
 			if err != nil {
-				return err
+				return refuse("cwd", err)
 			}
 			if cwd == "~" {
 				cwd = "" // home is the default, which the file leaves out
@@ -74,18 +75,26 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 			// writes it.
 			dir, err := config.CanonicalDir(in.Dir)
 			if err != nil {
-				return err
+				return refuse("dir", err)
 			}
 			if current, _ := config.CanonicalDir(definition.Dir); definition.Dir != "" && current == dir {
 				dir = definition.Dir
 			}
 			set, err := skills.Load(dir)
 			if err != nil && definition.Dir != dir {
-				return err
+				return refuse("dir", err)
 			}
 			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", dir, set, ""
 			if err != nil {
 				definition.SkillsError = err.Error()
+			}
+		}
+		if definition.URL != "" && c.Self(definition.URL) {
+			return refuse("url", config.ErrSelf)
+		}
+		for _, p := range in.Profiles {
+			if c.Profile(p) == nil {
+				return refuse("profiles", fmt.Errorf("no profile %q", p))
 			}
 		}
 		srv, err := c.ReplaceServer(ref, definition, in.Profiles)
@@ -144,11 +153,11 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) 
 	_, err := s.mutate(func(c *config.Config) error {
 		from := c.Server(in.Server)
 		if from == nil {
-			return fmt.Errorf("no server %q", in.Server)
+			return refuse("server", fmt.Errorf("no server %q", in.Server))
 		}
 		name := cmp.Or(in.Name, freeName(c, from.Name))
 		if c.Server(name) != nil {
-			return fmt.Errorf("server names: %s is already used", name)
+			return refuse("name", fmt.Errorf("server names: %s is already used", name))
 		}
 		copied := &config.Server{URL: from.URL, Dir: from.Dir, Command: from.Command, Env: maps.Clone(from.Env), Cwd: from.Cwd, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError}
 		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(from))
@@ -201,10 +210,10 @@ func (s *Server) link(in LinkInput) (Result, error) {
 	_, err := s.mutate(func(c *config.Config) error {
 		srv, p := c.Server(in.Server), c.Profile(in.Profile)
 		if srv == nil {
-			return fmt.Errorf("no server %q", in.Server)
+			return refuse("server", fmt.Errorf("no server %q", in.Server))
 		}
 		if p == nil {
-			return fmt.Errorf("no profile %q", in.Profile)
+			return refuse("profile", fmt.Errorf("no profile %q", in.Profile))
 		}
 		c.Link(p, srv, !in.Unlink)
 		return nil
@@ -219,13 +228,13 @@ func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 	var out config.Profile
 	_, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Profile, config.Profile{Name: in.Name, Icon: in.Icon}
+		if other := c.Profile(in.Name); in.Name != "" && other != nil && other != c.Profile(ref) {
+			return refuse("name", fmt.Errorf("profile names: %s is already used", in.Name))
+		}
 		if ref == "" {
-			if c.Profile(in.Name) != nil {
-				return fmt.Errorf("profile names: %s is already used", in.Name)
-			}
 			ref = in.Name
 		} else if previous := c.Profile(ref); previous == nil {
-			return fmt.Errorf("no profile %q", ref)
+			return refuse("profile", fmt.Errorf("no profile %q", ref))
 		} else {
 			definition.Icon = cmp.Or(in.Icon, previous.Icon)
 		}

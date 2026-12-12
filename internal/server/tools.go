@@ -39,33 +39,38 @@ type ServerSpec struct {
 
 func (in ServerSpec) Validate() error {
 	if in.Name != "" && !config.ValidName(in.Name) {
-		return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
+		return refuse("name", errors.New("server names: use lowercase letters, digits and dashes, not an ID"))
 	}
 	if len(slices.DeleteFunc([]string{in.URL, in.Dir, in.Command}, func(v string) bool { return v == "" })) > 1 {
 		return errors.New("set only one of url, dir or command")
 	}
-	if (in.URL != "" || in.Dir != "") && (in.Env != nil || in.Cwd != "") {
-		return errors.New("env and cwd need a command")
+	if in.URL != "" || in.Dir != "" {
+		switch {
+		case in.Env != nil:
+			return refuse("env", errors.New("env and cwd need a command"))
+		case in.Cwd != "":
+			return refuse("cwd", errors.New("env and cwd need a command"))
+		}
 	}
 	if in.Command != "" {
 		if _, err := stdio.Words(in.Command); err != nil {
-			return fmt.Errorf("command: %w", err)
+			return refuse("command", fmt.Errorf("command: %w", err))
 		}
 	}
 	for name := range in.Env {
 		if !stdio.ValidEnvName(name) {
-			return fmt.Errorf("env: %q is not a variable name", name)
+			return refuse("env", fmt.Errorf("env: %q is not a variable name", name))
 		}
 	}
 	if in.URL != "" {
-		return config.ValidateURL(in.URL)
+		return refuse("url", config.ValidateURL(in.URL))
 	}
 	return nil
 }
 
 // Canonical writes Dir and Cwd as the config keeps them, from the working
-// directory for a relative one. The schema refuses relative paths, so only
-// the CLI sends one, and it resolves it here first.
+// directory for a relative one. Only the CLI sends one, and it resolves it
+// here first.
 func (in *ServerSpec) Canonical() error {
 	var err error
 	for _, dir := range []*string{&in.Dir, &in.Cwd} {
@@ -76,6 +81,16 @@ func (in *ServerSpec) Canonical() error {
 	return err
 }
 
+// absolute refuses a relative Dir or Cwd, which the daemon cannot resolve.
+func (in ServerSpec) absolute() error {
+	for _, path := range [][2]string{{"dir", in.Dir}, {"cwd", in.Cwd}} {
+		if field, dir := path[0], path[1]; dir != "" && dir != "~" && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "/") {
+			return refuse(field, fmt.Errorf("%s must be absolute or under ~/", field))
+		}
+	}
+	return nil
+}
+
 // SetServerInput adds a server, or changes the one Server names.
 type SetServerInput struct {
 	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id." description:"The server to change, by name or id. Leave it out to add one."`
@@ -83,11 +98,14 @@ type SetServerInput struct {
 }
 
 func (in SetServerInput) Validate() error {
-	if in.Server == "" && (in.Name == "" || (in.URL == "" && in.Dir == "" && in.Command == "")) {
+	if in.Server == "" && in.Name == "" {
+		return refuse("name", errors.New("a new server needs a name and a url, dir or command"))
+	}
+	if in.Server == "" && in.URL == "" && in.Dir == "" && in.Command == "" {
 		return errors.New("a new server needs a name and a url, dir or command")
 	}
 	if err := config.IconError("server", cmp.Or(in.Name, in.Server), in.Icon); err != nil {
-		return err
+		return refuse("icon", err)
 	}
 	return in.ServerSpec.Validate()
 }
@@ -126,12 +144,12 @@ type SetProfileInput struct {
 
 func (in SetProfileInput) Validate() error {
 	if in.Profile == "" && in.Name == "" {
-		return errors.New("a new profile needs a name")
+		return refuse("name", errors.New("a new profile needs a name"))
 	}
 	if in.Name != "" && !config.ValidName(in.Name) {
-		return errors.New("profile names: use lowercase letters, digits and dashes, not an ID")
+		return refuse("name", errors.New("profile names: use lowercase letters, digits and dashes, not an ID"))
 	}
-	return config.IconError("profile", cmp.Or(in.Name, in.Profile), in.Icon)
+	return refuse("icon", config.IconError("profile", cmp.Or(in.Name, in.Profile), in.Icon))
 }
 
 type ProfileInput struct {
@@ -147,7 +165,7 @@ func (in SettingsInput) Validate() error {
 	if in.Listen == "" {
 		return nil
 	}
-	return config.ValidateListen(in.Listen)
+	return refuse("listen", config.ValidateListen(in.Listen))
 }
 
 type ExportInput struct {
@@ -166,6 +184,25 @@ type ExportResult struct {
 
 type Result struct {
 	Result string `json:"result"`
+}
+
+// fieldError is a refusal about one input field. The tool sends the
+// field's JSON name as structured content, {"field": "dir"}, so a form can
+// show the message beside it.
+type fieldError struct {
+	Field string `json:"field"`
+	err   error
+}
+
+func (e fieldError) Error() string { return e.err.Error() }
+func (e fieldError) Unwrap() error { return e.err }
+
+// refuse is err about field, or nil when err is.
+func refuse(field string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fieldError{field, err}
 }
 
 // inputSchema is In's schema with each property's help, format, pattern and maxLength tags.

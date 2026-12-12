@@ -36,31 +36,43 @@ func (s *Server) adminMCP() http.Handler {
 	}
 	caps.AddExtension(skills.Extension, map[string]any{})
 	server := mcp.NewServer(&mcp.Implementation{Name: "coatcheck", Version: Version}, &mcp.ServerOptions{Capabilities: caps})
+	// Each tool's input is checked before its schema, so a refusal names its field.
+	checks := map[string]func(json.RawMessage) error{}
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && checks[call.Params.Name] != nil {
+				if err := checks[call.Params.Name](call.Params.Arguments); err != nil {
+					return refusal(err), nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
 	yes, no := true, false
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	destructive := &mcp.ToolAnnotations{DestructiveHint: &yes}
 	additive := &mcp.ToolAnnotations{DestructiveHint: &no}
-	tool(server, &mcp.Tool{Name: "status", Description: "List servers, profiles, endpoints and sign-in state.", Annotations: readOnly},
+	tool(server, checks, &mcp.Tool{Name: "status", Description: "List servers, profiles, endpoints and sign-in state.", Annotations: readOnly},
 		func(context.Context, StatusInput) (Status, error) { return s.statusData(), nil })
-	tool(server, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon and profiles. Fields left out stay as they are. A new URL origin signs the server out.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon and profiles. Fields left out stay as they are. A new URL origin signs the server out.", Annotations: destructive},
 		func(_ context.Context, in SetServerInput) (ServerStatus, error) { return s.setServer(in) })
-	tool(server, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account.", Annotations: additive},
+	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account.", Annotations: additive},
 		func(_ context.Context, in DuplicateServerInput) (ServerStatus, error) { return s.duplicateServer(in) })
-	tool(server, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.removeServer(in) })
-	tool(server, &mcp.Tool{Name: "link", Description: "Put a server in a profile, or take it out with unlink. Its endpoint and sign-in stay.", Annotations: additive},
+	tool(server, checks, &mcp.Tool{Name: "link", Description: "Put a server in a profile, or take it out with unlink. Its endpoint and sign-in stay.", Annotations: additive},
 		func(_ context.Context, in LinkInput) (Result, error) { return s.link(in) })
-	tool(server, &mcp.Tool{Name: "sign_in", Description: "Sign in to a server. May open the user's browser.", Annotations: additive},
+	tool(server, checks, &mcp.Tool{Name: "sign_in", Description: "Sign in to a server. May open the user's browser.", Annotations: additive},
 		func(ctx context.Context, in ServerInput) (Result, error) { return s.signIn(ctx, in) })
-	tool(server, &mcp.Tool{Name: "sign_out", Description: "Forget the sign-in for a server.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "sign_out", Description: "Forget the sign-in for a server.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.signOut(in) })
-	tool(server, &mcp.Tool{Name: "set_profile", Description: "Add a profile, or change the one named by profile: its name or icon. A profile tags servers; link and set_server choose which.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "set_profile", Description: "Add a profile, or change the one named by profile: its name or icon. A profile tags servers; link and set_server choose which.", Annotations: destructive},
 		func(_ context.Context, in SetProfileInput) (config.Profile, error) { return s.setProfile(in) })
-	tool(server, &mcp.Tool{Name: "remove_profile", Description: "Remove a profile. Its servers stay, with their sign-ins and endpoints.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "remove_profile", Description: "Remove a profile. Its servers stay, with their sign-ins and endpoints.", Annotations: destructive},
 		func(_ context.Context, in ProfileInput) (Result, error) { return s.removeProfile(in) })
-	tool(server, &mcp.Tool{Name: "set_settings", Description: "Change settings: the address to listen on. Fields left out stay as they are. A new address applies after a restart; status shows it until then.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "set_settings", Description: "Change settings: the address to listen on. Fields left out stay as they are. A new address applies after a restart; status shows it until then.", Annotations: destructive},
 		func(_ context.Context, in SettingsInput) (Result, error) { return s.setSettings(in) })
-	tool(server, &mcp.Tool{Name: "export", Description: "The mcpServers entries for the servers, or for those in the given profiles.", Annotations: readOnly},
+	tool(server, checks, &mcp.Tool{Name: "export", Description: "The mcpServers entries for the servers, or for those in the given profiles.", Annotations: readOnly},
 		func(_ context.Context, in ExportInput) (ExportResult, error) { return s.export(in) })
 	fsys, err := fs.Sub(adminSkill, "admin")
 	if err != nil {
@@ -99,22 +111,47 @@ func callsTool(body []byte) bool {
 	return len(body) > 0 && (body[0] == '[' || err != nil || len(bytes.TrimSpace(rest)) > 0 || msg.Method == "tools/call")
 }
 
-// tool adds a tool whose input In validates before run and whose
-// schema comes from In's tags. A failed sign-in also says why as structured content.
-func tool[In interface{ Validate() error }, Out any](server *mcp.Server, t *mcp.Tool, run func(context.Context, In) (Out, error)) {
+// tool adds a tool whose input In validates before run and whose schema
+// comes from In's tags. Its check runs before the schema's. A failed sign-in
+// says why as structured content, and a refusal about one field names it.
+func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks map[string]func(json.RawMessage) error, t *mcp.Tool, run func(context.Context, In) (Out, error)) {
 	t.InputSchema = inputSchema[In]()
+	checks[t.Name] = func(raw json.RawMessage) error {
+		var in In
+		if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
+			return nil // the schema says what is wrong
+		}
+		if spec, ok := any(in).(interface{ absolute() error }); ok {
+			if err := spec.absolute(); err != nil {
+				return err
+			}
+		}
+		return in.Validate()
+	}
 	mcp.AddTool(server, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var out Out
 		err := in.Validate()
 		if err == nil {
 			out, err = run(ctx, in)
 		}
-		var failed signInError
-		if errors.As(err, &failed) {
-			res := &mcp.CallToolResult{StructuredContent: failed.why}
-			res.SetError(err)
-			return res, out, nil
+		if err != nil {
+			return refusal(err), out, nil
 		}
-		return nil, out, err
+		return nil, out, nil
 	})
+}
+
+// refusal is the result of a call that failed with err.
+func refusal(err error) *mcp.CallToolResult {
+	res := &mcp.CallToolResult{}
+	var failed signInError
+	var field fieldError
+	switch {
+	case errors.As(err, &failed):
+		res.StructuredContent = failed.why
+	case errors.As(err, &field):
+		res.StructuredContent = field
+	}
+	res.SetError(err)
+	return res
 }
