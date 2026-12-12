@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { ApiError, describe, planServer, saveServer, type Plan, type Profile, type Server, type Status } from '@/api'
+import { ApiError, describe, gone, planServer, saveServer, type Plan, type Profile, type Server, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -99,7 +99,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     },
     onError: (e) => {
       // The daemon's reason, under the field it names; describe() words a server that has gone.
-      const refused = e instanceof ApiError && e.kind === 'tool' && !/^no (server|profile) "/.test(e.message)
+      const refused = e instanceof ApiError && e.kind === 'tool' && !gone(e)
       setProblem(refused ? { field: fields[e.field] ?? 'address', message: e.message } : { field: 'address', message: describe(e, `${verb} ${editing?.name ?? name}`) })
     },
   })

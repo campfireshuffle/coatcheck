@@ -239,10 +239,19 @@ await check('tool-error', 'a refused change keeps the daemon\'s reason', async (
       return true
     }))
 })
-await check('gone', 'a target that no longer exists says so', async () => {
+// A target that no longer exists is known by the field the daemon names, not by its words.
+for (const field of ['server', 'profile', 'profiles'])
+  await check('gone', `a missing ${field} says so`, async () => {
+    await failing({ content: [{ type: 'text', text: 'not found' }], structuredContent: { field } }, () =>
+      assert.rejects(api.removeServer('sid-alpha'), (error) => {
+        assert.equal(describe(error, 'remove alpha'), "Couldn't remove alpha: it no longer exists.")
+        return true
+      }))
+  })
+await check('gone', 'words alone keep the daemon\'s reason', async () => {
   await failing({ content: [{ type: 'text', text: 'no server "sid-alpha"' }] }, () =>
     assert.rejects(api.removeServer('sid-alpha'), (error) => {
-      assert.equal(describe(error, 'remove alpha'), "Couldn't remove alpha: it no longer exists.")
+      assert.equal(describe(error, 'remove alpha'), 'Couldn\'t remove alpha: no server "sid-alpha"')
       return true
     }))
 })

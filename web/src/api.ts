@@ -285,11 +285,14 @@ export async function saveServer({ target, spec, link, unlink }: Extract<Plan, {
   return result
 }
 
+/** Whether the daemon refused because the server or profile it was given no longer exists. */
+export const gone = (e: ApiError) => e.kind === 'tool' && ['server', 'profile', 'profiles'].includes(e.field)
+
 /** One sentence for any failure, with the daemon's reason when it gave one. */
 export function describe(e: unknown, action: string) {
   if (!(e instanceof ApiError) || e.kind === 'shape') return `Couldn't ${action}.`
   if (e.kind === 'offline') return `Couldn't ${action}: CoatCheck isn't running. Start it with \`coatcheck serve\`.`
   if (e instanceof SignInFailed) return `Couldn't ${action}: ${e.why.cause}.`
-  if (/^no (server|profile) "/.test(e.message)) return `Couldn't ${action}: it no longer exists.`
+  if (gone(e)) return `Couldn't ${action}: it no longer exists.`
   return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`
 }
