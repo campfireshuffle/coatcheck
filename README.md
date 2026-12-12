@@ -151,7 +151,9 @@ it, as `op run --` does above.
 
 The config holds only what you declare. CoatCheck rewrites it only when you
 change something, without comments or default values. Edit it by hand or
-`git pull` it, and the running daemon applies it at once. If the file goes
+`git pull` it, and the running daemon applies it at once. Each server and
+profile has an `id` that CoatCheck assigns, so add new ones with the CLI or
+the UI, not by hand. If the file goes
 missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
