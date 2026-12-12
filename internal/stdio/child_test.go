@@ -1,0 +1,92 @@
+package stdio
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The test binary runs itself as the stdio server under test when
+// TEST_CHILD is set: "serve" for a go-sdk server, "exit" for one that dies at once.
+func TestMain(m *testing.M) {
+	switch os.Getenv("TEST_CHILD") {
+	case "serve":
+		serve()
+		os.Exit(0)
+	case "exit":
+		for i := range 25 {
+			fmt.Fprintln(os.Stderr, "line", i)
+		}
+		fmt.Fprintln(os.Stderr, "boom")
+		os.Exit(1)
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(m.Run())
+}
+
+func serve() {
+	server := mcp.NewServer(&mcp.Implementation{Name: "child", Version: "1"}, nil)
+	count := 0
+	raw := func(name string, handler func(*mcp.CallToolRequest) (*mcp.CallToolResult, error)) {
+		server.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object","x-unknown":{"ü":"✓"}}`), Meta: mcp.Meta{"x-tool": "🧥"}},
+			func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) { return handler(req) })
+	}
+	raw("echo", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}},
+			StructuredContent: json.RawMessage(req.Params.Arguments),
+			Meta:              req.Params.Meta,
+		}, nil
+	})
+	raw("count", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		count++
+		return &mcp.CallToolResult{StructuredContent: map[string]int{"count": count, "pid": os.Getpid()}}, nil
+	})
+	raw("fail", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return nil, &jsonrpc.Error{Code: -32042, Message: "needs a sign-in ✓", Data: json.RawMessage(`{"url":"https://example.com/<a>&b","ü":[1,2]}`)}
+	})
+	raw("big", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("é🧥", 1<<20)}}}, nil
+	})
+	raw("env", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		dir, _ := os.Getwd()
+		return &mcp.CallToolResult{StructuredContent: map[string]any{"env": os.Environ(), "cwd": dir}}, nil
+	})
+	// roots asks the client for its roots, which needs a stream to the client.
+	raw("roots", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := req.Session.ListRoots(ctx, nil)
+		return &mcp.CallToolResult{StructuredContent: map[string]string{"error": err.Error()}}, nil
+	})
+	raw("crash", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		fmt.Fprintln(os.Stderr, "dying")
+		os.Exit(3)
+		return nil, nil
+	})
+	// spawn starts a grandchild that holds the FIFO open until it dies.
+	raw("spawn", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		defer fifo.Close()
+		sleep := exec.Command("sleep", "1000")
+		sleep.Stdout = fifo
+		if err := sleep.Start(); err != nil {
+			return nil, err
+		}
+		return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid(), "grandchild": sleep.Process.Pid}}, nil
+	})
+	server.Run(context.Background(), &mcp.StdioTransport{})
+}

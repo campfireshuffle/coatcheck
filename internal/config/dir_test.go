@@ -55,8 +55,8 @@ func TestDirServers(t *testing.T) {
 	}
 
 	for body, want := range map[string]string{
-		"dir = \"~/skills\"\nurl = \"https://example.com/mcp\"": "server team: set exactly one of url or dir",
-		"": "server team: set exactly one of url or dir",
+		"dir = \"~/skills\"\nurl = \"https://example.com/mcp\"": "server team: set exactly one of url, dir or command",
+		"": "server team: set exactly one of url, dir or command",
 	} {
 		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
 		_, err := Load(path)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,9 +41,27 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 			return fmt.Errorf("no server %q", ref)
 		} else {
 			definition.URL, definition.Dir, definition.Icon = previous.URL, previous.Dir, previous.Icon
+			definition.Command, definition.Env, definition.Cwd = previous.Command, previous.Env, previous.Cwd
 			definition.Skills, definition.SkillsError = previous.Skills, previous.SkillsError
 		}
 		definition.Icon = cmp.Or(in.Icon, definition.Icon)
+		if in.URL != "" || in.Dir != "" {
+			definition.Command, definition.Env, definition.Cwd = "", nil, ""
+		}
+		if in.Command != "" {
+			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", "", nil, ""
+			definition.Command = in.Command
+		}
+		if in.Env != nil {
+			definition.Env = in.Env
+		}
+		if in.Cwd != "" {
+			cwd, err := config.CanonicalDir(in.Cwd)
+			if err != nil {
+				return err
+			}
+			definition.Cwd = cwd
+		}
 		if in.URL != "" {
 			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = in.URL, "", nil, ""
 		}
@@ -75,11 +94,14 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 	if err != nil {
 		return ServerStatus{}, err
 	}
-	// Status right after an add or a new URL says whether the server needs a
-	// sign-in, unless the server is slow to say; the change is saved either
-	// way. Other changes have nothing to wait for.
-	var done chan struct{}
-	if in.Server == "" || in.URL != "" {
+	// Status right after an add, a new URL or a new command says whether the
+	// server needs a sign-in or starts, unless the server is slow to say; the
+	// change is saved either way. Other changes have nothing to wait for.
+	var done <-chan struct{}
+	switch {
+	case rawURL == "":
+		done = s.stdio.Checked(id)
+	case in.Server == "" || in.URL != "":
 		s.mu.RLock()
 		done = s.checking[rawURL]
 		s.mu.RUnlock()
@@ -119,7 +141,7 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) 
 		if c.Server(name) != nil {
 			return fmt.Errorf("server names: %s is already used", name)
 		}
-		copied := &config.Server{URL: from.URL, Dir: from.Dir, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError}
+		copied := &config.Server{URL: from.URL, Dir: from.Dir, Command: from.Command, Env: maps.Clone(from.Env), Cwd: from.Cwd, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError}
 		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(from))
 		if err == nil {
 			id = srv.ID
@@ -239,7 +261,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	if srv == nil {
 		return Result{}, fmt.Errorf("no server %q", in.Server)
 	}
-	if srv.Dir != "" {
+	if srv.URL == "" {
 		return Result{"no sign-in needed"}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -302,8 +324,8 @@ func (s *Server) signOut(in ServerInput) (Result, error) {
 	if srv == nil {
 		return Result{}, fmt.Errorf("no server %q", in.Server)
 	}
-	if srv.Dir != "" {
-		// A server hand-edited to a folder may still have a sign-in file.
+	if srv.URL == "" {
+		// A server hand-edited to a folder or command may still have a sign-in file.
 		return Result{"no sign-in needed"}, s.auth.SignOut(srv.ID)
 	}
 	s.fail(srv.ID, srv.URL, nil)

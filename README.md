@@ -92,7 +92,7 @@ coatcheck server add --name skills --dir ~/skills
 ```
 
 Each subfolder with a valid `SKILL.md` is served over the MCP Skills
-extension. Folder servers need no sign-in. CoatCheck reads the folder at
+extension. Folder servers, like stdio servers, need no sign-in. CoatCheck reads the folder at
 start and when you save the server with its folder again
 (`coatcheck server edit --server skills --dir ~/skills`). Skills it leaves out,
 such as invalid or symlinked ones, appear in `status` and the UI with the
@@ -102,11 +102,43 @@ reason:
 skills skipped linked: is a link, not a folder
 ```
 
+## Stdio servers
+
+A server can run a command that speaks MCP over stdio, the way harness
+configs do:
+
+```sh
+coatcheck server add --name github --command "npx -y @modelcontextprotocol/server-github" \
+  --env GITHUB_PERSONAL_ACCESS_TOKEN=… --cwd ~/code
+```
+
+Harnesses reach it at its endpoint like any other server, and `export` lists
+it as `type: http`. Each harness session gets its own process, started by the
+session's first request and stopped when the session ends, after 8 hours
+without requests, when you change the command, env or cwd, or when the daemon
+stops. Stopping a process stops everything it started.
+
+- `--command` is split like a shell line, then run without a shell. For
+  pipes or `$VARS`, write `sh -c '…'`.
+- The process gets your login shell's environment, read when the daemon
+  starts, plus `--env`. Repeat `--env` for more; on `server edit` it replaces
+  the server's env.
+- It runs in your home folder unless `--cwd` says otherwise.
+- Its stderr goes to the daemon log, prefixed with the server's name.
+
+Adding or changing the command starts it once to check that it answers. A
+command that exits three times in a row before it's up shows in `status` with
+its exit status and last stderr line, and new sessions wait, from 1 second up
+to 5 minutes, until one starts.
+
+Values in `env` are stored in the config as written. Keep secrets out of it:
+run the server through a wrapper such as `op run -- npx …`.
+
 ## Config and state
 
 | | Path | Holds | Sync it? |
 |---|---|---|---|
-| Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles |
+| Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
 | State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server | Never |
 
 The config holds only what you declare. CoatCheck rewrites it only when you

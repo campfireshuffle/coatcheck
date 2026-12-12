@@ -1,0 +1,133 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zalando/go-keyring"
+)
+
+// The test binary serves as a stdio server when TEST_CHILD is set.
+func TestMain(m *testing.M) {
+	if os.Getenv("TEST_CHILD") != "" {
+		server := mcp.NewServer(&mcp.Implementation{Name: "child", Version: "1"}, nil)
+		server.AddTool(&mcp.Tool{Name: "pid", InputSchema: json.RawMessage(`{"type":"object"}`)},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid()}}, nil
+			})
+		server.Run(context.Background(), &mcp.StdioTransport{})
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func stdioServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	keyring.MockInit()
+	shellEnv, wait := stdio.ShellEnv, checkWait
+	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
+	checkWait = time.Minute
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	s := New(path, cfg, nil)
+	t.Cleanup(func() {
+		s.Close(context.Background())
+		stdio.ShellEnv, checkWait = shellEnv, wait
+	})
+	self, _ := filepath.Abs(os.Args[0])
+	return s, "'" + self + "' -test.run=none"
+}
+
+const initBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+
+func TestStdioServer(t *testing.T) {
+	s, command := stdioServer(t)
+	h := s.Handler()
+	var view ServerStatus
+	json.Unmarshal(mustTool(t, h, "set_server", `{"name":"local","command":"`+command+`","env":{"TEST_CHILD":"1"}}`), &view)
+	if view.Transport != "stdio" || !view.Available || view.Checking || view.Unavailable != "" || view.Command != command {
+		t.Fatalf("added: %+v", view)
+	}
+	path := strings.TrimPrefix(view.Endpoint, "http://"+config.DefaultListen)
+	init := credentialRequest(h, "POST", path, initBody)
+	session := init.Header().Get("Mcp-Session-Id")
+	if init.Code != 200 || session == "" || !strings.Contains(init.Body.String(), `"serverInfo":{"name":"child"`) {
+		t.Fatalf("initialize: %d %s", init.Code, init.Body)
+	}
+	if w := credentialRequest(h, "POST", path, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); w.Code != 400 {
+		t.Fatalf("no session: %d %s", w.Code, w.Body)
+	}
+
+	var exported ExportResult
+	json.Unmarshal(mustTool(t, h, "export", `{}`), &exported)
+	if got := exported.MCPServers["local"]; got != (ExportEntry{"http", view.Endpoint}) {
+		t.Fatalf("export: %+v", got)
+	}
+	transports := map[string]string{}
+	for _, srv := range readStatus(t, h).Servers {
+		transports[srv.Name] = srv.Transport
+	}
+	if transports["local"] != "stdio" || transports["work"] != "http" {
+		t.Fatalf("transports %v", transports)
+	}
+	if out := mustTool(t, h, "sign_in", `{"server":"local"}`); !strings.Contains(string(out), "no sign-in needed") {
+		t.Fatalf("sign_in: %s", out)
+	}
+
+	// A rename keeps the session; a new env ends it.
+	mustTool(t, h, "set_server", `{"server":"local","name":"renamed"}`)
+	if w := sessionRequest(h, path, session); w != 202 {
+		t.Fatalf("after a rename: %d", w)
+	}
+	mustTool(t, h, "set_server", `{"server":"renamed","env":{"TEST_CHILD":"1","MORE":"1"}}`)
+	if w := sessionRequest(h, path, session); w != 404 {
+		t.Fatalf("after an env change: %d", w)
+	}
+	session = credentialRequest(h, "POST", path, initBody).Header().Get("Mcp-Session-Id")
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w := sessionRequest(h, path, session); w != 404 {
+		t.Fatalf("after Close: %d", w)
+	}
+	raw, _ := os.ReadFile(s.configPath)
+	if !strings.Contains(string(raw), "[servers.env]\n    MORE = \"1\"\n    TEST_CHILD = \"1\"\n") {
+		t.Fatalf("config file:\n%s", raw)
+	}
+}
+
+// sessionRequest sends a notification in session and returns the status.
+func sessionRequest(h http.Handler, path, session string) int {
+	r := httptest.NewRequest("POST", "http://"+config.DefaultListen+path, strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Mcp-Session-Id", session)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+// Adding a command that can't start, or one that exits, says why.
+func TestStdioCheckReportsBadCommand(t *testing.T) {
+	s, _ := stdioServer(t)
+	for command, want := range map[string]string{
+		"no-such-command --flag":                     "command not found: no-such-command",
+		"sh -c 'sleep 1; echo no token >&2; exit 1'": "exit status 1: no token",
+	} {
+		var view ServerStatus
+		json.Unmarshal(mustTool(t, s.Handler(), "set_server", `{"name":"local","command":"`+command+`"}`), &view)
+		if view.Available || view.Checking || view.Unavailable != want {
+			t.Fatalf("%s: %+v", command, view)
+		}
+		mustTool(t, s.Handler(), "remove_server", `{"server":"local"}`)
+	}
+}

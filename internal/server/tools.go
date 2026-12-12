@@ -3,11 +3,14 @@ package server
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -24,19 +27,35 @@ type StatusInput struct{}
 
 // ServerSpec is what a server is. Fields left out keep what the server has.
 type ServerSpec struct {
-	Name     string   `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
-	URL      string   `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
-	Dir      string   `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
-	Icon     string   `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
-	Profiles []string `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more."`
+	Name     string            `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
+	URL      string            `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
+	Dir      string            `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
+	Command  string            `json:"command,omitempty" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
+	Env      map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env."`
+	Cwd      string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~."`
+	Icon     string            `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
+	Profiles []string          `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more."`
 }
 
 func (in ServerSpec) Validate() error {
 	if in.Name != "" && !config.ValidName(in.Name) {
 		return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
 	}
-	if in.URL != "" && in.Dir != "" {
-		return errors.New("set url or dir, not both")
+	if len(slices.DeleteFunc([]string{in.URL, in.Dir, in.Command}, func(v string) bool { return v == "" })) > 1 {
+		return errors.New("set one of url, dir or command, not both")
+	}
+	if (in.URL != "" || in.Dir != "") && (in.Env != nil || in.Cwd != "") {
+		return errors.New("env and cwd need a command")
+	}
+	if in.Command != "" {
+		if _, err := stdio.Words(in.Command); err != nil {
+			return fmt.Errorf("command: %w", err)
+		}
+	}
+	for name := range in.Env {
+		if !stdio.ValidEnvName(name) {
+			return fmt.Errorf("env: %q is not a variable name", name)
+		}
 	}
 	if in.URL != "" {
 		return config.ValidateURL(in.URL)
@@ -44,14 +63,15 @@ func (in ServerSpec) Validate() error {
 	return nil
 }
 
-// Canonical writes Dir as the config keeps it, from the working directory
-// for a relative one; the daemon does the same for every caller.
+// Canonical writes Dir and Cwd as the config keeps them, from the working
+// directory for a relative one; the daemon does the same for every caller.
 func (in *ServerSpec) Canonical() error {
-	if in.Dir == "" {
-		return nil
-	}
 	var err error
-	in.Dir, err = config.CanonicalDir(in.Dir)
+	for _, dir := range []*string{&in.Dir, &in.Cwd} {
+		if *dir != "" && err == nil {
+			*dir, err = config.CanonicalDir(*dir)
+		}
+	}
 	return err
 }
 
@@ -62,8 +82,8 @@ type SetServerInput struct {
 }
 
 func (in SetServerInput) Validate() error {
-	if in.Server == "" && (in.Name == "" || (in.URL == "" && in.Dir == "")) {
-		return errors.New("a new server needs a name and a url or dir")
+	if in.Server == "" && (in.Name == "" || (in.URL == "" && in.Dir == "" && in.Command == "")) {
+		return errors.New("a new server needs a name and a url, dir or command")
 	}
 	if err := config.IconError("server", cmp.Or(in.Name, in.Server), in.Icon); err != nil {
 		return err

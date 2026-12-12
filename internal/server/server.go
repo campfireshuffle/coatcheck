@@ -17,6 +17,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -45,7 +46,8 @@ type Server struct {
 	signInsMu sync.Mutex
 	signIns   map[string]*context.CancelFunc // by server ID
 
-	auth *auth.Manager
+	auth  *auth.Manager
+	stdio *stdio.Host
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
@@ -58,24 +60,41 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		failed:     map[string]failedSignIn{},
 		auth:       auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", vault.NewStore(config.Sessions(configPath))),
 		signIns:    map[string]*context.CancelFunc{},
+		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
 	}
 	s.configureAuth(cfg)
 	return s
+}
+
+// commands is what each of cfg's stdio servers runs, by server ID.
+func commands(cfg *config.Config) map[string]stdio.Spec {
+	specs := map[string]stdio.Spec{}
+	for _, srv := range cfg.Servers {
+		if srv.Command != "" {
+			specs[srv.ID] = stdio.Spec{Name: srv.Name, Command: srv.Command, Env: srv.Env, Cwd: srv.Cwd}
+		}
+	}
+	return specs
 }
 
 // configureAuth keeps the sign-ins of cfg's URL servers, at their origins.
 func (s *Server) configureAuth(cfg *config.Config) {
 	targets := map[string]string{}
 	for _, srv := range cfg.Servers {
-		if srv.Dir == "" {
+		if srv.URL != "" {
 			targets[srv.ID] = srv.URL
 		}
 	}
 	s.auth.Configure(targets)
 }
 
-// Close lets the sign-in refreshes in flight save their tokens, until ctx ends.
-func (s *Server) Close(ctx context.Context) error { return s.auth.Close(ctx) }
+// Close stops the stdio servers and lets the sign-in refreshes in flight
+// save their tokens, until ctx ends.
+func (s *Server) Close(ctx context.Context) error {
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.stdio.Close(ctx) }()
+	return errors.Join(s.auth.Close(ctx), <-stopped)
+}
 
 func (s *Server) config() *config.Config {
 	s.mu.RLock()
@@ -93,10 +112,15 @@ func (s *Server) Handler() http.Handler {
 	return s.guard(mux)
 }
 
-// mcp serves dir servers from their skills snapshot and proxies the rest.
+// mcp serves dir servers from their skills snapshot, runs stdio servers and
+// proxies the rest.
 func (s *Server) mcp(upstream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.config().Route(r.PathValue("server"))
+		if srv != nil && srv.Command != "" {
+			s.stdio.ServeHTTP(w, r, srv.ID)
+			return
+		}
 		if srv == nil || srv.Dir == "" {
 			upstream.ServeHTTP(w, r)
 			return
@@ -129,17 +153,23 @@ func (s *Server) guard(next http.Handler) http.Handler {
 }
 
 type ServerStatus struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	URL         string   `json:"url,omitempty"`
-	Dir         string   `json:"dir,omitempty"`
-	Icon        string   `json:"icon"`
-	Profiles    []string `json:"profiles"` // profile IDs
-	Endpoint    string   `json:"endpoint"`
-	SignedIn    bool     `json:"signedIn"`
-	Available   bool     `json:"available,omitempty"` // usable without sign-in
-	Unavailable string   `json:"unavailable,omitempty"`
-	Checking    bool     `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Transport   string            `json:"transport"` // http, stdio or skills
+	URL         string            `json:"url,omitempty"`
+	Dir         string            `json:"dir,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	Cwd         string            `json:"cwd,omitempty"`
+	Icon        string            `json:"icon"`
+	Profiles    []string          `json:"profiles"` // profile IDs
+	Endpoint    string            `json:"endpoint"`
+	SignedIn    bool              `json:"signedIn"`
+	Available   bool              `json:"available,omitempty"` // usable without sign-in
+	Unavailable string            `json:"unavailable,omitempty"`
+	Checking    bool              `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once
+	// The last lines a stdio server's processes wrote to stderr.
+	Stderr []string `json:"stderr,omitempty"`
 	// Skills the folder holds but does not serve, each as "folder: reason".
 	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
@@ -173,7 +203,8 @@ func (s *Server) statusData() Status {
 	order := collate.New(language.Und, collate.Numeric)
 	sort.Slice(out.Profiles, func(i, j int) bool { return order.CompareString(out.Profiles[i].Name, out.Profiles[j].Name) < 0 })
 	for _, srv := range cfg.Servers {
-		view := ServerStatus{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv)}
+		view := ServerStatus{ID: srv.ID, Name: srv.Name, Transport: srv.Transport(), URL: srv.URL, Dir: srv.Dir, Command: srv.Command, Env: srv.Env, Cwd: srv.Cwd,
+			Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv)}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = !checked && s.checking[srv.URL] != nil
@@ -186,6 +217,10 @@ func (s *Server) statusData() Status {
 			view.SignInError = refused
 		}
 		switch {
+		case srv.Command != "":
+			run := s.stdio.State(srv.ID)
+			view.Checking, view.Unavailable, view.Stderr = run.Checking, run.Trouble, run.Stderr
+			view.Available = run.Trouble == ""
 		case srv.Dir != "":
 			view.Available = srv.Skills != nil
 			view.Unavailable = srv.SkillsError
@@ -220,7 +255,7 @@ func (s *Server) CheckUpstreams() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, srv := range s.cfg.Servers {
-		if srv.Dir == "" {
+		if srv.URL != "" {
 			s.check(srv.URL)
 		}
 	}
@@ -238,7 +273,7 @@ func (s *Server) swap(cfg *config.Config) {
 		}
 	}
 	for _, srv := range cfg.Servers {
-		if srv.Dir == "" && !proxied(previous, srv.URL) {
+		if srv.URL != "" && !proxied(previous, srv.URL) {
 			s.check(srv.URL)
 		}
 	}
@@ -252,7 +287,7 @@ func (s *Server) swap(cfg *config.Config) {
 // signsIn reports whether cfg still has the server with this ID on rawURL.
 func signsIn(cfg *config.Config, id, rawURL string) bool {
 	srv := cfg.Server(id)
-	return srv != nil && srv.Dir == "" && srv.URL == rawURL
+	return srv != nil && srv.URL != "" && srv.URL == rawURL
 }
 
 // check asks rawURL to initialize without credentials, unless that is
@@ -280,7 +315,7 @@ func (s *Server) check(rawURL string) <-chan struct{} {
 }
 
 func proxied(cfg *config.Config, rawURL string) bool {
-	return slices.ContainsFunc(cfg.Servers, func(srv *config.Server) bool { return srv.Dir == "" && srv.URL == rawURL })
+	return slices.ContainsFunc(cfg.Servers, func(srv *config.Server) bool { return srv.URL != "" && srv.URL == rawURL })
 }
 
 // mutate applies change to a copy of the config on disk and saves it, which
@@ -328,14 +363,11 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 }
 
 // proxiedURLs is the URL of each server cfg proxies, by ID, and "" for
-// each folder server.
+// each folder or stdio server.
 func proxiedURLs(cfg *config.Config) map[string]string {
 	urls := map[string]string{}
 	for _, srv := range cfg.Servers {
-		urls[srv.ID] = ""
-		if srv.Dir == "" {
-			urls[srv.ID] = srv.URL
-		}
+		urls[srv.ID] = srv.URL
 	}
 	return urls
 }
@@ -346,6 +378,7 @@ var afterRead = func() {}
 // apply switches to cfg, which the config file holds. The caller holds s.commit.
 func (s *Server) apply(cfg *config.Config) {
 	s.configureAuth(cfg)
+	s.stdio.Configure(commands(cfg))
 	s.swap(cfg)
 	s.mu.Lock()
 	s.configError = ""

@@ -1,0 +1,523 @@
+package stdio
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const serverID = "server-1"
+
+var baseEnv = []string{"PATH=" + os.Getenv("PATH"), "BASE=login"}
+
+func childSpec(mode string, env map[string]string) Spec {
+	own := map[string]string{"TEST_CHILD": mode}
+	for k, v := range env {
+		own[k] = v
+	}
+	self, _ := filepath.Abs(os.Args[0])
+	return Spec{Name: "child", Command: "'" + self + "' -test.run=none", Env: own}
+}
+
+// harness is a host behind an HTTP endpoint, as CoatCheck serves it.
+type harness struct {
+	t    *testing.T
+	host *Host
+	url  string
+}
+
+func newHarness(t *testing.T, spec Spec, configure ...func(*Host)) *harness {
+	t.Helper()
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	for _, f := range configure {
+		f(h)
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r, serverID) }))
+	t.Cleanup(func() {
+		ts.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		h.Close(ctx)
+	})
+	return &harness{t, h, ts.URL}
+}
+
+type reply struct {
+	status   int
+	session  string
+	body     string
+	messages []map[string]any
+}
+
+// send posts one message, or sends method with no body, and reads every
+// message the response carries.
+func (c *harness) send(method, session, body string) reply {
+	c.t.Helper()
+	req, err := http.NewRequest(method, c.url, strings.NewReader(body))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if session != "" {
+		req.Header.Set("Mcp-Session-Id", session)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out := reply{status: resp.StatusCode, session: resp.Header.Get("Mcp-Session-Id"), body: string(raw)}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		lines := bufio.NewScanner(bytes.NewReader(raw))
+		lines.Buffer(nil, 64<<20)
+		for lines.Scan() {
+			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				var msg map[string]any
+				if err := json.Unmarshal([]byte(data), &msg); err != nil {
+					c.t.Fatal(err)
+				}
+				out.messages = append(out.messages, msg)
+			}
+		}
+	}
+	return out
+}
+
+const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+
+func (c *harness) initialize() string {
+	c.t.Helper()
+	r := c.send("POST", "", initializeBody)
+	if r.status != 200 || r.session == "" || len(r.messages) != 1 || r.messages[0]["result"] == nil {
+		c.t.Fatalf("initialize: %d %q %s", r.status, r.session, r.body)
+	}
+	if r := c.send("POST", r.session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
+		c.t.Fatalf("initialized: %d %s", r.status, r.body)
+	}
+	return r.session
+}
+
+// call sends a request and returns its one response.
+func (c *harness) call(session, body string) map[string]any {
+	c.t.Helper()
+	r := c.send("POST", session, body)
+	if r.status != 200 || len(r.messages) != 1 {
+		c.t.Fatalf("%s: %d %s", body, r.status, r.body)
+	}
+	return r.messages[0]
+}
+
+func tool(id int, name, arguments string) string {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": json.RawMessage(`{"name":"` + name + `","arguments":` + arguments + `}`)})
+	return string(body)
+}
+
+func structured(t *testing.T, msg map[string]any) map[string]any {
+	t.Helper()
+	result, _ := msg["result"].(map[string]any)
+	content, ok := result["structuredContent"].(map[string]any)
+	if !ok {
+		t.Fatalf("no structured content: %v", msg)
+	}
+	return content
+}
+
+// direct runs the same child over a CommandTransport and returns each
+// request's response, decoded the same way.
+func direct(t *testing.T, spec Spec, bodies []string) []map[string]any {
+	t.Helper()
+	h := New(func() []string { return baseEnv }, nil)
+	cmd, err := h.command(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := (&mcp.CommandTransport{Command: cmd}).Connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx := context.Background()
+	var out []map[string]any
+	for _, body := range bodies {
+		msg, err := jsonrpc.DecodeMessage([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, msg); err != nil {
+			t.Fatal(err)
+		}
+		if !msg.(*jsonrpc.Request).IsCall() {
+			continue
+		}
+		answer, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := jsonrpc.EncodeMessage(answer)
+		var decoded map[string]any
+		json.Unmarshal(raw, &decoded)
+		out = append(out, decoded)
+	}
+	return out
+}
+
+// Every answer through the endpoint equals the child's own over a
+// CommandTransport: unknown fields, _meta, error code and data, Unicode and a
+// large message.
+func TestFidelity(t *testing.T) {
+	spec := childSpec("serve", nil)
+	bodies := []string{
+		initializeBody,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"x-list":"ü"}}}`,
+		`{"jsonrpc":"2.0","id":"three","method":"tools/call","params":{"name":"echo","arguments":{"text":"héllo 🧥 <&>","x-unknown":{"nested":[1,"二",null]}},"_meta":{"progressToken":7,"x-meta":"✓"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fail","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"big","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"file:///missing"}}`,
+	}
+	want := direct(t, spec, bodies)
+
+	c := newHarness(t, spec)
+	first := c.send("POST", "", bodies[0])
+	got := first.messages
+	for _, body := range bodies[1:] {
+		r := c.send("POST", first.session, body)
+		got = append(got, r.messages...)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d answers, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			a, _ := json.Marshal(got[i])
+			b, _ := json.Marshal(want[i])
+			t.Errorf("answer %d differs:\n got %.300s\nwant %.300s", i, a, b)
+		}
+	}
+	if fail := got[3]["error"].(map[string]any); fail["code"] != float64(-32042) || fail["data"] == nil {
+		t.Errorf("error lost its code or data: %v", fail)
+	}
+}
+
+// A go-sdk client that tries the sessionless protocol first gets a 400 and
+// falls back to initialize.
+func TestClientFallsBackToInitialize(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	if r := c.send("POST", "", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); r.status != 400 {
+		t.Fatalf("sessionless request: %d %s", r.status, r.body)
+	}
+	if r := c.send("GET", "", ""); r.status != 400 {
+		t.Fatalf("GET without a session: %d", r.status)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: c.url, MaxRetries: -1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]string{"a": "b"}})
+	if err != nil || res.Content[0].(*mcp.TextContent).Text != `{"a":"b"}` {
+		t.Fatalf("call: %v %v", res, err)
+	}
+}
+
+// Two sessions get two children with their own state, and the same request
+// ids don't collide.
+func TestSessionsAreIsolated(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	a, b := c.initialize(), c.initialize()
+	var pids []any
+	for _, session := range []string{a, b} {
+		for want := 1; want <= 2; want++ {
+			got := structured(t, c.call(session, tool(7, "count", "{}")))
+			if got["count"] != float64(want) {
+				t.Fatalf("session %s count %v, want %d", session, got["count"], want)
+			}
+			pids = append(pids, got["pid"])
+		}
+	}
+	if pids[0] != pids[1] || pids[2] != pids[3] || pids[0] == pids[2] {
+		t.Fatalf("pids %v: want one child per session", pids)
+	}
+}
+
+// group starts a grandchild in a session and returns the child's pid and a
+// channel closed when the grandchild is gone.
+func group(t *testing.T, c *harness, session string, fifo string) (int, <-chan struct{}) {
+	t.Helper()
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		f, err := os.Open(fifo)
+		if err != nil {
+			return
+		}
+		io.Copy(io.Discard, f) // EOF once the grandchild, the only writer, dies
+		f.Close()
+	}()
+	got := structured(t, c.call(session, tool(8, "spawn", "{}")))
+	return int(got["pid"].(float64)), gone
+}
+
+func fifoSpec(t *testing.T) (Spec, string) {
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return childSpec("serve", map[string]string{"FIFO": fifo}), fifo
+}
+
+func waitGone(t *testing.T, gone <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the grandchild still runs")
+	}
+}
+
+func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+func TestStopsKillTheGroup(t *testing.T) {
+	stops := map[string]func(c *harness, session string){
+		"delete": func(c *harness, session string) {
+			if r := c.send("DELETE", session, ""); r.status != 204 {
+				t.Fatalf("DELETE: %d", r.status)
+			}
+		},
+		"idle": func(*harness, string) {}, // the timer stops it
+		"config change": func(c *harness, session string) {
+			spec := c.host.programs[serverID].spec
+			spec.Env = map[string]string{"TEST_CHILD": "serve", "FIFO": spec.Env["FIFO"], "NEW": "1"}
+			c.host.Configure(map[string]Spec{serverID: spec})
+			c.host.stopping.Wait()
+		},
+		"removal": func(c *harness, session string) {
+			c.host.Configure(nil)
+			c.host.stopping.Wait()
+		},
+		"shutdown": func(c *harness, session string) {
+			if err := c.host.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, stop := range stops {
+		t.Run(name, func(t *testing.T) {
+			spec, fifo := fifoSpec(t)
+			c := newHarness(t, spec, func(h *Host) {
+				if name == "idle" {
+					h.idle = time.Second
+				}
+			})
+			session := c.initialize()
+			pid, gone := group(t, c, session, fifo)
+			stop(c, session)
+			waitGone(t, gone)
+			if alive(pid) {
+				t.Fatalf("child %d still runs", pid)
+			}
+			if r := c.send("POST", session, tool(9, "count", "{}")); name != "shutdown" && r.status != 404 {
+				t.Fatalf("after %s: %d %s", name, r.status, r.body)
+			}
+		})
+	}
+}
+
+// A child that dies mid-call fails the call, then its session is gone, and a
+// new initialize starts a new child.
+func TestCrashEndsTheSession(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	session := c.initialize()
+	before := structured(t, c.call(session, tool(2, "count", "{}")))["pid"]
+	failure, _ := c.call(session, tool(3, "crash", "{}"))["error"].(map[string]any)
+	if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+		t.Fatalf("crash answered %v", failure)
+	}
+	if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
+		t.Fatalf("after the crash: %d %s", r.status, r.body)
+	}
+	if got := failures(c.host); got != 1 {
+		t.Fatalf("a crash within 10s counts %d failures, want 1", got)
+	}
+	after := structured(t, c.call(c.initialize(), tool(2, "count", "{}")))["pid"]
+	if after == before {
+		t.Fatalf("reinitialize reused pid %v", before)
+	}
+	if got := failures(c.host); got != 0 {
+		t.Fatalf("an answered initialize left %d failures", got)
+	}
+	if got := c.host.State(serverID); got.Trouble != "" || !slices.Contains(got.Stderr, "dying") {
+		t.Fatalf("state after one crash: %+v", got)
+	}
+}
+
+func failures(h *Host) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.programs[serverID].failures
+}
+
+// Three quick exits in a row make new sessions wait, with stderr's reason;
+// the backoff doubles.
+func TestCrashLoopBacksOff(t *testing.T) {
+	c := newHarness(t, childSpec("exit", nil))
+	for range maxFailures {
+		r := c.send("POST", "", initializeBody)
+		if r.status != 200 || len(r.messages) != 1 || r.messages[0]["error"] == nil {
+			t.Fatalf("initialize of a dying child: %d %s", r.status, r.body)
+		}
+	}
+	r := c.send("POST", "", initializeBody)
+	if r.status != 503 || !strings.Contains(r.body, "child keeps exiting: exit status 1: boom") {
+		t.Fatalf("after %d failures: %d %s", maxFailures, r.status, r.body)
+	}
+	if got := c.host.State(serverID); got.Trouble != "keeps exiting: exit status 1: boom" || len(got.Stderr) != stderrLines || got.Stderr[stderrLines-1] != "boom" {
+		t.Fatalf("state %+v", got)
+	}
+	p := c.host.programs[serverID]
+	c.host.mu.Lock()
+	p.until = time.Now() // the backoff has passed
+	c.host.mu.Unlock()
+	c.send("POST", "", initializeBody)
+	c.host.mu.Lock()
+	defer c.host.mu.Unlock()
+	if p.backoff != 2*time.Second {
+		t.Fatalf("backoff %s after another failure, want 2s", p.backoff)
+	}
+}
+
+// A child gets the login environment plus its server's variables, in its folder.
+func TestEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	spec := childSpec("serve", map[string]string{"OWN": "server", "BASE": "overridden"})
+	spec.Cwd = dir
+	c := newHarness(t, spec)
+	got := structured(t, c.call(c.initialize(), tool(2, "env", "{}")))
+	var env []string
+	for _, e := range got["env"].([]any) {
+		env = append(env, e.(string))
+	}
+	want := merge(baseEnv, spec.Env)
+	slices.Sort(env)
+	if !slices.Equal(env, want) {
+		t.Fatalf("env %v, want %v", env, want)
+	}
+	if real, _ := filepath.EvalSymlinks(dir); got["cwd"] != real {
+		t.Fatalf("cwd %v, want %s", got["cwd"], real)
+	}
+}
+
+func TestReadEnv(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "shell")
+	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'motd\\nJUNK=1\\0PATH=/login/bin\\0PWD=/somewhere\\0EMPTY=\\0'\n"), 0o755)
+	if got := readEnv(shell, 10*time.Second); !slices.Equal(got, []string{"EMPTY=", "PATH=/login/bin"}) {
+		t.Fatalf("login env %v", got)
+	}
+	t.Setenv("DAEMON_ONLY", "1")
+	clean := filepath.Join(dir, "clean")
+	os.WriteFile(clean, []byte("#!/bin/sh\nexec /usr/bin/env -0\n"), 0o755)
+	if got := readEnv(clean, 10*time.Second); !slices.Contains(got, "PATH="+StandardPath) || slices.Contains(got, "DAEMON_ONLY=1") {
+		t.Fatalf("the login shell started from %v", got)
+	}
+	broken := filepath.Join(dir, "broken")
+	os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	slow := filepath.Join(dir, "slow")
+	os.WriteFile(slow, []byte("#!/bin/sh\nexec sleep 100\n"), 0o755)
+	for _, shell := range []string{"", broken, slow} {
+		got := readEnv(shell, 100*time.Millisecond)
+		if !slices.Contains(got, "PATH="+StandardPath) || !slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "HOME=/") }) {
+			t.Fatalf("fallback from %q: %v", shell, got)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	cases := map[string]struct {
+		spec Spec
+		want string
+	}{
+		"ready":    {childSpec("serve", nil), ""},
+		"missing":  {Spec{Name: "x", Command: "definitely-not-a-command --flag"}, "command not found: definitely-not-a-command"},
+		"exits":    {childSpec("exit", nil), "exit status 1: boom"},
+		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, "invalid command line string"},
+		"not mcp":  {Spec{Name: "x", Command: "sh -c 'echo not json; echo oops >&2; exit 2'"}, "exit status 2: oops"},
+		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": onlyHere(t)}}, "exit status 4: found"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := New(func() []string { return baseEnv }, nil)
+			h.Configure(map[string]Spec{serverID: tc.spec})
+			if !h.State(serverID).Checking {
+				t.Fatal("no check running")
+			}
+			<-h.Checked(serverID)
+			if got := h.State(serverID).Trouble; got != tc.want {
+				t.Fatalf("trouble %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// onlyHere is a folder with a command no other PATH has.
+func onlyHere(t *testing.T) string {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "only-on-its-path"), []byte("#!/bin/sh\necho found >&2\nexit 4\n"), 0o755)
+	return dir
+}
+
+// A child's request with no stream to the harness gets an error at once, so
+// the child doesn't wait for an answer that can't come.
+func TestChildRequestWithoutStream(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	got := structured(t, c.call(c.initialize(), tool(2, "roots", "{}")))
+	if !strings.Contains(got["error"].(string), "no client stream is open") {
+		t.Fatalf("roots: %v", got)
+	}
+}
+
+// A rename keeps the sessions; it changes nothing that runs.
+func TestRenameKeepsSessions(t *testing.T) {
+	spec := childSpec("serve", nil)
+	c := newHarness(t, spec)
+	session := c.initialize()
+	spec.Name = "renamed"
+	c.host.Configure(map[string]Spec{serverID: spec})
+	if c.host.Checked(serverID) != nil {
+		t.Fatal("a rename started a check")
+	}
+	structured(t, c.call(session, tool(2, "count", "{}")))
+}
+
+func TestWords(t *testing.T) {
+	got, err := Words(`npx -y "@scope/pkg" --dir '~/a b' $HOME`)
+	if err != nil || !slices.Equal(got, []string{"npx", "-y", "@scope/pkg", "--dir", "~/a b", "$HOME"}) {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := Words("  "); err == nil {
+		t.Fatal("an empty command split")
+	}
+}

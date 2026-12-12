@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/campfireshuffle/coatcheck/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
@@ -51,7 +53,7 @@ type cli struct {
 }
 
 type serverCmd struct {
-	Add       serverAddCmd       `cmd:"" help:"Add a server. It needs --name, and --url or --dir."`
+	Add       serverAddCmd       `cmd:"" help:"Add a server. It needs --name, and --url, --dir or --command."`
 	Edit      serverEditCmd      `cmd:"" help:"Change a server. Options left out stay as they are."`
 	Duplicate serverDuplicateCmd `cmd:"" help:"Copy a server into the same profiles, signed out, for a second account."`
 	Remove    serverRemoveCmd    `cmd:"" help:"Remove a server and its sign-in."`
@@ -154,6 +156,7 @@ func serve(ctx context.Context) error {
 	}
 	auth.Version, server.Version = version, version
 	defer daemon.Truncate(0)
+	go stdio.ShellEnv() // read once, before the first command needs it
 	srv := server.New(path, cfg, web.Dist())
 	if err := srv.Watch(ctx); err != nil {
 		return err
@@ -168,13 +171,15 @@ func serve(ctx context.Context) error {
 	if err := hs.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	// A refresh in flight may have retired the old refresh token: save the new one.
+	// Stop the stdio servers. A refresh in flight may have retired the old
+	// refresh token: save the new one.
 	saving, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	return srv.Close(saving)
 }
 
-// closeWait bounds how long a stopping daemon waits for refreshes in flight.
+// closeWait bounds how long a stopping daemon waits for refreshes in flight
+// and for stdio servers to stop.
 // launchd kills a service 20 seconds after asking it to stop, so the wait
 // ends well before that.
 var closeWait = 15 * time.Second
@@ -481,7 +486,8 @@ func (c serverEditCmd) Run(d *admin) error {
 		return err
 	}
 	before := find(st, c.Server)
-	if c.Dir == "" && before != nil && before.Name == s.Name && before.URL == s.URL && before.Dir == s.Dir && before.Icon == s.Icon && slices.Equal(before.Profiles, s.Profiles) {
+	if c.Dir == "" && before != nil && before.Name == s.Name && before.URL == s.URL && before.Dir == s.Dir && before.Icon == s.Icon && slices.Equal(before.Profiles, s.Profiles) &&
+		before.Command == s.Command && maps.Equal(before.Env, s.Env) && before.Cwd == s.Cwd {
 		fmt.Println("nothing to change")
 		return nil
 	}
@@ -490,7 +496,7 @@ func (c serverEditCmd) Run(d *admin) error {
 		fmt.Printf("  %s\n", s.Warning)
 	}
 	switch {
-	case before != nil && before.SignedIn && !s.SignedIn && s.Dir == "":
+	case before != nil && before.SignedIn && !s.SignedIn && s.URL != "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
 	case s.Unavailable != "":
 		fmt.Printf("    %s\n", s.Unavailable)
@@ -605,7 +611,7 @@ func (c signInCmd) Run(d *admin) error {
 	name := c.Server
 	if s := find(st, c.Server); s != nil {
 		name = s.Name
-		if s.Dir == "" && !s.Available {
+		if s.URL != "" && !s.Available {
 			fmt.Printf("Signing in to %s…\n", s.Name)
 		}
 	}

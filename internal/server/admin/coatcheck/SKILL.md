@@ -10,10 +10,12 @@ Each server has one endpoint and one sign-in. A profile is a tag: a server can
 be in any number of profiles, or none. Servers and profiles are named by name
 or id.
 
-Use `set_server` with a name and a url or dir to add a server. With `server`,
-it changes that server: `name` renames it, `url` or `dir` points it elsewhere,
-`profiles` replaces its profiles. Fields left out stay as they are. The
-endpoint and sign-in never depend on profiles.
+Use `set_server` with a name and a url, dir or command to add a server. A
+command runs a stdio MCP server, one process per session, with optional `env`
+(name to value) and `cwd`. With `server`, it changes that server: `name`
+renames it, `url`, `dir` or `command` points it elsewhere, `profiles` replaces
+its profiles. Fields left out stay as they are. The endpoint and sign-in
+never depend on profiles.
 Use `duplicate_server` to copy a server for a second account; the copy is
 signed out.
 Use `link` to put a server in a profile, and `link` with `unlink` to take it out.
@@ -22,10 +24,11 @@ Use `set_profile` with a name to add a profile (icon: a short label, usually
 one emoji). With `profile`, it renames it or changes its icon.
 Use `remove_profile` to delete a profile. Its servers stay.
 Use `sign_in` with a server to start sign-in. This can open the user's
-browser; ask before doing so. Folder servers need no sign-in.
+browser; ask before doing so. Folder and stdio servers need no sign-in.
 Use `sign_out` with a server to forget its sign-in.
 Use `export` for the mcpServers entries a harness file needs.
 
 Confirm destructive changes before using set_server, remove_server, sign_out,
 set_profile or remove_profile.
 Tokens stay in the local credential store. These tools never return them.
+Env values are stored as written in the config; keep secrets out of them.

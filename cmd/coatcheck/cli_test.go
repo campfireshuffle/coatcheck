@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
@@ -178,7 +180,7 @@ func TestValidatesBeforeSending(t *testing.T) {
 	t.Setenv("COATCHECK_CONFIG", path)
 	for args, want := range map[string]string{
 		"server add --name Linear --url https://example.com/mcp": "server names",
-		"server add --name linear":                               "needs a name and a url or dir",
+		"server add --name linear":                               "needs a name and a url, dir or command",
 		"server add --name linear --url ftp://example.com":       "url must be http(s)",
 		"server add --name a --url https://e.com --dir /tmp":     "not both",
 		"server edit --url https://example.com/mcp":              "missing flags: --server",
@@ -322,6 +324,11 @@ Flags:
   --url=STRING         Upstream MCP server URL (https, or http on loopback).
   --dir=STRING         Folder of skills to serve instead of a URL: absolute or
                        under ~/. Setting it reads the folder again.
+  --command=STRING     Command of a stdio MCP server, such as "npx -y pkg".
+                       Runs without a shell.
+  --env=NAME=VALUE     A variable for the command. Repeat for more; replaces the
+                       server's env.
+  --cwd=STRING         Folder the command runs in. Default: ~.
   --icon=STRING        Icon: auto, or a short label such as one emoji.
   --profile=PROFILE    Profiles (names or ids) to put the server in; on a
                        change, in place of the ones it has. Repeat for more.
@@ -769,4 +776,40 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// A stdio server takes its command, env and cwd from the flags, and adding
+// one that can't start says why.
+func TestCommandServer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, "work"), 0o700)
+	t.Chdir(filepath.Join(home, "work"))
+	shellEnv := stdio.ShellEnv
+	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
+	t.Cleanup(func() { stdio.ShellEnv = shellEnv })
+	path, srv := served(t, &config.Config{Listen: config.DefaultListen})
+	t.Cleanup(func() { srv.Close(context.Background()) })
+
+	out := mustCLI(t, "server", "add", "--name", "local", "--command", "no-such-command --flag", "--env", "A=1", "--env", "B=two words;x", "--cwd", ".")
+	if !strings.Contains(out, "command not found: no-such-command") {
+		t.Fatalf("add:\n%s", out)
+	}
+	cfg, err := config.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := cfg.Server("local")
+	if local.Command != "no-such-command --flag" || local.Cwd != "~/work" || !maps.Equal(local.Env, map[string]string{"A": "1", "B": "two words;x"}) {
+		t.Fatalf("saved %+v", local)
+	}
+	if out := mustCLI(t, "server", "edit", "--server", "local", "--env", "A=1", "--env", "B=two words;x"); out != "nothing to change\n" {
+		t.Fatalf("same env: %q", out)
+	}
+	if _, err := runCLI(t, "server", "edit", "--server", "local", "--env", "1A=x"); err == nil || !strings.Contains(err.Error(), `"1A" is not a variable name`) {
+		t.Fatalf("bad env name: %v", err)
+	}
+	if out := mustCLI(t, "status"); !strings.Contains(out, "local  -  command not found: no-such-command") {
+		t.Fatalf("status:\n%s", out)
+	}
 }

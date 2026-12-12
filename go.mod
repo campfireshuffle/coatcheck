@@ -6,6 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/alecthomas/kong v1.17.0
 	github.com/google/jsonschema-go v0.4.3
+	github.com/mattn/go-shellwords v1.0.17
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/segmentio/encoding v0.5.4
 	github.com/tidwall/gjson v1.21.3

@@ -19,6 +19,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 )
 
 const DefaultListen = "127.0.0.1:7777"
@@ -49,20 +50,24 @@ type Profile struct {
 	Servers []string `toml:"servers,omitempty" json:"servers"`
 }
 
-// Server is an upstream (URL) or a local skills folder (Dir), never both.
+// Server is one of an upstream (URL), a local skills folder (Dir) or a
+// stdio server (Command, with Env and Cwd).
 type Server struct {
-	ID   string `toml:"id"`
-	Name string `toml:"name"`
-	URL  string `toml:"url,omitempty"`
-	Dir  string `toml:"dir,omitempty"`
-	Icon string `toml:"icon,omitempty"`
+	ID      string            `toml:"id"`
+	Name    string            `toml:"name"`
+	URL     string            `toml:"url,omitempty"`
+	Dir     string            `toml:"dir,omitempty"`
+	Command string            `toml:"command,omitempty"`
+	Env     map[string]string `toml:"env,omitempty"`
+	Cwd     string            `toml:"cwd,omitempty"`
+	Icon    string            `toml:"icon,omitempty"`
 
 	// Skills is the folder snapshot taken by Load; edits show after a restart or a save of the folder.
 	Skills      *skills.Set `toml:"-"`
 	SkillsError string      `toml:"-"`
 }
 
-const shapeError = "use [[servers]] (id, name, url or dir, icon) and [[profiles]] (id, name, icon, servers = server ids)"
+const shapeError = "use [[servers]] (id, name, url, dir or command with env and cwd, icon) and [[profiles]] (id, name, icon, servers = server ids)"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -239,6 +244,17 @@ func (c *Config) encode() ([]byte, error) {
 	return b.Bytes(), err
 }
 
+// Transport is how CoatCheck reaches the server: http, stdio or skills.
+func (s *Server) Transport() string {
+	switch {
+	case s.Dir != "":
+		return "skills"
+	case s.Command != "":
+		return "stdio"
+	}
+	return "http"
+}
+
 // Suffix is the random tail of an ID that endpoints carry.
 func Suffix(id string) string { return id[max(0, len(id)-12):] }
 
@@ -322,7 +338,7 @@ func (c *Config) RemoveProfile(ref string) (*Profile, error) {
 // definition.Name renames it. Profiles, names or IDs, replace the server's
 // profiles; nil keeps them.
 func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string) (*Server, error) {
-	if definition.Dir == "" && c.Self(definition.URL) {
+	if definition.URL != "" && c.Self(definition.URL) {
 		return nil, ErrSelf
 	}
 	var tagged []*Profile
@@ -347,6 +363,7 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 		s.Name = definition.Name
 	}
 	s.URL, s.Dir, s.Icon = definition.URL, definition.Dir, definition.Icon
+	s.Command, s.Env, s.Cwd = definition.Command, definition.Env, definition.Cwd
 	s.Skills, s.SkillsError = definition.Skills, definition.SkillsError
 	return s, c.validate()
 }
@@ -492,17 +509,38 @@ func checkID(ids map[string]bool, kind, name, id string) error {
 }
 
 func (c *Config) validateServer(s *Server) error {
-	if (s.URL == "") == (s.Dir == "") {
-		return fmt.Errorf("server %s: set exactly one of url or dir", s.Name)
+	if set := len(slices.DeleteFunc([]string{s.URL, s.Dir, s.Command}, func(v string) bool { return v == "" })); set != 1 {
+		return fmt.Errorf("server %s: set exactly one of url, dir or command", s.Name)
 	}
-	if s.Dir != "" {
+	if s.Command == "" && (s.Env != nil || s.Cwd != "") {
+		return fmt.Errorf("server %s: env and cwd need a command", s.Name)
+	}
+	switch {
+	case s.Dir != "":
 		return nil
+	case s.Command != "":
+		return validateCommand(s)
 	}
 	if err := ValidateURL(s.URL); err != nil {
 		return fmt.Errorf("server %s: %w", s.Name, err)
 	}
 	if u, _ := url.Parse(s.URL); u.RawQuery != "" {
 		return fmt.Errorf("server %s: url must not contain a query", s.Name)
+	}
+	return nil
+}
+
+func validateCommand(s *Server) error {
+	if _, err := stdio.Words(s.Command); err != nil {
+		return fmt.Errorf("server %s: command: %w", s.Name, err)
+	}
+	for name, value := range s.Env {
+		if !stdio.ValidEnvName(name) || strings.ContainsRune(value, 0) {
+			return fmt.Errorf("server %s: env: %q is not a variable name with a value", s.Name, name)
+		}
+	}
+	if s.Cwd != "" && s.Cwd != "~" && !strings.HasPrefix(s.Cwd, "~/") && !filepath.IsAbs(s.Cwd) {
+		return fmt.Errorf("server %s: cwd must be absolute or under ~/", s.Name)
 	}
 	return nil
 }

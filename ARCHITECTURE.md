@@ -50,7 +50,9 @@ The config file (`$XDG_CONFIG_HOME/coatcheck/config.toml`, by default
 you declare: `listen` and two lists. It can live in a dotfiles repo.
 
 - A **server** has an `id`, a `name`, an `icon` and exactly one of `url` (an
-  upstream MCP server) or `dir` (a folder of skills). A `dir` may start with
+  upstream MCP server), `dir` (a folder of skills) or `command` (a stdio MCP
+  server, with optional `env` and `cwd`). Its `transport` in `status` is
+  `http`, `skills` or `stdio`. A `dir` may start with
   `~/`; the file keeps it and loading expands it. `set_server` writes a
   folder absolute and clean, and under `~/` inside the home folder, however
   it was typed (the CLI first makes a relative one absolute), so the file
@@ -72,6 +74,14 @@ one sign-in. Two accounts on one upstream are two servers with the same `url`.
   id = "01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f"
   name = "linear"
   url = "https://mcp.linear.app/mcp"
+
+[[servers]]
+  id = "01938a6e-5d3e-7f60-b122-0b9c8d7e6f50"
+  name = "github"
+  command = "npx -y @modelcontextprotocol/server-github"
+  cwd = "~/code"
+  [servers.env]
+    LOG_LEVEL = "debug"
 
 [[profiles]]
   id = "01938a6e-2b1c-7d4e-9f00-3f2a9c1d8e7b"
@@ -109,9 +119,9 @@ and where it writes the address it listens on.
 on the same state refuses and names the running daemon's address. Once it
 listens, it writes that address into the file, and empties it when it stops.
 On SIGINT or SIGTERM it stops accepting requests, then waits up to 15
-seconds for refreshes in flight to save their tokens, since the
-authorization server may already have retired the old refresh token, and
-then exits.
+seconds for stdio servers to stop and for refreshes in flight to save their
+tokens, since the authorization server may already have retired the old
+refresh token, and then exits.
 The lock, not the file, says a daemon is running: the CLI uses the address
 only while the file is locked, so an address left by a daemon that stopped
 never leads to whatever listens there now. The listener never moves: a
@@ -169,13 +179,15 @@ the admin MCP is always on.
 ## Request path
 
 CoatCheck is a passthrough. It does not merge servers, rename tools or parse
-requests or responses.
+requests or responses, except to tell a stdio server's initialize from
+other requests.
 
 ```mermaid
 flowchart LR
   H[Harness] -->|"POST /v1/mcp/linear-…"| G[Host/Origin guard]
   G --> R[Route by id suffix]
   R -->|dir server| S[Skills snapshot]
+  R -->|command server| C[Stdio host: one process per session]
   R -->|url server| P[Reverse proxy]
   P -->|"token for the server's id"| K[(sessions/ + Keychain key)]
   P -->|"Authorization: Bearer …"| U[Upstream MCP server]
@@ -333,6 +345,67 @@ handler, as for the admin MCP; nothing is proxied.
   says `ttlMs: 60000` and `cacheScope: private`: the snapshot changes only on
   a reload.
 
+## Stdio servers
+
+A server with `command` runs a stdio MCP server (`internal/stdio`). Each
+Streamable HTTP session gets its own child process. The go-sdk transports
+speak both sides, and a pump passes each message from one to the other
+unchanged.
+
+```mermaid
+flowchart LR
+  H[Harness] -->|"POST initialize, no session"| N[start child]
+  N --> T["StreamableServerTransport (session id from crypto/rand.Text)"]
+  H -->|"Mcp-Session-Id"| T
+  T <-->|pump| C[CommandTransport]
+  C <-->|"stdin / stdout"| P[child process group]
+  P -->|stderr lines| L["daemon log as [name] …, last 20 in status"]
+```
+
+- **Why one process per session.** A stdio server expects one client: its
+  request ids, subscriptions and state belong to it, and it sends requests
+  with no way to say which client should answer. Sharing a process would
+  mean rewriting ids and routing those requests. The SDK's
+  `StreamableHTTPHandler` serves only an `mcp.Server`, so a small handler of
+  ours maps `Mcp-Session-Id` to a session.
+- **Start.** An `initialize` without a session starts the child. Any other
+  request without a session, including a 2026-07-28 sessionless one, gets
+  400; a dual-era client then falls back to `initialize`. An unknown session
+  gets 404.
+- **Command.** `command` is split with go-shellwords, with no expansion, and
+  run without a shell. The program is looked up on the child's own `PATH`.
+  The child runs in `cwd`, by default the home folder, in a process group of
+  its own.
+- **Environment.** The daemon reads the login shell's environment once
+  (`$SHELL -l -c '/usr/bin/env -0'`, 10 seconds). The shell starts from the
+  basics, as in a new terminal: the PATH
+  `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
+  and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`,
+  so nothing else of the daemon's environment reaches a child. Without a
+  shell the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
+- **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
+  or `cwd` (a rename is none), removing the server, and shutdown each end the
+  session. `CommandTransport.Close` closes stdin, waits, then sends SIGTERM
+  and SIGKILL; then the whole process group gets SIGKILL, so what `npx` or
+  `sh` started stops too.
+- **Exit.** A child that exits ends its session: each call it left gets a
+  JSON-RPC error with the exit status and last stderr line, and then the
+  session is gone, so the next request gets 404 and the harness starts a new
+  one. A child is never restarted inside a session.
+- **Backoff.** A child that exits before answering `initialize`, or within
+  10 seconds, is a failure; an answered `initialize` resets the count. After
+  3 in a row, new sessions get 503 "<name> keeps exiting: <reason>" for 1
+  second, doubling to 5 minutes, and `status` shows the reason.
+- **Check.** Adding a server or changing what it runs starts it once and
+  initializes it with a go-sdk client, within 10 seconds. `set_server` waits
+  for it as for a URL check; a failure shows in `status` until a session
+  starts.
+- **Known gap.** The pump can't tie the child's notifications or requests to
+  the HTTP request in flight; the SDK keeps that link in an unexported
+  context key. They go to the session's GET stream. With no GET open,
+  notifications are dropped, and requests get a JSON-RPC error at once so
+  the child never waits.
+
 ## The admin MCP
 
 Under `/v1` there are three routes: `/v1/mcp/<server>`, `/v1/oauth/callback`
@@ -354,8 +427,8 @@ again, after the SDK has checked the schema.
 
 | Tool | Does | CLI |
 | --- | --- | --- |
-| `status` | Servers, profiles, endpoints, sign-in state, config and state paths | `status [--json]` |
-| `set_server` | Adds a server (`name`, `url` or `dir`), or changes the one `server` names; fields left out stay | `server add`, `server edit` |
+| `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths | `status [--json]` |
+| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay | `server add`, `server edit` |
 | `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
 | `remove_server` | Removes a server and its sign-in | `server remove` |
 | `link` | Puts a server in a profile, or with `unlink` takes it out | `server link`, `server unlink` |
@@ -458,8 +531,9 @@ signing in and signing out still work, since they never write it.
 ## Libraries
 
 Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
-sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
-(proxying), Kong (flags), `gopkg.in/yaml.v3` (frontmatter) and gjson/sjson
+stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
+`httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
+(frontmatter), go-shellwords (stdio command lines) and gjson/sjson
 (`export --path`). What stays ours, and why:
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
@@ -473,6 +547,9 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
 - **The sign-in probe** (`probe` in `internal/auth`). It reads the first answer
   to a bare `initialize`, including a 401 challenge that the SDK client would
   hide by starting its own flow.
+- **The stdio pump and session table** (`internal/stdio`). The SDK has both
+  transports but no handler that serves a transport per session without an
+  `mcp.Server`, and no process groups.
 - **Skill rules** (`internal/skills`). The `skills-ref` and SEP-2640 rules have
   no Go library; YAML parsing is yaml.v3's.
 - **Locks.** `Server.commit` orders config changes and reloads; `Server.mu`
@@ -482,7 +559,8 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
   one state change at a time, so a forced refresh happens once for a
   rejected token. The vault's
   lock reads the Keychain key once but retries after a failure, which
-  `sync.Once` cannot.
+  `sync.Once` cannot. `stdio.Host.mu` guards the stdio servers, their
+  sessions and failure counts.
 
 ## Not done on purpose
 
