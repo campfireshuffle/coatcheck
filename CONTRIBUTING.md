@@ -33,7 +33,7 @@ another check using the same ports.
 | Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 176 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
-| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 122 variants |
+| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
@@ -214,13 +214,13 @@ movement under reduced motion. It also checks behaviour against an admin MCP moc
 (`mock-mcp.js`, whose status comes from a fixture): the sidebar (a sheet on a phone) and what each item lists, the
 row menu and its Profiles ticks by keyboard with the count changing before
 the daemon answers and staying through a status poll during a slow save, two
-quick ticks that both land, focus back on the sheet's
+quick ticks that both land, each tag sent as one `link` call, focus back on the sheet's
 trigger when it closes, a profile's menu from ⋯ and from a right-click, real
 pointer drags from mid-row onto a profile that add it, from any list, with the lifted card under the pointer, a drag of two selected rows that
 tags both, select all and Shift ranges, the action bar's Profiles, Sign out and
 Delete with focus moving to Select all, the bar inside a 390 px screen with its
 dividers as tall as its buttons, color contrast with rows selected, Copy MCP
-JSON from the header, a profile's menus and the bar, sidebar rows apart with a
+JSON from the header, a profile's menus and the bar, taken from the `export` tool, sidebar rows apart with a
 hover that covers the ⋯ and stays lighter than the chosen row, a resized
 sidebar that keeps its width in pixels after a reload in a wider window, the
 sidebar hidden and shown, Duplicate, the profile picker in the dialog, the
@@ -236,9 +236,9 @@ the daemon's words, Edit starting at the address, Edit dialogs that close when
 their server or profile changes elsewhere, the emoji picker's code loading
 with the profile dialog, real keys pressed straight after the icon tile landing
 in the emoji search on a fresh page, the first Status sort, a dimmed dragged row, axe on the page and on
-Settings, a config file that does not load (its reason in a banner, every change to the
+Settings, skipped skills listed one per line in the tooltip, a config file that does not load (its reason in a banner, every change to the
 config off while Copy and sign-in stay), stdio servers (their command as the
-subtitle, the ready and trouble states, the form's errors for the command,
+subtitle, the checking, ready and trouble states, the form's errors for the command,
 a variable name, a repeated one and the folder, refusals without their field's name,
 what Add and Edit send, Duplicate, axe on the open form, and at 1280x800, 390x844
 and 390x500 a long variable name that shows, twelve variables that scroll under
@@ -261,7 +261,7 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 121 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 123 broken
 variants from `git archive HEAD` and requires each to fail on its own property,
 while the product passes. It runs five at a time on ports 17991–17995 (about twenty minutes).
 `UI_DOCTOR_CASES="stdio-edit fixed"` runs only the cases named.
