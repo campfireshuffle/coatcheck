@@ -394,8 +394,9 @@ flowchart LR
   JSON-RPC error with the exit status and last stderr line, and then the
   session is gone, so the next request gets 404 and the harness starts a new
   one. A child is never restarted inside a session.
-- **Backoff.** A child that exits before answering `initialize`, or within
-  10 seconds, is a failure; an answered `initialize` resets the count. After
+- **Backoff.** A child that exits within 10 seconds of starting is a
+  failure, even if it answered `initialize`; one that lived longer resets
+  the count. After
   3 in a row, new sessions get 503 "<name> keeps exiting: <reason>" for 1
   second, doubling to 5 minutes, and `status` shows the reason.
 - **Check.** Adding a server or changing what it runs starts it once and

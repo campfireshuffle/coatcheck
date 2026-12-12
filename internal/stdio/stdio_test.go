@@ -368,11 +368,38 @@ func TestCrashEndsTheSession(t *testing.T) {
 	if after == before {
 		t.Fatalf("reinitialize reused pid %v", before)
 	}
-	if got := failures(c.host); got != 0 {
-		t.Fatalf("an answered initialize left %d failures", got)
+	if got := failures(c.host); got != 1 {
+		t.Fatalf("an answered initialize changed the failures to %d", got)
 	}
 	if got := c.host.State(serverID); got.Trouble != "" || !slices.Contains(got.Stderr, "dying") {
 		t.Fatalf("state after one crash: %+v", got)
+	}
+}
+
+// A child that answers initialize and exits within 10s still fails; one that
+// lived longer resets the count.
+func TestQuickExitAfterAnswer(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	for range maxFailures {
+		c.call(c.initialize(), tool(2, "crash", "{}"))
+	}
+	if r := c.send("POST", "", initializeBody); r.status != 503 {
+		t.Fatalf("after %d answered quick exits: %d %s", maxFailures, r.status, r.body)
+	}
+	p := c.host.programs[serverID]
+	c.host.mu.Lock()
+	p.until = time.Now() // the backoff has passed
+	c.host.mu.Unlock()
+	session := c.initialize()
+	c.host.mu.Lock()
+	s := p.sessions[session]
+	c.host.mu.Unlock()
+	s.mu.Lock()
+	s.started = s.started.Add(-quickExit) // it has lived 10s
+	s.mu.Unlock()
+	c.call(session, tool(2, "crash", "{}"))
+	if got := failures(c.host); got != 0 {
+		t.Fatalf("a child that lived 10s left %d failures", got)
 	}
 }
 

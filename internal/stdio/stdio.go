@@ -62,8 +62,8 @@ func Words(command string) ([]string, error) {
 const (
 	maxBody     = 16 << 20
 	stderrLines = 20
-	// A child that exits before answering initialize, or this soon after
-	// starting, failed. After maxFailures in a row new sessions wait.
+	// A child that exits this soon after starting failed; one that lived
+	// longer resets the count. After maxFailures in a row new sessions wait.
 	quickExit   = 10 * time.Second
 	maxFailures = 3
 	maxBackoff  = 5 * time.Minute
@@ -480,7 +480,7 @@ func (h *Host) exited(s *session, why string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s.mu.Lock()
-	quick := !s.answered || time.Since(s.started) < quickExit
+	quick := time.Since(s.started) < quickExit
 	s.mu.Unlock()
 	p := s.program
 	p.exited = why
@@ -507,11 +507,11 @@ func (h *Host) failLocked(p *program) {
 	}
 }
 
-// answered resets the failures once a child answers initialize.
+// answered clears a failed check once a child answers initialize.
 func (h *Host) answered(p *program) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	p.failures, p.backoff, p.checkErr = 0, 0, nil
+	p.checkErr = nil
 }
 
 // check starts p's command once and initializes it, as a harness would,

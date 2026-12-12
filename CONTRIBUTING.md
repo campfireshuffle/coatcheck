@@ -366,7 +366,8 @@ processes with their own state and equal request ids; that DELETE, the idle
 timeout, a change of env, removal and shutdown each stop the process group,
 grandchild included; that a crash mid-call answers with an error and then
 404, and a new `initialize` starts a new process; that three quick exits give
-503 with the last stderr line and a doubling backoff; that a request without
+503 with the last stderr line and a doubling backoff, even when each child
+answered `initialize`, and a child that lived 10 s resets the count; that a request without
 a session gets 400 and a go-sdk client falls back to `initialize`; that a
 child's request with no stream open gets an error at once; that the child
 gets the login environment, read from a shell that starts clean (from the user database when `SHELL` is unset), plus its own; and that the check names a missing
