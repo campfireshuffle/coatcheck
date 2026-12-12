@@ -467,8 +467,7 @@ func TestStartChecks(t *testing.T) {
 	}
 }
 
-// A child that answers initialize and exits within 10s still fails; one that
-// lived longer resets the count.
+// A child that answers initialize and exits within 10s still fails.
 func TestQuickExitAfterAnswer(t *testing.T) {
 	c := newHarness(t, childSpec("serve", nil))
 	for range maxFailures {
@@ -477,20 +476,32 @@ func TestQuickExitAfterAnswer(t *testing.T) {
 	if r := c.send("POST", "", initializeBody); r.status != 503 {
 		t.Fatalf("after %d answered quick exits: %d %s", maxFailures, r.status, r.body)
 	}
+}
+
+// A child still alive 10s after it started clears the failures, whether
+// or not it answered, however its session ends.
+func TestAliveResets(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	for range maxFailures {
+		c.call(c.initialize(), tool(2, "crash", "{}"))
+	}
 	p := c.host.programs[serverID]
 	c.host.mu.Lock()
 	p.until = time.Now() // the backoff has passed
+	c.host.quick = 100 * time.Millisecond
 	c.host.mu.Unlock()
 	session := c.initialize()
-	c.host.mu.Lock()
-	s := p.sessions[session]
-	c.host.mu.Unlock()
-	s.mu.Lock()
-	s.started = s.started.Add(-quickExit) // it has lived 10s
-	s.mu.Unlock()
-	c.call(session, tool(2, "crash", "{}"))
+	for deadline := time.Now().Add(5 * time.Second); c.host.State(serverID).Trouble != ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("a child alive past the quick window left %q", c.host.State(serverID).Trouble)
+		}
+	}
+	c.call(session, tool(3, "crash", "{}"))
 	if got := failures(c.host); got != 0 {
-		t.Fatalf("a child that lived 10s left %d failures", got)
+		t.Fatalf("a crash after the quick window left %d failures", got)
+	}
+	if r := c.send("POST", "", initializeBody); r.status != 200 {
+		t.Fatalf("initialize after a long-lived child: %d %s", r.status, r.body)
 	}
 }
 

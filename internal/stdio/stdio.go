@@ -68,8 +68,8 @@ func Words(command string) ([]string, error) {
 const (
 	maxBody     = 16 << 20
 	stderrLines = 20
-	// A child that exits this soon after starting failed; one that lived
-	// longer resets the count. After maxFailures in a row new sessions wait.
+	// A child that exits this soon after starting failed; one still alive
+	// then resets the count. After maxFailures in a row new sessions wait.
 	quickExit   = 10 * time.Second
 	maxFailures = 3
 	maxBackoff  = 5 * time.Minute
@@ -80,8 +80,9 @@ const (
 
 // Host runs the children of every stdio server.
 type Host struct {
-	env  func() []string
-	idle time.Duration // a session with no requests for this long ends
+	env   func() []string
+	idle  time.Duration // a session with no requests for this long ends
+	quick time.Duration // a child that exits sooner after starting failed
 
 	mu       sync.Mutex
 	programs map[string]*program // by server ID
@@ -108,7 +109,7 @@ type program struct {
 // New is a host for specs, by server ID, whose children get env plus
 // their own variables. Each server is checked, as when it is added.
 func New(env func() []string, specs map[string]Spec) *Host {
-	h := &Host{env: env, idle: 8 * time.Hour, programs: map[string]*program{}}
+	h := &Host{env: env, idle: 8 * time.Hour, quick: quickExit, programs: map[string]*program{}}
 	h.Configure(specs)
 	return h
 }
@@ -264,6 +265,7 @@ type session struct {
 	child   *child
 	started time.Time
 	idle    *time.Timer
+	settled *time.Timer // fires once the child has outlived the quick window
 	end     sync.Once
 
 	mu       sync.Mutex
@@ -283,7 +285,7 @@ func (h *Host) start(id string) (*session, error) {
 		h.mu.Unlock()
 		return nil, backingOff{p.spec.Name, p.exited, wait}
 	}
-	spec := p.spec
+	spec, quick := p.spec, h.quick
 	h.mu.Unlock()
 
 	s := &session{id: rand.Text(), program: p, started: time.Now(), calls: map[jsonrpc.ID]bool{}}
@@ -296,6 +298,7 @@ func (h *Host) start(id string) (*session, error) {
 	s.http = &mcp.StreamableServerTransport{SessionID: s.id}
 	s.up, _ = s.http.Connect(context.Background()) // fails only when connected twice
 	s.idle = time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, nil) }) })
+	s.settled = time.AfterFunc(quick, func() { h.settled(s) })
 
 	h.mu.Lock()
 	running := h.programs[id] == p && !h.closed
@@ -513,6 +516,7 @@ func (h *Host) end(s *session, lost error) {
 		name := s.program.spec.Name
 		h.mu.Unlock()
 		s.idle.Stop()
+		s.settled.Stop()
 		byItself := s.child.stop()
 		last := s.child.lastLine()
 		why := name + " stopped"
@@ -548,15 +552,20 @@ func reason(cmd *exec.Cmd, byItself bool, lost error, last string) string {
 func (h *Host) exited(s *session, why string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s.mu.Lock()
-	quick := time.Since(s.started) < quickExit
-	s.mu.Unlock()
 	p := s.program
 	p.exited = why
-	if quick {
+	if quick := time.Since(s.started) < h.quick; quick {
 		h.failLocked(p)
-	} else {
-		p.failures, p.backoff = 0, 0
+	}
+}
+
+// settled resets the failures once s's child is still alive past the quick
+// window, answered or not.
+func (h *Host) settled(s *session) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s.program.sessions[s.id] == s {
+		s.program.failures, s.program.backoff = 0, 0
 	}
 }
 
