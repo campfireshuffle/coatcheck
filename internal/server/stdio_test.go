@@ -151,3 +151,14 @@ func TestStdioCheckingIsNotAvailable(t *testing.T) {
 		}
 	}
 }
+
+// An empty env clears the server's variables.
+func TestStdioEnvCleared(t *testing.T) {
+	s, _ := stdioServer(t)
+	mustTool(t, s.Handler(), "set_server", `{"name":"local","command":"no-such-command","env":{"A":"1"}}`)
+	var view ServerStatus
+	json.Unmarshal(mustTool(t, s.Handler(), "set_server", `{"server":"local","env":{}}`), &view)
+	if len(view.Env) != 0 {
+		t.Fatalf("env: %+v", view.Env)
+	}
+}

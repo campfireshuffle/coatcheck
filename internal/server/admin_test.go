@@ -118,8 +118,13 @@ func TestAdminToolsAndSkill(t *testing.T) {
 		}
 		properties, _ := schema["properties"].(map[string]any)
 		for property, raw := range properties {
-			if raw.(map[string]any)["description"] == "" || raw.(map[string]any)["description"] == nil {
+			description, _ := raw.(map[string]any)["description"].(string)
+			if description == "" {
 				t.Errorf("%s.%s has no description", name, property)
+			}
+			// Agents send JSON: a flag's wording doesn't apply.
+			if strings.Contains(description, "Repeat") {
+				t.Errorf("%s.%s = %q, written for the command line", name, property, description)
 			}
 		}
 		if name == "set_server" && !strings.HasSuffix(properties["server"].(map[string]any)["description"].(string), "Leave it out to add one.") {
