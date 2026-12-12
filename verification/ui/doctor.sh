@@ -296,7 +296,7 @@ elif case == 'emoji-focus':
     mutate('components/ui/emoji-picker.tsx', 'import { touch } from "@/dialogs"\n', '')
 elif case == 'server-error':
     # The field is guessed from the refusal's words.
-    mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : 'address'")
+    mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : fields.url")
 elif case == 'server-icon':
     # Rows show the type's glyph whatever the server's icon.
     mutate('Grid.tsx', "{server.icon && server.icon !== 'auto' ? (", "{false ? (")
