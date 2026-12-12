@@ -387,14 +387,28 @@
   window.__mcp.fail = 'listen must be localhost or an IP address, with port 1-65535'
   const listenRefused = await listenNote()
   window.__mcp.fail = null
+  // Saved on every network: the status reads it back, as the daemon on 0.0.0.0 would answer.
+  const port = location.port
+  window.__mcp.edit = status => ({...status, listen: `0.0.0.0:${port}`, admin: `http://127.0.0.1:${port}/v1/admin/mcp`})
   type(listenField, ' 0.0.0.0:7777 ')
   const listenSaved = await listenNote()
   const listenSent = window.__mcp.sent.filter(line => line.startsWith('set_settings ')).splice(-2)
   settings.querySelector('[data-slot="dialog-close"]').click()
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
+  // Reopened, the field holds the saved address and still says a restart applies it.
+  await openSidebar()
+  ;[...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => shown(b) === 'Settings').click()
+  const reopened = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
+  await settle(reopened)
+  const note = reopened.querySelector('[data-note]')
+  const listenReopened = [reopened.querySelector('#settings-listen').value, note && `${note.dataset.note}: ${note.textContent.trim()}`,
+    [...reopened.querySelectorAll('dd')].at(-1).textContent.trim()]
+  window.__mcp.edit = status => status
+  reopened.querySelector('[data-slot="dialog-close"]').click()
+  await gone(() => document.querySelector('[data-slot="dialog-content"]'))
 
   return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
-    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, listenShown, listenRefused, listenSaved, listenSent, sheetFocus,
+    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, listenShown, listenRefused, listenSaved, listenSent, listenReopened, sheetFocus,
     openFocus, editFocus, profileFocus, renameReturned, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}
 })()

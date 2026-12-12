@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { settingsDialog } from '@/dialogs'
 import { CopyButton, noAutofill } from '@/shared'
+import { changeKey } from '@/store'
 
 /** Where CoatCheck listens and keeps its files, and the admin MCP. */
 export function SettingsDialog({ status }: { status: Status }) {
@@ -31,9 +32,9 @@ export function SettingsDialog({ status }: { status: Status }) {
           <Setting label="Address" value={`http://${status.listen}`} />
           <Setting label="Config" value={status.config} />
           <Setting label="State" value={status.state} />
-          <Setting label="Admin" value={`http://${status.listen}/v1/admin/mcp`} />
+          <Setting label="Admin" value={status.admin} />
         </dl>
-        <ListenForm listen={status.listen} />
+        <ListenForm listen={status.restart || status.listen} restart={status.restart !== ''} />
       </DialogContent>
     </Dialog>
   )
@@ -54,26 +55,27 @@ function Setting({ label, value }: { label: string; value: string }) {
 }
 
 /** The address to listen on, written to the config for the next start. */
-function ListenForm({ listen }: { listen: string }) {
+function ListenForm({ listen, restart }: { listen: string; restart: boolean }) {
   const [value, setValue] = useState(listen)
-  const [note, setNote] = useState<{ error: boolean; message: string } | null>(null)
+  const [error, setError] = useState('')
+  // A change: the status is read again once it settles, and says whether a restart is needed.
   const save = useMutation({
+    mutationKey: changeKey,
     mutationFn: (next: string) => api.setListen(next),
-    onSuccess: (restart) => setNote(restart ? { error: false, message: 'Restart CoatCheck to apply.' } : null),
-    onError: (e) => setNote({ error: true, message: describe(e, 'save') }),
+    onError: (e) => setError(describe(e, 'save')),
   })
   const next = value.trim()
   return (
     <form
       noValidate
       className="pt-3"
-      onChange={() => setNote(null)}
+      onChange={() => setError('')}
       onSubmit={(e) => {
         e.preventDefault()
         if (next) save.mutate(next)
       }}
     >
-      <Field data-invalid={note?.error || undefined}>
+      <Field data-invalid={error ? true : undefined}>
         <FieldLabel htmlFor="settings-listen">Listen</FieldLabel>
         <div className="flex gap-3">
           <Input
@@ -84,18 +86,18 @@ function ListenForm({ listen }: { listen: string }) {
             {...noAutofill}
             autoCapitalize="none"
             spellCheck={false}
-            aria-invalid={note?.error || undefined}
+            aria-invalid={error ? true : undefined}
           />
           <Button type="submit" variant="outline" disabled={save.isPending || !next}>
             {save.isPending && <Spinner />}
             Save
           </Button>
         </div>
-        {note?.error ? (
-          <FieldError data-note="error">{note.message}</FieldError>
+        {error ? (
+          <FieldError data-note="error">{error}</FieldError>
         ) : (
-          <FieldDescription data-note={note ? 'restart' : undefined} aria-live="polite">
-            {note?.message ?? 'Applies after a restart.'}
+          <FieldDescription data-note={restart ? 'restart' : undefined} aria-live="polite">
+            {restart ? 'Restart CoatCheck to apply.' : 'Applies after a restart.'}
           </FieldDescription>
         )}
       </Field>

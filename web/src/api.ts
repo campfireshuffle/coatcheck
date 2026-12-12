@@ -34,7 +34,8 @@ export type SignInError = { cause: string; detail: string }
 export type Profile = { id: string; name: string; icon: string; servers: string[] }
 
 /** configError: why the config file does not load; the daemon refuses changes to it until it does. */
-export type Status = { listen: string; config: string; configError: string; state: string; profiles: Profile[]; servers: Server[] }
+/** `restart` is a listen address saved but waiting for a restart. */
+export type Status = { listen: string; admin: string; restart: string; config: string; configError: string; state: string; profiles: Profile[]; servers: Server[] }
 
 /**
  * offline: nothing answered. refused: the daemon turned the request away (an HTTP or
@@ -150,7 +151,7 @@ export function parseStatus(raw: unknown): Status {
         ]
       : [],
   )
-  return { listen: text(raw.listen), config: text(raw.config), configError: text(raw.configError), state: text(raw.state), profiles, servers }
+  return { listen: text(raw.listen), admin: text(raw.admin), restart: text(raw.restart), config: text(raw.config), configError: text(raw.configError), state: text(raw.state), profiles, servers }
 }
 
 /** Fields left out keep what the server has; `profiles` replaces its profiles. */
@@ -182,11 +183,8 @@ export const api = {
     return isObject(r) ? text(r.result) : ''
   },
   signOut: (server: string, hiding = false) => call('sign_out', { server }, hiding),
-  /** Writes listen to the config; it returns what still needs a restart. */
-  setListen: async (listen: string) => {
-    const r = await call('set_settings', { listen })
-    return isObject(r) ? text(r.restart) : ''
-  },
+  /** Writes listen to the config, to apply after a restart. */
+  setListen: (listen: string) => call('set_settings', { listen }),
 }
 
 /** The mcpServers JSON that `coatcheck export` prints, for these servers. */

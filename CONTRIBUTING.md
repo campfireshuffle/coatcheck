@@ -33,7 +33,7 @@ another check using the same ports.
 | Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 176 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
-| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 132 variants |
+| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 135 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 8 variants |
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
@@ -261,7 +261,7 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 131 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 134 broken
 variants from `git archive HEAD` and requires each to fail on its own property,
 while the product passes. It runs five at a time on ports 17991–17995 (about twenty minutes).
 `UI_DOCTOR_CASES="stdio-edit fixed"` runs only the cases named.

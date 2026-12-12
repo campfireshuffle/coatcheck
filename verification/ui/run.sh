@@ -94,7 +94,7 @@ servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["p
 profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
             {"id": ids["rid"], "name": "research", "icon": "🧪", "servers": []},
             {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]
-print(json.dumps({"listen": url[7:], "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
+print(json.dumps({"listen": url[7:], "admin": url + "/v1/admin/mcp", "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
                   "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
 locked=$(python3 -c 'import json, sys
 status = json.loads(sys.argv[1])

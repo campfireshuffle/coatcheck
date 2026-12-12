@@ -93,6 +93,8 @@ for mode in ("normal", "reduced"):
           and result["listenSaved"] == 'restart: Restart CoatCheck to apply.'
           and result["listenSent"] == ['set_settings {"listen":"example.com:7777"}', 'set_settings {"listen":"0.0.0.0:7777"}'],
           f"settings-listen {mode}: shows {result['listenShown']!r}, refused {result['listenRefused']!r}, saved {result['listenSaved']!r}, sent {result['listenSent']}")
+    check(result["listenReopened"] == ['0.0.0.0:7777', 'restart: Restart CoatCheck to apply.', 'http://' + result_listen + '/v1/admin/mcp'],
+          f"settings-pending {mode}: reopened shows {result['listenReopened']}")
     # The action bar with a signed-in row selected: inside the viewport, every button whole and at the floor;
     # each divider as tall as the buttons, centred on them, with even space on each side.
     bar = json.loads(json.loads((scratch / f"{mode}-bar.json").read_text()))
