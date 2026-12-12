@@ -64,7 +64,8 @@ func (in ServerSpec) Validate() error {
 }
 
 // Canonical writes Dir and Cwd as the config keeps them, from the working
-// directory for a relative one; the daemon does the same for every caller.
+// directory for a relative one. The schema refuses relative paths, so only
+// the CLI sends one, and it resolves it here first.
 func (in *ServerSpec) Canonical() error {
 	var err error
 	for _, dir := range []*string{&in.Dir, &in.Cwd} {
