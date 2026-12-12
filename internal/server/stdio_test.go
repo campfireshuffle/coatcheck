@@ -135,3 +135,19 @@ func TestStdioCheckReportsBadCommand(t *testing.T) {
 		t.Fatalf("a pipe: %v", err)
 	}
 }
+
+// A command still being checked is not ready yet.
+func TestStdioCheckingIsNotAvailable(t *testing.T) {
+	s, _ := stdioServer(t)
+	checkWait = 0
+	var view ServerStatus
+	json.Unmarshal(mustTool(t, s.Handler(), "set_server", `{"name":"slow","command":"sleep 60"}`), &view)
+	if !view.Checking || view.Available || view.Unavailable != "" {
+		t.Fatalf("checking: %+v", view)
+	}
+	for _, srv := range readStatus(t, s.Handler()).Servers {
+		if srv.Name == "slow" && (!srv.Checking || srv.Available) {
+			t.Fatalf("status: %+v", srv)
+		}
+	}
+}

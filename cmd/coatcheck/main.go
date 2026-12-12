@@ -424,6 +424,8 @@ func state(s server.ServerStatus) string {
 		return s.SignInError.Line()
 	case s.SignedIn:
 		return "signed in"
+	case s.Checking:
+		return "checking"
 	case s.SignInError != nil:
 		return "sign-in failed: " + s.SignInError.Cause
 	}

@@ -860,3 +860,15 @@ func TestSettingsCheckedFirst(t *testing.T) {
 		t.Errorf("settings --listen example.com:7777: %v", err)
 	}
 }
+
+// A server the daemon is still checking reads as checking, not ready or signed out.
+func TestStatusShowsChecking(t *testing.T) {
+	_, srv := served(t, &config.Config{Listen: config.DefaultListen})
+	shellEnv := stdio.ShellEnv
+	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
+	t.Cleanup(func() { stdio.ShellEnv = shellEnv; srv.Close(context.Background()) })
+	mustCLI(t, "server", "add", "--name", "slow", "--command", "sleep 60")
+	if out := mustCLI(t, "status"); !strings.Contains(out, "slow  -  checking") {
+		t.Fatalf("status:\n%s", out)
+	}
+}

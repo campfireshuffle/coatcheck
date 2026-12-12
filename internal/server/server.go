@@ -189,7 +189,7 @@ type ServerStatus struct {
 	SignedIn    bool              `json:"signedIn"`
 	Available   bool              `json:"available,omitempty"` // usable without sign-in
 	Unavailable string            `json:"unavailable,omitempty"`
-	Checking    bool              `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once
+	Checking    bool              `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once; not available yet
 	// The last lines a stdio server's processes wrote to stderr.
 	Stderr []string `json:"stderr,omitempty"`
 	// Skills the folder holds but does not serve, each as "folder: reason".
@@ -243,8 +243,10 @@ func (s *Server) statusData() Status {
 		switch {
 		case srv.Command != "":
 			run := s.stdio.State(srv.ID)
-			view.Checking, view.Unavailable, view.Stderr = run.Checking, run.Trouble, run.Stderr
-			view.Available = run.Trouble == ""
+			view.Checking, view.Stderr = run.Checking, run.Stderr
+			if !run.Checking {
+				view.Unavailable, view.Available = run.Trouble, run.Trouble == ""
+			}
 		case srv.Dir != "":
 			view.Available = srv.Skills != nil
 			view.Unavailable = srv.SkillsError
