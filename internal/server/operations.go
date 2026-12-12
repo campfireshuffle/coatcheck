@@ -60,6 +60,9 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 			if err != nil {
 				return err
 			}
+			if cwd == "~" {
+				cwd = "" // home is the default, which the file leaves out
+			}
 			definition.Cwd = cwd
 		}
 		if in.URL != "" {

@@ -813,6 +813,14 @@ func TestCommandServer(t *testing.T) {
 	if out := mustCLI(t, "status"); !strings.Contains(out, "local  stdio  -  command not found: no-such-command") {
 		t.Fatalf("status:\n%s", out)
 	}
+	// The default folder leaves cwd out of the file.
+	mustCLI(t, "server", "edit", "--server", "local", "--cwd", "~")
+	if cfg, err = config.Read(path); err != nil {
+		t.Fatal(err)
+	}
+	if local := cfg.Server("local"); local.Cwd != "" {
+		t.Fatalf("cleared %+v", local)
+	}
 }
 
 // settings reads the listen address from status, and with --listen writes it
