@@ -39,7 +39,7 @@ another check using the same ports.
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
 | Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 26 mutations |
-| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 52 mutations |
+| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 53 mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
@@ -377,7 +377,9 @@ child's answer over a `CommandTransport`, and a 17 MiB result passes; that two s
 processes with their own state and equal request ids; that DELETE, the idle
 timeout, a change of env, removal and shutdown each stop the process group,
 grandchild included, and fail the calls in flight; that a child that exits
-while a grandchild holds its stdout ends its session at once; that requests keep a session past the idle timeout;
+while a grandchild holds its stdout ends its session at once; that every answer a child wrote before it exited
+reaches the harness, even when the harness reads late; that a stop closes stdin, then sends SIGTERM, then SIGKILL,
+each only if the child still runs; that a check in progress stops with its server and at shutdown; that requests keep a session past the idle timeout;
 that a crash mid-call answers with an error and then 404, and a new `initialize` starts a new process; that three quick exits give
 503 with the last stderr line and a doubling backoff, even when each child
 answered `initialize`, and a child still alive after 10 s resets the count
@@ -387,7 +389,7 @@ child's request with no stream open gets an error at once; that the child
 gets the login environment, read from a shell that starts clean (from the user database when `SHELL` is unset), plus its own; and that the check runs at start and names a missing
 command, a `~/` program, a `NAME=value` prefix, a missing or wrong `cwd`, or the exit status. `internal/server` and `cmd/coatcheck` test the
 routing, `transport` in `status`, export as `http`, the CLI flags and the
-check on add. The doctor applies 44 mutations, each of which must fail the
+check on add. The doctor applies 53 mutations, each of which must fail the
 test it names. Needs no ports.
 
 ```sh

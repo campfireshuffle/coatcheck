@@ -401,8 +401,8 @@ flowchart LR
   started stops too.
 - **Exit.** When a child exits, the host kills its process group at once,
   then reads what the child wrote to the end, so no message is lost. If
-  something outside the group still holds stdout, reading stops after 1
-  second without data. Messages have no size cap, as over HTTP. A child
+  something outside the group still holds stdout, reading goes on while
+  data comes and stops after 1 second with nothing to read. Messages have no size cap, as over HTTP. A child
   that exits ends its session: each call it left gets a
   JSON-RPC error with the exit status and last stderr line, and then the
   session is gone, so the next request gets 404 and the harness starts a new
