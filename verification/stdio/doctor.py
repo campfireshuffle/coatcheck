@@ -41,6 +41,7 @@ mutants = [
     ("check-outlives-close", host, "h.closed = true\n\tfor _, p := range h.programs {\n\t\tp.stopCheck()\n", "h.closed = true\n\tfor _, p := range h.programs {\n", "TestStopsChecks"),
     ("check-outlives-removal", host, "delete(h.programs, id)\n\t\tp.stopCheck()\n", "delete(h.programs, id)\n", "TestStopsChecks"),
     ("check-not-awaited-at-close", host, "h.stopping.Go(func() {\n\t\tdefer cancel()", "new(sync.WaitGroup).Go(func() {\n\t\tdefer cancel()", "TestStopsChecks"),
+    ("check-closes-first", host, "\tbyItself := c.stop()\n\tif err == nil {\n\t\tsession.Close()\n\t}\n", "\tif err == nil {\n\t\tsession.Close()\n\t}\n\tbyItself := c.stop()\n", "TestCheckLetsTheChildFinish"),
     ("line-capped", host, "MaxLineLength: -1", "MaxLineLength: 0", "TestLargeMessage"),
     ("stop-skips-calls", host, "\t\twhy := name + \" stopped\"\n", "\t\twhy := name + \" stopped\"\n\t\tif lost == nil {\n\t\t\ts.calls = nil\n\t\t}\n", "TestStopFailsCalls"),
     ("calls-hang", host, "s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})", "_, _ = id, failure", "TestCrashEndsTheSession"),
