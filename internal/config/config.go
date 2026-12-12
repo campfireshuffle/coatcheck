@@ -34,6 +34,16 @@ const (
 // ErrSelf refuses a server URL that would route coatcheck's requests back into itself.
 var ErrSelf = errors.New("url is CoatCheck itself")
 
+// FieldError is a refusal about one field, named as the config file and the
+// admin tools name it, so a form can show the message beside it.
+type FieldError struct {
+	Field string `json:"field"`
+	Err   error  `json:"-"`
+}
+
+func (e FieldError) Error() string { return e.Err.Error() }
+func (e FieldError) Unwrap() error { return e.Err }
+
 // Config is what the user declares. Sign-ins are state, kept apart so the
 // config file can live in a dotfiles repo.
 type Config struct {
@@ -346,13 +356,13 @@ func (c *Config) RemoveProfile(ref string) (*Profile, error) {
 // profiles; nil keeps them.
 func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string) (*Server, error) {
 	if definition.URL != "" && c.Self(definition.URL) {
-		return nil, ErrSelf
+		return nil, FieldError{"url", ErrSelf}
 	}
 	var tagged []*Profile
 	for _, ref := range profiles {
 		p := c.Profile(ref)
 		if p == nil {
-			return nil, fmt.Errorf("no profile %q", ref)
+			return nil, FieldError{"profiles", fmt.Errorf("no profile %q", ref)}
 		}
 		tagged = append(tagged, p)
 	}
@@ -451,7 +461,7 @@ func (c *Config) validate() error {
 			return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
 		}
 		if names[s.Name] {
-			return fmt.Errorf("server names: %s is already used", s.Name)
+			return FieldError{"name", fmt.Errorf("server names: %s is already used", s.Name)}
 		}
 		names[s.Name] = true
 		if err := checkID(ids, "server", s.Name, s.ID); err != nil {
@@ -478,7 +488,7 @@ func (c *Config) validateLinks() error {
 			return errors.New("profile names: use lowercase letters, digits and dashes, not an ID")
 		}
 		if names[p.Name] {
-			return fmt.Errorf("profile names: %s is already used", p.Name)
+			return FieldError{"name", fmt.Errorf("profile names: %s is already used", p.Name)}
 		}
 		names[p.Name] = true
 		if p.Icon == "" {

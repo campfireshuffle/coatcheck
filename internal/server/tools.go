@@ -189,23 +189,12 @@ type Result struct {
 	Warning string `json:"warning,omitempty"` // what a change that was saved left undone
 }
 
-// fieldError is a refusal about one input field. The tool sends the
-// field's JSON name as structured content, {"field": "dir"}, so a form can
-// show the message beside it.
-type fieldError struct {
-	Field string `json:"field"`
-	err   error
-}
-
-func (e fieldError) Error() string { return e.err.Error() }
-func (e fieldError) Unwrap() error { return e.err }
-
 // refuse is err about field, or nil when err is.
 func refuse(field string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fieldError{field, err}
+	return config.FieldError{Field: field, Err: err}
 }
 
 // inputSchema is In's schema with each property's help, format, pattern and maxLength tags.

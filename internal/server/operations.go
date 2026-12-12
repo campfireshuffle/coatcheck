@@ -40,10 +40,10 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 			before, beforeProfiles = *previous, c.ProfilesOf(previous)
 			wasSignedIn, _, _ = s.auth.State(previous.ID)
 		}
-		if other := c.Server(in.Name); in.Name != "" && other != nil && other != previous {
-			return refuse("name", fmt.Errorf("server names: %s is already used", in.Name))
-		}
 		if ref == "" {
+			if c.Server(in.Name) != nil {
+				return refuse("name", fmt.Errorf("server names: %s is already used", in.Name))
+			}
 			ref, definition.Name = in.Name, ""
 		} else if previous == nil {
 			return refuse("server", fmt.Errorf("no server %q", ref))
@@ -94,14 +94,6 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", dir, set, ""
 			if err != nil {
 				definition.SkillsError = err.Error()
-			}
-		}
-		if definition.URL != "" && c.Self(definition.URL) {
-			return refuse("url", config.ErrSelf)
-		}
-		for _, p := range in.Profiles {
-			if c.Profile(p) == nil {
-				return refuse("profiles", fmt.Errorf("no profile %q", p))
 			}
 		}
 		srv, err := c.ReplaceServer(ref, definition, in.Profiles)
@@ -240,10 +232,10 @@ func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 	var out config.Profile
 	_, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Profile, config.Profile{Name: in.Name, Icon: in.Icon}
-		if other := c.Profile(in.Name); in.Name != "" && other != nil && other != c.Profile(ref) {
-			return refuse("name", fmt.Errorf("profile names: %s is already used", in.Name))
-		}
 		if ref == "" {
+			if c.Profile(in.Name) != nil {
+				return refuse("name", fmt.Errorf("profile names: %s is already used", in.Name))
+			}
 			ref = in.Name
 		} else if previous := c.Profile(ref); previous == nil {
 			return refuse("profile", fmt.Errorf("no profile %q", ref))

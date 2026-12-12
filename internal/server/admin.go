@@ -145,7 +145,7 @@ func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks 
 func refusal(err error) *mcp.CallToolResult {
 	res := &mcp.CallToolResult{}
 	var failed signInError
-	var field fieldError
+	var field config.FieldError
 	switch {
 	case errors.As(err, &failed):
 		res.StructuredContent = failed.why
