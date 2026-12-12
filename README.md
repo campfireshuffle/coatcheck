@@ -121,7 +121,9 @@ Harnesses reach it at its endpoint like any other server, and `export` lists
 it as `type: http`. Each harness session gets its own process, started by the
 session's first request and stopped when the session ends, after 8 hours
 without requests, when you change the command, env or cwd, or when the daemon
-stops. Stopping a process stops everything it started.
+stops. Stopping a process stops everything it started, except a process whose
+parent had already exited: macOS hands that one to launchd, and CoatCheck
+can't trace it back.
 
 - `--command` is split like a shell line, then run without a shell. An
   unquoted `|`, `;`, `&`, `<` or `>` is an error; for those or `$VARS`,

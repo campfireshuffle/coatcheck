@@ -395,13 +395,18 @@ flowchart LR
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the
-  session. Its calls in flight get a JSON-RPC error. The host closes the
-  child's stdin and gives it 1 second to exit, then sends the process group
-  SIGTERM and gives it another second, then SIGKILL, so what `npx` or `sh`
-  started stops too.
-- **Exit.** When a child exits, the host kills its process group at once
-  and counts the bytes left in the stdout and stderr pipes. A child can't
-  exit while it writes, so those bytes end what it wrote. The harness gets
+  session. Its calls in flight get a JSON-RPC error. The host first lists
+  the child's descendants by parent PID (`kern.proc`, read with
+  `unix.SysctlKinfoProcSlice`), which finds those that left the group too,
+  such as a browser started with `setsid`. It closes the child's stdin and
+  gives it 1 second to exit, then sends the group and each listed
+  descendant SIGTERM and gives them another second, then SIGKILL, so what
+  `npx` or `sh` started stops too. A process whose parent had already
+  exited belongs to launchd and can't be traced to the child, so it keeps
+  running.
+- **Exit.** When a child exits, the host kills its process group and every
+  descendant it can still trace at once, and counts the bytes left in the
+  stdout and stderr pipes. A child can't exit while it writes, so those bytes end what it wrote. The harness gets
   all of stdout's, as slowly as it reads, and the log all of stderr's. Then
   both pipes close, even if something outside the group still holds them
   and writes. Messages have no size cap, as over HTTP. A child that exits
@@ -421,7 +426,7 @@ flowchart LR
   initializes it with a go-sdk client, within 10 seconds. `set_server` waits
   for it as for a URL check; a failure shows in `status` until a session
   starts. Removing or changing the server, or stopping the daemon, stops a
-  check in progress and its process group.
+  check in progress the same way.
 - **Known gap.** The pump can't tie the child's notifications or requests to
   the HTTP request in flight; the SDK keeps that link in an unexported
   context key. They go to the session's GET stream. With no GET open,
