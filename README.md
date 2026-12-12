@@ -61,9 +61,11 @@ coatcheck export                                    # print the JSON
 coatcheck export --path ~/.cursor/mcp.json --profile work  # merge into a file
 ```
 
-`--path` adds, updates and removes CoatCheck's own entries and leaves the rest
-of the file alone. A key in the file that isn't CoatCheck's but has a
-CoatCheck server's name is an error, and nothing is written. In its entries it sets only `type` and `url`, so other
+`--path` adds, updates and removes CoatCheck's own entries and keeps the rest
+of the file, though it re-indents it. With `--profile`, CoatCheck's entries
+for servers in other profiles go, so give each profile its own file. A key in
+the file that isn't CoatCheck's but has a CoatCheck server's name is an error,
+and nothing is written. In its entries it sets only `type` and `url`, so other
 settings you add stay. It prints each change (`added linear`,
 `renamed one → uno`). `--dry-run` shows the changes without writing.
 
