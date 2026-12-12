@@ -549,7 +549,8 @@ icons. Sign out turns off rather than leaving, so the bar keeps its width. Dropp
 profile adds it there, and a selected row carries the whole selection, itself first.
 Drags start from a mouse
 or pen only; on touch, selection and the bar do the same. Profile changes are
-one admin call per server, sent one after another. Every change is a TanStack
+one `link` call per server and profile, sent one after another, never a whole
+list of profiles. Every change is a TanStack
 Query mutation: it cancels status reads in flight and shows its result at once,
 the status poll holds while any change is pending, and the last one to finish
 reads the status again. Deleting a server, signing out and deleting a profile are
