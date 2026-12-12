@@ -309,9 +309,9 @@ to 45 seconds, for the code exchange and the saved session, then says
   only from the config file as read and as saved, never from the running
   config.
   If the config cannot be saved, the change is refused and nothing changes.
-  If the file then cannot be removed, the change stands and its result says
-  "the old sign-in could not be removed". That file is never read or sent:
-  its server is gone or on another origin.
+  If the file then cannot be removed, the change stands and its result's
+  `warning` says "the old sign-in could not be removed"; the CLI prints it.
+  That file is never read or sent: its server is gone or on another origin.
 - CoatCheck never deletes a sign-in on its own: only `sign_out`,
   `remove_server` and that `set_server` do. A file whose server the config no longer has, or has at
   another origin, is never read or sent. It stays, so a server that comes
@@ -471,12 +471,16 @@ the tool's input schema (`json`; `help` as each description, or
 `description` where the tool says more than the command; `format`,
 `pattern` and `maxLength`, such as `uri` on a url), the CLI's options (Kong)
 and its checks: `Validate` runs in the CLI before the call and in the daemon
-again, after the SDK has checked the schema.
+again, before the SDK checks the schema. A refusal about one field, from
+`Validate` or from the config (a `url` that is CoatCheck itself, a missing
+profile, a `name` already used), names it as structured content:
+`{"field": "url"}`. Every changing tool's result may carry a `warning`: what
+a saved change left undone.
 
 | Tool | Does | CLI |
 | --- | --- | --- |
 | `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
-| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay | `server add`, `server edit` |
+| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay. Returns the server with `changed` and `signedOut` | `server add`, `server edit` |
 | `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
 | `remove_server` | Removes a server and its sign-in | `server remove` |
 | `link` | Puts a server in a profile, or with `unlink` takes it out | `server link`, `server unlink` |
@@ -496,16 +500,17 @@ destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
 Every command but `serve` and `ui` calls a tool and prints
-the result; a command that names a server or profile in its message, or an
-edit that may sign one out, calls `status` first. `coatcheck`, or a group such
-as `coatcheck server`, with no command prints its help. The CLI finds the
-daemon at the address in the state's locked `daemon` file, never in the
-config, and checks that the daemon's `status` names the same state before the
-first call, so it never changes another state's config or sign-ins. While the
-config is missing or does not load, reads, export, sign-in and sign-out still
-work, and changes get the daemon's refusal (`config.toml is missing; restore
-it first`, or the parse error). With no `daemon` file, an unlocked one, or
-nothing but another program answering there, it says how to start the daemon.
+the result; a command that names a server or profile in its message calls
+`status` first. `server edit` reads `changed` and `signedOut` from
+`set_server` instead. `coatcheck`, or a group such as `coatcheck server`,
+with no command prints its help. The CLI finds the daemon at the address in
+the state's locked `daemon` file, never in the config, and checks that the
+daemon's `status` names the same state before the first call, so it never
+changes another state's config or sign-ins. While the config is missing or
+does not load, reads, export, sign-in and sign-out still work, and changes
+get the daemon's refusal (`config.toml is missing; restore it first`, or the
+parse error). With no `daemon` file, an unlocked one, or nothing but another
+program answering there, it says how to start the daemon.
 `status` prints problems (`configError`, `restart`) to stderr and the table to
 stdout. `export --path` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at its host, or at any loopback host for a

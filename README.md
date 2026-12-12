@@ -32,8 +32,8 @@ CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
 refreshes them. A sign-in ends only when the server's sign-in service refuses
 a refresh; `status` then shows why, such as `sign-in failed: sign-in expired`.
 
-`status` prints one line per server: name, transport, profiles, state and
-endpoint. Before `sign-in`:
+`status` prints one line per server: name, transport, profiles, state,
+endpoint and, if you set one, its icon. Before `sign-in`:
 
 ```
 linear  http  -  not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
