@@ -16,5 +16,6 @@ const timed =
 export const toast = Object.assign(timed(sonner), {
   success: timed(sonner.success),
   error: timed(sonner.error),
+  warning: timed(sonner.warning),
   dismiss: sonner.dismiss,
 })

@@ -116,6 +116,10 @@ const env = (v: unknown) =>
 const signInError = (v: unknown): SignInError | null =>
   isObject(v) && text(v.cause) ? { cause: text(v.cause), detail: text(v.detail) } : null
 
+/** The daemon's warnings in one tool result or a list of them: what a change could do only in part. */
+export const warnings = (results: unknown) =>
+  (Array.isArray(results) ? results : [results]).flatMap((r) => (isObject(r) && text(r.warning) ? [text(r.warning)] : []))
+
 /** Accepts any payload: a missing list is an error, never an empty one. */
 export function parseStatus(raw: unknown): Status {
   if (!isObject(raw) || !Array.isArray(raw.servers) || !Array.isArray(raw.profiles)) throw new ApiError('shape')

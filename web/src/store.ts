@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { MutationCache, MutationObserver, QueryClient, type Mutation, type MutationObserverOptions } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
-import { api, describe, type Profile, type Server, type Status } from '@/api'
+import { api, describe, warnings, type Profile, type Server, type Status } from '@/api'
 
 /** Mutations under this key change the config. The status poll holds while one is pending. */
 export const changeKey = ['change']
@@ -33,6 +33,8 @@ export const queryClient = new QueryClient({
     onMutate: async (_, m) => {
       if (isChange(m)) await queryClient.cancelQueries({ queryKey: statusQuery.queryKey })
     },
+    // A change the daemon could do only in part says so, whichever control made it.
+    onSuccess: (data) => warnings(data).forEach((w) => toast.warning(w.charAt(0).toUpperCase() + w.slice(1))),
     onSettled: (_data, _error, _variables, _context, m) => settle(m),
   }),
 })

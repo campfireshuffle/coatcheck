@@ -25,7 +25,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
-    listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
+    warning listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -301,6 +301,10 @@ elif case == 'emoji-focus':
 elif case == 'server-error':
     # The field is guessed from the refusal's words.
     mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : 'address'")
+elif case == 'warning':
+    # A change done only in part reads as done.
+    mutate('store.ts', "    onSuccess: (data) => warnings(data).forEach((w) => toast.warning(w.charAt(0).toUpperCase() + w.slice(1))),\n", '')
+    mutate('store.ts', 'describe, warnings, type', 'describe, type')
 elif case == 'tool-error':
     # A refused change drops the daemon's reason.
     mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
@@ -541,7 +545,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-footer ]] || property=stdio-footer
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
-    case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
+    case $case_name in warning|emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then

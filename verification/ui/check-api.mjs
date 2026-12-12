@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, saveServer, source } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, saveServer, source, warnings } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 
 // An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
@@ -153,6 +153,12 @@ await check('export', 'MCP JSON is what the export tool returns', async () => {
   assert.deepEqual(sent(), ['export', {}])
   assert.equal(json, '{\n  "mcpServers": {\n    "alpha": {\n      "type": "http",\n      "url": "http://e/a"\n    },\n    "skills": {\n      "type": "http",\n      "url": "http://e/s"\n    }\n  }\n}\n')
 })
+// A change done only in part says so, whichever tool made it and however many calls it took.
+await check('warning', 'a result\'s warning is kept', () => {
+  assert.deepEqual(warnings({ result: 'removed', warning: 'the old sign-in could not be removed' }), ['the old sign-in could not be removed'])
+  assert.deepEqual(warnings([{ result: 'removed' }, { result: 'removed', warning: 'w' }, undefined]), ['w'])
+  assert.deepEqual(warnings({ name: 'alpha', changed: true }), [])
+})
 await check('remove', 'removing a row removes the server', async () => {
   await api.removeServer('sid-alpha')
   assert.deepEqual(sent(), ['remove_server', { server: 'sid-alpha' }])
@@ -287,4 +293,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')

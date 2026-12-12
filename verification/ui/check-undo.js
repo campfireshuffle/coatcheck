@@ -1,5 +1,5 @@
 // Remove relay twice: once letting the undo window end, once pressing Undo. The row hides at
-// once either way. Mutations are recorded and answered 204, so nothing reaches the daemon.
+// once either way. The daemon's warning on the removal shows in a toast. Mutations are recorded and answered 204, so nothing reaches the daemon.
 (async () => {
   const sent = window.__mcp.sent = []
   const until = (find, ms = 3000) => new Promise(resolve => {
@@ -27,9 +27,12 @@
     return {start: sent.length, toast, hidden, focus}
   }
   // 1. No Undo: the removal follows once the window ends.
+  window.__mcp.warning = 'the old sign-in could not be removed'
   const first = await remove()
   await until(() => sent.length > first.start, undoMs + 3000)
   const waited = sent.slice(first.start)
+  const warned = (await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => /sign-in could not be removed/.test(el.textContent))))?.textContent ?? null
+  window.__mcp.warning = null
   await until(() => !document.querySelector('[data-sonner-toast]'), 3000)
   // 2. Undo: the row comes back and nothing is sent.
   const second = await remove()
@@ -37,5 +40,5 @@
   undo?.click()
   const back = Boolean(await until(row))
   await new Promise(resolve => setTimeout(resolve, undoMs + 1000))
-  return JSON.stringify({focus: first.focus, waited, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
+  return JSON.stringify({focus: first.focus, waited, warned, toast: Boolean(first.toast && second.toast), hidden: first.hidden && second.hidden, undo: Boolean(undo), back, undone: sent.slice(second.start)})
 })()

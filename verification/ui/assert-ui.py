@@ -154,6 +154,7 @@ body = lambda call: json.loads(call.split(" ", 1)[1])
 undo = json.loads(json.loads((scratch / "undo.json").read_text()))
 check(undo["toast"] and undo["hidden"] and undo["waited"] == [f'remove_server {{"server":"{IDS["lid"]}"}}'],
       f"undo-remove: without Undo sent {undo['waited']}, hidden {undo['hidden']}")
+check(undo["warned"] == 'The old sign-in could not be removed', f"warning: the removal's warning showed {undo['warned']!r}")
 check(undo["focus"] == 'Actions for solo', f"delete-focus: after Delete in relay's menu focus is on {undo['focus']}")
 check(undo["undo"] and undo["back"] and undo["undone"] == [], f"undo-remove: after Undo sent {undo['undone']}, back {undo['back']}")
 # Profiles by keyboard: the count changes at once and one link sends that one tag, never a list of profiles,
