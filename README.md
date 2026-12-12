@@ -67,8 +67,9 @@ settings you add stay. It prints each change (`added linear`,
 ## Profiles
 
 A profile is a tag. A server can be in any number of profiles, or none. It
-keeps one endpoint and one sign-in whatever its profiles, and renaming never
-changes an endpoint.
+keeps one endpoint and one sign-in whatever its profiles. Renaming changes the
+name in its endpoint, but the old URL keeps working: only the id at the end
+routes.
 
 ```sh
 coatcheck profile add --name work --icon 💼
