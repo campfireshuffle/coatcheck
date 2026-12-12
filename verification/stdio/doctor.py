@@ -20,7 +20,13 @@ print("Mutation logs:", scratch, flush=True)
 host, env = "internal/stdio/stdio.go", "internal/stdio/env.go"
 mutants = [
     ("no-process-group", host, "SysProcAttr: &syscall.SysProcAttr{Setpgid: true}", "SysProcAttr: &syscall.SysProcAttr{}", "TestStopsKillTheGroup"),
-    ("group-survives", host, "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)\n", "", "TestStopsKillTheGroup"),
+    ("group-survives", host, "\tsyscall.Kill(-c.cmd.Process.Pid, sig)\n", "", "TestStopsKillTheGroup"),
+    ("detached-survive", host, "\t\t\tsyscall.Kill(pid, sig)\n", "", "TestStopsKillTheGroup"),
+    ("detached-check-survives", host, "\t\t\tsyscall.Kill(pid, sig)\n", "", "TestStopsChecks"),
+    ("detached-crash-survives", host, "\tc.signal(syscall.SIGKILL)\n", "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)\n", "TestCrashStopsDetached"),
+    ("traced-after-stdin", host, "\tc.trace() // while", "\t// while", "TestStopsKillTheGroup"),
+    ("descendants-skipped", host, "\t\tnext = append(next, children[pid]...)\n", "", "TestStopsKillTheGroup"),
+    ("reused-pid-killed", host, "ok && p.start == start {", "ok && (p.start == start || true) {", "TestReusedPidSpared"),
     ("exit-via-pipe", host, "\t\tcmd.Wait()\n", "\t\tcmd.Process.Wait()\n", "TestExitWithHeldOutput"),
     ("stdout-cut-at-exit", host, "\tc.stdout.count()\n", "\tc.stdout.Close()\n", "TestExitKeepsAnswers"),
     ("pipe-not-counted", host, "unix.IoctlGetInt(int(fd), fionread)", "unix.IoctlGetInt(int(fd), 0)", "TestExitKeepsOutputForSlowReader"),
@@ -30,7 +36,7 @@ mutants = [
     ("no-cap", host, "\t\t\tb = b[:min(len(b), o.left)]\n", "", "TestExitKeepsOutputForSlowReader"),
     ("stderr-not-counted", host, "\tc.stderr.count()\n", "", "TestExitWithHeldOutput"),
     ("read-not-interrupted", host, "\to.file.SetReadDeadline(time.Now())\n", "", "TestExitWithHeldOutput"),
-    ("no-sigterm", host, "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)\n", "", "TestStopOrder"),
+    ("no-sigterm", host, "\tc.signal(syscall.SIGTERM)\n", "", "TestStopOrder"),
     ("stdin-kept", host, "\tc.stdin.Close()\n\tif c.exitsWithin(grace)", "\tif c.exitsWithin(grace)", "TestStopOrder"),
     ("check-outlives-close", host, "h.closed = true\n\tfor _, p := range h.programs {\n\t\tp.stopCheck()\n", "h.closed = true\n\tfor _, p := range h.programs {\n", "TestStopsChecks"),
     ("check-outlives-removal", host, "delete(h.programs, id)\n\t\tp.stopCheck()\n", "delete(h.programs, id)\n", "TestStopsChecks"),
