@@ -24,6 +24,8 @@ mutants = [
     ("detached-survive", host, "\t\t\tsyscall.Kill(pid, sig)\n", "", "TestStopsKillTheGroup"),
     ("detached-check-survives", host, "\t\t\tsyscall.Kill(pid, sig)\n", "", "TestStopsChecks"),
     ("detached-crash-survives", host, "\tc.signal(syscall.SIGKILL)\n", "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)\n", "TestCrashStopsDetached"),
+    ("signal-no-retrace", host, "\tall := c.trace()\n\tsyscall.Kill(-c", "\tall := processes()\n\tsyscall.Kill(-c", "TestExitStopsDetached"),
+    ("tree-sigterm-skipped", host, "\tc.signal(syscall.SIGTERM)\n", "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)\n", "TestStopTermsDetached"),
     ("traced-after-stdin", host, "\tc.trace() // while", "\t// while", "TestStopsKillTheGroup"),
     ("descendants-skipped", host, "\t\tnext = append(next, children[pid]...)\n", "", "TestStopsKillTheGroup"),
     ("reused-pid-killed", host, "ok && p.start == start {", "ok && (p.start == start || true) {", "TestReusedPidSpared"),
