@@ -228,7 +228,7 @@ func jsonAndResources(t *testing.T, f *fixture) {
 	}
 	limit(t, "JSON paired added p50", percentile(added, .5), 500*time.Microsecond)
 	limit(t, "JSON paired added p99", percentile(added, .99), 2*time.Millisecond)
-	// HTTP completion can precede the proxy's final activity log. Yield until
+	// HTTP completion can precede the proxy's final log line. Yield until
 	// those goroutines return to the warmed baseline, with a bounded deadline.
 	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > beforeG && time.Now().Before(deadline) {

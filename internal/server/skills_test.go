@@ -58,7 +58,7 @@ func TestDirServer(t *testing.T) {
 		Servers []struct {
 			Dir, Unavailable    string
 			SignedIn, Available bool
-			Clients, Skipped    []string
+			Skipped             []string
 		}
 	}
 	json.Unmarshal(mustTool(t, h, "status", `{}`), &status)
@@ -68,12 +68,8 @@ func TestDirServer(t *testing.T) {
 	if p := status.Servers[0]; len(p.Skipped) != 1 || p.Skipped[0] != "old: unexpected frontmatter field version" {
 		t.Errorf("skipped = %q", p.Skipped)
 	}
-	if status.Servers[0].Dir != folder || len(status.Servers[0].Clients) != 1 || status.Servers[0].Clients[0] != "claude-code" {
+	if status.Servers[0].Dir != folder {
 		t.Errorf("status = %+v", status)
-	}
-	events := s.log.Recent()
-	if len(events) != 2 || events[0].Method != "skills/list" || events[0].Server != "team" || events[1].Method != "initialize" {
-		t.Errorf("activity = %+v", events)
 	}
 	if out := mustTool(t, h, "sign_in", `{"server":"team"}`); !strings.Contains(string(out), "no sign-in needed") {
 		t.Errorf("sign-in = %s", out)

@@ -19,7 +19,6 @@ import (
 	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
 
-	"github.com/campfireshuffle/coatcheck/internal/activity"
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
@@ -130,7 +129,6 @@ type signedIn struct {
 	store    *vault.Store
 	dir      string // the store's
 	id       string
-	log      *activity.Log
 }
 
 func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
@@ -150,10 +148,9 @@ func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 	}
 	m := auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", store)
 	m.Configure(map[string]string{srv.ID: srv.URL})
-	log := activity.NewLog(100)
 	mux := http.NewServeMux()
-	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m, Log: log, Now: time.Now})
-	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, store, dir, srv.ID, log}
+	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})
+	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, store, dir, srv.ID}
 }
 
 func (s *signedIn) call(body, query string) *httptest.ResponseRecorder {
@@ -286,13 +283,8 @@ func TestRedirectsAreFollowed(t *testing.T) {
 		{"http://[::1", "502", "upstream error"},
 	} {
 		w := s.call(`{"id":1}`, "?to="+tc.to)
-		if fmt.Sprint(w.Code) != tc.code || !strings.Contains(w.Body.String(), tc.body) || w.Header().Get("Location") != "" {
+		if fmt.Sprint(w.Code) != tc.code || !strings.Contains(w.Body.String(), tc.body) || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), p.URL) || w.Header().Get("Location") != "" {
 			t.Errorf("redirect to %s = %d %q, Location %q", tc.to, w.Code, w.Body, w.Header().Get("Location"))
-		}
-	}
-	for _, ev := range s.log.Recent() {
-		if strings.Contains(ev.Error, "private") || strings.Contains(ev.Error, p.URL) {
-			t.Errorf("activity error %q", ev.Error)
 		}
 	}
 }
@@ -303,9 +295,8 @@ func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
 	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
 	p.Close()
 	w := s.call(`{}`, "?key=private")
-	events := s.log.Recent()
-	if w.Code != 502 || strings.Contains(w.Body.String(), "private") || len(events) != 1 || events[0].Error == "" || strings.Contains(events[0].Error, "private") || strings.Contains(events[0].Error, "://") {
-		t.Fatalf("call = %d %q, events %+v", w.Code, w.Body, events)
+	if w.Code != 502 || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "://") {
+		t.Fatalf("call = %d %q", w.Code, w.Body)
 	}
 }
 
@@ -320,8 +311,8 @@ func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
 	m := auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", s.store)
 	m.Configure(map[string]string{s.id: p.URL + "/mcp"})
 	mux := http.NewServeMux()
-	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m, Log: s.log, Now: time.Now})
-	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), m, s.store, s.dir, s.id, s.log}
+	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})
+	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), m, s.store, s.dir, s.id}
 }
 
 // ended checks that calls get 503 with why the sign-in ended, as status

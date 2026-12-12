@@ -169,7 +169,7 @@ the admin MCP is always on.
 ## Request path
 
 CoatCheck is a passthrough. It does not merge servers, rename tools or parse
-responses beyond reading the JSON-RPC method for the activity log.
+requests or responses.
 
 ```mermaid
 flowchart LR
@@ -247,9 +247,6 @@ A token refreshed on expiry puts any state but ended back to working.
 `status` shows every state but ended as signed in, and backingOff as
 "renewing" with its reason. Only ended is saved, and
 only a sign-in leaves it.
-
-Each call is recorded in a bounded in-memory activity log. On `initialize`
-it also records `clientInfo.name`, which `status` shows as recent clients.
 
 ## Sign-in and the Keychain
 
@@ -485,7 +482,7 @@ sign-in), `golang.org/x/oauth2` (tokens and refresh), `httputil.ReverseProxy`
   one state change at a time, so a forced refresh happens once for a
   rejected token. The vault's
   lock reads the Keychain key once but retries after a failure, which
-  `sync.Once` cannot. The activity log's guards its ring.
+  `sync.Once` cannot.
 
 ## Not done on purpose
 

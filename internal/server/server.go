@@ -3,10 +3,8 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -16,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/campfireshuffle/coatcheck/internal/activity"
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
@@ -49,8 +46,6 @@ type Server struct {
 	signIns   map[string]*context.CancelFunc // by server ID
 
 	auth *auth.Manager
-	log  *activity.Log
-	now  func() time.Time
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
@@ -62,8 +57,6 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		checking:   map[string]chan struct{}{},
 		failed:     map[string]failedSignIn{},
 		auth:       auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", vault.NewStore(config.Sessions(configPath))),
-		log:        activity.NewLog(500),
-		now:        time.Now,
 		signIns:    map[string]*context.CancelFunc{},
 	}
 	s.configureAuth(cfg)
@@ -94,7 +87,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/oauth/callback", s.auth.Callback)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
-	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth, Log: s.log, Now: s.now}))
+	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
 	mux.Handle("/v1/", http.NotFoundHandler())
 	mux.Handle("/", spa(s.ui))
 	return s.guard(mux)
@@ -112,30 +105,8 @@ func (s *Server) mcp(upstream http.Handler) http.Handler {
 			http.Error(w, srv.SkillsError, http.StatusServiceUnavailable)
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		method, tool, client := activity.Peek(body)
-		ev := activity.Event{Time: s.now(), Server: srv.Name, ServerID: srv.ID, HTTP: r.Method, Method: method, Tool: tool, Client: client}
-		start := time.Now()
-		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		srv.Skills.ServeHTTP(rec, r)
-		ev.Status, ev.Duration = rec.status, time.Since(start).Milliseconds()
-		s.log.Add(ev)
+		srv.Skills.ServeHTTP(w, r)
 	})
-}
-
-type statusWriter struct {
-	http.ResponseWriter
-	status int
-}
-
-func (w *statusWriter) WriteHeader(status int) {
-	w.status = status
-	w.ResponseWriter.WriteHeader(status)
 }
 
 // guard rejects requests that did not come from this machine's own origin,
@@ -173,7 +144,6 @@ type ServerStatus struct {
 	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
-	Clients     []string    `json:"clients,omitempty"`
 	Warning     string      `json:"warning,omitempty"` // what a change that was saved left undone
 }
 
@@ -191,17 +161,6 @@ type Status struct {
 
 func (s *Server) statusData() Status {
 	cfg := s.config()
-	clients := map[string][]string{}
-	now := s.now()
-	for _, ev := range s.log.Recent() {
-		age := now.Sub(ev.Time)
-		if ev.Method != "initialize" || ev.Client == "" || ev.Status < 200 || ev.Status >= 300 || age < 0 || age > 10*time.Minute {
-			continue
-		}
-		if !slices.Contains(clients[ev.ServerID], ev.Client) {
-			clients[ev.ServerID] = append(clients[ev.ServerID], ev.Client)
-		}
-	}
 	var recheck []string // upstreams that were unavailable
 	s.mu.RLock()
 	configError, restart := s.configError, s.restart
@@ -214,9 +173,7 @@ func (s *Server) statusData() Status {
 	order := collate.New(language.Und, collate.Numeric)
 	sort.Slice(out.Profiles, func(i, j int) bool { return order.CompareString(out.Profiles[i].Name, out.Profiles[j].Name) < 0 })
 	for _, srv := range cfg.Servers {
-		names := clients[srv.ID]
-		sort.Strings(names)
-		view := ServerStatus{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv), Clients: names}
+		view := ServerStatus{ID: srv.ID, Name: srv.Name, URL: srv.URL, Dir: srv.Dir, Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv)}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = !checked && s.checking[srv.URL] != nil

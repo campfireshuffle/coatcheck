@@ -57,13 +57,12 @@ func TestCredentialErrorsNeverExposeTokens(t *testing.T) {
 			// Do not sign in for refresh failures: this fixture deliberately has no browser flow.
 			w := credentialRequest(h, "POST", xWorkPath, "")
 			safe(map[string]any{"headers": w.Header(), "body": w.Body.String()})
-			safe(s.log.Recent())
 			if failure == "refresh-generic" {
 				if w.Code != http.StatusBadGateway {
 					t.Fatalf("refresh error status = %d, want 502", w.Code)
 				}
-				if raw, _ := json.Marshal(s.log.Recent()); !strings.Contains(string(raw), "refresh upstream token failed") {
-					t.Fatalf("activity did not record redacted refresh failure: %s", raw)
+				if !strings.Contains(w.Body.String(), "refresh upstream token failed") {
+					t.Fatalf("response lacks the redacted refresh failure: %s", w.Body)
 				}
 			}
 			safe(adminCall(t, h, "tools/call", `{"name":"status","arguments":{}}`))

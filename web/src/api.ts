@@ -21,7 +21,6 @@ export type Server = {
   skipped: string[]
   /** Why the last sign-in failed, until the next one. */
   signInError: SignInError | null
-  clients: string[]
 }
 
 /** Why a sign-in failed, in the daemon's words: one plain line and an optional detail. */
@@ -127,7 +126,6 @@ export function parseStatus(raw: unknown): Status {
         unavailable,
         skipped: strings(s.skipped),
         signInError: signInError(s.signInError),
-        clients: strings(s.clients),
       },
     ]
   })

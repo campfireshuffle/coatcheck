@@ -126,7 +126,7 @@ func TestRequestGuards(t *testing.T) {
 			t.Errorf("%s from a browser without the header = %d, want %d", body, w.Code, want)
 		}
 	}
-	for _, path := range []string{"/v1/status", "/v1/servers/x", "/v1/profiles/x", "/v1/sign-in/x", "/v1/reload", "/v1/activity", "/v1/settings"} {
+	for _, path := range []string{"/v1/status", "/v1/servers/x", "/v1/profiles/x", "/v1/sign-in/x", "/v1/reload", "/v1/settings"} {
 		for _, method := range []string{"GET", "PUT", "POST", "DELETE"} {
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest(method, "http://"+config.DefaultListen+path, nil))

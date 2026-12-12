@@ -17,7 +17,6 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/campfireshuffle/coatcheck/internal/activity"
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
@@ -37,8 +36,6 @@ var transport = func() *http.Transport {
 type Proxy struct {
 	Config func() *config.Config
 	Auth   *auth.Manager
-	Log    *activity.Log
-	Now    func() time.Time
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -61,12 +58,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	method, tool, client := activity.Peek(body)
 	start := time.Now()
 	// The UI shares this origin, so upstream HTML must never run as a page here.
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	ev := activity.Event{Time: p.Now(), Server: srv.Name, ServerID: srv.ID, HTTP: r.Method, Method: method, Tool: tool, Client: client}
+	status := 0
 
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,
@@ -98,14 +94,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			resp.Header.Del("X-Content-Type-Options")
-			ev.Status = resp.StatusCode
+			status = resp.StatusCode
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, errSignIn) {
 				// Not 401: that would make the harness start its own OAuth flow.
-				ev.Status = http.StatusServiceUnavailable
-				ev.Error = "sign-in needed"
+				status = http.StatusServiceUnavailable
 				advice := "sign in first"
 				if ended := (*auth.Ended)(nil); errors.As(err, &ended) {
 					advice = ended.Why.Line()
@@ -117,16 +112,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if inner := (*url.Error)(nil); errors.As(err, &inner) {
 				err = inner.Err
 			}
-			ev.Status = http.StatusBadGateway
-			ev.Error = err.Error()
+			status = http.StatusBadGateway
 			http.Error(w, "coatcheck: upstream error: "+err.Error(), http.StatusBadGateway)
 		},
 	}
 	rp.ServeHTTP(w, r)
 
-	ev.Duration = time.Since(start).Milliseconds()
-	p.Log.Add(ev)
-	slog.Info("call", "server", srv.Name, "http", r.Method, "method", method, "tool", tool, "status", ev.Status, "ms", ev.Duration)
+	slog.Info("call", "server", srv.Name, "http", r.Method, "status", status, "ms", time.Since(start).Milliseconds())
 }
 
 // redirects follows redirects on the upstream's origin through next, which

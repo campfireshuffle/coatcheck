@@ -43,7 +43,7 @@ const sent = () => {
   return [calls[0].tool, calls[0].args]
 }
 
-const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], clients: [], ...over })
+const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], ...over })
 const alpha = server({ id: 'sid-alpha', name: 'alpha', url: 'https://mcp.example.com/mcp', dir: '', icon: '🔷', profiles: ['pid-work'], signedIn: true })
 const skills = server({ id: 'sid-skills', name: 'skills', url: '', dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
 const status = { listen: '', config: '', profiles: [], servers: [alpha, skills, server({ id: 'sid-alpha-2', name: 'alpha-2', profiles: ['pid-home'] })] }
