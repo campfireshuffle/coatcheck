@@ -478,10 +478,11 @@ func TestExitKeepsAnswers(t *testing.T) {
 }
 
 // A reader that falls behind by more than the grace period after the child
-// exits still gets every message.
+// exits still gets every message the child wrote, and then the end, though
+// a writer outside the group still writes.
 func TestExitKeepsOutputForSlowReader(t *testing.T) {
 	const lines = 300
-	spec := Spec{Name: "x", Command: `sh -c 'i=0; while [ $i -lt 300 ]; do echo "{\"jsonrpc\":\"2.0\",\"method\":\"n\",\"params\":{\"i\":$i}}"; i=$((i+1)); done'`}
+	spec := childSpec("lines", nil)
 	h := &Host{env: func() []string { return baseEnv }}
 	c, err := h.spawn(&program{spec: spec}, spec)
 	if err != nil {
@@ -489,14 +490,26 @@ func TestExitKeepsOutputForSlowReader(t *testing.T) {
 	}
 	t.Cleanup(func() { c.stop(); c.conn.Close() })
 	<-c.done
+	writer, _ := strconv.Atoi(c.lastLine())
+	t.Cleanup(func() { syscall.Kill(writer, syscall.SIGKILL) })
 	time.Sleep(grace + grace/2)
-	for i := range lines {
-		if _, err := c.conn.Read(context.Background()); err != nil {
-			t.Fatalf("message %d of %d: %v", i+1, lines, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seen := 0
+	for {
+		msg, err := c.conn.Read(ctx)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("after %d of %d messages: %v", seen, lines, err)
+		}
+		if req, ok := msg.(*jsonrpc.Request); ok && req.Method == "n" {
+			seen++
 		}
 	}
-	if _, err := c.conn.Read(context.Background()); !errors.Is(err, io.EOF) {
-		t.Fatalf("after the last message: %v", err)
+	if seen != lines {
+		t.Fatalf("got %d of %d messages", seen, lines)
 	}
 }
 

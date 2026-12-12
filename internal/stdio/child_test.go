@@ -21,7 +21,9 @@ import (
 // The test binary runs itself as the stdio server under test when
 // TEST_CHILD is set: "serve" for a go-sdk server, "exit" for one that dies
 // at once, "answer" for one that answers ANSWERS calls together and exits,
-// "chatter" for one that writes a notification every few milliseconds.
+// "chatter" for one that writes a notification every few milliseconds,
+// "lines" for one that starts a chatter outside its group, writes 300
+// notifications, prints the chatter's pid on stderr and exits.
 func TestMain(m *testing.M) {
 	switch os.Getenv("TEST_CHILD") {
 	case "serve":
@@ -43,6 +45,19 @@ func TestMain(m *testing.M) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
+	case "lines":
+		chatter := exec.Command(os.Args[0])
+		chatter.Env = append(os.Environ(), "TEST_CHILD=chatter")
+		chatter.Stdout = os.Stdout
+		chatter.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := chatter.Start(); err != nil {
+			os.Exit(1)
+		}
+		for i := range 300 {
+			fmt.Printf(`{"jsonrpc":"2.0","method":"n","params":{"i":%d}}`+"\n", i)
+		}
+		fmt.Fprintln(os.Stderr, chatter.Process.Pid)
+		os.Exit(0)
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	os.Exit(m.Run())
