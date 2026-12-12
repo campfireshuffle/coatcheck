@@ -12,7 +12,9 @@ brew install campfireshuffle/tap/coatcheck
 brew services start coatcheck
 ```
 
-The service runs `coatcheck serve`, the daemon, on `127.0.0.1:7777`.
+The service runs `coatcheck serve`, the daemon, on `127.0.0.1:7777`. Its log
+is `$(brew --prefix)/var/log/coatcheck.log`; `coatcheck serve` in a terminal
+logs to the terminal.
 Homebrew is the supported install. The release binaries are not notarised.
 
 ## Add a server and sign in
