@@ -60,11 +60,12 @@
   const body = call => call ? JSON.parse(call.slice(call.indexOf(' ') + 1)) : null
 
   // 1. The rows.
-  const rows = Object.fromEntries(['memory', 'broken', 'slow'].map(name => {
+  const rows = Object.fromEntries(['memory', 'broken', 'slow', 'solo'].map(name => {
     const row = document.querySelector(`[aria-label="Actions for ${name}"]`)?.closest('tr')
     const status = row?.querySelector('[data-status]')
-    const icon = row?.querySelector('svg[aria-label]')
-    return [name, {type: icon?.getAttribute('aria-label') ?? null, source: icon?.nextElementSibling?.textContent ?? null,
+    const icon = row?.querySelector('[data-type]')
+    return [name, {type: icon?.getAttribute('aria-label') ?? null, icon: icon?.textContent || (icon?.querySelector('svg') ? 'glyph' : null),
+      source: row?.querySelector('[data-source]')?.textContent ?? null,
       status: status && `${status.dataset.status} | ${status.getAttribute('aria-label')} | ${status.getAttribute('aria-description') ?? ''}`}]
   }))
 

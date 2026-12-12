@@ -47,7 +47,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
-import { copyMCP, copyText, CopyButton, Locked, shownOf, StatusCell, useFocusAfterLeaving, useShown } from '@/shared'
+import { copyMCP, copyText, CopyButton, Locked, ProfileIcon, shownOf, StatusCell, useFocusAfterLeaving, useShown } from '@/shared'
 import { defer, duplicate, isSigningOut, link, named, usePending } from '@/store'
 
 /**
@@ -334,14 +334,23 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
   )
 }
 
+/** The server's icon, or its type's glyph without one, then its name over where it points. */
 function NameCell({ server }: { server: Server }) {
   const { Icon, label } = typeOf(server)
   return (
-    <div className="min-w-0">
-      <div className="font-name truncate font-medium">{server.name}</div>
-      <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-        <Icon aria-label={label} className="size-3 shrink-0" />
-        <span className="truncate">{source(server)}</span>
+    <div className="flex min-w-0 items-center gap-3">
+      <span role="img" aria-label={label} data-type className="text-muted-foreground shrink-0">
+        {server.icon && server.icon !== 'auto' ? (
+          <ProfileIcon profile={server} />
+        ) : (
+          <span aria-hidden className="bg-muted grid size-8 place-items-center rounded-lg">
+            <Icon className="size-4" />
+          </span>
+        )}
+      </span>
+      <div className="min-w-0">
+        <div className="font-name truncate font-medium">{server.name}</div>
+        <div data-source className="text-muted-foreground truncate text-xs">{source(server)}</div>
       </div>
     </div>
   )

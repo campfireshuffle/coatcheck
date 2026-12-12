@@ -25,7 +25,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
-    warning listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
+    warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -59,7 +59,7 @@ elif case == 'signed-out':
     # A save that cost the sign-in reads like any other.
     mutate('api.ts', "signedOut: change.signedOut === true", "signedOut: false")
 elif case == 'profile-hit':
-    mutate('ProfileDialog.tsx', 'className="size-10 p-0"', 'className="size-6 min-w-6 p-0"')
+    mutate('IconPicker.tsx', 'className="size-10 p-0"', 'className="size-6 min-w-6 p-0"')
 elif case == 'selection':
     # A profile lists every server.
     mutate('App.tsx', ": s.profiles.includes(shown))", ": true)")
@@ -297,6 +297,12 @@ elif case == 'emoji-focus':
 elif case == 'server-error':
     # The field is guessed from the refusal's words.
     mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : 'address'")
+elif case == 'server-icon':
+    # Rows show the type's glyph whatever the server's icon.
+    mutate('Grid.tsx', "{server.icon && server.icon !== 'auto' ? (", "{false ? (")
+elif case == 'server-icon-api':
+    # The form never sends an icon.
+    mutate('api.ts', "if (icon !== (editing?.icon || 'auto'))", "if (false)")
 elif case == 'warning':
     # A change done only in part reads as done.
     mutate('store.ts', "    onSuccess: (data) => warnings(data).forEach((w) => toast.warning(w.charAt(0).toUpperCase() + w.slice(1))),\n", '')
@@ -306,7 +312,7 @@ elif case == 'tool-error':
     mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
 elif case == 'server-empty':
     # A refused name shows under the address.
-    mutate('ServerDialog.tsx', "{ name: 'name', url:", "{ url:")
+    mutate('ServerDialog.tsx', "{ name: 'name', icon:", "{ icon:")
 elif case == 'edit-focus':
     # Edit opens on the first field, the name.
     mutate('ServerDialog.tsx', 'if (e.defaultPrevented || !request?.server) return', 'if (e.defaultPrevented || request) return')
@@ -534,7 +540,8 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != emoji-cold ]] || property=emoji-focus
     [[ $case_name != stdio-source ]] || property=source
     [[ $case_name != stdio-env ]] || property='stdio '
-    [[ $case_name != stdio-type ]] || property=stdio-rows
+    [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
+    [[ $case_name != server-icon-api ]] || property='icon '
     [[ $case_name != stdio-focus && $case_name != stdio-twice ]] || property=stdio-invalid
     [[ $case_name != stdio-name ]] || property=stdio-name
     [[ $case_name != stdio-footer ]] || property=stdio-footer

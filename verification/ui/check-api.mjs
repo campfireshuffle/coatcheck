@@ -62,10 +62,10 @@ await check('set-server', 'add a new server', async () => {
   await api.setServer(plan.target, plan.spec)
   assert.deepEqual(sent(), ['set_server', { name: 'new', url: 'https://example.com/mcp', profiles: ['pid-work'] }])
 })
-// Editing targets the ID; what the form does not show, such as the icon, stays as it is.
+// Editing targets the ID; a field left as it was, such as the icon, is not sent.
 // Profiles change one link at a time, only those ticked or unticked, so a link made elsewhere meanwhile stays.
 await check('set-server', 'edit targets the ID and moves', async () => {
-  const plan = planServer(status, alpha, form({ name: 'alpha', address: 'https://mcp.example.com/v2', profiles: ['pid-home'], before: ['pid-work'] }))
+  const plan = planServer(status, alpha, form({ name: 'alpha', address: 'https://mcp.example.com/v2', icon: '🔷', profiles: ['pid-home'], before: ['pid-work'] }))
   await saveServer(plan)
   assert.deepEqual(calls.map((c) => [c.tool, c.args]), [
     ['set_server', { server: 'sid-alpha', url: 'https://mcp.example.com/v2' }],
@@ -110,6 +110,14 @@ await check('stdio', 'status keeps the command, variables and folder', () => {
 })
 await check('status', 'a server being checked says so', () =>
   assert.equal(parseStatus({ servers: [{ id: 's', name: 'm', checking: true, profiles: [] }], profiles: [] }).servers[0].checking, true))
+// The icon goes only when the form changed it; none is "auto", the type's glyph.
+await check('icon', 'the icon is sent when it changes', () => {
+  assert.equal(planServer(status, undefined, form({})).spec.icon, undefined)
+  assert.equal(planServer(status, undefined, form({ icon: '🐙' })).spec.icon, '🐙')
+  assert.equal(planServer(status, alpha, form({ name: 'alpha', icon: '🔷' })).spec.icon, undefined)
+  assert.equal(planServer(status, alpha, form({ name: 'alpha', icon: '' })).spec.icon, 'auto')
+  assert.equal(planServer(status, skills, form({ name: 'skills', kind: 'dir', address: '/skills', icon: '' })).spec.icon, undefined)
+})
 await check('existing-name', 'a rename onto another server stops', () =>
   assert.deepEqual(planServer(status, skills, form({ name: 'alpha', kind: 'dir', address: '/skills' })), { kind: 'exists', server: alpha }))
 // A tag change sends that one tag, never a list of profiles; Duplicate leaves the name to the daemon.
@@ -293,4 +301,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')
+console.log('PASS: UI API contract (set-server, existing-name, icon, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')

@@ -21,15 +21,16 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Spinner } from '@/components/ui/spinner'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { saveKey, serverDialog, touch, useEditing, type ServerRequest } from '@/dialogs'
+import { IconPicker, loadPicker } from '@/IconPicker'
 import { noAutofill, ProfileIcon } from '@/shared'
 import { isDeleting, usePending } from '@/store'
 
 type Kind = 'url' | 'command' | 'dir'
 /** The form's fields that can be wrong. */
-type ServerField = 'name' | 'address' | 'env' | 'cwd' | 'profiles'
+type ServerField = 'name' | 'icon' | 'address' | 'env' | 'cwd' | 'profiles'
 type Problem = { field: ServerField; message: string; rows?: number[] } | { field: 'exists'; server: Server } | null
 /** The form field for each input the daemon can refuse; the rest show under the address. */
-const fields: Record<string, ServerField> = { name: 'name', url: 'address', dir: 'address', command: 'address', env: 'env', cwd: 'cwd', profiles: 'profiles' }
+const fields: Record<string, ServerField> = { name: 'name', icon: 'icon', url: 'address', dir: 'address', command: 'address', env: 'env', cwd: 'cwd', profiles: 'profiles' }
 type EnvRow = { key: number; name: string; value: string }
 const kinds = {
   url: { label: 'Server URL', Icon: GlobeIcon, placeholder: 'https://mcp.linear.app/mcp' },
@@ -70,6 +71,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   const [address, setAddress] = useState(editing ? editing.command || editing.dir || editing.url : '')
   const [env, setEnv] = useState<EnvRow[]>(() => Object.entries(editing?.env ?? {}).map(([name, value], key) => ({ key, name, value })))
   const [cwd, setCwd] = useState(editing?.cwd ?? '')
+  const [icon, setIcon] = useState(editing?.icon === 'auto' ? '' : (editing?.icon ?? ''))
   const [chosen, setChosen] = useState(request.profiles)
   const [problem, setProblem] = useState<Problem>(null)
   const profiles = status.profiles.filter((p) => !isDeleting(pending, p.id))
@@ -80,6 +82,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   useEffect(() => {
     if (touch() && !form.current?.contains(document.activeElement)) form.current?.closest<HTMLElement>('[role="dialog"]')?.focus()
   }, [])
+  useEffect(() => void loadPicker(), [])
   // A rejected save focuses the first wrong field, then brings its reason into the scrolling fields.
   useEffect(() => {
     const wrong = form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
@@ -119,6 +122,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           address: address.trim(),
           env: env.map((row) => [row.name.trim(), row.value]),
           cwd: cwd.trim(),
+          icon,
           profiles: chosen.filter((id) => profiles.some((p) => p.id === id)),
           before: request.profiles.filter((id) => profiles.some((p) => p.id === id)),
         })
@@ -134,29 +138,46 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       </DialogHeader>
       <div className="-mx-4 -my-1 min-h-0 overflow-y-auto px-4 py-1">
         <FieldGroup>
-          <Field data-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}>
-            <FieldLabel htmlFor="name">Name</FieldLabel>
-            <Input
-              id="name"
-              name="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="linear"
-              {...noAutofill}
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}
-            />
-            {errorFor('name')}
-            {problem?.field === 'exists' && (
-              <div role="alert" data-error="exists" className="flex items-center justify-between gap-3">
-                <span className="text-destructive text-sm">{problem.server.name} already exists.</span>
-                <Button type="button" size="sm" variant="outline" className="text-foreground" onClick={() => edit(problem.server)}>
-                  Edit
-                </Button>
-              </div>
-            )}
-          </Field>
+          <div className="grid grid-cols-[1fr_auto] gap-3">
+            <Field data-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}>
+              <FieldLabel htmlFor="name">Name</FieldLabel>
+              <Input
+                id="name"
+                name="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="linear"
+                {...noAutofill}
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}
+              />
+              {errorFor('name')}
+              {problem?.field === 'exists' && (
+                <div role="alert" data-error="exists" className="flex items-center justify-between gap-3">
+                  <span className="text-destructive text-sm">{problem.server.name} already exists.</span>
+                  <Button type="button" size="sm" variant="outline" className="text-foreground" onClick={() => edit(problem.server)}>
+                    Edit
+                  </Button>
+                </div>
+              )}
+            </Field>
+            <Field data-invalid={problem?.field === 'icon' || undefined}>
+              <FieldLabel htmlFor="server-icon">Icon</FieldLabel>
+              <IconPicker
+                id="server-icon"
+                icon={icon}
+                invalid={problem?.field === 'icon'}
+                onPick={(next) => {
+                  setIcon(next)
+                  setProblem(null)
+                }}
+                onClear={() => setIcon('')}
+                none={<Icon aria-hidden className="text-muted-foreground" />}
+              />
+            </Field>
+          </div>
+          {errorFor('icon')}
           <Field>
             <FieldLabel id="kind-label">Type</FieldLabel>
             <SegmentedControl

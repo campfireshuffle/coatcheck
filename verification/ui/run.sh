@@ -90,7 +90,7 @@ def server(key, name, **rest):
 servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False),
            server("did", "docs", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
            server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True),
-           server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True)]
+           {**server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True), "icon": "🐙"}]
 profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
             {"id": ids["rid"], "name": "research", "icon": "🧪", "servers": []},
             {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]

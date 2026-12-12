@@ -278,10 +278,11 @@ check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": Fa
 # stdio servers: rows show the command and the same states as any server; each refusal shows under its field
 # and sends the command, its variables and folder; Edit starts from them; Duplicate names the server alone.
 stdio = json.loads(json.loads((scratch / "stdio.json").read_text()))
-check(stdio["rows"] == {'memory': {'type': 'stdio', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
-                        'broken': {'type': 'stdio', 'source': 'uvx broken-mcp',
+check(stdio["rows"] == {'memory': {'type': 'stdio', 'icon': 'glyph', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
+                        'broken': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx broken-mcp',
                                    'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'},
-                        'slow': {'type': 'stdio', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '}},
+                        'slow': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '},
+                        'solo': {'type': 'HTTP', 'icon': '🐙', 'source': 'solo.example.com', 'status': 'signedIn | Signed in | '}},
       f"stdio-rows: {stdio['rows']}")
 check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'], 'stacked': True},
       f"skipped-tooltip: {stdio['skipped']}")

@@ -12,6 +12,7 @@ export type Server = {
   command: string
   env: Record<string, string>
   cwd: string
+  /** An emoji or short label shown on its row, or "auto" for its type's glyph. */
   icon: string
   /** The IDs of its profiles. */
   profiles: string[]
@@ -239,8 +240,8 @@ export type Plan =
 export function planServer(
   status: Status,
   editing: Server | undefined,
-  // before: the profiles the form opened with.
-  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; profiles: string[]; before?: string[] },
+  // before: the profiles the form opened with; icon: empty for the type's glyph.
+  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; icon?: string; profiles: string[]; before?: string[] },
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
@@ -261,6 +262,8 @@ export function planServer(
     upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])), ...(cwd || editing?.cwd ? { cwd: cwd || '~' } : {}) }
   }
   const name = !editing || renamed ? { name: form.name } : {}
+  const icon = form.icon || 'auto'
+  if (icon !== (editing?.icon || 'auto')) upstream = { ...upstream, icon }
   if (!editing) return { kind: 'save', target: undefined, spec: { ...name, ...upstream, profiles: form.profiles }, link: [], unlink: [] }
   const before = form.before ?? []
   return {
