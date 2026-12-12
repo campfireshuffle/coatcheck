@@ -64,7 +64,7 @@ func readStatus(t *testing.T, h http.Handler) Status {
 }
 
 // set_settings writes listen into the config file; the daemon keeps its
-// address and the status says a restart applies it.
+// address and status reports the new one as waiting for a restart.
 func TestSetSettings(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
@@ -74,22 +74,30 @@ func TestSetSettings(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	if out := mustTool(t, h, "set_settings", `{}`); string(out) != `{"listen":"`+config.DefaultListen+`"}` {
-		t.Fatalf("read settings: %s", out)
-	}
-	out := mustTool(t, h, "set_settings", `{"listen":"0.0.0.0:7777"}`)
-	if want := `{"listen":"0.0.0.0:7777","restart":"listen 0.0.0.0:7777: restart to apply"}`; string(out) != want {
-		t.Fatalf("set_settings = %s, want %s", out, want)
+	if out := mustTool(t, h, "set_settings", `{"listen":"0.0.0.0:7777"}`); string(out) != `{"result":"saved"}` {
+		t.Fatalf("set_settings = %s", out)
 	}
 	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "listen = \"0.0.0.0:7777\"") {
 		t.Fatalf("config.toml:\n%s", raw)
 	}
 	st := readStatus(t, h)
-	if st.Listen != config.DefaultListen || st.Restart != "listen 0.0.0.0:7777: restart to apply" {
+	if st.Listen != config.DefaultListen || st.Restart != "0.0.0.0:7777" {
 		t.Fatalf("status listen %q, restart %q", st.Listen, st.Restart)
 	}
 	mustTool(t, h, "set_settings", `{"listen":"`+config.DefaultListen+`"}`)
 	if st := readStatus(t, h); st.Restart != "" {
 		t.Fatalf("restart %q after setting the running address back", st.Restart)
+	}
+}
+
+// status gives the admin MCP's URL as this machine reaches it.
+func TestStatusAdminURL(t *testing.T) {
+	keyring.MockInit()
+	for listen, want := range map[string]string{"0.0.0.0:7777": "http://127.0.0.1:7777/v1/admin/mcp", "[::]:7777": "http://127.0.0.1:7777/v1/admin/mcp", "[::1]:7777": "http://[::1]:7777/v1/admin/mcp"} {
+		cfg, path := credentialConfig(t, "https://example.com/mcp")
+		cfg.Listen = listen
+		if got := readStatus(t, New(path, cfg, nil).Handler()).Admin; got != want {
+			t.Errorf("listen %s: admin %q, want %q", listen, got, want)
+		}
 	}
 }

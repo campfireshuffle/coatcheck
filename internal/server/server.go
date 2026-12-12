@@ -201,6 +201,8 @@ type ServerStatus struct {
 
 type Status struct {
 	Listen string `json:"listen"`
+	// The admin MCP's URL as this machine reaches it.
+	Admin  string `json:"admin"`
 	Config string `json:"config"`
 	// Why edits to the config file are not applied; the last good config runs.
 	ConfigError string `json:"configError,omitempty"`
@@ -217,7 +219,7 @@ func (s *Server) statusData() Status {
 	s.mu.RLock()
 	configError, restart := s.configError, s.restart
 	s.mu.RUnlock()
-	out := Status{Listen: cfg.Listen, Config: s.configPath, ConfigError: configError, Restart: restart, State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
+	out := Status{Listen: cfg.Listen, Admin: cfg.Base() + "/v1/admin/mcp", Config: s.configPath, ConfigError: configError, Restart: restart, State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
 	for _, profile := range cfg.Profiles {
 		out.Profiles = append(out.Profiles, *profile)
 	}

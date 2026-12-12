@@ -191,6 +191,10 @@ mutants=[
 ('settings-not-saved','internal/server/operations.go','\t\t*listen = cmp.Or(in.Listen, *listen)\n','','./internal/server','TestSetSettings'),
 ('settings-no-note','internal/server/server.go','\ts.wantListen(listen, current.Listen)\n','','./internal/server','TestSetSettings'),
 ('settings-applied-now','internal/server/server.go','\terr = cfg.Save(s.configPath)\n\tcfg.Listen = current.Listen\n','\terr = cfg.Save(s.configPath)\n','./internal/server','TestSetSettings'),
+('status-admin-unspecified','internal/server/server.go','Admin: cfg.Base() + "/v1/admin/mcp"','Admin: "http://" + cfg.Listen + "/v1/admin/mcp"','./internal/server','TestStatusAdminURL'),
+('status-restart-not-address','internal/server/watch.go','\t\trestart = listen\n','\t\trestart = "listen " + listen\n','./internal/server','TestSetSettings'),
+('settings-read-writes','cmd/coatcheck/main.go','\tif c.Listen != "" {\n\t\tif err := d.call("set_settings"','\tif true {\n\t\tif err := d.call("set_settings"','./cmd/coatcheck','TestSettings'),
+('settings-shows-running','cmd/coatcheck/main.go','cmp.Or(st.Restart, st.Listen)','st.Listen','./cmd/coatcheck','TestSettings'),
 ('refresh-log-by-id','internal/proxy/proxy.go','"refresh failed", "server", t.name','"refresh failed", "server", t.server','./internal/proxy','TestRefreshFailureIsLoggedByName'),
 ]
 for name, command in [

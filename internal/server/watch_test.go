@@ -317,7 +317,7 @@ func TestWatchListenNeedsARestart(t *testing.T) {
 	s, reloads := watched(t, path)
 	save(t, path, "listen = '127.0.0.1:7778'\n"+original)
 	reload(t, reloads)
-	if got := s.statusData(); got.Restart != "listen 127.0.0.1:7778: restart to apply" || got.Listen != config.DefaultListen {
+	if got := s.statusData(); got.Restart != "127.0.0.1:7778" || got.Listen != config.DefaultListen {
 		t.Fatalf("edited: %+v", got)
 	}
 	if !strings.Contains(logs.String(), "restart to apply") {

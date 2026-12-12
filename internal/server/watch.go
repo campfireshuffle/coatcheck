@@ -110,7 +110,7 @@ func identity(info os.FileInfo) string {
 func (s *Server) wantListen(listen, running string) {
 	restart := ""
 	if listen != running {
-		restart = "listen " + listen + ": restart to apply"
+		restart = listen
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

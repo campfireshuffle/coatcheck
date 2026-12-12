@@ -149,13 +149,6 @@ func (in SettingsInput) Validate() error {
 	return config.ValidateListen(in.Listen)
 }
 
-// Settings are the daemon's settings as the config file sets them.
-type Settings struct {
-	Listen string `json:"listen"`
-	// Set but not in use until a restart.
-	Restart string `json:"restart,omitempty"`
-}
-
 type ExportInput struct {
 	Profiles []string `json:"profiles,omitempty" name:"profile" sep:"none" help:"Only servers in this profile. Repeat for more."`
 }

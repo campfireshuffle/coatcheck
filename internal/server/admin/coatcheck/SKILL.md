@@ -28,9 +28,9 @@ browser; ask before doing so. Folder and stdio servers need no sign-in.
 Use `sign_out` with a server to forget its sign-in.
 Use `export` for the mcpServers entries a harness file needs.
 Use `set_settings` with `listen` to change the address CoatCheck listens on,
-such as `0.0.0.0:7777` for every network; it applies after a restart. Without
-fields it returns the settings. Anything that can reach the address can use
-the signed-in servers, so ask first.
+such as `0.0.0.0:7777` for every network; it applies after a restart, and until
+then `status` shows it as `restart`. Anything that can reach the address can
+use the signed-in servers, so ask first.
 
 Confirm destructive changes before using set_server, remove_server, sign_out,
 set_profile, remove_profile or set_settings.

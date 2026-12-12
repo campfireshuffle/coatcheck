@@ -815,15 +815,32 @@ func TestCommandServer(t *testing.T) {
 	}
 }
 
-// settings shows the listen address, and with --listen writes it to the
-// config, to apply after a restart.
+// settings reads the listen address from status, and with --listen writes it
+// to the config, to apply after a restart.
 func TestSettings(t *testing.T) {
 	path := daemon(t, &config.Config{Listen: config.DefaultListen})
-	if out := mustCLI(t, "settings"); out != "listen "+config.DefaultListen+"\n" {
-		t.Errorf("settings = %q", out)
+	var tools []string
+	served := http.DefaultTransport
+	http.DefaultTransport = routeTransport(func(r *http.Request) (*http.Response, error) {
+		var call struct {
+			Params struct{ Name string } `json:"params"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		if json.Unmarshal(body, &call) == nil && call.Params.Name != "" {
+			tools = append(tools, call.Params.Name)
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		return served.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = served })
+	if out := mustCLI(t, "settings"); out != "listen "+config.DefaultListen+"\n" || slices.Contains(tools, "set_settings") {
+		t.Errorf("settings = %q, calling %v", out, tools)
 	}
 	if out := mustCLI(t, "settings", "--listen", "0.0.0.0:7777"); out != "listen 0.0.0.0:7777\nlisten 0.0.0.0:7777: restart to apply\n" {
 		t.Errorf("settings --listen = %q", out)
+	}
+	if out := mustCLI(t, "settings"); out != "listen 0.0.0.0:7777\nlisten 0.0.0.0:7777: restart to apply\n" {
+		t.Errorf("settings after --listen = %q", out)
 	}
 	if cfg, err := config.Load(path); err != nil || cfg.Listen != "0.0.0.0:7777" {
 		t.Fatalf("config listen %v %v", cfg, err)

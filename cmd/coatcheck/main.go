@@ -368,7 +368,7 @@ func (c statusCmd) Run(d *admin) error {
 	if c.JSON {
 		return printJSON(os.Stdout, st)
 	}
-	for _, problem := range []string{st.ConfigError, st.Restart} {
+	for _, problem := range []string{st.ConfigError, restartNote(st)} {
 		if problem != "" {
 			fmt.Fprintln(os.Stderr, problem)
 		}
@@ -710,15 +710,28 @@ type settingsCmd struct {
 }
 
 func (c settingsCmd) Run(d *admin) error {
-	var out server.Settings
-	if err := d.call("set_settings", c.SettingsInput, &out); err != nil {
+	if c.Listen != "" {
+		if err := d.call("set_settings", c.SettingsInput, nil); err != nil {
+			return err
+		}
+	}
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
 		return err
 	}
-	fmt.Printf("listen %s\n", out.Listen)
-	if out.Restart != "" {
-		fmt.Fprintln(os.Stderr, out.Restart)
+	fmt.Printf("listen %s\n", cmp.Or(st.Restart, st.Listen))
+	if note := restartNote(st); note != "" {
+		fmt.Fprintln(os.Stderr, note)
 	}
 	return nil
+}
+
+// restartNote says which listen address waits for a restart, if any.
+func restartNote(st server.Status) string {
+	if st.Restart == "" {
+		return ""
+	}
+	return "listen " + st.Restart + ": restart to apply"
 }
 
 type uiCmd struct{}

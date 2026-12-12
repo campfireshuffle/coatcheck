@@ -58,8 +58,8 @@ func (s *Server) adminMCP() http.Handler {
 		func(_ context.Context, in SetProfileInput) (config.Profile, error) { return s.setProfile(in) })
 	tool(server, &mcp.Tool{Name: "remove_profile", Description: "Remove a profile. Its servers stay, with their sign-ins and endpoints.", Annotations: destructive},
 		func(_ context.Context, in ProfileInput) (Result, error) { return s.removeProfile(in) })
-	tool(server, &mcp.Tool{Name: "set_settings", Description: "Change settings: the address to listen on. Fields left out stay as they are. Returns the settings; a new address applies after a restart.", Annotations: destructive},
-		func(_ context.Context, in SettingsInput) (Settings, error) { return s.setSettings(in) })
+	tool(server, &mcp.Tool{Name: "set_settings", Description: "Change settings: the address to listen on. Fields left out stay as they are. A new address applies after a restart; status shows it until then.", Annotations: destructive},
+		func(_ context.Context, in SettingsInput) (Result, error) { return s.setSettings(in) })
 	tool(server, &mcp.Tool{Name: "export", Description: "The mcpServers entries for the servers, or for those in the given profiles.", Annotations: readOnly},
 		func(_ context.Context, in ExportInput) (ExportResult, error) { return s.export(in) })
 	fsys, err := fs.Sub(adminSkill, "admin")

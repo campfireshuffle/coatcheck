@@ -195,6 +195,10 @@ the port elsewhere with a firewall or tailnet ACLs. Sign in from a browser on
 the Mac itself. Exports and printed endpoints still use `127.0.0.1`; other
 devices use your Mac's address instead.
 
+Use `0.0.0.0`, not one address such as `192.168.1.5`. Sign-in sends the
+browser back to the listen address over plain http, and sign-in servers
+accept that only for a loopback address.
+
 ## Credits
 
 The UI is set in [Allo](https://allo.joshpuckett.me) by Josh Puckett (SIL Open Font License 1.1).

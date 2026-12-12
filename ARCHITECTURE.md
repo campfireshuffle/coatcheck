@@ -128,10 +128,12 @@ The lock, not the file, says a daemon is running: the CLI uses the address
 only while the file is locked, so an address left by a daemon that stopped
 never leads to whatever listens there now. The listener never moves: a
 `listen` changed in the file, by hand or with `set_settings`, applies at the
-next start, and until then `status` shows `restart` and the log says so.
+next start, and until then `status` shows it as `restart` and the log says so.
 
 `listen` is `localhost` or an IP address, with a port. Endpoints, exports and
 the OAuth redirect use that host, or `127.0.0.1` when it is unspecified.
+Authorization servers accept a plain-http redirect only to a loopback host,
+so sign-in needs a loopback or unspecified `listen`.
 
 The daemon polls the config file every 250 ms and applies an edit made outside
 CoatCheck (by hand, an editor or a `git pull`) once it has held for 100 ms.
@@ -455,7 +457,7 @@ again, after the SDK has checked the schema.
 
 | Tool | Does | CLI |
 | --- | --- | --- |
-| `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths | `status [--json]` |
+| `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
 | `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay | `server add`, `server edit` |
 | `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
 | `remove_server` | Removes a server and its sign-in | `server remove` |
@@ -465,7 +467,7 @@ again, after the SDK has checked the schema.
 | `set_profile` | Adds a profile, or renames it or changes its icon | `profile add`, `profile edit` |
 | `remove_profile` | Removes a profile; its servers stay | `profile remove` |
 | `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--path` itself |
-| `set_settings` | Writes `listen` to the config, to apply after a restart; returns the settings and the `restart` note | `settings [--listen ADDR]` |
+| `set_settings` | Writes `listen` to the config, to apply after a restart | `settings --listen ADDR` |
 
 Servers and profiles are named by name or id. `status` lists them by name,
 numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
@@ -562,8 +564,9 @@ field, without the field's name. A rejected save focuses the first wrong field a
 scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`
 prints from the status the page already has, for the servers in view, in the
 profile, or selected. Settings show the address, the config and state paths and
-the admin MCP endpoint, and a Listen field that saves through `set_settings`
-and says when a restart is needed. While `status` has a `configError`, a banner above the list
+the admin MCP endpoint (`127.0.0.1` for an unspecified host), and a Listen
+field. It starts from the address waiting for a restart, if any, saves through
+`set_settings` and reads `status` again to say when a restart is needed. While `status` has a `configError`, a banner above the list
 shows it and every control that would change the config is off; copying,
 signing in and signing out still work, since they never write it.
 

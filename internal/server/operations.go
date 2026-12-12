@@ -229,17 +229,12 @@ func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 
 // setSettings changes the settings in the config file. A new listen
 // address applies after a restart.
-func (s *Server) setSettings(in SettingsInput) (Settings, error) {
-	var out Settings
+func (s *Server) setSettings(in SettingsInput) (Result, error) {
 	_, err := s.mutateFile(func(_ *config.Config, listen *string) error {
 		*listen = cmp.Or(in.Listen, *listen)
-		out.Listen = *listen
 		return nil
 	})
-	s.mu.RLock()
-	out.Restart = s.restart
-	s.mu.RUnlock()
-	return out, err
+	return Result{"saved"}, err
 }
 
 // removeProfile deletes a profile; its servers stay, with their sign-ins.
