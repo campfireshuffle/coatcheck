@@ -376,7 +376,8 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 		read.Close()
 		return nil, err
 	}
-	conn, _ := (&mcp.IOTransport{Reader: stdout, Writer: stdin}).Connect(context.Background())
+	// No cap on a message's size, as over HTTP.
+	conn, _ := (&mcp.IOTransport{Reader: stdout, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
 	c := &child{conn: conn, cmd: cmd, stderr: h.logStderr(p, read), exited: make(chan struct{})}
 	go func() {
 		cmd.Wait()

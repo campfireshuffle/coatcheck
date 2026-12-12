@@ -421,6 +421,15 @@ func TestExitWithHeldOutput(t *testing.T) {
 	waitGone(t, gone)
 }
 
+// A message over the go-sdk's default line limit passes, as over HTTP.
+func TestLargeMessage(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	result, _ := c.call(c.initialize(), tool(2, "huge", "{}"))["result"].(map[string]any)
+	if content, _ := result["content"].([]any); len(content) != 1 || len(content[0].(map[string]any)["text"].(string)) != 17<<20 {
+		t.Fatalf("huge answered %.300v", result)
+	}
+}
+
 // A child that answers initialize and exits within 10s still fails; one that
 // lived longer resets the count.
 func TestQuickExitAfterAnswer(t *testing.T) {

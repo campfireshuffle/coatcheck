@@ -58,6 +58,9 @@ func serve() {
 	raw("big", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("é🧥", 1<<20)}}}, nil
 	})
+	raw("huge", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", 17<<20)}}}, nil
+	})
 	raw("env", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		dir, _ := os.Getwd()
 		return &mcp.CallToolResult{StructuredContent: map[string]any{"env": os.Environ(), "cwd": dir}}, nil
