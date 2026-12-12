@@ -952,3 +952,20 @@ func TestEditToCommandSignsOut(t *testing.T) {
 		t.Errorf("edit = %q", out)
 	}
 }
+
+// A server's own icon shows in status; auto shows nothing.
+func TestStatusShowsIcon(t *testing.T) {
+	daemon(t, &config.Config{Listen: config.DefaultListen})
+	mustCLI(t, "server", "add", "--name", "kb", "--url", "https://example.com/mcp", "--icon", "🐙")
+	mustCLI(t, "server", "add", "--name", "plain", "--url", "https://example.com/other")
+	out := mustCLI(t, "status")
+	for line := range strings.Lines(out) {
+		if strings.HasPrefix(line, "kb ") != strings.HasSuffix(line, "  🐙\n") || strings.Contains(line, "auto") {
+			t.Errorf("status line %q", line)
+		}
+	}
+	var st server.Status
+	if err := json.Unmarshal([]byte(mustCLI(t, "status", "--json")), &st); err != nil || st.Servers[0].Icon != "🐙" || st.Servers[1].Icon != "auto" {
+		t.Errorf("status --json = %+v %v", st.Servers, err)
+	}
+}

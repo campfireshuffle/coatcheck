@@ -391,7 +391,11 @@ func (c statusCmd) Run(d *admin) error {
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, s := range st.Servers {
-		fmt.Fprintln(w, strings.Join([]string{s.Name, s.Transport, profileNames(st, s.Profiles), state(s), s.Endpoint}, "\t"))
+		row := []string{s.Name, s.Transport, profileNames(st, s.Profiles), state(s), s.Endpoint}
+		if s.Icon != "auto" && s.Icon != "" {
+			row = append(row, s.Icon) // last, since tabwriter counts an emoji as one column
+		}
+		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
 	if err := w.Flush(); err != nil {
 		return err
