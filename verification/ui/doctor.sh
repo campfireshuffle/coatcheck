@@ -129,9 +129,9 @@ elif case == 'drag-add':
     mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to)', 'if (changed.length < 0) void tag(changed, to)')
 elif case == 'drag-profile':
     # A drop from a profile's list moves the server out of that profile.
-    mutate('App.tsx', 'refreshStatus, statusQuery, tag,', 'refreshStatus, setProfiles, statusQuery, tag,')
+    mutate('App.tsx', 'refreshStatus, statusQuery, tag,', 'link, refreshStatus, statusQuery, tag,')
     mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to)',
-           "if (changed.length > 0) void (profile ? setProfiles(changed, (ids) => [...ids.filter((id) => id !== profile.id && id !== to.id), to.id], '') : tag(changed, to))")
+           "if (changed.length > 0) void (profile ? link(changed, profile, false, '').then(() => tag(changed, to)) : tag(changed, to))")
 elif case == 'drag-follow':
     # The lifted card keeps its place in the row, so a row grabbed mid-way drags a card the pointer has left.
     mutate('App.tsx', 'modifiers={[FollowPointer]}', 'modifiers={[FollowPointer].slice(1)}')
@@ -208,7 +208,7 @@ elif case == 'config-bar':
     mutate('Grid.tsx', '        aria-label="Delete"\n        disabled={locked}\n', '        aria-label="Delete"\n')
 elif case == 'bar-profiles':
     # The bar's Profiles changes only the first selected server.
-    mutate('Grid.tsx', '    setProfiles(\n      servers,\n', '    setProfiles(\n      servers.slice(0, 1),\n')
+    mutate('Grid.tsx', 'link(servers, p, on,', 'link(servers.slice(0, 1), p, on,')
 elif case == 'bar-sign-out':
     # Sign out reaches one of the signed-in servers.
     mutate('Grid.tsx', "defer('signOut', signedIn.map((s) => s.id), named(signedIn))", "defer('signOut', signedIn.slice(1).map((s) => s.id), named(signedIn))")
