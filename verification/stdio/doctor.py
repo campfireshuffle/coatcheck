@@ -1,0 +1,76 @@
+"""Mutation doctor for stdio servers: each mutant must fail the test it names."""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import atexit
+
+# Each mutation is a fresh build; keep them out of the shared Go build cache.
+cache = tempfile.mkdtemp(prefix="coatcheck-doctor-gocache-")
+os.environ["GOCACHE"] = cache
+atexit.register(shutil.rmtree, cache, True)
+
+root = pathlib.Path(__file__).resolve().parents[2]
+scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-stdio-mutants-", dir=os.environ.get("COATCHECK_STDIO_SCRATCH")))
+print("Mutation logs:", scratch, flush=True)
+
+host, env = "internal/stdio/stdio.go", "internal/stdio/env.go"
+mutants = [
+    ("no-process-group", host, "SysProcAttr: &syscall.SysProcAttr{Setpgid: true}", "SysProcAttr: &syscall.SysProcAttr{}", "TestStopsKillTheGroup"),
+    ("group-survives", host, "\t\tsyscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)\n\t\tlast", "\t\tlast", "TestStopsKillTheGroup"),
+    ("calls-hang", host, "s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})", "_, _ = id, failure", "TestCrashEndsTheSession"),
+    ("session-outlives-child", host, "if s.program.sessions[s.id] == s {", "if false {", "TestCrashEndsTheSession"),
+    ("sessionless-accepted", host, " || !initialize(msg)", " || !initialize(msg) && false", "TestClientFallsBackToInitialize"),
+    ("no-backoff", host, "p.failures >= maxFailures && wait > 0", "false && wait > 0", "TestCrashLoopBacksOff"),
+    ("backoff-flat", host, "2*p.backoff", "p.backoff", "TestCrashLoopBacksOff"),
+    ("slow-exit-ignored", host, " || time.Since(s.started) < quickExit", "", "TestCrashEndsTheSession"),
+    ("answer-keeps-failures", host, "p.failures, p.backoff, p.checkErr = 0, 0, nil", "p.checkErr = nil", "TestCrashEndsTheSession"),
+    ("stderr-unbounded", host, "\t\t\tp.stderr = p.stderr[max(0, len(p.stderr)-stderrLines):]\n", "", "TestCrashLoopBacksOff"),
+    ("child-waits", host, "s.child.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})", "_ = refusal", "TestChildRequestWithoutStream"),
+    ("rename-restarts", host, "ok && spec.same(p.spec) {", "ok && spec.same(p.spec) && spec.Name == p.spec.Name {", "TestRenameKeepsSessions"),
+    ("change-keeps", host, "return s.Command == o.Command && maps.Equal(s.Env, o.Env) && s.Cwd == o.Cwd", "return s.Command == o.Command && maps.Equal(s.Env, s.Env)", "TestStopsKillTheGroup"),
+    ("daemon-path", host, "program, err := lookPath(words[0], path)", "program, err := exec.LookPath(words[0] + path[:0])", "TestCheck"),
+    ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
+    ("shutdown-skips", host, "h.closed = true\n\tfor _, p := range h.programs {", "h.closed = true\n\tfor _, p := range []*program{} {", "TestStopsKillTheGroup"),
+    ("no-idle", host, "time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, false) }) })", "time.AfterFunc(h.idle, func() {})", "TestStopsKillTheGroup"),
+    ("no-login-env", host, "env := merge(h.env(), spec.Env)", "env := merge(nil, spec.Env)", "TestEnvironment"),
+    ("cwd-ignored", host, "Env: env, Dir: dir,", "Env: env, Dir: home + dir[:0],", "TestEnvironment"),
+    ("shell-vars-kept", env, " && !slices.Contains(shellOnly, name)", "", "TestReadEnv"),
+    ("daemon-env-leaks", env, "\t\tcmd.Env = basics\n", "", "TestReadEnv"),
+    ("no-standard-path", env, 'env := map[string]string{"PATH": StandardPath}', "env := map[string]string{}", "TestReadEnv"),
+    ("stdio-proxied", "internal/server/server.go", 'if srv != nil && srv.Command != "" {', "if false {", "TestStdioServer"),
+    ("change-not-applied", "internal/server/server.go", "\ts.stdio.Configure(commands(cfg))\n", "", "TestStdioServer"),
+    ("shutdown-keeps", "internal/server/server.go", "stopped <- s.stdio.Close(ctx)", "stopped <- nil", "TestStdioServer"),
+    ("check-not-awaited", "internal/server/operations.go", "done = s.stdio.Checked(id)", "done = nil", "TestStdioCheckReportsBadCommand"),
+    ("two-sources", "internal/config/config.go", "})); set != 1 {", "})); set == 0 {", "TestCommandServers"),
+    ("env-without-command", "internal/config/config.go", 'if s.Command == "" && (s.Env != nil || s.Cwd != "") {', "if false {", "TestCommandServers"),
+]
+
+packages = ["./internal/stdio", "./internal/server", "./internal/config"]
+reference = subprocess.run(["go", "test", *packages, "-count=1", "-race"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+(scratch / "reference.log").write_text(reference.stdout)
+if reference.returncode != 0:
+    sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
+
+failed = []
+for name, source, old, new, test in mutants:
+    original = (root / source).read_text()
+    assert original.count(old) == 1, (name, original.count(old))
+    folder = scratch / name
+    folder.mkdir()
+    mutated = folder / pathlib.Path(source).name
+    mutated.write_text(original.replace(old, new))
+    overlay = folder / "overlay.json"
+    overlay.write_text(json.dumps({"Replace": {str(root / source): str(mutated)}}))
+    command = ["go", "test", "./" + str(pathlib.Path(source).parent), "-overlay", str(overlay), "-run", "^" + test + "$", "-count=1", "-v"]
+    result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+    (folder / "test.log").write_text(result.stdout)
+    killed = result.returncode != 0 and "--- FAIL: " + test in result.stdout and "[build failed]" not in result.stdout
+    print(name, "KILLED" if killed else "SURVIVED/SETUP", flush=True)
+    if not killed:
+        failed.append(name)
+print("TOTAL", len(mutants), "KILLED", len(mutants) - len(failed), "MISSED", failed)
+sys.exit(bool(failed))
