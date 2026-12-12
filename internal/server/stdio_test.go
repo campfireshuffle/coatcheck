@@ -162,3 +162,14 @@ func TestStdioEnvCleared(t *testing.T) {
 		t.Fatalf("env: %+v", view.Env)
 	}
 }
+
+// A copy of a stdio server answers once its own check ends, as an add does.
+func TestStdioDuplicateWaitsForCheck(t *testing.T) {
+	s, _ := stdioServer(t)
+	mustTool(t, s.Handler(), "set_server", `{"name":"local","command":"sh -c 'sleep 0.2; exit 3'"}`)
+	var view ServerStatus
+	json.Unmarshal(mustTool(t, s.Handler(), "duplicate_server", `{"server":"local"}`), &view)
+	if view.Checking || view.Unavailable != "exit status 3" {
+		t.Fatalf("copy: %+v", view)
+	}
+}

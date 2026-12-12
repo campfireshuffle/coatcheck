@@ -109,14 +109,7 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 		done = s.checking[rawURL]
 		s.mu.RUnlock()
 	}
-	if done != nil {
-		wait := time.NewTimer(checkWait)
-		defer wait.Stop()
-		select {
-		case <-done:
-		case <-wait.C:
-		}
-	}
+	awaitCheck(done)
 	view := s.view(id)
 	if stranded {
 		view.Warning = oldSignIn
@@ -127,6 +120,19 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 // oldSignIn is why a change that signed a server out left its file. The
 // file is never read again: its server is gone or on another origin.
 const oldSignIn = "the old sign-in could not be removed"
+
+// awaitCheck waits for done, a check's end, up to checkWait; nil is no check.
+func awaitCheck(done <-chan struct{}) {
+	if done == nil {
+		return
+	}
+	wait := time.NewTimer(checkWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-wait.C:
+	}
+}
 
 // checkWait bounds how long set_server waits for its check, well inside
 // the CLI's timeout. Tests shorten it.
@@ -154,6 +160,8 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) 
 	if err != nil {
 		return ServerStatus{}, err
 	}
+	// A copy of a command starts its own check; a URL's is already done.
+	awaitCheck(s.stdio.Checked(id))
 	return s.view(id), nil
 }
 
