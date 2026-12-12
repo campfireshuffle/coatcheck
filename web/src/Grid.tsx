@@ -76,7 +76,7 @@ const features = tableFeatures({
 const helper = createColumnHelper<typeof features, Server>()
 
 /** Needs action first, then what cannot be used, then what is ready. */
-const statusRank = { signedOut: 0, unavailable: 1, signedIn: 2, available: 2 }
+const statusRank = { signedOut: 0, unavailable: 1, checking: 2, signedIn: 3, available: 3 }
 
 /** Columns never change, so a new status never rebuilds a cell and closes its open menu. */
 const columns = helper.columns([

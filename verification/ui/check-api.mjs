@@ -107,6 +107,8 @@ await check('stdio', 'status keeps the command, variables and folder', () => {
   const [s] = parseStatus({ servers: [{ id: 's', name: 'm', transport: 'stdio', command: 'npx -y pkg', env: { A: '1' }, cwd: '~/w', profiles: [] }], profiles: [] }).servers
   assert.deepEqual([s.command, s.env, s.cwd], ['npx -y pkg', { A: '1' }, '~/w'])
 })
+await check('status', 'a server being checked says so', () =>
+  assert.equal(parseStatus({ servers: [{ id: 's', name: 'm', checking: true, profiles: [] }], profiles: [] }).servers[0].checking, true))
 await check('existing-name', 'a rename onto another server stops', () =>
   assert.deepEqual(planServer(status, skills, form({ name: 'alpha', kind: 'dir', address: '/skills' })), { kind: 'exists', server: alpha }))
 // A tag change sends only the profiles; Duplicate leaves the name to the daemon.

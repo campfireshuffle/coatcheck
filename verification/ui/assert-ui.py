@@ -281,7 +281,8 @@ check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": Fa
 stdio = json.loads(json.loads((scratch / "stdio.json").read_text()))
 check(stdio["rows"] == {'memory': {'type': 'stdio', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
                         'broken': {'type': 'stdio', 'source': 'uvx broken-mcp',
-                                   'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'}},
+                                   'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'},
+                        'slow': {'type': 'stdio', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '}},
       f"stdio-rows: {stdio['rows']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}

@@ -19,6 +19,8 @@ export type Server = {
   signedIn: boolean
   /** Usable without sign-in (a skills folder). */
   available: boolean
+  /** Being checked, after an add, an edit or a start: neither ready nor in trouble yet. */
+  checking: boolean
   /** Why the server cannot be used now, such as a missing skills folder; empty when it can. */
   unavailable: string
   /** Skills a folder holds but does not serve, each as "folder: reason". */
@@ -133,6 +135,7 @@ export function parseStatus(raw: unknown): Status {
         endpoint: text(s.endpoint),
         signedIn: s.signedIn === true && !unavailable,
         available: s.available === true,
+        checking: s.checking === true,
         unavailable,
         skipped: strings(s.skipped),
         signInError: signInError(s.signInError),

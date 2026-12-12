@@ -1,4 +1,4 @@
-// stdio servers: memory runs and broken keeps exiting. Each row shows its command and its state;
+// stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state;
 // Add server takes a command, variables and a folder, and says what is wrong with each;
 // Edit memory starts from what it has; Duplicate names it alone. It ends with Add server open
 // on stdio with one variable, for the accessibility rules and the screenshots.
@@ -59,7 +59,7 @@
   const body = call => call ? JSON.parse(call.slice(call.indexOf(' ') + 1)) : null
 
   // 1. The rows.
-  const rows = Object.fromEntries(['memory', 'broken'].map(name => {
+  const rows = Object.fromEntries(['memory', 'broken', 'slow'].map(name => {
     const row = document.querySelector(`[aria-label="Actions for ${name}"]`)?.closest('tr')
     const status = row?.querySelector('[data-status]')
     const icon = row?.querySelector('svg[aria-label]')

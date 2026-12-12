@@ -120,13 +120,14 @@ export function useSignIn(server: Server) {
   }
 }
 
-export type Shown = 'available' | 'signedIn' | 'signedOut' | 'unavailable'
+export type Shown = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
 
 /** What the daemon reports for the row. */
 export function shownOf(server: Server): Shown {
   if (server.available) return 'available'
   if (server.unavailable) return 'unavailable'
-  return server.signedIn ? 'signedIn' : 'signedOut'
+  if (server.signedIn) return 'signedIn'
+  return server.checking ? 'checking' : 'signedOut'
 }
 
 /** What the row shows, counting a sign-out that is still inside its undo window. */
@@ -179,7 +180,7 @@ export function StatusCell({ server }: { server: Server }) {
   const reason =
     shown === 'unavailable' ? server.unavailable : trouble ? (trouble.detail ? `${trouble.cause}: ${trouble.detail}` : trouble.cause) : ''
   const name =
-    shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : shown === 'available' ? 'Ready' : 'Signed in'
+    shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : { available: 'Ready', checking: 'Checking', signedIn: 'Signed in' }[shown]
   const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
   return (
     <Tooltip>
@@ -191,7 +192,10 @@ export function StatusCell({ server }: { server: Server }) {
           data-status={shown}
           className="inline-flex h-10 max-w-full items-center gap-2 text-sm"
         >
-          <span aria-hidden className={cn('size-2 shrink-0 rounded-full', reason ? 'bg-amber-500' : 'bg-emerald-500')} />
+          <span
+            aria-hidden
+            className={cn('size-2 shrink-0 rounded-full', reason ? 'bg-amber-500' : shown === 'checking' ? 'bg-muted-foreground/40' : 'bg-emerald-500')}
+          />
           {reason && <span className="text-muted-foreground truncate">{name}</span>}
         </span>
       </TooltipTrigger>
