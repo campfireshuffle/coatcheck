@@ -194,7 +194,7 @@ mutants=[
 ('status-admin-unspecified','internal/server/server.go','Admin: cfg.Base() + "/v1/admin/mcp"','Admin: "http://" + cfg.Listen + "/v1/admin/mcp"','./internal/server','TestStatusAdminURL'),
 ('status-restart-not-address','internal/server/watch.go','\t\trestart = listen\n','\t\trestart = "listen " + listen\n','./internal/server','TestSetSettings'),
 ('settings-read-writes','cmd/coatcheck/main.go','\tif c.Listen != "" {\n\t\tif err := d.call("set_settings"','\tif true {\n\t\tif err := d.call("set_settings"','./cmd/coatcheck','TestSettings'),
-('settings-shows-running','cmd/coatcheck/main.go','cmp.Or(st.Restart, st.Listen)','st.Listen','./cmd/coatcheck','TestSettings'),
+('settings-shows-saved','cmd/coatcheck/main.go','fmt.Printf("listen %s\\n", st.Listen)','fmt.Printf("listen %s\\n", cmp.Or(st.Restart, st.Listen))','./cmd/coatcheck','TestSettings'),
 ('refresh-log-by-id','internal/proxy/proxy.go','"refresh failed", "server", t.name','"refresh failed", "server", t.server','./internal/proxy','TestRefreshFailureIsLoggedByName'),
 ]
 for name, command in [
