@@ -610,6 +610,7 @@ func TestCheck(t *testing.T) {
 		"missing":  {Spec{Name: "x", Command: "definitely-not-a-command --flag"}, "command not found: definitely-not-a-command"},
 		"exits":    {childSpec("exit", nil), "exit status 1: boom"},
 		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, "invalid command line string"},
+		"variable": {Spec{Name: "x", Command: "TOKEN=1 npx pkg"}, "set TOKEN in env, not in the command"},
 		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
 		"not mcp":  {Spec{Name: "x", Command: "sh -c 'echo not json; echo oops >&2; exit 2'"}, "exit status 2: oops"},
 		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": onlyHere(t)}}, "exit status 4: found"},
@@ -628,6 +629,17 @@ func TestCheck(t *testing.T) {
 				t.Fatalf("trouble %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A program under ~ runs from the home folder.
+func TestTildeProgram(t *testing.T) {
+	home := onlyHere(t)
+	t.Setenv("HOME", home)
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: {Name: "x", Command: "~/only-on-its-path"}})
+	<-h.Checked(serverID)
+	if got := h.State(serverID).Trouble; got != "exit status 4: found" {
+		t.Fatalf("trouble %q", got)
 	}
 }
 

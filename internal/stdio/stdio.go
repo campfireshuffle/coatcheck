@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,7 +45,8 @@ func (s Spec) same(o Spec) bool {
 }
 
 // Words splits a command line the way a shell would, without expanding
-// anything. A pipe, list or redirect needs a shell, so it is an error.
+// anything. A pipe, list, redirect or variable needs a shell, so it is an
+// error.
 func Words(command string) ([]string, error) {
 	parser := shellwords.NewParser()
 	words, err := parser.Parse(command)
@@ -56,6 +58,9 @@ func Words(command string) ([]string, error) {
 		return nil, fmt.Errorf("unquoted %s: run it with sh -c '…'", operator)
 	case len(words) == 0:
 		return nil, errors.New("command is empty")
+	}
+	if name, _, ok := strings.Cut(words[0], "="); ok && ValidEnvName(name) {
+		return nil, fmt.Errorf("set %s in env, not in the command", name)
 	}
 	return words, nil
 }
@@ -314,6 +319,13 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if rest, ok := strings.CutPrefix(words[0], "~/"); ok {
+		words[0] = filepath.Join(home, rest)
+	}
 	env := merge(h.env(), spec.Env)
 	path := ""
 	for _, entry := range env {
@@ -322,10 +334,6 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 		}
 	}
 	program, err := lookPath(words[0], path)
-	if err != nil {
-		return nil, err
-	}
-	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}

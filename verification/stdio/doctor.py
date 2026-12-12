@@ -37,6 +37,8 @@ mutants = [
     ("rename-restarts", host, "ok && spec.same(p.spec) {", "ok && spec.same(p.spec) && spec.Name == p.spec.Name {", "TestRenameKeepsSessions"),
     ("change-keeps", host, "return s.Command == o.Command && maps.Equal(s.Env, o.Env) && s.Cwd == o.Cwd", "return s.Command == o.Command && maps.Equal(s.Env, s.Env)", "TestStopsKillTheGroup"),
     ("operator-dropped", host, "case parser.Position >= 0:", "case false:", "TestWords"),
+    ("variable-run", host, "ok && ValidEnvName(name) {", "ok && false {", "TestCheck"),
+    ("tilde-literal", host, 'strings.CutPrefix(words[0], "~/"); ok {', 'strings.CutPrefix(words[0], "~/"); false {', "TestTildeProgram"),
     ("daemon-path", host, "program, err := lookPath(words[0], path)", "program, err := exec.LookPath(words[0] + path[:0])", "TestCheck"),
     ("no-start-check", host, "\th.Configure(specs)\n", "\tfor id, spec := range specs {\n\t\th.programs[id] = &program{spec: spec, sessions: map[string]*session{}}\n\t}\n", "TestStartChecks"),
     ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
