@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, serverProblem, source } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, source } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 
 // An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
@@ -93,15 +93,11 @@ await check('stdio', 'clearing the folder sets home', () =>
   assert.equal(planServer(status, memory, form({ name: 'memory', kind: 'command', address: 'npx -y pkg', env: [], cwd: '' })).spec.cwd, '~'))
 await check('stdio', 'a command server becomes a URL server', () =>
   assert.deepEqual(planServer(status, memory, form({ name: 'memory' })).spec, { url: 'https://example.com/mcp', profiles: ['pid-work'] }))
-await check('stdio-invalid', 'a command, variable names and a folder path', () => {
+// The form checks only what it alone can tell, a variable set twice; the daemon judges the rest.
+await check('stdio-invalid', 'a variable set twice', () => {
   const plan = (over) => planServer(status, undefined, form({ kind: 'command', address: 'npx -y pkg', ...over }))
-  assert.deepEqual(plan({ address: '' }), { kind: 'invalid', field: 'address', message: 'Enter a command.' })
-  assert.deepEqual(plan({ env: [['1X', 'v']] }), { kind: 'invalid', field: 'env', message: "1X isn't a variable name.", rows: [0] })
-  assert.deepEqual(plan({ env: [['', ''], ['', 'v']] }), { kind: 'invalid', field: 'env', message: 'Enter a variable name.', rows: [1] })
   assert.deepEqual(plan({ env: [['TZ', 'UTC'], ['A', '1'], ['TZ', 'GMT']] }), { kind: 'invalid', field: 'env', message: 'TZ is set twice.', rows: [0, 2] })
-  assert.deepEqual(plan({ cwd: 'work' }), { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' })
-  assert.deepEqual(serverProblem('server q: env: "X-Y" is not a variable name'), { field: 'env', message: '"X-Y" is not a variable name' })
-  assert.deepEqual(serverProblem('server q: command: unterminated quoted string'), { field: 'address', message: 'unterminated quoted string' })
+  assert.deepEqual(plan({ address: '', env: [['1X', 'v']], cwd: 'work' }).spec, { name: 'new', command: '', env: { '1X': 'v' }, cwd: 'work', profiles: ['pid-work'] })
 })
 await check('stdio', 'status keeps the command, variables and folder', () => {
   const [s] = parseStatus({ servers: [{ id: 's', name: 'm', transport: 'stdio', command: 'npx -y pkg', env: { A: '1' }, cwd: '~/w', profiles: [] }], profiles: [] }).servers
@@ -262,14 +258,17 @@ await check('refused', 'a JSON-RPC error keeps its message', () =>
       assert.match(describe(error, 'load'), /unknown tool "nope"/)
       return true
     })))
-// The server form: an empty name asks for one; the daemon's reason shows under its own field.
-await check('server-empty', 'an empty name asks for one', () =>
-  assert.deepEqual(planServer(status, undefined, form({ name: '' })), { kind: 'invalid', field: 'name', message: 'Enter a name.' }))
-await check('server-error', 'a refused URL keeps its reason', () => {
-  assert.deepEqual(serverProblem('server q1: url must not contain a query'), { field: 'address', message: 'url must not contain a query' })
-  assert.deepEqual(serverProblem('folder /nope/x not found'), { field: 'address', message: 'folder /nope/x not found' })
-  assert.deepEqual(serverProblem('server q1: name already used'), { field: 'name', message: 'name already used' })
+// The server form leaves names and addresses to the daemon, whose refusal names the field at fault.
+await check('server-empty', 'names and addresses go to the daemon', () => {
+  assert.equal(planServer(status, undefined, form({ name: '' })).kind, 'save')
+  assert.equal(planServer(status, undefined, form({ name: 'Local', address: 'ftp://x' })).kind, 'save')
 })
+await check('server-error', 'a refusal keeps its reason and its field', () =>
+  failing({ content: [{ type: 'text', text: 'server names: use lowercase letters, digits and dashes, not an ID' }], structuredContent: { field: 'name' } }, () =>
+    assert.rejects(api.setServer(undefined, { name: 'Local' }), (error) => {
+      assert.deepEqual([error.kind, error.field, error.message], ['tool', 'name', 'server names: use lowercase letters, digits and dashes, not an ID'])
+      return true
+    })))
 // A folder in a home folder shows as ~.
 await check('source', 'home folders read as ~', () => {
   assert.equal(source(server({ dir: '/home/someone/skills' })), '~/skills')

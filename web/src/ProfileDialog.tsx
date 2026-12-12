@@ -3,7 +3,7 @@ import { SmileIcon } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
-import { api, ApiError, describe, validName, type Profile, type Status } from '@/api'
+import { api, ApiError, describe, type Profile, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -56,9 +56,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
       toast.success(editing ? `Saved ${next}` : `Created ${next}`)
     },
     onError: (e, next) => {
-      const field = e instanceof ApiError && e.kind === 'tool'
-        ? /^profile [^:]+: icon\b/.test(e.message) ? 'icon' : /^profile names\b/.test(e.message) ? 'name' : undefined
-        : undefined
+      const field = e instanceof ApiError && (e.field === 'icon' || e.field === 'name') ? e.field : undefined
       setProblem({ field, message: field ? e.message : describe(e, `save ${next}`) })
     },
   })
@@ -73,9 +71,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
         // The PUT both creates and updates, so a taken name must never reach it.
         const next = name.trim()
         const taken = status.profiles.find((p) => p.name === next && p.id !== editing?.id)
-        if (!next) setProblem({ field: 'name', message: 'Enter a name.' })
-        else if (!validName(next)) setProblem({ field: 'name', message: 'Use lowercase letters, digits and dashes.' })
-        else if (taken) setProblem({ field: 'name', message: `${next} already exists.`, profile: taken })
+        if (taken) setProblem({ field: 'name', message: `${next} already exists.`, profile: taken })
         else save.mutate(next)
       }}
     >

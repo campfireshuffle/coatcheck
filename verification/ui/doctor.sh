@@ -23,7 +23,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
-    stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice stdio-prefix \
+    stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
@@ -286,7 +286,8 @@ elif case == 'profile-order':
     icon_end = text.index('          </Field>\n', icon_start) + len('          </Field>\n')
     path.write_text(text[:name_start] + text[icon_start:icon_end] + text[name_start:icon_start] + text[icon_end:])
 elif case == 'profile-empty':
-    mutate('ProfileDialog.tsx', "if (!next) setProblem({ field: 'name', message: 'Enter a name.' })\n        else if", 'if')
+    # A refused name shows as a failed save.
+    mutate('ProfileDialog.tsx', "(e.field === 'icon' || e.field === 'name')", "e.field === 'icon'")
 elif case == 'icon-label':
     mutate('ProfileDialog.tsx', '<FieldLabel htmlFor="profile-icon">', '<FieldLabel htmlFor="profile-icon" className="sr-only">')
 elif case == 'nested-interactive':
@@ -298,14 +299,14 @@ elif case == 'emoji-focus':
     mutate('components/ui/emoji-picker.tsx', '          autoFocus={!touch()}\n', '')
     mutate('components/ui/emoji-picker.tsx', 'import { touch } from "@/dialogs"\n', '')
 elif case == 'server-error':
-    # Every refusal reads as a bad URL.
-    mutate('ServerDialog.tsx', 'setProblem(refused ? serverProblem(e.message)', "setProblem(refused ? { field: 'address', message: `Couldn't ${verb}. Check the URL.` }")
-    mutate('ServerDialog.tsx', 'planServer, serverProblem,', 'planServer,')
+    # The field is guessed from the refusal's words.
+    mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : 'address'")
 elif case == 'tool-error':
     # A refused change drops the daemon's reason.
     mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
 elif case == 'server-empty':
-    mutate('api.ts', "    if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }\n", '')
+    # A refused name shows under the address.
+    mutate('ServerDialog.tsx', "{ name: 'name', url:", "{ url:")
 elif case == 'edit-focus':
     # Edit opens on the first field, the name.
     mutate('ServerDialog.tsx', 'if (e.defaultPrevented || !request?.server) return', 'if (e.defaultPrevented || request) return')
@@ -370,7 +371,8 @@ elif case == 'stdio-env':
     # Variables never reach the daemon.
     mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])),", "upstream = { command: form.address,")
 elif case == 'stdio-invalid':
-    mutate('api.ts', "const bad = rows.find(({ name }) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))", "const bad = rows.find(() => false)")
+    # A refused variable shows under the command.
+    mutate('ServerDialog.tsx', "env: 'env', cwd:", "cwd:")
 elif case == 'stdio-edit':
     # Edit opens a command server as HTTP.
     mutate('ServerDialog.tsx', "useState<Kind>(editing?.command ? 'command' : ", "useState<Kind>(")
@@ -382,9 +384,6 @@ elif case == 'stdio-focus':
 elif case == 'stdio-twice':
     # Two rows with one name save, the last one winning.
     mutate('api.ts', "if (twice)\n", "if (twice && false)\n")
-elif case == 'stdio-prefix':
-    # A refusal keeps the field name its label already says.
-    mutate('api.ts', "message: reason.replace(/^(command|env): /, '')", "message: reason")
 elif case == 'stdio-name':
     # Name and value split the row evenly.
     mutate('ServerDialog.tsx', 'className="flex-3"', 'className="flex-2"')
@@ -537,7 +536,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-source ]] || property=source
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type ]] || property=stdio-rows
-    [[ $case_name != stdio-focus && $case_name != stdio-twice && $case_name != stdio-prefix ]] || property=stdio-invalid
+    [[ $case_name != stdio-focus && $case_name != stdio-twice ]] || property=stdio-invalid
     [[ $case_name != stdio-name ]] || property=stdio-name
     [[ $case_name != stdio-footer ]] || property=stdio-footer
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject

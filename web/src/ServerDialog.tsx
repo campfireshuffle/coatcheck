@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { api, ApiError, clearsSignIn, describe, planServer, serverProblem, type ServerField, type Profile, type Server, type ServerSpec, type Status } from '@/api'
+import { api, ApiError, clearsSignIn, describe, planServer, type Profile, type Server, type ServerSpec, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -25,7 +25,11 @@ import { noAutofill, ProfileIcon } from '@/shared'
 import { isDeleting, usePending } from '@/store'
 
 type Kind = 'url' | 'command' | 'dir'
+/** The form's fields that can be wrong. */
+type ServerField = 'name' | 'address' | 'env' | 'cwd' | 'profiles'
 type Problem = { field: ServerField; message: string; rows?: number[] } | { field: 'exists'; server: Server } | null
+/** The form field for each input the daemon can refuse; the rest show under the address. */
+const fields: Record<string, ServerField> = { name: 'name', url: 'address', dir: 'address', command: 'address', env: 'env', cwd: 'cwd', profiles: 'profiles' }
 type EnvRow = { key: number; name: string; value: string }
 const kinds = {
   url: { label: 'Server URL', Icon: GlobeIcon, placeholder: 'https://mcp.linear.app/mcp' },
@@ -93,9 +97,9 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       toast.success(editing ? `Saved ${name.trim()}` : `Added ${name}`)
     },
     onError: (e) => {
-      // The daemon's reason, under its field; describe() words a server that has gone.
+      // The daemon's reason, under the field it names; describe() words a server that has gone.
       const refused = e instanceof ApiError && e.kind === 'tool' && !/^no (server|profile) "/.test(e.message)
-      setProblem(refused ? serverProblem(e.message) : { field: 'address', message: describe(e, `${verb} ${editing?.name ?? name}`) })
+      setProblem(refused ? { field: fields[e.field] ?? 'address', message: e.message } : { field: 'address', message: describe(e, `${verb} ${editing?.name ?? name}`) })
     },
   })
 
@@ -232,9 +236,10 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
               </Field>
             </>
           )}
-          <Field>
+          <Field data-invalid={problem?.field === 'profiles' || undefined}>
             <FieldLabel id="profile-label">Profiles</FieldLabel>
             <ProfilePicker profiles={profiles} value={chosen} onChange={setChosen} />
+            {errorFor('profiles')}
           </Field>
         </FieldGroup>
       </div>

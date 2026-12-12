@@ -1,7 +1,7 @@
 // The server dialog: Edit relay from its row starts at the address; relay deleted elsewhere
 // while its dialog is open closes the dialog, which never offers Add; so does work's when it is
-// renamed elsewhere; an empty name asks for one;
-// the daemon's reason for a refused URL shows under the URL. Then the first click on Status
+// renamed elsewhere; the daemon's refusal of an empty name shows under the name, and its refusal of a
+// folder under the folder, whatever the words. Then the first click on Status
 // puts what needs action first, and research, with no servers, offers no Copy MCP JSON.
 (async () => {
   const until = (find, ms = 3000) => new Promise(resolve => {
@@ -74,18 +74,21 @@
   await until(() => document.querySelector('[aria-label="Actions for work"]'), 8000)
   await settle()
 
-  // 4. Add server: no name, then a URL the daemon refuses.
+  // 4. Add server: no name, then a folder the daemon refuses with words that mention a name.
   document.querySelector('header [aria-label="Add server"]')?.click()
   await until(() => dialog()?.querySelector('#name'))
   await settle()
+  window.__mcp.fail = {text: 'a new server needs a name and a url, dir or command', field: 'name'}
   dialog()?.querySelector('button[type="submit"]')?.click()
   await until(() => errorOf('name'))
   const emptyName = errorOf('name')
   type(dialog()?.querySelector('#name'), 'q1')
-  type(dialog()?.querySelector('#address'), 'https://example.com/mcp?x=1')
-  window.__mcp.fail = 'server q1: url must not contain a query'
+  ;[...dialog().querySelectorAll('[role="radio"]')].find(el => el.textContent.trim() === 'Skills')?.click()
+  await new Promise(requestAnimationFrame)
+  type(dialog()?.querySelector('#address'), '~/hello')
+  window.__mcp.fail = {text: 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', field: 'dir'}
   dialog()?.querySelector('button[type="submit"]')?.click()
-  await until(() => errorOf('address'))
+  await until(() => errorOf('address') || errorOf('name'))
   const refused = {address: errorOf('address'), name: errorOf('name')}
   window.__mcp.fail = null
   dialog()?.querySelector('[data-slot="dialog-close"]')?.click()

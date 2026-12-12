@@ -18,10 +18,10 @@
   try {
     for (const [field, message] of [
       ['icon', 'profile kiss: icon must be at most 64 bytes of text without control characters'],
-      ['name', 'profile names must be unique lowercase letters, digits and dashes, not an ID'],
+      ['name', 'profile names: use lowercase letters, digits and dashes, not an ID'],
       [null, 'could not save config'],
     ]) {
-      window.__mcp.fail = message
+      window.__mcp.fail = {text: message, field}
       document.querySelector('[aria-label="New profile"]').click()
       const dialog = await until(() => document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
       const icon = dialog.querySelector('#profile-icon')

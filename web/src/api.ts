@@ -41,13 +41,16 @@ export type Status = { listen: string; admin: string; restart: string; config: s
 
 /**
  * offline: nothing answered. refused: the daemon turned the request away (an HTTP or
- * JSON-RPC error). tool: a tool's error, with the daemon's validation message.
+ * JSON-RPC error). tool: a tool's error, with the daemon's validation message and, when
+ * one input is at fault, its name in `field`.
  */
 export class ApiError extends Error {
   readonly kind: 'offline' | 'refused' | 'tool' | 'shape'
-  constructor(kind: ApiError['kind'], message: string = kind) {
+  readonly field: string
+  constructor(kind: ApiError['kind'], message: string = kind, field = '') {
     super(message)
     this.kind = kind
+    this.field = field
   }
 }
 
@@ -97,8 +100,8 @@ async function call(name: string, args: Record<string, unknown> = {}, hiding = f
   if (result.isError) {
     const why = signInError(result.structuredContent)
     if (why) throw new SignInFailed(why)
-    const text = (result.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join(' ')
-    throw new ApiError('tool', text.trim())
+    const message = (result.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join(' ')
+    throw new ApiError('tool', message.trim(), isObject(result.structuredContent) ? text(result.structuredContent.field) : '')
   }
   return result.structuredContent as unknown
 }
@@ -211,10 +214,6 @@ export function source(server: Server) {
   }
 }
 
-/** Lowercase letters, digits and dashes, and not something that reads as an ID. */
-export const validName = (name: string) =>
-  /^[a-z0-9][a-z0-9-]*$/.test(name) && !/^[0-9a-f]{12}$/.test(name)
-
 /** scheme://host:port; a sign-in belongs to it, so changing it clears the sign-in. */
 export function origin(url: string) {
   try {
@@ -228,18 +227,16 @@ export function origin(url: string) {
 export const clearsSignIn = (server: Server, spec: ServerSpec) =>
   !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
 
-/** The server form's fields that can be wrong. */
-export type ServerField = 'name' | 'address' | 'env' | 'cwd'
-
 export type Plan =
   | { kind: 'save'; target: string | undefined; spec: ServerSpec }
   | { kind: 'exists'; server: Server }
   // rows: the variables at fault, by their place in the form.
-  | { kind: 'invalid'; field: ServerField; message: string; rows?: number[] }
+  | { kind: 'invalid'; field: 'env'; message: string; rows: number[] }
 
 /**
  * What saving the server form does. Adding or renaming never touches another server:
- * a taken name returns that server so the user can edit it instead.
+ * a taken name returns that server so the user can edit it instead. Only what the form
+ * alone can tell is checked here; the daemon judges the rest.
  */
 export function planServer(
   status: Status,
@@ -248,35 +245,19 @@ export function planServer(
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
-    if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }
-    if (!validName(form.name))
-      return { kind: 'invalid', field: 'name', message: 'Use lowercase letters, digits and dashes.' }
     const taken = status.servers.find((s) => s.name === form.name && s.id !== editing?.id)
     if (taken) return { kind: 'exists', server: taken }
   }
   let upstream: ServerSpec
-  if (form.kind === 'url') {
-    let ok = false
-    try {
-      ok = ['https:', 'http:'].includes(new URL(form.address).protocol)
-    } catch {}
-    if (!ok) return { kind: 'invalid', field: 'address', message: 'Enter a URL starting with https://.' }
-    upstream = { url: form.address }
-  } else if (form.kind === 'dir') {
-    if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a folder path.' }
-    upstream = { dir: form.address }
-  } else {
-    if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a command.' }
+  if (form.kind === 'url') upstream = { url: form.address }
+  else if (form.kind === 'dir') upstream = { dir: form.address }
+  else {
     // Blank rows are dropped; the rest replace the server's variables.
     const rows = (form.env ?? []).map(([name, value], at) => ({ name, value, at })).filter((row) => row.name || row.value)
-    const bad = rows.find(({ name }) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
-    if (bad)
-      return { kind: 'invalid', field: 'env', message: bad.name ? `${bad.name} isn't a variable name.` : 'Enter a variable name.', rows: [bad.at] }
     const twice = rows.find(({ name }, i) => rows.findIndex((other) => other.name === name) !== i)
     if (twice)
       return { kind: 'invalid', field: 'env', message: `${twice.name} is set twice.`, rows: rows.filter((row) => row.name === twice.name).map((row) => row.at) }
     const cwd = form.cwd ?? ''
-    if (cwd && !/^(\/|~$|~\/)/.test(cwd)) return { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' }
     // A cwd left out keeps the server's, so clearing one sets the default, home.
     upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])), ...(cwd || editing?.cwd ? { cwd: cwd || '~' } : {}) }
   }
@@ -285,13 +266,6 @@ export function planServer(
     target: editing?.id,
     spec: { ...(!editing || renamed ? { name: form.name } : {}), ...upstream, profiles: form.profiles },
   }
-}
-
-/** Why the daemon refused a server and the field it is about, without the "server NAME: " or field name it starts with. */
-export function serverProblem(message: string): { field: ServerField; message: string } {
-  const reason = message.replace(/^server [^\s:]+: /, '')
-  const field = /^(env|cwd)\b/.exec(reason)?.[1] as ServerField | undefined
-  return { field: field ?? (/\bnames?\b/.test(reason) ? 'name' : 'address'), message: reason.replace(/^(command|env): /, '') }
 }
 
 /** One sentence for any failure, with the daemon's reason when it gave one. */

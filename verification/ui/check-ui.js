@@ -353,11 +353,13 @@
   // One control sets the icon: the tile that opens the picker.
   const iconControls = [...profileDialog.querySelectorAll('input, button')].filter(el =>
     el.id === 'profile-icon' || /emoji|icon/i.test(el.getAttribute('aria-label') ?? '') || /🙂/.test(el.placeholder ?? '')).length
+  window.__mcp.fail = {text: 'a new profile needs a name', field: 'name'}
   profileDialog.querySelector('button[type="submit"]').click()
   const emptyName = await Promise.race([
     until(() => profileDialog.querySelector('[role="alert"]')).then(el => `${el.dataset.error}: ${el.textContent}`),
     new Promise(resolve => setTimeout(() => resolve(null), 2000)),
   ])
+  window.__mcp.fail = null
   profileDialog.querySelector('[data-slot="dialog-close"]').click()
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
   if (!phone) await focusReturned(newProfile)

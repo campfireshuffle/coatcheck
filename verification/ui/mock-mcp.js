@@ -1,6 +1,7 @@
 // The admin MCP in the page, before the app loads. The status tool answers with the
 // fixture served at /fixture/status, and export with its servers' endpoints; every other tool call is recorded in
-// window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail.
+// window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail: a message, or
+// {text, field} for a refusal that names the input at fault.
 // A listen saved with set_settings shows in the status as waiting for a restart.
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
 // other tool answers; window.__mcp.edit(status)
@@ -33,7 +34,10 @@
     const delay = window.__mcp.toolDelay(name)
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
     const fail = window.__mcp.fail
-    if (fail) return reply(message.id, { isError: true, content: [{ type: 'text', text: fail }] })
+    if (fail) {
+      const { text, field } = typeof fail === 'string' ? { text: fail } : fail
+      return reply(message.id, { isError: true, content: [{ type: 'text', text }], ...(field ? { structuredContent: { field } } : {}) })
+    }
     if (name === 'set_settings') window.__mcp.listen = args.listen
     return reply(message.id, { content: [], structuredContent: { result: 'ok' } })
   }

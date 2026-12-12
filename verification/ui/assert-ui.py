@@ -119,7 +119,7 @@ for mode in ("normal", "reduced"):
     want = ['dialog', 'dialog', 'dialog'] if coarse else ['name', 'address', 'profile-name']
     got = [result["openFocus"], result["editFocus"], result["profileFocus"]]
     check(got == want, f"autofocus {mode}: Add server, Edit, New profile focused {got}, want {want}")
-    check(result["iconLabel"] == 'Icon' and result["emptyName"] == 'name: Enter a name.',
+    check(result["iconLabel"] == 'Icon' and result["emptyName"] == 'name: a new profile needs a name',
           f"profile-fields {mode}: icon label {result['iconLabel']!r}, empty name {result['emptyName']!r}")
     header = result["header"]
     check(sorted(header) == ['Add server', 'Copy MCP JSON', 'Toggle sidebar'] and header['Add server']['text'] == 'Server'
@@ -234,14 +234,15 @@ check(delete["items"] == ['Edit…', 'Copy MCP JSON', 'Delete'] and delete["hidd
 check(delete["focus"] == 'research', f"delete-focus: after Delete in work's menu focus is on {delete['focus']}")
 check(delete["waited"] == [f'remove_profile {{"profile":"{IDS["wid"]}"}}'], f"undo-delete: without Undo sent {delete['waited']}")
 # The server dialog: Edit starts at the address, a server gone elsewhere closes its dialog without ever offering Add,
-# an empty name asks for one, and the daemon's reason shows under the URL.
+# and the daemon's reason shows under the field it names.
 dialogs = json.loads(json.loads((scratch / "dialogs.json").read_text()))
 check(dialogs["editFocus"] == 'address', f"edit-focus: Edit from a row focused {dialogs['editFocus']}")
 check(dialogs["closedOnGone"] and not dialogs["offeredAdd"] and dialogs["toast"] == 'relay was deleted',
       f"edit-gone: closed {dialogs['closedOnGone']}, offered Add {dialogs['offeredAdd']}, toast {dialogs['toast']!r}")
 check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed elsewhere left {dialogs['renamed']!r}")
-check(dialogs["emptyName"] == 'Enter a name.', f"server-empty: an empty name says {dialogs['emptyName']!r}")
-check(dialogs["refused"] == {'address': 'url must not contain a query', 'name': None}, f"server-error: a refused URL shows {dialogs['refused']}")
+check(dialogs["emptyName"] == 'a new server needs a name and a url, dir or command', f"server-empty: an empty name says {dialogs['emptyName']!r}")
+check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
+      f"server-error: a refused folder shows {dialogs['refused']}")
 check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
 check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")
 check(json.loads((scratch / "emoji-preload.json").read_text()) == "true", "emoji-preload: the picker's code had not loaded when its tile was pressed")
@@ -273,7 +274,7 @@ check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not lo
 check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
-# stdio servers: rows show the command and the same states as any server; the form checks each field
+# stdio servers: rows show the command and the same states as any server; each refusal shows under its field
 # and sends the command, its variables and folder; Edit starts from them; Duplicate names the server alone.
 stdio = json.loads(json.loads((scratch / "stdio.json").read_text()))
 check(stdio["rows"] == {'memory': {'type': 'stdio', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
@@ -285,11 +286,11 @@ check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatt
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["badName"] == {**none, 'env': "1X isn't a variable name."}
-      and stdio["badCwd"] == {**none, 'cwd': 'Enter a path starting with / or ~.'} and stdio["newRowFocus"] == 'Variable name',
+check(stdio["noCommand"] == {**none, 'address': 'a new server needs a name and a url, dir or command'} and stdio["badName"] == {**none, 'env': 'env: "1X" is not a variable name'}
+      and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
       f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
-check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
+check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "command: unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
 check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env': {'TZ': 'UTC'}, 'cwd': '~/work', 'profiles': []},
       f"stdio-add: sent {stdio['added']}")
@@ -307,7 +308,7 @@ for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
           f"stdio-footer at {size}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
     # A rejected Add focuses the first wrong field and shows why, however far the fields scrolled.
     check(fit["twice"] == {'reason': 'V4 is set twice.', 'shows': True, 'red': [4, 11], 'focus': 4}
-          and fit["refused"] == {'reason': '"X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
+          and fit["refused"] == {'reason': 'env: "X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
           f"stdio-reject at {size}: repeated name {fit['twice']}, refusal {fit['refused']}")
     check(fit["removed"] == {'reason': None, 'red': []}, f"stdio-remove at {size}: after removing a row {fit['removed']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]

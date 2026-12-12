@@ -1,6 +1,6 @@
 // stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state,
 // and team's tooltip stacks its skipped skills;
-// Add server takes a command, variables and a folder, and says what is wrong with each;
+// Add server takes a command, variables and a folder, and shows the daemon's reason under the field it names;
 // Edit memory starts from what it has; Duplicate names it alone. It ends with Add server open
 // on stdio with one variable, for the accessibility rules and the screenshots.
 (async () => {
@@ -83,6 +83,7 @@
   const types = [...dialog().querySelectorAll('[role="radio"]')].map(el => el.textContent.trim())
   const label = dialog().querySelector('label[for="address"]')?.textContent ?? null
   type(dialog()?.querySelector('#name'), 'time')
+  window.__mcp.fail = 'a new server needs a name and a url, dir or command'
   await submit()
   const noCommand = errors()
   type(dialog()?.querySelector('#address'), 'uvx mcp-server-time')
@@ -91,8 +92,11 @@
   const newRowFocus = document.activeElement?.getAttribute('aria-label') ?? null
   type(envRows()[0]?.[0], '1X')
   type(envRows()[0]?.[1], 'UTC')
+  window.__mcp.fail = {text: 'env: "1X" is not a variable name', field: 'env'}
   await submit()
   const badName = errors()
+  window.__mcp.fail = null
+  sent.length = 0
   type(envRows()[0]?.[0], 'TZ')
   button('Add variable')?.click()
   await until(() => envRows().length === 2)
@@ -104,8 +108,11 @@
   dialog()?.querySelectorAll('[aria-label="Remove TZ"]')[1]?.click()
   await until(() => envRows().length === 1)
   type(dialog()?.querySelector('#cwd'), 'work')
+  window.__mcp.fail = {text: 'cwd must be absolute or under ~/', field: 'cwd'}
   await submit()
   const badCwd = errors()
+  window.__mcp.fail = null
+  sent.length = 0
   type(dialog()?.querySelector('#cwd'), '~/work')
   await submit()
   const added = body(sent.find(call => call.startsWith('set_server ')))
@@ -115,10 +122,10 @@
   await openAdd()
   type(dialog()?.querySelector('#name'), 'q')
   type(dialog()?.querySelector('#address'), 'x')
-  window.__mcp.fail = 'server q: env: "X-Y" is not a variable name'
+  window.__mcp.fail = {text: 'env: "X-Y" is not a variable name', field: 'env'}
   await submit()
   const refused = errors()
-  window.__mcp.fail = "server q: command: unquoted |: run it with sh -c '…'"
+  window.__mcp.fail = {text: "command: unquoted |: run it with sh -c '…'", field: 'command'}
   await submit()
   const refusedCommand = errors()
   window.__mcp.fail = null
