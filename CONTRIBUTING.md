@@ -364,8 +364,8 @@ every answer through CoatCheck (tools/list, tools/call, unknown fields,
 child's answer over a `CommandTransport`; that two sessions get two
 processes with their own state and equal request ids; that DELETE, the idle
 timeout, a change of env, removal and shutdown each stop the process group,
-grandchild included; that a crash mid-call answers with an error and then
-404, and a new `initialize` starts a new process; that three quick exits give
+grandchild included; that requests keep a session past the idle timeout;
+that a crash mid-call answers with an error and then 404, and a new `initialize` starts a new process; that three quick exits give
 503 with the last stderr line and a doubling backoff, even when each child
 answered `initialize`, and a child that lived 10 s resets the count; that a request without
 a session gets 400 and a go-sdk client falls back to `initialize`; that a

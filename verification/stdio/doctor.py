@@ -38,6 +38,7 @@ mutants = [
     ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
     ("shutdown-skips", host, "h.closed = true\n\tfor _, p := range h.programs {", "h.closed = true\n\tfor _, p := range []*program{} {", "TestStopsKillTheGroup"),
     ("no-idle", host, "time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, false) }) })", "time.AfterFunc(h.idle, func() {})", "TestStopsKillTheGroup"),
+    ("idle-not-reset", host, "\t\t\ts.idle.Reset(h.idle)\n", "", "TestRequestsResetIdle"),
     ("no-login-env", host, "env := merge(h.env(), spec.Env)", "env := merge(nil, spec.Env)", "TestEnvironment"),
     ("cwd-ignored", host, "Env: env, Dir: dir,", "Env: env, Dir: home + dir[:0],", "TestEnvironment"),
     ("shell-vars-kept", env, " && !slices.Contains(shellOnly, name)", "", "TestReadEnv"),

@@ -349,6 +349,23 @@ func TestStopsKillTheGroup(t *testing.T) {
 	}
 }
 
+// Requests keep a session alive past the idle timeout; without them it ends.
+func TestRequestsResetIdle(t *testing.T) {
+	spec, fifo := fifoSpec(t)
+	c := newHarness(t, spec, func(h *Host) { h.idle = 500 * time.Millisecond })
+	session := c.initialize()
+	_, gone := group(t, c, session, fifo)
+	for deadline := time.Now().Add(3 * c.host.idle); time.Now().Before(deadline); time.Sleep(c.host.idle / 5) {
+		if r := c.send("POST", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
+			t.Fatalf("a session in use ended: %d %s", r.status, r.body)
+		}
+	}
+	waitGone(t, gone)
+	if r := c.send("POST", session, tool(9, "count", "{}")); r.status != 404 {
+		t.Fatalf("after idling: %d %s", r.status, r.body)
+	}
+}
+
 // A child that dies mid-call fails the call, then its session is gone, and a
 // new initialize starts a new child.
 func TestCrashEndsTheSession(t *testing.T) {
