@@ -127,7 +127,8 @@ stops. Stopping a process stops everything it started.
   unquoted `|`, `;`, `&`, `<` or `>` is an error; for those or `$VARS`,
   write `sh -c '…'`.
 - The process gets your login shell's environment, read when the daemon
-  starts, plus `--env`. Repeat `--env` for more; on `server edit` it replaces
+  starts, plus `--env`. That covers `.zprofile`, not `.zshrc`, so set PATH
+  in `.zprofile`. Repeat `--env` for more; on `server edit` it replaces
   the server's env.
 - It runs in your home folder unless `--cwd` says otherwise.
 - Its stderr goes to the daemon log, prefixed with the server's name.
