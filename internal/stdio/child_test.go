@@ -23,9 +23,25 @@ import (
 // at once, "answer" for one that answers ANSWERS calls together and exits,
 // "chatter" for one that writes a notification every few milliseconds,
 // "lines" for one that starts a chatter outside its group, writes 300
-// notifications, prints the chatter's pid on stderr and exits.
+// notifications, prints the chatter's pid on stderr and exits, "detach" for
+// one that starts a sleep in a session of its own, holding the FIFO, writes
+// the sleep's pid to it and waits.
 func TestMain(m *testing.M) {
 	switch os.Getenv("TEST_CHILD") {
+	case "detach":
+		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
+		if err != nil {
+			os.Exit(1)
+		}
+		sleep := exec.Command("sleep", "1000")
+		sleep.Stdout = fifo
+		sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := sleep.Start(); err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprintln(fifo, sleep.Process.Pid)
+		fifo.Close()
+		time.Sleep(time.Hour)
 	case "serve":
 		serve()
 		os.Exit(0)
@@ -115,6 +131,16 @@ func serve() {
 	// the child's stdout or stderr too when asked, from its own group if
 	// asked, and writes to it if asked.
 	raw("spawn", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if where, ok := strings.CutPrefix(string(req.Params.Arguments), `{"detach":`); ok {
+			helper := exec.Command(os.Args[0])
+			helper.Env = append(os.Environ(), "TEST_CHILD=detach")
+			helper.SysProcAttr = &syscall.SysProcAttr{Setsid: where == `"own"}`}
+			if err := helper.Start(); err != nil {
+				return nil, err
+			}
+			go helper.Wait()
+			return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid(), "grandchild": helper.Process.Pid}}, nil
+		}
 		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
 		if err != nil {
 			return nil, err

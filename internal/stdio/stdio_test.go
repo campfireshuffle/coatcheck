@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -288,6 +289,39 @@ func group(t *testing.T, c *harness, session string, fifo string, arguments ...s
 	return int(got["pid"].(float64)), gone
 }
 
+// detached starts, from a session's child, a helper in the group or in a
+// session of its own, which starts a sleep in a session of its own. It
+// returns a channel closed when the sleep is gone.
+func detached(t *testing.T, c *harness, session, fifo, where string) (int, <-chan struct{}) {
+	t.Helper()
+	got := structured(t, c.call(session, tool(8, "spawn", `{"detach":"`+where+`"}`)))
+	t.Cleanup(func() { syscall.Kill(int(got["grandchild"].(float64)), syscall.SIGKILL) })
+	return int(got["pid"].(float64)), sleeper(t, fifo)
+}
+
+// sleeper reads the detached sleep's pid from the FIFO and returns a
+// channel closed when the sleep, its only writer, is gone.
+func sleeper(t *testing.T, fifo string) <-chan struct{} {
+	t.Helper()
+	f, err := os.Open(fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(f).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(line))
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		io.Copy(io.Discard, f)
+		f.Close()
+	}()
+	return gone
+}
+
 func fifoSpec(t *testing.T) (Spec, string) {
 	fifo := filepath.Join(t.TempDir(), "fifo")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -314,7 +348,12 @@ func TestStopsKillTheGroup(t *testing.T) {
 				t.Fatalf("DELETE: %d", r.status)
 			}
 		},
-		"idle": func(*harness, string) {}, // the timer stops it
+		"idle": func(c *harness, session string) {
+			c.host.mu.Lock()
+			s := c.host.programs[serverID].sessions[session]
+			c.host.mu.Unlock()
+			s.idle.Reset(0)
+		},
 		"config change": func(c *harness, session string) {
 			spec := c.host.programs[serverID].spec
 			spec.Env = map[string]string{"TEST_CHILD": "serve", "FIFO": spec.Env["FIFO"], "NEW": "1"}
@@ -331,26 +370,35 @@ func TestStopsKillTheGroup(t *testing.T) {
 			}
 		},
 	}
+	// A grandchild in the group, or one level or two down in a session of
+	// its own.
+	starts := map[string]func(c *harness, session, fifo string) (int, <-chan struct{}){
+		"": func(c *harness, session, fifo string) (int, <-chan struct{}) { return group(t, c, session, fifo) },
+		", detached": func(c *harness, session, fifo string) (int, <-chan struct{}) {
+			return detached(t, c, session, fifo, "own")
+		},
+		", detached deeper": func(c *harness, session, fifo string) (int, <-chan struct{}) {
+			return detached(t, c, session, fifo, "group")
+		},
+	}
 	for name, stop := range stops {
-		t.Run(name, func(t *testing.T) {
-			spec, fifo := fifoSpec(t)
-			c := newHarness(t, spec, func(h *Host) {
-				if name == "idle" {
-					h.idle = time.Second
+		for kind, start := range starts {
+			t.Run(name+kind, func(t *testing.T) {
+				spec, fifo := fifoSpec(t)
+				c := newHarness(t, spec)
+				session := c.initialize()
+				pid, gone := start(c, session, fifo)
+				stop(c, session)
+				waitGone(t, gone)
+				c.host.stopping.Wait()
+				if alive(pid) {
+					t.Fatalf("child %d still runs", pid)
+				}
+				if r := c.send("POST", session, tool(9, "count", "{}")); name != "shutdown" && r.status != 404 {
+					t.Fatalf("after %s: %d %s", name, r.status, r.body)
 				}
 			})
-			session := c.initialize()
-			pid, gone := group(t, c, session, fifo)
-			stop(c, session)
-			waitGone(t, gone)
-			c.host.stopping.Wait()
-			if alive(pid) {
-				t.Fatalf("child %d still runs", pid)
-			}
-			if r := c.send("POST", session, tool(9, "count", "{}")); name != "shutdown" && r.status != 404 {
-				t.Fatalf("after %s: %d %s", name, r.status, r.body)
-			}
-		})
+		}
 	}
 }
 
@@ -457,6 +505,38 @@ func TestExitWithHeldOutput(t *testing.T) {
 				waitGone(t, gone)
 			}
 		})
+	}
+}
+
+// A child that crashes takes with it what its group started in a session
+// of its own.
+func TestCrashStopsDetached(t *testing.T) {
+	spec, fifo := fifoSpec(t)
+	c := newHarness(t, spec)
+	session := c.initialize()
+	_, gone := detached(t, c, session, fifo, "group")
+	c.call(session, tool(3, "crash", "{}"))
+	waitGone(t, gone)
+}
+
+// A process that took the pid of one the child started is left alone.
+func TestReusedPidSpared(t *testing.T) {
+	stranger := exec.Command("sleep", "1000")
+	if err := stranger.Start(); err != nil {
+		t.Fatal(err)
+	}
+	spec := childSpec("serve", nil)
+	h := &Host{env: func() []string { return baseEnv }}
+	c, err := h.spawn(&program{spec: spec}, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.tree[stranger.Process.Pid] = -1 // started at another time
+	c.stop()
+	stranger.Process.Signal(syscall.SIGTERM)
+	stranger.Wait()
+	if got := stranger.ProcessState.Sys().(syscall.WaitStatus).Signal(); got != syscall.SIGTERM {
+		t.Fatalf("a process with a reused pid got %v", got)
 	}
 }
 
@@ -586,6 +666,17 @@ func TestStopsChecks(t *testing.T) {
 		},
 	}
 	for name, stop := range stops {
+		t.Run(name+", detached", func(t *testing.T) {
+			fifo := filepath.Join(t.TempDir(), "fifo")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h := New(func() []string { return baseEnv }, map[string]Spec{serverID: childSpec("detach", map[string]string{"FIFO": fifo})})
+			t.Cleanup(func() { h.Close(context.Background()) })
+			gone := sleeper(t, fifo)
+			stop(h, t)
+			waitGone(t, gone)
+		})
 		t.Run(name, func(t *testing.T) {
 			spec, pid, _ := stubborn(t, "exec sleep 60")
 			h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})

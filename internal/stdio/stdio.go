@@ -1,9 +1,10 @@
 // Package stdio serves stdio MCP servers over Streamable HTTP. Each HTTP
 // session gets its own child process, started by its initialize. The go-sdk
 // transports speak both sides; a pump passes messages between them
-// unchanged. When a child exits, its process group is killed, and the host
-// reads exactly what the child wrote, so its session ends even if something
-// it started still holds stdout.
+// unchanged. When a child exits, its process group and every process
+// descended from it are killed, and the host reads exactly what the child
+// wrote, so its session ends even if something it started still holds
+// stdout.
 //
 //	harness ── HTTP ──▶ StreamableServerTransport ◀─ pump ─▶ IOTransport ── stdin/stdout ──▶ child
 package stdio
@@ -76,7 +77,7 @@ const (
 	maxFailures = 3
 	maxBackoff  = 5 * time.Minute
 	// A child stopped gets this long to exit after its stdin closes, and
-	// again after SIGTERM; then its process group is killed.
+	// again after SIGTERM; then everything it started is killed.
 	grace = time.Second
 )
 
@@ -366,8 +367,8 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	return &exec.Cmd{Path: program, Args: words, Env: env, Dir: dir, SysProcAttr: &syscall.SysProcAttr{Setpgid: true}}, nil
 }
 
-// child is a running command and its process group. Its whole life is in
-// spawn, run and stop.
+// child is a running command, its process group and its descendants. Its
+// whole life is in spawn, run and stop.
 type child struct {
 	conn   mcp.Connection // its stdin and stdout
 	cmd    *exec.Cmd
@@ -381,6 +382,7 @@ type child struct {
 	stop1    sync.Once
 	done     chan struct{} // the group is gone; byItself is set
 	byItself bool          // the child exited before it was signalled
+	tree     map[int]int64 // the processes it started outside its group, by pid, with their start times
 }
 
 // spawn starts spec's command. Stdout and stderr are pipes of the host's
@@ -417,6 +419,7 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 	c := &child{
 		cmd: cmd, stdin: stdin, stdout: newOutput(outRead), stderr: newOutput(errRead),
 		exited: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
+		tree: map[int]int64{},
 	}
 	c.last = h.logStderr(p, c.stderr)
 	// No cap on a message's size, as over HTTP.
@@ -429,10 +432,11 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 	return c, nil
 }
 
-// run ends the child's process group once the child exits or stop asks:
+// run ends the child's process group and its descendants once the child
+// exits or stop asks:
 //
-//	child exits ─────────────────────────────────────────────────┐
-//	stop ─▶ close stdin ─▶ 1 s ─▶ SIGTERM group ─▶ 1 s ──────────┴─▶ SIGKILL group
+//	child exits ──────────────────────────────────────────────────────┐
+//	stop ─▶ trace ─▶ close stdin ─▶ 1 s ─▶ SIGTERM tree ─▶ 1 s ───────┴─▶ SIGKILL tree
 //
 // A child can't exit while it is writing, so once it has exited, all it
 // wrote is read or in its pipes. The readers get exactly those bytes, at
@@ -445,8 +449,7 @@ func (c *child) run() {
 	case <-c.stopping:
 		c.byItself = c.ask()
 	}
-	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
-	c.cmd.Process.Kill() // in case it left its group
+	c.signal(syscall.SIGKILL)
 	<-c.exited
 	c.stdout.count()
 	c.stderr.count()
@@ -504,16 +507,64 @@ func (o *output) count() {
 
 func (o *output) Close() error { return o.file.Close() }
 
-// ask closes the child's stdin, then sends its group SIGTERM, each with the
-// grace period to exit. It reports whether the child exited before SIGTERM.
+// ask closes the child's stdin, then sends SIGTERM to all it started, each
+// with the grace period to exit. It reports whether the child exited before SIGTERM.
 func (c *child) ask() bool {
+	c.trace() // while the processes it started still have it as their parent
 	c.stdin.Close()
 	if c.exitsWithin(grace) {
 		return true
 	}
-	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+	c.signal(syscall.SIGTERM)
 	c.exitsWithin(grace)
 	return false
+}
+
+// process is an entry of the process table.
+type process struct {
+	parent, group int
+	start         int64 // tells it from a later process with the same pid
+}
+
+// trace adds to the tree every descendant of the child's group that left
+// it, and returns the table it read. One whose parent had exited before
+// it was traced can't be found.
+func (c *child) trace() map[int]process {
+	all := processes()
+	children := map[int][]int{}
+	var next []int
+	for pid, p := range all {
+		children[p.parent] = append(children[p.parent], pid)
+		if p.group == c.cmd.Process.Pid {
+			next = append(next, pid)
+		}
+	}
+	seen := map[int]bool{}
+	for len(next) > 0 {
+		pid := next[len(next)-1]
+		next = next[:len(next)-1]
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		if all[pid].group != c.cmd.Process.Pid {
+			c.tree[pid] = all[pid].start
+		}
+		next = append(next, children[pid]...)
+	}
+	return all
+}
+
+// signal sends sig to the child's group, and by pid to each process that
+// left it and still runs.
+func (c *child) signal(sig syscall.Signal) {
+	all := c.trace()
+	syscall.Kill(-c.cmd.Process.Pid, sig)
+	for pid, start := range c.tree {
+		if p, ok := all[pid]; ok && p.start == start {
+			syscall.Kill(pid, sig)
+		}
+	}
 }
 
 func (c *child) exitsWithin(d time.Duration) bool {
@@ -525,7 +576,7 @@ func (c *child) exitsWithin(d time.Duration) bool {
 	}
 }
 
-// stop ends the child and its group and reports whether the child exited
+// stop ends the child and what it started and reports whether the child exited
 // by itself. Messages it wrote can still be read.
 func (c *child) stop() bool {
 	c.stop1.Do(func() { close(c.stopping) })
