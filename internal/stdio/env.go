@@ -26,13 +26,10 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // ValidEnvName reports whether name can be an environment variable.
 func ValidEnvName(name string) bool { return envName.MatchString(name) }
 
-// ShellEnv is LoginEnv, read on first use; the daemon reads it at start.
-var ShellEnv = sync.OnceValue(LoginEnv)
-
-// LoginEnv is the environment a terminal would give a command: the user's
-// login shell's, read once with a 10 second limit. Without it, commands get
-// StandardPath and the basics from the daemon's own environment.
-func LoginEnv() []string { return readEnv(loginShell(userShell), 10*time.Second) }
+// ShellEnv is the environment a terminal would give a command: the user's
+// login shell's, read on first use with a 10 second limit; the daemon reads
+// it at start. Without it, commands get StandardPath and the basics.
+var ShellEnv = sync.OnceValue(func() []string { return readEnv(loginShell(userShell), 10*time.Second) })
 
 // loginShell is SHELL, or the user database's shell when SHELL is unset,
 // as under launchd.
@@ -71,7 +68,7 @@ var shellOnly = []string{"_", "OLDPWD", "PWD", "SHLVL"}
 // The login shell starts from the basics, as in a new terminal, so the
 // daemon's own environment never reaches a command.
 func readEnv(shell string, limit time.Duration) []string {
-	basics := basics()
+	basics := basics(shell)
 	if shell != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
@@ -87,8 +84,10 @@ func readEnv(shell string, limit time.Duration) []string {
 	return basics
 }
 
-// basics is StandardPath and the daemon's HOME, USER, LOGNAME, SHELL, TMPDIR and LANG.
-func basics() []string {
+// basics is StandardPath and the daemon's HOME, USER, LOGNAME, SHELL, TMPDIR
+// and LANG, with the home folder, the login shell and the temp folder when
+// the daemon has none.
+func basics(shell string) []string {
 	env := map[string]string{"PATH": StandardPath}
 	for _, name := range []string{"HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"} {
 		if value, ok := os.LookupEnv(name); ok {
@@ -97,6 +96,12 @@ func basics() []string {
 	}
 	if env["HOME"] == "" {
 		env["HOME"], _ = os.UserHomeDir()
+	}
+	if env["SHELL"] == "" && shell != "" {
+		env["SHELL"] = shell
+	}
+	if env["TMPDIR"] == "" {
+		env["TMPDIR"] = os.TempDir()
 	}
 	return list(env)
 }

@@ -390,8 +390,8 @@ flowchart LR
   launchd, the shell is the user's `UserShell` from `dscl`. The shell starts from the
   basics, as in a new terminal: the PATH
   `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
-  and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`,
-  so nothing else of the daemon's environment reaches a child. If there is no
+  and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
+  (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the

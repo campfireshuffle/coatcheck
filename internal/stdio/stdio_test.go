@@ -601,6 +601,20 @@ func TestReadEnv(t *testing.T) {
 	}
 }
 
+// Under env -i a child still gets SHELL and TMPDIR.
+func TestBasicsWithoutEnv(t *testing.T) {
+	for _, name := range []string{"SHELL", "TMPDIR"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	broken := filepath.Join(t.TempDir(), "broken")
+	os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	got := readEnv(broken, 10*time.Second)
+	if !slices.Contains(got, "SHELL="+broken) || !slices.Contains(got, "TMPDIR="+os.TempDir()) {
+		t.Fatalf("basics %v", got)
+	}
+}
+
 func TestLoginShell(t *testing.T) {
 	shell := filepath.Join(t.TempDir(), "shell")
 	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'PATH=/login/bin\\0'\n"), 0o755)

@@ -39,7 +39,7 @@ another check using the same ports.
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
 | Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 26 mutations |
-| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 42 mutations |
+| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 44 mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
@@ -387,7 +387,7 @@ child's request with no stream open gets an error at once; that the child
 gets the login environment, read from a shell that starts clean (from the user database when `SHELL` is unset), plus its own; and that the check runs at start and names a missing
 command, a `~/` program, a `NAME=value` prefix, a missing or wrong `cwd`, or the exit status. `internal/server` and `cmd/coatcheck` test the
 routing, `transport` in `status`, export as `http`, the CLI flags and the
-check on add. The doctor applies 42 mutations, each of which must fail the
+check on add. The doctor applies 44 mutations, each of which must fail the
 test it names. Needs no ports.
 
 ```sh

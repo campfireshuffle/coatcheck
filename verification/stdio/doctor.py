@@ -54,6 +54,8 @@ mutants = [
     ("daemon-env-leaks", env, "\t\tcmd.Env = basics\n", "", "TestReadEnv"),
     ("no-user-shell", env, "shell, err := fromUsers()", 'shell, err := "", error(nil)', "TestLoginShell"),
     ("shell-env-ignored", env, 'os.Getenv("SHELL"); shell != ""', 'os.Getenv("SHELL"); false', "TestLoginShell"),
+    ("no-shell-basic", env, 'if env["SHELL"] == "" && shell != "" {', "if false {", "TestBasicsWithoutEnv"),
+    ("no-tmpdir-basic", env, 'if env["TMPDIR"] == "" {', "if false {", "TestBasicsWithoutEnv"),
     ("no-standard-path", env, 'env := map[string]string{"PATH": StandardPath}', "env := map[string]string{}", "TestReadEnv"),
     ("stdio-proxied", "internal/server/server.go", 'if srv != nil && srv.Command != "" {', "if false {", "TestStdioServer"),
     ("change-not-applied", "internal/server/server.go", "\ts.stdio.Configure(commands(cfg))\n", "", "TestStdioServer"),
