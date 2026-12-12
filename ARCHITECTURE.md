@@ -409,7 +409,8 @@ flowchart LR
   failure, even if it answered `initialize`. A child still alive 10 seconds
   after it started resets the count at that moment, answered or not, and
   `status` stops showing "keeps exiting". After
-  3 in a row, new sessions get 503 "<name> keeps exiting: <reason>" for 1
+  3 in a row (a child that can't start counts too, and reads "can't start"),
+  new sessions get 503 "<name> keeps exiting: <reason>" for 1
   second, doubling to 5 minutes, and `status` shows the reason.
 - **Check.** Starting the daemon, adding a server or changing what it runs
   starts it once and
