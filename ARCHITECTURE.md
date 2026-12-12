@@ -428,8 +428,8 @@ flowchart LR
 - **Check.** Starting the daemon, adding a server or changing what it runs
   starts it once and
   initializes it with a go-sdk client, within 10 seconds. `set_server` waits
-  for it as for a URL check; a failure shows in `status` until a session
-  starts. Removing or changing the server, or stopping the daemon, stops a
+  for it as for a URL check; a failure shows in `status` until a child
+  answers `initialize`. Removing or changing the server, or stopping the daemon, stops a
   check in progress the same way.
 - **Known gap.** The pump can't tie the child's notifications or requests to
   the HTTP request in flight; the SDK keeps that link in an unexported

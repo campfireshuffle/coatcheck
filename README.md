@@ -146,9 +146,10 @@ takes one `NAME = value` row per variable, each name once, and Working folder
 is optional.
 
 Adding or changing the command, or starting the daemon, starts it once to
-check that it answers. A command that exits within 10 seconds of starting
-three times in a row shows in `status` with its exit status and last stderr
-line, until one stays up for 10 seconds. New sessions then get 503 with
+check that it answers. If it doesn't, `status` shows why, with its exit
+status and last stderr line, until a process answers. A command that exits
+within 10 seconds of starting three times in a row shows as `keeps exiting`
+until one stays up for 10 seconds. New sessions then get 503 with
 `Retry-After` at once, without starting it, until a wait has passed: 1 second
 at first, doubling with each further failure up to 5 minutes.
 
