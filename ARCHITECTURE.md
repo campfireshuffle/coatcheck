@@ -394,7 +394,9 @@ flowchart LR
   and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
   (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
-- **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
+- **Stop.** DELETE, an `initialize` request that ends before the harness has
+  the child's answer (it gave up, or the answer came too late), 8 hours with
+  no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the
   session. Its calls in flight get a JSON-RPC error, except at shutdown,
   where they are dropped when the HTTP server closes. The host first lists
@@ -426,8 +428,8 @@ flowchart LR
 - **Check.** Starting the daemon, adding a server or changing what it runs
   starts it once and
   initializes it with a go-sdk client, within 10 seconds. `set_server` waits
-  for it as for a URL check; a failure shows in `status` until a session
-  starts. Removing or changing the server, or stopping the daemon, stops a
+  for it as for a URL check; a failure shows in `status` until a child
+  answers `initialize`. Removing or changing the server, or stopping the daemon, stops a
   check in progress the same way.
 - **Known gap.** The pump can't tie the child's notifications or requests to
   the HTTP request in flight; the SDK keeps that link in an unexported
@@ -474,8 +476,8 @@ the tool's input schema (`json`; `help` as each description, or
 and its checks: `Validate` runs in the CLI before the call and in the daemon
 again, before the SDK checks the schema. A refusal about one field, from
 `Validate` or from the config (a `url` that is CoatCheck itself, a missing
-profile, a `name` already used), names it as structured content:
-`{"field": "url"}`. Every changing tool's result may carry a `warning`: what
+server or profile, a `name` already used), names it as structured content:
+`{"field": "url"}`. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
 a saved change left undone.
 
 | Tool | Does | CLI |
@@ -585,7 +587,7 @@ calls for all their targets go at once, and the list is read again whether or
 not they all succeed. Starting a sign-in takes the server out of a sign-out
 still waiting, as Undo does. A Delete from a menu moves focus to the next item. An
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
-says so; the server dialog shows a refusal in the daemon's words under its
+says so; a refusal whose `field` is a missing target reads "it no longer exists"; the server dialog shows a refusal in the daemon's words under its
 field, without the field's name. A rejected save focuses the first wrong field and
 scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) copies the admin `export` tool's
 entries for the servers in view, in the profile, or selected. Settings show the address, the config and state paths and

@@ -62,8 +62,10 @@ coatcheck export --path ~/.cursor/mcp.json --profile work  # merge into a file
 ```
 
 `--path` adds, updates and removes CoatCheck's own entries and keeps the rest
-of the file, though it re-indents it. With `--profile`, CoatCheck's entries
-for servers in other profiles go, so give each profile its own file. A key in
+of the file, though it re-indents it. The file must be plain JSON: one with
+comments, as some `mcp.json` files have, is refused and left unchanged. With
+`--profile`, CoatCheck's entries for servers in other profiles go, so give
+each profile its own file. A key in
 the file that isn't CoatCheck's but has a CoatCheck server's name is an error,
 and nothing is written. In its entries it sets only `type` and `url`, so other
 settings you add stay. It prints each change (`added linear`,
@@ -124,9 +126,10 @@ coatcheck server add --name github \
 
 Harnesses reach it at its endpoint like any other server, and `export` lists
 it as `type: http`. Each harness session gets its own process, started by the
-session's first request and stopped when the session ends, after 8 hours
-without requests, when you change the command, env or cwd, or when the daemon
-stops. Stopping a process stops everything it started, except a process that
+session's first request and stopped when the session ends, when that first
+request gives up before the process answers, after 8 hours without
+requests, when you change the command, env or cwd, or when the daemon stops.
+Stopping a process stops everything it started, except a process that
 left its process group and whose parent had already exited: macOS hands that
 one to launchd, and CoatCheck can't trace it back.
 
@@ -145,9 +148,10 @@ takes one `NAME = value` row per variable, each name once, and Working folder
 is optional.
 
 Adding or changing the command, or starting the daemon, starts it once to
-check that it answers. A command that exits within 10 seconds of starting
-three times in a row shows in `status` with its exit status and last stderr
-line, until one stays up for 10 seconds. New sessions then get 503 with
+check that it answers. If it doesn't, `status` shows why, with its exit
+status and last stderr line, until a process answers. A command that exits
+within 10 seconds of starting three times in a row shows as `keeps exiting`
+until one stays up for 10 seconds. New sessions then get 503 with
 `Retry-After` at once, without starting it, until a wait has passed: 1 second
 at first, doubling with each further failure up to 5 minutes.
 
@@ -171,7 +175,9 @@ missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
 by hand. `coatcheck settings` prints the address in use, then a saved one with
-`restart to apply`.
+`restart to apply`. The command and the dialog need a running daemon, so to
+start on another port, such as when 7777 is taken, put
+`listen = "127.0.0.1:7778"` in the config first.
 
 Removing a server from the file by hand doesn't delete its sign-in, so
 undoing the edit brings it back. Only signing out, removing the server or
@@ -199,7 +205,8 @@ can use your signed-in servers. That is tracked in
 By default it listens on `127.0.0.1:7777`, so only processes on your Mac can
 reach it. There it answers only requests addressed to this machine or a local
 network name, which stops DNS rebinding. The admin MCP refuses browser
-requests from other sites in every mode.
+requests from other sites in every mode, so the UI works only on your Mac, at
+`127.0.0.1` or `localhost`.
 
 To use it from other devices, such as over a tailnet, listen on every
 network and restart:
