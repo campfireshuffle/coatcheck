@@ -568,6 +568,8 @@ func TestMessagesNameTheServer(t *testing.T) {
 		{"server edit --server " + id + " --url https://other.example/mcp", "changed linear\n  signed out: the URL is on another origin\n    next: coatcheck sign-in --server linear\n"},
 		{"server edit --server " + id + " --icon L", "changed linear\n"},
 		{"server edit --server " + id + " --icon L", "nothing to change\n"},
+		{"server edit --server " + id + " --name lin", "changed lin\n  http://127.0.0.1:7777/v1/mcp/lin-" + config.Suffix(id) + "\n"},
+		{"server edit --server " + id + " --name linear", "changed linear\n  http://127.0.0.1:7777/v1/mcp/linear-" + config.Suffix(id) + "\n"},
 		{"profile edit --profile " + profile, "nothing to change\n"},
 		{"sign-out --server " + id, "signed out of linear\n"},
 		{"server remove --server " + id, "removed linear\n"},

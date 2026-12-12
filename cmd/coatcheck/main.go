@@ -505,6 +505,9 @@ func (c serverEditCmd) Run(d *admin) error {
 		return nil
 	}
 	fmt.Printf("changed %s\n", s.Name)
+	if c.Name != "" {
+		fmt.Printf("  %s\n", s.Endpoint) // the endpoint follows the name
+	}
 	switch {
 	case s.SignedOut && s.URL != "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
