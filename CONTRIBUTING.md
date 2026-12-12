@@ -39,7 +39,7 @@ another check using the same ports.
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
 | Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 26 mutations |
-| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 44 mutations |
+| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 52 mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
