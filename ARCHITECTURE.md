@@ -61,7 +61,8 @@ you declare: `listen` and two lists. It can live in a dotfiles repo.
   names no account. Saving the folder a server has keeps how the file writes
   it.
 - Server and profile icons are at most 64 bytes of text without control
-  characters, checked on input and when the file is read.
+  characters, checked on input and when the file is read. A server's icon
+  shows in its row; `auto`, the default, shows its type.
 - A **profile** is a tag. It has an `id`, a `name`, an `icon` (a short text
   label, usually one emoji) and `servers`, the ids of the servers in it. A
   server can be in any number of profiles, or none. Deleting a profile never
@@ -552,8 +553,8 @@ panels; the sidebar's width in pixels is saved in `localStorage` after a drag,
 so a wider window shows it as wide. The trigger, or a drag to the edge,
 collapses it for the visit. On a phone the sidebar is a sheet. The list is one TanStack Table sorted by name or status,
 with a checkbox column for selection (select all, Shift for a range). A
-row's subtitle is its host, command or folder, and its icon its type. The
-server dialog's Type switch reads HTTP · stdio · Skills; stdio takes a command,
+row's subtitle is its host, command or folder, and its icon its own, or its
+type when that is `auto`. The server dialog edits its icon. Its Type switch reads HTTP · stdio · Skills; stdio takes a command,
 `NAME = value` rows for the env, each name once, and an optional working
 folder. A long form scrolls between its title and its buttons. A stdio server
 in trouble shows the same amber state as any other, with the exit status and
