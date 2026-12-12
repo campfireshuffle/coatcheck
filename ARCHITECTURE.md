@@ -474,8 +474,8 @@ the tool's input schema (`json`; `help` as each description, or
 and its checks: `Validate` runs in the CLI before the call and in the daemon
 again, before the SDK checks the schema. A refusal about one field, from
 `Validate` or from the config (a `url` that is CoatCheck itself, a missing
-profile, a `name` already used), names it as structured content:
-`{"field": "url"}`. Every changing tool's result may carry a `warning`: what
+server or profile, a `name` already used), names it as structured content:
+`{"field": "url"}`. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
 a saved change left undone.
 
 | Tool | Does | CLI |
@@ -585,7 +585,7 @@ calls for all their targets go at once, and the list is read again whether or
 not they all succeed. Starting a sign-in takes the server out of a sign-out
 still waiting, as Undo does. A Delete from a menu moves focus to the next item. An
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
-says so; the server dialog shows a refusal in the daemon's words under its
+says so; a refusal whose `field` is a missing target reads "it no longer exists"; the server dialog shows a refusal in the daemon's words under its
 field, without the field's name. A rejected save focuses the first wrong field and
 scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) copies the admin `export` tool's
 entries for the servers in view, in the profile, or selected. Settings show the address, the config and state paths and
