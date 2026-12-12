@@ -504,6 +504,9 @@ func (c *Config) validateLinks() error {
 
 // checkID records id's suffix in ids, which is per kind of entity.
 func checkID(ids map[string]bool, kind, name, id string) error {
+	if id == "" {
+		return fmt.Errorf("%s %s: id is missing", kind, name)
+	}
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id || id[14] != '7' {
 		return fmt.Errorf("%s %s: id must be a lowercase UUIDv7", kind, name)
