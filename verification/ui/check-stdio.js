@@ -1,4 +1,5 @@
-// stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state;
+// stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state,
+// and team's tooltip stacks its skipped skills;
 // Add server takes a command, variables and a folder, and says what is wrong with each;
 // Edit memory starts from what it has; Duplicate names it alone. It ends with Add server open
 // on stdio with one variable, for the accessibility rules and the screenshots.
@@ -66,6 +67,16 @@
     return [name, {type: icon?.getAttribute('aria-label') ?? null, source: icon?.nextElementSibling?.textContent ?? null,
       status: status && `${status.dataset.status} | ${status.getAttribute('aria-label')} | ${status.getAttribute('aria-description') ?? ''}`}]
   }))
+
+  // The skipped skills' reasons under the pointer: one line each, stacked.
+  const team = document.querySelector('[aria-label="Actions for team"]')?.closest('tr')?.querySelector('[data-status]')
+  team?.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse'}))
+  const tip = await until(() => document.querySelector('[data-slot="tooltip-content"]'))
+  const lines = [...(tip?.querySelectorAll('p') ?? [])].map(p => ({text: p.textContent, left: Math.round(p.getBoundingClientRect().left), top: Math.round(p.getBoundingClientRect().top)}))
+  const skipped = {lines: lines.map(l => l.text),
+    stacked: lines.length > 1 && lines.every((l, i) => l.left === lines[0].left && (i === 0 || l.top > lines[i - 1].top))}
+  team?.dispatchEvent(new PointerEvent('pointerleave', {pointerType: 'mouse'}))
+  await until(() => !document.querySelector('[data-slot="tooltip-content"]'))
 
   // 2. Add a command: each field says what is wrong with it, then one set_server.
   await openAdd()
@@ -156,5 +167,5 @@
   }))
   const overflow = dialog().scrollWidth - dialog().clientWidth
 
-  return JSON.stringify({rows, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, duplicated, sizes, overflow})
+  return JSON.stringify({rows, skipped, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, duplicated, sizes, overflow})
 })()

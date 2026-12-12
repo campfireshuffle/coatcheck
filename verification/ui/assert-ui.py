@@ -284,6 +284,8 @@ check(stdio["rows"] == {'memory': {'type': 'stdio', 'source': 'npx -y @modelcont
                                    'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'},
                         'slow': {'type': 'stdio', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '}},
       f"stdio-rows: {stdio['rows']}")
+check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'], 'stacked': True},
+      f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
 check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["badName"] == {**none, 'env': "1X isn't a variable name."}

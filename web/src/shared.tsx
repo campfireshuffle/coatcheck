@@ -199,8 +199,8 @@ export function StatusCell({ server }: { server: Server }) {
           {reason && <span className="text-muted-foreground truncate">{name}</span>}
         </span>
       </TooltipTrigger>
-      <TooltipContent>
-        {reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : name}
+      <TooltipContent className="flex-col items-start">
+        <p>{reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : name}</p>
         {skipped.map((line) => (
           <p key={line}>{line}</p>
         ))}

@@ -100,7 +100,8 @@ locked=$(python3 -c 'import json, sys
 status = json.loads(sys.argv[1])
 status["configError"] = "config.toml is missing; restore it first"
 print(json.dumps(status))' "$fixture")
-# Three stdio servers in no profile: memory runs, broken keeps exiting, slow is being checked.
+# Three stdio servers in no profile: memory runs, broken keeps exiting, slow is being checked;
+# and team, a skills folder that skips two skills.
 stdio=$(python3 -c 'import json, sys
 status = json.loads(sys.argv[1])
 def server(n, name, **rest):
@@ -110,7 +111,9 @@ def server(n, name, **rest):
 status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/server-memory", env={"DEBUG": "1", "TOKEN": "x"}, cwd="~/work", available=True),
                       server(2, "broken", command="uvx broken-mcp", unavailable="keeps exiting: exit status 1: Error: TOKEN is not set",
                              stderr=["Starting", "Error: TOKEN is not set"]),
-                      server(3, "slow", command="uvx slow-mcp", checking=True)]
+                      server(3, "slow", command="uvx slow-mcp", checking=True),
+                      server(4, "team", dir="~/team", transport="skills", available=True,
+                             skipped=["old: unexpected frontmatter field version", "draft: no description"])]
 print(json.dumps(status))' "$fixture" "$url")
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
