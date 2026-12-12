@@ -90,6 +90,9 @@
   dialog()?.querySelector('button[type="submit"]')?.click()
   await until(() => errorOf('address') || errorOf('name'))
   const refused = {address: errorOf('address'), name: errorOf('name')}
+  window.__mcp.fail = {text: 'not found', field: 'server'}
+  dialog()?.querySelector('button[type="submit"]')?.click()
+  const gone = await until(() => errorOf('address')?.includes('no longer exists') && errorOf('address'))
   window.__mcp.fail = null
   dialog()?.querySelector('[data-slot="dialog-close"]')?.click()
   await closed()
@@ -117,5 +120,5 @@
   if (menu) press(menu, 'Escape')
   await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
 
-  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, signedOut, statusSort, emptyCopy})
+  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, gone, signedOut, statusSort, emptyCopy})
 })()

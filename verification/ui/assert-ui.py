@@ -243,6 +243,7 @@ check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed else
 check(dialogs["emptyName"] == 'a new server needs a name and a url, dir or command', f"server-empty: an empty name says {dialogs['emptyName']!r}")
 check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
       f"server-error: a refused folder shows {dialogs['refused']}")
+check(dialogs["gone"] == "Couldn't add q1: it no longer exists.", f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
 check(dialogs["signedOut"] == 'Saved relay. It\'s signed out now.', f"signed-out: a save that cost the sign-in said {dialogs['signedOut']!r}")
 check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
 check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")

@@ -20,7 +20,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order icon-label \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
-    emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
+    emoji-focus server-error server-gone api-gone tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
@@ -297,6 +297,12 @@ elif case == 'emoji-focus':
 elif case == 'server-error':
     # The field is guessed from the refusal's words.
     mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : fields.url")
+elif case == 'server-gone':
+    # The dialog shows a gone target's refusal as its own words, under the field.
+    mutate('ServerDialog.tsx', "e.kind === 'tool' && !gone(e)", "e.kind === 'tool' && (gone(e) || !gone(e))")
+elif case == 'api-gone':
+    # A gone target is known by its words, not its field.
+    mutate('api.ts', "e.kind === 'tool' && ['server', 'profile', 'profiles'].includes(e.field)", "/^no (server|profile) \"/.test(e.message)")
 elif case == 'server-icon':
     # Rows show the type's glyph whatever the server's icon.
     mutate('Grid.tsx', "{server.icon && server.icon !== 'auto' ? (", "{false ? (")
@@ -536,6 +542,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != folder-status ]] || property=status
     [[ $case_name != config-* ]] || property=config-error
     [[ $case_name != edit-add ]] || property=edit-gone
+    [[ $case_name != api-gone ]] || property=gone
     [[ $case_name != sidebar-expanded ]] || property=header
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
@@ -549,7 +556,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-footer ]] || property=stdio-footer
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
-    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
+    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|server-gone|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
