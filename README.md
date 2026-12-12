@@ -134,8 +134,9 @@ is optional.
 
 Adding or changing the command starts it once to check that it answers. A
 command that exits three times in a row before it's up shows in `status` with
-its exit status and last stderr line, and new sessions wait, from 1 second up
-to 5 minutes, until one starts.
+its exit status and last stderr line. New sessions then get 503 with
+`Retry-After` at once, without starting it, until a wait has passed: 1 second
+at first, doubling with each further failure up to 5 minutes.
 
 Values in `env` are stored in the config as written. Keep secrets out of it:
 store a reference there and run the server through a wrapper that resolves
