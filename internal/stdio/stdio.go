@@ -251,8 +251,34 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	s.http.ServeHTTP(w, r)
+	answer := &delivery{ResponseWriter: w}
+	s.http.ServeHTTP(answer, r)
+	if !answer.wrote || answer.status >= 300 {
+		h.end(s, nil) // the harness has no session it can reach
+	}
 }
+
+// delivery notes the status of a response and whether any of it was written.
+type delivery struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (d *delivery) WriteHeader(status int) {
+	if d.status == 0 {
+		d.status = status
+	}
+	d.ResponseWriter.WriteHeader(status)
+}
+
+func (d *delivery) Write(b []byte) (int, error) {
+	n, err := d.ResponseWriter.Write(b)
+	d.wrote = d.wrote || n > 0 && err == nil
+	return n, err
+}
+
+func (d *delivery) Unwrap() http.ResponseWriter { return d.ResponseWriter }
 
 func initialize(msg jsonrpc.Message) bool {
 	req, ok := msg.(*jsonrpc.Request)
@@ -307,7 +333,7 @@ func (h *Host) start(id string) (*session, error) {
 	}
 	s.http = &mcp.StreamableServerTransport{SessionID: s.id}
 	s.up, _ = s.http.Connect(context.Background()) // fails only when connected twice
-	s.idle = time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, nil) }) })
+	s.idle = time.AfterFunc(h.idle, func() { h.expire(s) })
 	s.settled = time.AfterFunc(quick, func() { h.settled(s) })
 
 	h.mu.Lock()
@@ -664,6 +690,16 @@ func (h *Host) fromChild(s *session) {
 	}
 }
 
+// expire ends an idle session, unless Close has taken over: the stopping
+// group only grows under h.mu before Close, so Close waits for all of it.
+func (h *Host) expire(s *session) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.closed {
+		h.stopping.Go(func() { h.end(s, nil) })
+	}
+}
+
 // end stops the session's child and its process group, once. lost is why
 // the connection to the child broke, or nil when CoatCheck ended the
 // session. A lost child counts toward the backoff. The calls left get an
@@ -790,6 +826,8 @@ func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
 		return errors.New("no answer to initialize within 10s")
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case byItself && c.cmd.ProcessState.Success(): // "exit status 0" reads like success
+		byItself, err = false, errors.New("exited before answering initialize")
 	}
 	return errors.New(reason(c.cmd, byItself, err, c.lastLine()))
 }

@@ -356,6 +356,15 @@ func TestStopsKillTheGroup(t *testing.T) {
 			s := c.host.programs[serverID].sessions[session]
 			c.host.mu.Unlock()
 			s.idle.Reset(0)
+			// The end removes the session after joining the stopping group,
+			// so the Wait below comes after that.
+			deadline := time.Now().Add(10 * time.Second)
+			for gone := false; !gone && time.Now().Before(deadline); runtime.Gosched() {
+				c.host.mu.Lock()
+				_, ok := c.host.programs[serverID].sessions[session]
+				c.host.mu.Unlock()
+				gone = !ok
+			}
 		},
 		"config change": func(c *harness, session string) {
 			spec := c.host.programs[serverID].spec
@@ -427,6 +436,37 @@ func TestStopFailsCalls(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the call hangs after its session stopped")
 	}
+}
+
+// A session that idles out as the host closes is either ended by Close or
+// by its timer, and Close waits for it.
+func TestIdleAtClose(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil))
+	session := c.initialize()
+	c.host.mu.Lock()
+	c.host.programs[serverID].sessions[session].idle.Reset(0)
+	waiting := waitLocking("stdio.(*Host).expire(", "stdio.(*Host).end(")
+	c.host.mu.Unlock()
+	if !waiting {
+		t.Fatal("the timer never fired")
+	}
+	if err := c.host.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitLocking reports whether, within 10 seconds, a goroutine running one
+// of these functions waits for a mutex.
+func waitLocking(functions ...string) bool {
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); runtime.Gosched() {
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "[sync.Mutex.Lock") && slices.ContainsFunc(functions, func(f string) bool { return strings.Contains(g, f) }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Requests keep a session alive past the idle timeout; without them it ends.
@@ -955,6 +995,7 @@ func TestCheck(t *testing.T) {
 		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, "invalid command line string"},
 		"variable": {Spec{Name: "x", Command: "TOKEN=1 npx pkg"}, "set TOKEN in env, not in the command"},
 		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
+		"clean":    {Spec{Name: "x", Command: "sh -c 'echo hi >&2'"}, "exited before answering initialize: hi"},
 		"not mcp":  {Spec{Name: "x", Command: "sh -c 'echo not json; echo oops >&2; exit 2'"}, "exit status 2: oops"},
 		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": onlyHere(t)}}, "exit status 4: found"},
 		"no cwd":   {Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/nonexistent/zz"}, "cwd /nonexistent/zz: no such file or directory"},
@@ -1064,5 +1105,98 @@ func TestWords(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("%q: %v, want %q", command, err, want)
 		}
+	}
+}
+
+// abandon starts script as a server's command, sends initialize and gives
+// up once the child runs. It returns the child's pid, its folder, and a
+// channel closed when the endpoint has returned.
+func abandon(t *testing.T, script string) (int, string, <-chan struct{}) {
+	spec, pid, dir := stubborn(t, script)
+	_, url, returned := endpoint(t, spec)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := initializeRequest(ctx, url, initializeBody)
+	go func() {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	child := pid()
+	cancel()
+	return child, dir, returned
+}
+
+// endpoint serves spec once its start check is over. It returns the host,
+// the URL and a channel closed when a request to it has returned.
+func endpoint(t *testing.T, spec Spec) (*Host, string, <-chan struct{}) {
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	checked := h.Checked(serverID)
+	h.mu.Lock()
+	h.programs[serverID].stopCheck()
+	h.mu.Unlock()
+	<-checked
+	returned := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r, serverID)
+		close(returned)
+	}))
+	t.Cleanup(ts.Close)
+	return h, ts.URL, returned
+}
+
+func initializeRequest(ctx context.Context, url, body string) *http.Request {
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	return req
+}
+
+func waitExit(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); alive(pid); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child %d still runs", pid)
+		}
+	}
+}
+
+// A harness that gives up before the child answers initialize never gets
+// the session, so the session ends and its child stops.
+func TestAbandonedInitialize(t *testing.T) {
+	child, _, _ := abandon(t, "exec sleep 60")
+	waitExit(t, child)
+}
+
+// An answer that comes after the harness gave up ends nothing late: the
+// session has already ended.
+func TestLateInitializeAnswer(t *testing.T) {
+	answer := `{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"serverInfo\":{\"name\":\"x\",\"version\":\"1\"}}}`
+	child, dir, returned := abandon(t, `read line; while [ ! -e go ]; do sleep 0.01; done; echo "`+answer+`"; exec cat`)
+	<-returned
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitExit(t, child)
+}
+
+// An initialize the transport refuses gives the harness no session, so the
+// session ends, which stops its child, before the request returns.
+func TestRefusedInitialize(t *testing.T) {
+	h, url, returned := endpoint(t, Spec{Name: "x", Command: "sleep 60", Cwd: t.TempDir()})
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18"},"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+	resp, err := http.DefaultClient.Do(initializeRequest(context.Background(), url, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", resp.StatusCode)
+	}
+	<-returned
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := len(h.programs[serverID].sessions); n != 0 {
+		t.Fatalf("%d sessions left", n)
 	}
 }
