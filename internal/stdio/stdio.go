@@ -808,6 +808,8 @@ func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
 		return errors.New("no answer to initialize within 10s")
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case byItself && c.cmd.ProcessState.Success(): // "exit status 0" reads like success
+		byItself, err = false, errors.New("exited before answering initialize")
 	}
 	return errors.New(reason(c.cmd, byItself, err, c.lastLine()))
 }
