@@ -144,11 +144,14 @@ await check('profile', 'create, rename and delete by ID', async () => {
   await api.removeProfile('pid-work')
   assert.deepEqual(sent(), ['remove_profile', { profile: 'pid-work' }])
 })
-await check('export', 'MCP JSON as coatcheck export prints it', () =>
-  assert.equal(mcpJSON([{ ...skills, endpoint: 'http://e/s' }, { ...alpha, endpoint: 'http://e/a' }]),
-    '{\n  "mcpServers": {\n    "alpha": {\n      "type": "http",\n      "url": "http://e/a"\n    },\n    "skills": {\n      "type": "http",\n      "url": "http://e/s"\n    }\n  }\n}\n'))
-await check('export', 'MCP JSON sorts numbers by value, as status does', () =>
-  assert.deepEqual(Object.keys(JSON.parse(mcpJSON(['svc-10', 'svc-2'].map((name) => ({ ...alpha, name })))).mcpServers), ['svc-2', 'svc-10']))
+// MCP JSON is the export tool's entries for the servers asked for, in their order.
+await check('export', 'MCP JSON is what the export tool returns', async () => {
+  answer = () => ({ content: [], structuredContent: { mcpServers: { alpha: { type: 'http', url: 'http://e/a' }, other: { type: 'http', url: 'http://e/o' }, skills: { type: 'http', url: 'http://e/s' } } } })
+  const json = await mcpJSON([alpha, skills])
+  answer = () => ({ content: [], structuredContent: { result: 'ok' } })
+  assert.deepEqual(sent(), ['export', {}])
+  assert.equal(json, '{\n  "mcpServers": {\n    "alpha": {\n      "type": "http",\n      "url": "http://e/a"\n    },\n    "skills": {\n      "type": "http",\n      "url": "http://e/s"\n    }\n  }\n}\n')
+})
 await check('remove', 'removing a row removes the server', async () => {
   await api.removeServer('sid-alpha')
   assert.deepEqual(sent(), ['remove_server', { server: 'sid-alpha' }])

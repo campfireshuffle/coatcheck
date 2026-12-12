@@ -192,11 +192,11 @@ export const api = {
   setListen: (listen: string) => call('set_settings', { listen }),
 }
 
-/** The mcpServers JSON that `coatcheck export` prints, for these servers. */
-const natural = new Intl.Collator('und', { numeric: true })
-
-export function mcpJSON(servers: Server[]) {
-  const entries = [...servers].sort((a, b) => natural.compare(a.name, b.name)).map((s) => [s.name, { type: 'http', url: s.endpoint }])
+/** The export tool's mcpServers entries for these servers, in their order, as `coatcheck export` prints them. */
+export async function mcpJSON(servers: Server[]) {
+  const exported = await call('export')
+  const all = isObject(exported) && isObject(exported.mcpServers) ? exported.mcpServers : {}
+  const entries = servers.flatMap((s) => (s.name in all ? [[s.name, all[s.name]]] : []))
   return JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2) + '\n'
 }
 

@@ -564,9 +564,8 @@ still waiting, as Undo does. A Delete from a menu moves focus to the next item. 
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
 says so; the server dialog shows a refusal in the daemon's words under its
 field, without the field's name. A rejected save focuses the first wrong field and
-scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`
-prints from the status the page already has, for the servers in view, in the
-profile, or selected. Settings show the address, the config and state paths and
+scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) copies the admin `export` tool's
+entries for the servers in view, in the profile, or selected. Settings show the address, the config and state paths and
 the admin MCP endpoint (`127.0.0.1` for an unspecified host), and a Listen
 field. It starts from the address waiting for a restart, if any, saves through
 `set_settings` and reads `status` again to say when a restart is needed. While `status` has a `configError`, a banner above the list

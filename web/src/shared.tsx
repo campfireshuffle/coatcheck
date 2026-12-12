@@ -29,9 +29,11 @@ export function ProfileIcon({ profile, className = '', ...rest }: { profile: Pic
   )
 }
 
-export async function copyText(text: string, what: string) {
+/** The clipboard takes a promise, so text still on its way keeps the click's permission to write. */
+export async function copyText(text: string | Promise<string>, what: string) {
   try {
-    await navigator.clipboard.writeText(text)
+    const blob = Promise.resolve(text).then((t) => new Blob([t], { type: 'text/plain' }))
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
     toast.success(`Copied ${what}`)
   } catch {
     toast.error(`Couldn't copy ${what}. Select it and copy by hand.`)
@@ -42,7 +44,7 @@ export async function copyText(text: string, what: string) {
 export const copyMCP = (servers: Server[]) => copyText(mcpJSON(servers), 'MCP JSON')
 
 /** An icon button that copies; its accessible name always says "Copy". */
-export function CopyButton({ text, what, variant = 'ghost' }: { text: string; what: string; variant?: 'ghost' | 'outline' }) {
+export function CopyButton({ text, what, variant = 'ghost' }: { text: string | (() => Promise<string>); what: string; variant?: 'ghost' | 'outline' }) {
   const [done, setDone] = useState(false)
   return (
     <Tooltip>
@@ -53,7 +55,7 @@ export function CopyButton({ text, what, variant = 'ghost' }: { text: string; wh
           aria-label={`Copy ${what}`}
           disabled={!text}
           onClick={async () => {
-            await copyText(text, what)
+            await copyText(typeof text === 'string' ? text : text(), what)
             setDone(true)
             window.setTimeout(() => setDone(false), 1500)
           }}

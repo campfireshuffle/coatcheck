@@ -1,5 +1,5 @@
 // The admin MCP in the page, before the app loads. The status tool answers with the
-// fixture served at /fixture/status; every other tool call is recorded in
+// fixture served at /fixture/status, and export with its servers' endpoints; every other tool call is recorded in
 // window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail.
 // A listen saved with set_settings shows in the status as waiting for a restart.
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
@@ -23,6 +23,11 @@
       const status = await (await fetch('/fixture/status')).json()
       if (window.__mcp.listen && window.__mcp.listen !== status.listen) status.restart = window.__mcp.listen
       return reply(message.id, { content: [], structuredContent: window.__mcp.edit(status) })
+    }
+    if (name === 'export') {
+      const { servers } = await (await fetch('/fixture/status')).json()
+      const mcpServers = Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }]))
+      return reply(message.id, { content: [], structuredContent: { mcpServers } })
     }
     window.__mcp.sent.push(`${name} ${JSON.stringify(args)}`)
     const delay = window.__mcp.toolDelay(name)

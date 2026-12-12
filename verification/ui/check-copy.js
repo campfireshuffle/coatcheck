@@ -3,7 +3,7 @@
 // focus to Select all. The clipboard is recorded, so nothing leaves the page.
 (async () => {
   const copied = []
-  navigator.clipboard.writeText = async text => { copied.push(JSON.parse(text)) }
+  navigator.clipboard.write = async ([item]) => { copied.push(JSON.parse(await (await item.getType('text/plain')).text())) }
   const until = (find, ms = 3000) => new Promise(resolve => {
     const deadline = performance.now() + ms
     const poll = () => {

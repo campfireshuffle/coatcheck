@@ -187,7 +187,7 @@ function Workspace({ status }: { status: Status }) {
           <h1 className="font-name mr-auto truncate font-semibold" data-title>
             {title}
           </h1>
-          <CopyButton text={listed.length > 0 ? mcpJSON(listed) : ''} what="MCP JSON" />
+          <CopyButton text={listed.length > 0 ? () => mcpJSON(listed) : ''} what="MCP JSON" />
           <Button aria-label="Add server" disabled={locked} onClick={() => serverDialog.open({ profiles: profile ? [profile.id] : [] })}>
             <PlusIcon aria-hidden />
             Server
