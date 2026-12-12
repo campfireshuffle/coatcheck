@@ -112,8 +112,8 @@ func serve() {
 		return nil, nil
 	})
 	// spawn starts a grandchild that holds the FIFO open until it dies, and
-	// the child's stdout too when asked, from its own group if asked, and
-	// writes to it if asked.
+	// the child's stdout or stderr too when asked, from its own group if
+	// asked, and writes to it if asked.
 	raw("spawn", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
 		if err != nil {
@@ -132,6 +132,11 @@ func serve() {
 			sleep = exec.Command(os.Args[0])
 			sleep.Env = append(os.Environ(), "TEST_CHILD=chatter")
 			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
+			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		case `{"hold":"stderr","group":"own","write":true}`:
+			sleep = exec.Command(os.Args[0])
+			sleep.Env = append(os.Environ(), "TEST_CHILD=chatter")
+			sleep.Stdout, sleep.Stderr = os.Stderr, fifo
 			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		}
 		if err := sleep.Start(); err != nil {

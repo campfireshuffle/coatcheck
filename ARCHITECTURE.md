@@ -400,14 +400,15 @@ flowchart LR
   SIGTERM and gives it another second, then SIGKILL, so what `npx` or `sh`
   started stops too.
 - **Exit.** When a child exits, the host kills its process group at once
-  and counts the bytes left in the stdout pipe. A child can't exit while it
-  writes, so those bytes end what it wrote. The harness gets all of them, as
-  slowly as it reads, and then stdout ends, even if something outside the
-  group still holds it and writes. Messages have no size cap, as over HTTP. A child
-  that exits ends its session: each call it left gets a
-  JSON-RPC error with the exit status and last stderr line, and then the
-  session is gone, so the next request gets 404 and the harness starts a new
-  one. A child is never restarted inside a session.
+  and counts the bytes left in the stdout and stderr pipes. A child can't
+  exit while it writes, so those bytes end what it wrote. The harness gets
+  all of stdout's, as slowly as it reads, and the log all of stderr's. Then
+  both pipes close, even if something outside the group still holds them
+  and writes. Messages have no size cap, as over HTTP. A child that exits
+  ends its session: each call it left gets a JSON-RPC error with the exit
+  status and last stderr line, and then the session is gone, so the next
+  request gets 404 and the harness starts a new one. A child is never
+  restarted inside a session.
 - **Backoff.** A child that exits within 10 seconds of starting is a
   failure, even if it answered `initialize`. A child still alive 10 seconds
   after it started resets the count at that moment, answered or not, and

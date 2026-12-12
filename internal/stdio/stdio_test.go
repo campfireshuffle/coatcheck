@@ -431,6 +431,7 @@ func TestExitWithHeldOutput(t *testing.T) {
 		"in the group":       `{"hold":"stdout"}`,
 		"own group":          `{"hold":"stdout","group":"own"}`,
 		"own group, writing": `{"hold":"stdout","group":"own","write":true}`,
+		"stderr, writing":    `{"hold":"stderr","group":"own","write":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec, fifo := fifoSpec(t)

@@ -28,6 +28,7 @@ mutants = [
     ("count-ignored", host, "\t\tif o.left == 0 {\n", "\t\tif false {\n", "TestExitWithHeldOutput"),
     ("no-decrement", host, "\t\t\to.left -= n\n", "", "TestExitKeepsOutputForSlowReader"),
     ("no-cap", host, "\t\t\tb = b[:min(len(b), o.left)]\n", "", "TestExitKeepsOutputForSlowReader"),
+    ("stderr-not-counted", host, "\tc.stderr.count()\n", "", "TestExitWithHeldOutput"),
     ("read-not-interrupted", host, "\to.file.SetReadDeadline(time.Now())\n", "", "TestExitWithHeldOutput"),
     ("no-sigterm", host, "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)\n", "", "TestStopOrder"),
     ("stdin-kept", host, "\tc.stdin.Close()\n\tif c.exitsWithin(grace)", "\tif c.exitsWithin(grace)", "TestStopOrder"),

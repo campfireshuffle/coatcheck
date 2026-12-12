@@ -373,7 +373,8 @@ type child struct {
 	cmd    *exec.Cmd
 	stdin  io.Closer
 	stdout *output
-	stderr <-chan string // its last line, once the child and its group stop writing
+	stderr *output
+	last   <-chan string // its last line of stderr, once stderr ends
 
 	exited   chan struct{} // the child has exited and been reaped
 	stopping chan struct{} // closed by stop
@@ -382,9 +383,9 @@ type child struct {
 	byItself bool          // the child exited before it was signalled
 }
 
-// spawn starts spec's command. Stdout is a pipe of the host's own, so
-// waiting for the child never closes it: run counts what is left to read.
-// Stderr goes to the log and to p's last lines.
+// spawn starts spec's command. Stdout and stderr are pipes of the host's
+// own, so waiting for the child never closes them: run counts what is left
+// to read. Stderr goes to the log and to p's last lines.
 func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 	cmd, err := h.command(spec)
 	if err != nil {
@@ -414,9 +415,10 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 		return nil, err
 	}
 	c := &child{
-		cmd: cmd, stdin: stdin, stdout: &output{file: outRead, left: -1, counted: make(chan struct{})}, stderr: h.logStderr(p, errRead),
+		cmd: cmd, stdin: stdin, stdout: newOutput(outRead), stderr: newOutput(errRead),
 		exited: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
 	}
+	c.last = h.logStderr(p, c.stderr)
 	// No cap on a message's size, as over HTTP.
 	c.conn, _ = (&mcp.IOTransport{Reader: c.stdout, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
 	go func() {
@@ -433,8 +435,9 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 //	stop ─▶ close stdin ─▶ 1 s ─▶ SIGTERM group ─▶ 1 s ──────────┴─▶ SIGKILL group
 //
 // A child can't exit while it is writing, so once it has exited, all it
-// wrote is read or in the pipe. The reader gets exactly those bytes, at its
-// own pace; whatever comes later is from outside the group and is dropped.
+// wrote is read or in its pipes. The readers get exactly those bytes, at
+// their own pace; whatever comes later is from outside the group and is
+// dropped.
 func (c *child) run() {
 	select {
 	case <-c.exited:
@@ -446,16 +449,21 @@ func (c *child) run() {
 	c.cmd.Process.Kill() // in case it left its group
 	<-c.exited
 	c.stdout.count()
+	c.stderr.count()
 	close(c.done)
 }
 
-// output is a child's stdout. Once counted, it ends after the bytes that
-// were in the pipe when the child exited.
+// output is a child's stdout or stderr. Once counted, it ends after the
+// bytes that were in the pipe when the child exited.
 type output struct {
 	file    *os.File
 	mu      sync.Mutex // held for each read of file, so the count is exact
 	left    int        // bytes left to read once counted, else -1
 	counted chan struct{}
+}
+
+func newOutput(file *os.File) *output {
+	return &output{file: file, left: -1, counted: make(chan struct{})}
 }
 
 func (o *output) Read(b []byte) (int, error) {
@@ -525,20 +533,12 @@ func (c *child) stop() bool {
 	return c.byItself
 }
 
-// lastLine is the child's last line of stderr, or "" when something outside
-// its group still holds stderr a second after it stopped.
-func (c *child) lastLine() string {
-	select {
-	case line := <-c.stderr:
-		return line
-	case <-time.After(time.Second):
-		return ""
-	}
-}
+// lastLine is the child's last line of stderr, once it has stopped.
+func (c *child) lastLine() string { return <-c.last }
 
 // logStderr logs each line from read and keeps the last ones in p; the
-// channel gets the last line once every writer has closed read.
-func (h *Host) logStderr(p *program, read *os.File) <-chan string {
+// channel gets the last line once read ends.
+func (h *Host) logStderr(p *program, read io.ReadCloser) <-chan string {
 	last := make(chan string, 1)
 	go func() {
 		defer read.Close()
