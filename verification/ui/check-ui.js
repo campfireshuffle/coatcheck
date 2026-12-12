@@ -372,11 +372,29 @@
   await gone(() => document.querySelector('[data-mobile="true"]'))
   measure(settings, 'settings')
   const settingsText = [...settings.querySelectorAll('dd')].map(el => el.textContent.trim())
+  // Listen: a refusal shows the daemon's reason; a save says a restart applies it.
+  const listenField = settings.querySelector('#settings-listen')
+  const listenShown = listenField.value
+  const listenNote = async () => {
+    const before = window.__mcp.sent.length
+    settings.querySelector('#settings-listen').form.requestSubmit()
+    await until(() => window.__mcp.sent.length > before && !settings.querySelector('button[type="submit"]').disabled)
+    await new Promise(requestAnimationFrame)
+    const note = settings.querySelector('[data-note]')
+    return note && `${note.dataset.note}: ${note.textContent.trim()}`
+  }
+  type(listenField, 'example.com:7777')
+  window.__mcp.fail = 'listen must be localhost or an IP address, with port 1-65535'
+  const listenRefused = await listenNote()
+  window.__mcp.fail = null
+  type(listenField, ' 0.0.0.0:7777 ')
+  const listenSaved = await listenNote()
+  const listenSent = window.__mcp.sent.filter(line => line.startsWith('set_settings ')).splice(-2)
   settings.querySelector('[data-slot="dialog-close"]').click()
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
 
   return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
-    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, sheetFocus,
+    sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, listenShown, listenRefused, listenSaved, listenSent, sheetFocus,
     openFocus, editFocus, profileFocus, renameReturned, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}
 })()

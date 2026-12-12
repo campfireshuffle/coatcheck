@@ -24,7 +24,8 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice stdio-prefix \
-    stdio-name stdio-footer stdio-reject stdio-red stdio-remove fixed; do
+    stdio-name stdio-footer stdio-reject stdio-red stdio-remove fixed \
+    listen-note listen-reason listen-trim; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -232,6 +233,15 @@ elif case == 'icon-stays-open':
 elif case == 'settings':
     # Settings show the address where the admin MCP should be.
     mutate('SettingsDialog.tsx', 'value={`http://${status.listen}/v1/admin/mcp`}', 'value={`http://${status.listen}`}')
+elif case == 'listen-note':
+    # A saved address never says it needs a restart.
+    mutate('SettingsDialog.tsx', "setNote(restart ? { error: false, message: 'Restart CoatCheck to apply.' } : null)", 'setNote(restart ? null : null)')
+elif case == 'listen-reason':
+    # A refused address hides the daemon's reason.
+    mutate('SettingsDialog.tsx', "describe(e, 'save')", "describe(e instanceof Error ? null : e, 'save')")
+elif case == 'listen-trim':
+    # The address goes out as typed, spaces and all.
+    mutate('SettingsDialog.tsx', 'const next = value.trim()', 'const next = value')
 elif case == 'folder-status':
     # A folder that cannot load shows the sign-in text and no reason.
     mutate('shared.tsx', "(server.dir ? 'Folder unavailable' : 'Unavailable')", "'Unavailable'")
@@ -489,6 +499,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != duplicate ]] || property=duplicate
     [[ $case_name != icon-field && $case_name != icon-stays-open ]] || property=icon-control
     [[ $case_name != settings ]] || property=settings
+    [[ $case_name != listen-* ]] || property=settings-listen
     [[ $case_name != focus-return ]] || property=focus-return
     [[ $case_name != sheet-focus ]] || property='sheet-focus reduced'
     [[ $case_name != autofill ]] || property='autofill autofill-profile'

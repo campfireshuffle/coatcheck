@@ -28,7 +28,7 @@ REQUIRED = {
     'exists': {'name', 'Edit', 'Add'},
     'edit': {'address', 'Save', 'Close'},
     'profile': {'profile-name', 'Choose icon', 'Cancel', 'Create', 'Close'},
-    'settings': {'Copy address', 'Copy admin', 'Copy config', 'Copy state', 'Close'},
+    'settings': {'Copy address', 'Copy admin', 'Copy config', 'Copy state', 'settings-listen', 'Save', 'Close'},
 }
 
 for mode in ("normal", "reduced"):
@@ -88,6 +88,11 @@ for mode in ("normal", "reduced"):
                                      'http://' + result_listen + '/v1/admin/mcp'],
           f"settings {mode}: shows {result['settingsText']}")
     check('Copy MCP JSON' not in surfaces.get('settings', set()), f"settings {mode}: offers {sorted(surfaces.get('settings', set()))}")
+    check(result["listenShown"] == result_listen
+          and result["listenRefused"] == 'error: Couldn\'t save: listen must be localhost or an IP address, with port 1-65535'
+          and result["listenSaved"] == 'restart: Restart CoatCheck to apply.'
+          and result["listenSent"] == ['set_settings {"listen":"example.com:7777"}', 'set_settings {"listen":"0.0.0.0:7777"}'],
+          f"settings-listen {mode}: shows {result['listenShown']!r}, refused {result['listenRefused']!r}, saved {result['listenSaved']!r}, sent {result['listenSent']}")
     # The action bar with a signed-in row selected: inside the viewport, every button whole and at the floor;
     # each divider as tall as the buttons, centred on them, with even space on each side.
     bar = json.loads(json.loads((scratch / f"{mode}-bar.json").read_text()))

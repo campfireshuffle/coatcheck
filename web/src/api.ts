@@ -182,6 +182,11 @@ export const api = {
     return isObject(r) ? text(r.result) : ''
   },
   signOut: (server: string, hiding = false) => call('sign_out', { server }, hiding),
+  /** Writes listen to the config; it returns what still needs a restart. */
+  setListen: async (listen: string) => {
+    const r = await call('set_settings', { listen })
+    return isObject(r) ? text(r.restart) : ''
+  },
 }
 
 /** The mcpServers JSON that `coatcheck export` prints, for these servers. */
