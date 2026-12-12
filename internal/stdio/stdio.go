@@ -1,8 +1,9 @@
 // Package stdio serves stdio MCP servers over Streamable HTTP. Each HTTP
 // session gets its own child process, started by its initialize. The go-sdk
 // transports speak both sides; a pump passes messages between them
-// unchanged. The host runs and waits for each child itself, so a child's
-// exit ends its session even while something it started holds stdout.
+// unchanged. When a child exits, its process group is killed, so its
+// session ends even if something it started held stdout, and the host reads
+// what the child wrote to the end.
 //
 //	harness ── HTTP ──▶ StreamableServerTransport ◀─ pump ─▶ IOTransport ── stdin/stdout ──▶ child
 package stdio
@@ -73,8 +74,8 @@ const (
 	quickExit   = 10 * time.Second
 	maxFailures = 3
 	maxBackoff  = 5 * time.Minute
-	// A child gets this long to exit once its stdin closes; then its
-	// process group is killed.
+	// A child stopped gets this long to exit after its stdin closes, and
+	// again after SIGTERM; then its process group is killed.
 	grace = time.Second
 )
 
@@ -102,8 +103,9 @@ type program struct {
 	trouble  string    // what went wrong with the last child, as status shows it
 	stderr   []string  // the last lines any child wrote
 
-	checking chan struct{} // closed when the check ends
-	checkErr error
+	checking  chan struct{} // closed when the check ends
+	stopCheck context.CancelFunc
+	checkErr  error
 }
 
 // New is a host for specs, by server ID, whose children get env plus
@@ -119,12 +121,16 @@ func New(env func() []string, specs map[string]Spec) *Host {
 func (h *Host) Configure(specs map[string]Spec) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
 	for id, p := range h.programs {
 		if spec, ok := specs[id]; ok && spec.same(p.spec) {
 			p.spec.Name = spec.Name
 			continue
 		}
 		delete(h.programs, id)
+		p.stopCheck()
 		for _, s := range p.sessions {
 			h.stopping.Go(func() { h.end(s, nil) })
 		}
@@ -172,11 +178,13 @@ func (h *Host) Checked(id string) <-chan struct{} {
 	return nil
 }
 
-// Close ends every session and waits for the children to stop, until ctx ends.
+// Close ends every session and check and waits for their children to
+// stop, until ctx ends.
 func (h *Host) Close(ctx context.Context) error {
 	h.mu.Lock()
 	h.closed = true
 	for _, p := range h.programs {
+		p.stopCheck()
 		for _, s := range p.sessions {
 			h.stopping.Go(func() { h.end(s, nil) })
 		}
@@ -357,17 +365,25 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	return &exec.Cmd{Path: program, Args: words, Env: env, Dir: dir, SysProcAttr: &syscall.SysProcAttr{Setpgid: true}}, nil
 }
 
-// child is a running command and its process group.
+// child is a running command and its process group. Its whole life is in
+// spawn, run and stop.
 type child struct {
 	conn   mcp.Connection // its stdin and stdout
 	cmd    *exec.Cmd
+	stdin  io.Closer
+	stdout *os.File
 	stderr <-chan string // its last line, once the child and its group stop writing
-	exited chan struct{} // closed once the child has exited, and its stdout with it
+
+	exited   chan struct{} // the child has exited and been reaped
+	stopping chan struct{} // closed by stop
+	stop1    sync.Once
+	done     chan struct{} // the group is gone; byItself is set
+	byItself bool          // the child exited before it was signalled
 }
 
-// spawn starts spec's command. Its stderr goes to the log and to p's last
-// lines. Waiting for the child closes its stdout, so the connection ends
-// when the child exits, whoever else holds the pipe.
+// spawn starts spec's command. Stdout is a pipe of the host's own, so
+// waiting for the child never closes it: the reader drains it to EOF.
+// Stderr goes to the log and to p's last lines.
 func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 	cmd, err := h.command(spec)
 	if err != nil {
@@ -377,44 +393,88 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	outRead, outWrite, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	read, write, err := os.Pipe()
+	errRead, errWrite, err := os.Pipe()
 	if err != nil {
+		outRead.Close()
+		outWrite.Close()
 		return nil, err
 	}
-	cmd.Stderr = write
+	cmd.Stdout, cmd.Stderr = outWrite, errWrite
 	err = cmd.Start()
-	write.Close()
+	outWrite.Close()
+	errWrite.Close()
 	if err != nil {
-		read.Close()
+		outRead.Close()
+		errRead.Close()
 		return nil, err
+	}
+	c := &child{
+		cmd: cmd, stdin: stdin, stdout: outRead, stderr: h.logStderr(p, errRead),
+		exited: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
 	}
 	// No cap on a message's size, as over HTTP.
-	conn, _ := (&mcp.IOTransport{Reader: stdout, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
-	c := &child{conn: conn, cmd: cmd, stderr: h.logStderr(p, read), exited: make(chan struct{})}
+	c.conn, _ = (&mcp.IOTransport{Reader: outRead, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
 	go func() {
 		cmd.Wait()
 		close(c.exited)
 	}()
+	go c.run()
 	return c, nil
 }
 
-// stop closes the child's stdin, gives it the grace period to exit, then
-// kills its process group. It reports whether the child exited by itself.
-func (c *child) stop() bool {
-	c.conn.Close()
-	byItself := true
+// run ends the child's process group once the child exits or stop asks:
+//
+//	child exits ─────────────────────────────────────────────────┐
+//	stop ─▶ close stdin ─▶ 1 s ─▶ SIGTERM group ─▶ 1 s ──────────┴─▶ SIGKILL group
+//
+// Killing the group closes stdout for anything in it that still holds it;
+// what the child wrote stays in the pipe until the reader drains it. A
+// holder outside the group gets the grace period, then reading stops.
+func (c *child) run() {
 	select {
 	case <-c.exited:
-	case <-time.After(grace):
-		byItself = false
+		c.byItself = true
+	case <-c.stopping:
+		c.byItself = c.ask()
 	}
 	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+	c.cmd.Process.Kill() // in case it left its group
 	<-c.exited
-	return byItself
+	c.stdout.SetReadDeadline(time.Now().Add(grace))
+	close(c.done)
+}
+
+// ask closes the child's stdin, then sends its group SIGTERM, each with the
+// grace period to exit. It reports whether the child exited before SIGTERM.
+func (c *child) ask() bool {
+	c.stdin.Close()
+	if c.exitsWithin(grace) {
+		return true
+	}
+	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+	c.exitsWithin(grace)
+	return false
+}
+
+func (c *child) exitsWithin(d time.Duration) bool {
+	select {
+	case <-c.exited:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// stop ends the child and its group and reports whether the child exited
+// by itself. Messages it wrote can still be read.
+func (c *child) stop() bool {
+	c.stop1.Do(func() { close(c.stopping) })
+	<-c.done
+	return c.byItself
 }
 
 // lastLine is the child's last line of stderr, or "" when something outside
@@ -468,19 +528,21 @@ func (h *Host) fromHarness(s *session) {
 			s.mu.Unlock()
 		}
 		if err := s.child.conn.Write(ctx, msg); err != nil {
-			h.end(s, err)
+			s.child.stop() // its stdout then ends, and with it the session
 			return
 		}
 	}
 }
 
-// fromChild passes the child's messages to the harness. Its requests that
-// can't reach the harness get an error, so the child never waits for them.
+// fromChild passes the child's messages to the harness until its stdout
+// ends, then ends the session. Its requests that can't reach the harness
+// get an error, so the child never waits for them.
 func (h *Host) fromChild(s *session) {
 	ctx := context.Background()
 	for {
 		msg, err := s.child.conn.Read(ctx)
 		if err != nil {
+			s.child.conn.Close()
 			h.end(s, err)
 			return
 		}
@@ -593,38 +655,41 @@ func (h *Host) answered(p *program) {
 }
 
 // check starts p's command once and initializes it, as a harness would,
-// within 10 seconds. The caller holds h.mu.
+// within 10 seconds, unless p.stopCheck ends it first. The caller holds h.mu.
 func (h *Host) check(p *program) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	done := make(chan struct{})
-	p.checking = done
+	p.checking, p.stopCheck = done, cancel
 	spec := p.spec
-	go func() {
-		err := h.probe(spec, p)
+	h.stopping.Go(func() {
+		defer cancel()
+		err := h.probe(ctx, spec, p)
 		h.mu.Lock()
 		p.checking, p.checkErr = nil, err
 		h.mu.Unlock()
 		close(done)
-	}()
+	})
 }
 
-func (h *Host) probe(spec Spec, p *program) error {
+func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
 	c, err := h.spawn(p, spec)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck"}, nil)
 	session, err := client.Connect(ctx, connected{c.conn}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err == nil {
 		session.Close()
 	}
 	byItself := c.stop()
+	c.conn.Close()
 	switch {
 	case err == nil:
 		return nil
-	case ctx.Err() != nil:
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return errors.New("no answer to initialize within 10s")
+	case ctx.Err() != nil:
+		return ctx.Err()
 	}
 	return errors.New(reason(c.cmd, byItself, err, c.lastLine()))
 }

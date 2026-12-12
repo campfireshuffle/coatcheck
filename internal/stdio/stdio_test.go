@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -423,27 +424,135 @@ func TestCrashEndsTheSession(t *testing.T) {
 }
 
 // A child that exits while its own child holds stdout ends its session the
-// same way, and takes that grandchild with it.
+// same way, and takes that grandchild with it. One that left the group
+// can't be stopped, but the session still ends.
 func TestExitWithHeldOutput(t *testing.T) {
-	spec, fifo := fifoSpec(t)
-	c := newHarness(t, spec)
+	for name, arguments := range map[string]string{"in the group": `{"hold":"stdout"}`, "own group": `{"hold":"stdout","group":"own"}`} {
+		t.Run(name, func(t *testing.T) {
+			spec, fifo := fifoSpec(t)
+			c := newHarness(t, spec)
+			session := c.initialize()
+			_, gone := group(t, c, session, fifo, arguments)
+			answered := make(chan map[string]any)
+			go func() { answered <- c.call(session, tool(3, "crash", "{}")) }()
+			select {
+			case got := <-answered:
+				failure, _ := got["error"].(map[string]any)
+				if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+					t.Fatalf("crash answered %v", got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the call hangs after the child exited")
+			}
+			if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
+				t.Fatalf("after the exit: %d %s", r.status, r.body)
+			}
+			if name == "in the group" {
+				waitGone(t, gone)
+			}
+		})
+	}
+}
+
+// Every answer a child wrote before it exited reaches the harness.
+func TestExitKeepsAnswers(t *testing.T) {
+	const calls = 5
+	c := newHarness(t, childSpec("answer", map[string]string{"ANSWERS": fmt.Sprint(calls)}))
 	session := c.initialize()
-	_, gone := group(t, c, session, fifo, `{"hold":"stdout"}`)
-	answered := make(chan map[string]any)
-	go func() { answered <- c.call(session, tool(3, "crash", "{}")) }()
-	select {
-	case got := <-answered:
-		failure, _ := got["error"].(map[string]any)
-		if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
-			t.Fatalf("crash answered %v", got)
+	answers := make(chan reply, calls)
+	for i := range calls {
+		go func() { answers <- c.send("POST", session, tool(10+i, "any", "{}")) }()
+	}
+	for range calls {
+		r := <-answers
+		result, _ := r.messages[0]["result"].(map[string]any)
+		if content, _ := result["content"].([]any); len(content) != 1 {
+			t.Fatalf("answer lost: %d %.300s", r.status, r.body)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the call hangs after the child exited")
 	}
-	if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
-		t.Fatalf("after the exit: %d %s", r.status, r.body)
+}
+
+// stubborn runs script under sh as a server's command and returns the
+// shell's pid once it runs, with the folder holding its files.
+func stubborn(t *testing.T, script string) (Spec, func() int, string) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "pid")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	waitGone(t, gone)
+	spec := Spec{Name: "x", Command: `sh -c 'echo $$ > pid; ` + script + `'`, Cwd: dir}
+	pid := func() int {
+		raw, err := os.ReadFile(fifo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return n
+	}
+	return spec, pid, dir
+}
+
+// Stopping closes stdin, then sends SIGTERM to the group, then SIGKILL,
+// each only if the child is still running.
+func TestStopOrder(t *testing.T) {
+	cases := map[string]struct{ script, want string }{
+		"stdin":   {`trap "echo term > out; exit 0" TERM; cat > /dev/null; echo eof > out`, "eof\n"},
+		"SIGTERM": {`trap "echo term > out; exit 0" TERM; while :; do sleep 1 & wait; done`, "term\n"},
+		"SIGKILL": {`trap "" TERM; while :; do sleep 1; done`, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			spec, pid, dir := stubborn(t, tc.script)
+			h := &Host{env: func() []string { return baseEnv }}
+			c, err := h.spawn(&program{spec: spec}, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shell := pid()
+			c.stop()
+			if alive(shell) {
+				t.Fatalf("%d still runs", shell)
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "out")); string(got) != tc.want {
+				t.Fatalf("the child saw %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A check in progress stops with its server, and at shutdown, within the
+// shutdown window.
+func TestStopsChecks(t *testing.T) {
+	stops := map[string]func(*Host, *testing.T){
+		"shutdown": func(h *Host, t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := h.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"removal": func(h *Host, t *testing.T) {
+			done := h.Checked(serverID)
+			h.Configure(nil)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the check still runs")
+			}
+		},
+	}
+	for name, stop := range stops {
+		t.Run(name, func(t *testing.T) {
+			spec, pid, _ := stubborn(t, "exec sleep 60")
+			h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+			t.Cleanup(func() { h.Close(context.Background()) })
+			child := pid()
+			stop(h, t)
+			if alive(child) {
+				t.Fatalf("checked child %d still runs", child)
+			}
+		})
+	}
 }
 
 // A message over the go-sdk's default line limit passes, as over HTTP.

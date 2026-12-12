@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,7 +19,8 @@ import (
 )
 
 // The test binary runs itself as the stdio server under test when
-// TEST_CHILD is set: "serve" for a go-sdk server, "exit" for one that dies at once.
+// TEST_CHILD is set: "serve" for a go-sdk server, "exit" for one that dies
+// at once, "answer" for one that answers ANSWERS calls together and exits.
 func TestMain(m *testing.M) {
 	switch os.Getenv("TEST_CHILD") {
 	case "serve":
@@ -29,6 +32,9 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintln(os.Stderr, "boom")
 		os.Exit(1)
+	case "answer":
+		answer()
+		os.Exit(0)
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	os.Exit(m.Run())
@@ -83,7 +89,7 @@ func serve() {
 		return nil, nil
 	})
 	// spawn starts a grandchild that holds the FIFO open until it dies, and
-	// the child's stdout too when asked.
+	// the child's stdout too when asked, from its own group if asked.
 	raw("spawn", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
 		if err != nil {
@@ -92,8 +98,12 @@ func serve() {
 		defer fifo.Close()
 		sleep := exec.Command("sleep", "1000")
 		sleep.Stdout = fifo
-		if string(req.Params.Arguments) == `{"hold":"stdout"}` {
+		switch string(req.Params.Arguments) {
+		case `{"hold":"stdout"}`:
 			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
+		case `{"hold":"stdout","group":"own"}`:
+			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
+			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		}
 		if err := sleep.Start(); err != nil {
 			return nil, err
@@ -101,4 +111,36 @@ func serve() {
 		return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid(), "grandchild": sleep.Process.Pid}}, nil
 	})
 	server.Run(context.Background(), &mcp.StdioTransport{})
+}
+
+// answer answers initialize, then waits for ANSWERS tool calls and writes
+// every result at once, each after more log lines than a pipe holds, and
+// exits.
+func answer() {
+	want, _ := strconv.Atoi(os.Getenv("ANSWERS"))
+	decoder := json.NewDecoder(os.Stdin)
+	var ids []json.RawMessage
+	for len(ids) < want {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if decoder.Decode(&msg) != nil {
+			return
+		}
+		switch msg.Method {
+		case "initialize":
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"child","version":"1"}}}`+"\n", msg.ID)
+		case "tools/call":
+			ids = append(ids, msg.ID)
+		}
+	}
+	var out strings.Builder
+	for _, id := range ids {
+		for range 1000 {
+			out.WriteString(`{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"working"}}` + "\n")
+		}
+		fmt.Fprintf(&out, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"done"}]}}`+"\n", id)
+	}
+	os.Stdout.WriteString(out.String())
 }

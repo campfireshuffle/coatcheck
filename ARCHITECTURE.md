@@ -396,11 +396,13 @@ flowchart LR
 - **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the
   session. Its calls in flight get a JSON-RPC error. The host closes the
-  child's stdin and gives it 1 second to exit; then the whole process group
-  gets SIGKILL, so what `npx` or `sh` started stops too.
-- **Exit.** The host starts and waits for each child itself, and waiting
-  closes the child's stdout, so an exit is seen even while a grandchild
-  still holds the pipe. Messages have no size cap, as over HTTP. A child
+  child's stdin and gives it 1 second to exit, then sends the process group
+  SIGTERM and gives it another second, then SIGKILL, so what `npx` or `sh`
+  started stops too.
+- **Exit.** When a child exits, the host kills its process group at once,
+  then reads what the child wrote to the end, so no message is lost. If
+  something outside the group still holds stdout, reading stops after 1
+  second without data. Messages have no size cap, as over HTTP. A child
   that exits ends its session: each call it left gets a
   JSON-RPC error with the exit status and last stderr line, and then the
   session is gone, so the next request gets 404 and the harness starts a new
@@ -416,7 +418,8 @@ flowchart LR
   starts it once and
   initializes it with a go-sdk client, within 10 seconds. `set_server` waits
   for it as for a URL check; a failure shows in `status` until a session
-  starts.
+  starts. Removing or changing the server, or stopping the daemon, stops a
+  check in progress and its process group.
 - **Known gap.** The pump can't tie the child's notifications or requests to
   the HTTP request in flight; the SDK keeps that link in an unexported
   context key. They go to the session's GET stream. With no GET open,
