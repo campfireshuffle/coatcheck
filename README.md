@@ -17,7 +17,7 @@ Homebrew is the supported install. The release binaries are not notarised.
 
 ## Add a server and sign in
 
-Run `coatcheck ui` and press Add server, or use the CLI:
+Run `coatcheck ui` and press **+ Server**, or use the CLI:
 
 ```sh
 coatcheck server add --name linear --url https://mcp.linear.app/mcp
