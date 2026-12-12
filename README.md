@@ -30,11 +30,11 @@ CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
 refreshes them. A sign-in ends only when the server's sign-in service refuses
 a refresh; `status` then shows the server as not signed in, with the reason.
 
-`status` prints one line per server: name, profiles, state and endpoint.
-Before `sign-in`:
+`status` prints one line per server: name, transport, profiles, state and
+endpoint. Before `sign-in`:
 
 ```
-linear  -  not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+linear  http  -  not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
 
 After it, the state is `signed in`. A server that needs no sign-in, such as a
@@ -162,7 +162,8 @@ the UI, not by hand. If the file goes
 missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
-by hand.
+by hand. `coatcheck settings` prints the address in use, then a saved one with
+`restart to apply`.
 
 Removing a server from the file by hand doesn't delete its sign-in, so
 undoing the edit brings it back. Only signing out, removing the server or

@@ -36,7 +36,8 @@ Every change keeps these rules. Each one has a check in `CONTRIBUTING.md`.
 4. **Ownership is compared, not guessed.** An entry is CoatCheck's when its
    URL is `http`, its host is the daemon's (any loopback name for a loopback
    daemon), and its port and
-   `/v1/mcp/` path are the daemon's. An edit
+   `/v1/mcp/` path are the daemon's, or, for a server being exported, its
+   endpoint suffix on any port (written before `listen` changed). An edit
    to an entry CoatCheck owns sets only `type` and `url`.
 5. **The UI changes through mutations.** Every change is a TanStack Query
    mutation: it cancels status reads in flight and shows its result at once.
@@ -491,7 +492,8 @@ nothing but another program answering there, it says how to start the daemon.
 `status` prints problems (`configError`, `restart`) to stderr and the table to
 stdout. `export --path` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at its host, or at any loopback host for a
-loopback daemon, so
+loopback daemon, or, for a server being exported, an endpoint at that host
+with its suffix on any port (written before `listen` changed), so
 `listen = "localhost:PORT"` and the `127.0.0.1:PORT` it binds are one daemon.
 An update sets only `type` and `url` in such an entry; its other keys stay.
 Such an entry under another key stands for the server its endpoint's suffix
