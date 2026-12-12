@@ -403,7 +403,7 @@ elif case == 'stdio-reject':
     mutate('ServerDialog.tsx', "    wrong?.focus()\n    wrong?.closest", "    wrong?.closest(':not(*)')?.closest")
 elif case == 'stdio-remove':
     # Removing a row keeps the reason, so its red mark lands on another row.
-    mutate('ServerDialog.tsx', "                  setProblem(null)\n                }}", "                }}")
+    mutate('ServerDialog.tsx', "                  setEnv(rows)\n                  setProblem(null)\n", "                  setEnv(rows)\n")
 elif case == 'stdio-red':
     # A repeated name turns every name red.
     mutate('ServerDialog.tsx', "(problem.rows ?? env.map((_, i) => i))", "env.map((_, i) => i)")
