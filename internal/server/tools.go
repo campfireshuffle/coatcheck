@@ -42,7 +42,7 @@ func (in ServerSpec) Validate() error {
 		return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
 	}
 	if len(slices.DeleteFunc([]string{in.URL, in.Dir, in.Command}, func(v string) bool { return v == "" })) > 1 {
-		return errors.New("set one of url, dir or command, not both")
+		return errors.New("set only one of url, dir or command")
 	}
 	if (in.URL != "" || in.Dir != "") && (in.Env != nil || in.Cwd != "") {
 		return errors.New("env and cwd need a command")
