@@ -111,10 +111,13 @@ await check('status', 'a server being checked says so', () =>
   assert.equal(parseStatus({ servers: [{ id: 's', name: 'm', checking: true, profiles: [] }], profiles: [] }).servers[0].checking, true))
 await check('existing-name', 'a rename onto another server stops', () =>
   assert.deepEqual(planServer(status, skills, form({ name: 'alpha', kind: 'dir', address: '/skills' })), { kind: 'exists', server: alpha }))
-// A tag change sends only the profiles; Duplicate leaves the name to the daemon.
-await check('tags', 'a tag change sends only the profiles', async () => {
-  await api.setServer('sid-alpha', { profiles: ['pid-home'] })
-  assert.deepEqual(sent(), ['set_server', { server: 'sid-alpha', profiles: ['pid-home'] }])
+// A tag change sends that one tag, never a list of profiles; Duplicate leaves the name to the daemon.
+await check('tags', 'a tag change sends that one tag', async () => {
+  await api.link('sid-alpha', 'pid-home')
+  assert.deepEqual(sent(), ['link', { server: 'sid-alpha', profile: 'pid-home' }])
+  calls.length = 0
+  await api.link('sid-alpha', 'pid-home', true)
+  assert.deepEqual(sent(), ['link', { server: 'sid-alpha', profile: 'pid-home', unlink: true }])
 })
 await check('duplicate', 'duplicate names the server alone', async () => {
   await api.duplicateServer('sid-alpha')

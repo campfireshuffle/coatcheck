@@ -52,28 +52,26 @@ const optimistic = (update: (status: Status) => Status) => queryClient.setQueryD
 export const named = (servers: Pick<Server, 'name'>[]) => (servers.length === 1 ? servers[0]!.name : `${servers.length} servers`)
 
 /**
- * Changes the servers' profiles, starting from the latest ones shown, so quick changes build
- * on each other. The sidebar and the list change at once; the daemon gets the changes one at a
- * time, in order. `done` is the toast for success.
+ * Puts the servers in the profile, or takes them out, one link at a time, so a tag made
+ * elsewhere meanwhile stays. The sidebar and the list change at once; the daemon gets the
+ * changes in order. `done` is the toast for success.
  */
-export function setProfiles(servers: Server[], edit: (profiles: string[]) => string[], done: string) {
-  let next = new Map<string, string[]>()
+export function link(servers: Server[], profile: Profile, on: boolean, done: string) {
+  const ids = new Set(servers.map((s) => s.id))
+  const edit = (profiles: string[]) => [...profiles.filter((id) => id !== profile.id), ...(on ? [profile.id] : [])]
   return change({
     scope: { id: 'profiles' },
     mutationFn: async () => {
-      for (const [server, profiles] of next) await api.setServer(server, { profiles })
+      for (const server of servers) await api.link(server.id, profile.id, !on)
     },
-    // Changes start in order, so each builds on the ones before it.
+    // Each change builds on the ones shown before it.
     onMutate: () => {
-      const shown = queryClient.getQueryData<Status>(statusQuery.queryKey)?.servers
-      next = new Map(servers.map((server) => [server.id, edit(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)]))
       optimistic((status) => ({
         ...status,
-        servers: status.servers.map((s) => ({ ...s, profiles: next.get(s.id) ?? s.profiles })),
-        profiles: status.profiles.map((p) => ({
-          ...p,
-          servers: [...p.servers.filter((id) => !next.has(id)), ...[...next].filter(([, profiles]) => profiles.includes(p.id)).map(([id]) => id)],
-        })),
+        servers: status.servers.map((s) => (ids.has(s.id) ? { ...s, profiles: edit(s.profiles) } : s)),
+        profiles: status.profiles.map((p) =>
+          p.id === profile.id ? { ...p, servers: [...p.servers.filter((id) => !ids.has(id)), ...(on ? ids : [])] } : p,
+        ),
       }))
     },
     onSuccess: () => toast.success(done),
@@ -83,7 +81,7 @@ export function setProfiles(servers: Server[], edit: (profiles: string[]) => str
 
 /** Adds the servers to `to`. */
 export function tag(servers: Server[], to: Profile) {
-  return setProfiles(servers, (profiles) => [...profiles.filter((id) => id !== to.id), to.id], `Added ${named(servers)} to ${to.name}`)
+  return link(servers, to, true, `Added ${named(servers)} to ${to.name}`)
 }
 
 /** Adds a copy of the server in the same profiles, signed out, under the next free name. */

@@ -156,21 +156,21 @@ check(undo["toast"] and undo["hidden"] and undo["waited"] == [f'remove_server {{
       f"undo-remove: without Undo sent {undo['waited']}, hidden {undo['hidden']}")
 check(undo["focus"] == 'Actions for solo', f"delete-focus: after Delete in relay's menu focus is on {undo['focus']}")
 check(undo["undo"] and undo["back"] and undo["undone"] == [], f"undo-remove: after Undo sent {undo['undone']}, back {undo['back']}")
-# Profiles by keyboard: the count changes at once and one set_server sends the server's two profiles.
+# Profiles by keyboard: the count changes at once and one link sends that one tag, never a list of profiles,
+# so a tag made elsewhere meanwhile stays.
 tags = json.loads(json.loads((scratch / "tags.json").read_text()))
-want = {'server': IDS['sid'], 'profiles': [IDS['pid'], IDS['rid']]}
-check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'true' and tags["toast"] and len(tags["sent"]) == 1
-      and tags["sent"][0].startswith("set_server ") and body(tags["sent"][0]) == want,
+link = lambda server, profile, on=True: f'link {json.dumps({"server": server, "profile": profile, **({} if on else {"unlink": True})}, separators=(",", ":"))}'
+check(tags["before"] == '0' and tags["after"] == '1' and tags["checked"] == 'true' and tags["toast"]
+      and tags["sent"] == [link(IDS['sid'], IDS['rid'])],
       f"tag-keyboard: {tags}")
 hold = json.loads(json.loads((scratch / "hold.json").read_text()))
 check(hold["shown"] and hold["saved"] and hold["ms"] >= 6000 and hold["counts"] == ['1'], f"tag-hold: a status read mid-save changed the count: {hold}")
 check(tags["duplicated"] == [f'duplicate_server {{"server":"{IDS["sid"]}"}}'], f"duplicate: sent {tags['duplicated']}")
-check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) == sorted([IDS['pid'], IDS['rid'], IDS['wid']]),
+check(tags["quick"] == [link(IDS['sid'], IDS['rid']), link(IDS['sid'], IDS['wid'])],
       f"tag-quick: two ticks at once sent {tags['quick']}")
-# Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research, from work too;
-# with demo selected too, a card counting two and one set_server for each.
-for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('profile', [(IDS['lid'], [IDS['wid'], IDS['rid']])]),
-                   ('multi', [(IDS['lid'], [IDS['wid'], IDS['rid']]), (IDS['sid'], [IDS['pid'], IDS['rid']])])):
+# Real pointer drags of relay onto research: a lifted card, research lit, one link to research, from work too;
+# with demo selected too, a card counting two and one link for each.
+for drag, want in (('add', [IDS['lid']]), ('profile', [IDS['lid']]), ('multi', [IDS['lid'], IDS['sid']])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))
     check(over["dim"] and all(float(o) <= .5 for o in over["dim"]), f"drag-dim {drag}: the dragged row's opacity {over['dim']}")
@@ -178,8 +178,7 @@ for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('profile'
     pointer, card = json.loads(json.loads((scratch / f"drag-{drag}-setup.json").read_text()))['to'], over["lifted"] or {}
     check(card.get('left', 1e9) <= pointer[0] <= card.get('right', -1) and card.get('top', 1e9) <= pointer[1] <= card.get('bottom', -1),
           f"drag-follow {drag}: the lifted card {card} is not under the pointer at {pointer}")
-    check(all(call.startswith("set_server ") for call in sent)
-          and [body(call) for call in sent] == [{'server': s, 'profiles': p} for s, p in want], f"drag-{drag}: dropped and sent {sent}")
+    check(sent == [link(s, IDS['rid']) for s in want], f"drag-{drag}: dropped and sent {sent}")
 # Select all, a Shift range, and the action bar on demo, relay and solo.
 select = json.loads(json.loads((scratch / "select.json").read_text()))
 check(select["selectAll"] == {'rows': ['demo', 'docs', 'relay', 'solo'], 'header': 'true', 'bar': '4 selected', 'some': 'mixed', 'none': True},
@@ -187,9 +186,7 @@ check(select["selectAll"] == {'rows': ['demo', 'docs', 'relay', 'solo'], 'header
 check(select["range"] == ['demo', 'docs', 'relay'] and select["picked"] == ['demo', 'relay', 'solo'], f"select-range: {select['range']}, then {select['picked']}")
 oid = '01900000-0000-7000-8000-00000000b003'
 check(select["ticks"] == {'example': 'mixed', 'research': 'false', 'work': 'mixed'}
-      and [body(call) for call in select["tagged"]] == [{'server': IDS['sid'], 'profiles': [IDS['pid'], IDS['rid']]},
-                                                       {'server': IDS['lid'], 'profiles': [IDS['wid'], IDS['rid']]},
-                                                       {'server': oid, 'profiles': [IDS['rid']]}],
+      and select["tagged"] == [link(s, IDS['rid']) for s in (IDS['sid'], IDS['lid'], oid)],
       f"bar-profiles: offered {select['ticks']}, sent {select['tagged']}")
 check(select["signOutOff"], "bar-sign-out-off: Sign out stayed on in the bar during its own undo window")
 check(select["steady"], "bar-steady: the bar's buttons moved when Sign out turned off")

@@ -178,6 +178,8 @@ export const api = {
   setServer: (server: string | undefined, spec: ServerSpec) => call('set_server', { ...(server ? { server } : {}), ...spec }),
   duplicateServer: (server: string) => call('duplicate_server', { server }),
   removeServer: (server: string, hiding = false) => call('remove_server', { server }, hiding),
+  /** Puts the server in the profile, or with `unlink` takes it out; its other profiles stay. */
+  link: (server: string, profile: string, unlink = false) => call('link', { server, profile, ...(unlink ? { unlink } : {}) }),
   /** Adds a profile named `spec.name`, or with `profile` changes that one. */
   setProfile: (profile: string | undefined, spec: ProfileSpec) => call('set_profile', { ...(profile ? { profile } : {}), ...spec }),
   removeProfile: (profile: string, hiding = false) => call('remove_profile', { profile }, hiding),

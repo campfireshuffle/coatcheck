@@ -48,7 +48,7 @@ import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
 import { copyMCP, copyText, CopyButton, Locked, shownOf, StatusCell, useFocusAfterLeaving, useShown } from '@/shared'
-import { defer, duplicate, isSigningOut, named, setProfiles, usePending } from '@/store'
+import { defer, duplicate, isSigningOut, link, named, usePending } from '@/store'
 
 /**
  * Within one list, rows glide to a new place and fade in, with App's MotionConfig transition. A leaving
@@ -237,12 +237,7 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
   const signedIn = servers.filter((s) => shownOf(s) === 'signedIn' && !isSigningOut(pending, s.id))
   const label = named(servers)
   const locked = use(Locked)
-  const toggle = (p: Profile, on: boolean) =>
-    setProfiles(
-      servers,
-      (ids) => (on ? [...new Set([...ids, p.id])] : ids.filter((id) => id !== p.id)),
-      on ? `Added ${label} to ${p.name}` : `Took ${label} out of ${p.name}`,
-    )
+  const toggle = (p: Profile, on: boolean) => link(servers, p, on, on ? `Added ${label} to ${p.name}` : `Took ${label} out of ${p.name}`)
   // The bar leaves with the selection; focus moves to Select all instead of the page.
   const done = () => {
     clear()
@@ -357,12 +352,7 @@ function RowActions({ server }: { server: Server }) {
   const locked = use(Locked)
   const shown = useShown(server)
   const focus = useFocusAfterLeaving('[aria-label^="Actions for "]', '[data-select-all]')
-  const toggle = (p: Profile, on: boolean) =>
-    setProfiles(
-      [server],
-      (profiles) => (on ? [...new Set([...profiles, p.id])] : profiles.filter((id) => id !== p.id)),
-      on ? `Added ${server.name} to ${p.name}` : `Took ${server.name} out of ${p.name}`,
-    )
+  const toggle = (p: Profile, on: boolean) => link([server], p, on, on ? `Added ${server.name} to ${p.name}` : `Took ${server.name} out of ${p.name}`)
   return (
     <div className="flex items-center justify-end">
       <span className="hidden sm:contents">

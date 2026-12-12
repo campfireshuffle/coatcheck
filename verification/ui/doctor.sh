@@ -101,8 +101,8 @@ elif case == 'tag-optimistic':
     # The sidebar waits for the daemon before it counts the tag.
     mutate('store.ts', '      optimistic((status) => ({', '      ;((status: Status) => ({')
 elif case == 'tag-quick':
-    # Each tick starts from the profiles the row was drawn with, so a second quick tick drops the first.
-    mutate('store.ts', 'edit(shown?.find((s) => s.id === server.id)?.profiles ?? server.profiles)', 'edit(server.profiles ?? shown?.find((s) => s.id === server.id)?.profiles)')
+    # Each tick sends the whole list of profiles the row was drawn with, so a second quick tick drops the first.
+    mutate('store.ts', 'await api.link(server.id, profile.id, !on)', 'await api.setServer(server.id, { profiles: edit(server.profiles) })')
 elif case == 'tag-hold':
     # The status poll runs while a tag is saving and shows the daemon's profiles without it.
     mutate('App.tsx', 'enabled: !changing', 'enabled: changing || !changing')

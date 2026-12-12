@@ -5,7 +5,7 @@
   // When the daemon answers: after that the status may show anything the mock says.
   let answered = Infinity
   window.__mcp.toolDelay = (name) => {
-    if (name !== 'set_server') return 0
+    if (name !== 'link') return 0
     answered = performance.now() + 7000
     return 7000
   }
