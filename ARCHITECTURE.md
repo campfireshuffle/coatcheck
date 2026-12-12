@@ -399,10 +399,11 @@ flowchart LR
   child's stdin and gives it 1 second to exit, then sends the process group
   SIGTERM and gives it another second, then SIGKILL, so what `npx` or `sh`
   started stops too.
-- **Exit.** When a child exits, the host kills its process group at once,
-  then reads what the child wrote to the end, so no message is lost. If
-  something outside the group still holds stdout, reading goes on while
-  data comes and stops after 1 second with nothing to read. Messages have no size cap, as over HTTP. A child
+- **Exit.** When a child exits, the host kills its process group at once
+  and counts the bytes left in the stdout pipe. A child can't exit while it
+  writes, so those bytes end what it wrote. The harness gets all of them, as
+  slowly as it reads, and then stdout ends, even if something outside the
+  group still holds it and writes. Messages have no size cap, as over HTTP. A child
   that exits ends its session: each call it left gets a
   JSON-RPC error with the exit status and last stderr line, and then the
   session is gone, so the next request gets 404 and the harness starts a new
