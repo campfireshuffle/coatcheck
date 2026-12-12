@@ -62,6 +62,7 @@ mutants = [
     ("child-waits", host, "s.child.conn.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})", "_ = refusal", "TestChildRequestWithoutStream"),
     ("rename-restarts", host, "ok && spec.same(p.spec) {", "ok && spec.same(p.spec) && spec.Name == p.spec.Name {", "TestRenameKeepsSessions"),
     ("change-keeps", host, "return s.Command == o.Command && maps.Equal(s.Env, o.Env) && s.Cwd == o.Cwd", "return s.Command == o.Command && maps.Equal(s.Env, s.Env)", "TestStopsKillTheGroup"),
+    ("clean-exit-as-status", host, "\tcase byItself && c.cmd.ProcessState.Success():", "\tcase false:", "TestCheck"),
     ("operator-dropped", host, "case parser.Position >= 0:", "case false:", "TestWords"),
     ("variable-run", host, "ok && ValidEnvName(name) {", "ok && false {", "TestCheck"),
     ("tilde-literal", host, 'strings.CutPrefix(words[0], "~/"); ok {', 'strings.CutPrefix(words[0], "~/"); ok && false {', "TestTildeProgram"),
