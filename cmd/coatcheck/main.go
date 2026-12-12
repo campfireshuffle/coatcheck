@@ -738,10 +738,11 @@ func restartNote(st server.Status) string {
 
 type uiCmd struct{}
 
-func (uiCmd) Run() error {
-	address, err := listen()
-	if err != nil {
+// Run opens the page of this state's daemon, at the address its status gives.
+func (uiCmd) Run(d *admin) error {
+	var st server.Status
+	if err := d.call("status", server.StatusInput{}, &st); err != nil {
 		return err
 	}
-	return exec.Command("open", "http://"+address+"/").Run()
+	return exec.Command("open", strings.TrimSuffix(st.Admin, "v1/admin/mcp")).Run()
 }

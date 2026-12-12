@@ -694,6 +694,9 @@ func TestDaemonOfAnotherState(t *testing.T) {
 	if _, err := runCLI(t, "profile", "add", "--name", "work"); err == nil || err.Error() != want {
 		t.Errorf("profile add = %v, want %q", err, want)
 	}
+	if _, err := runCLI(t, "ui"); err == nil || err.Error() != want {
+		t.Errorf("ui = %v, want %q", err, want)
+	}
 	if after := must(os.ReadFile(otherPath)); string(after) != string(before) {
 		t.Errorf("other config changed:\n%s", after)
 	}
