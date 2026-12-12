@@ -721,7 +721,7 @@ func (c settingsCmd) Run(d *admin) error {
 	if err := d.call("status", server.StatusInput{}, &st); err != nil {
 		return err
 	}
-	fmt.Printf("listen %s\n", cmp.Or(st.Restart, st.Listen))
+	fmt.Printf("listen %s\n", st.Listen)
 	if note := restartNote(st); note != "" {
 		fmt.Fprintln(os.Stderr, note)
 	}

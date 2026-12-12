@@ -836,10 +836,12 @@ func TestSettings(t *testing.T) {
 	if out := mustCLI(t, "settings"); out != "listen "+config.DefaultListen+"\n" || slices.Contains(tools, "set_settings") {
 		t.Errorf("settings = %q, calling %v", out, tools)
 	}
-	if out := mustCLI(t, "settings", "--listen", "0.0.0.0:7777"); out != "listen 0.0.0.0:7777\nlisten 0.0.0.0:7777: restart to apply\n" {
+	// The address in use, then the saved one.
+	pending := "listen " + config.DefaultListen + "\nlisten 0.0.0.0:7777: restart to apply\n"
+	if out := mustCLI(t, "settings", "--listen", "0.0.0.0:7777"); out != pending {
 		t.Errorf("settings --listen = %q", out)
 	}
-	if out := mustCLI(t, "settings"); out != "listen 0.0.0.0:7777\nlisten 0.0.0.0:7777: restart to apply\n" {
+	if out := mustCLI(t, "settings"); out != pending {
 		t.Errorf("settings after --listen = %q", out)
 	}
 	if cfg, err := config.Load(path); err != nil || cfg.Listen != "0.0.0.0:7777" {
