@@ -885,3 +885,12 @@ func TestStatusShowsChecking(t *testing.T) {
 		t.Fatalf("status:\n%s", out)
 	}
 }
+
+// The export help says what the README says: only a foreign key with a
+// CoatCheck server's name is an error.
+func TestExportHelp(t *testing.T) {
+	out, _ := runCLI(t, "export", "--help")
+	if !strings.Contains(strings.Join(strings.Fields(out), " "), "Other keys stay; one with a CoatCheck server's name is an error.") {
+		t.Errorf("export --help:\n%s", out)
+	}
+}

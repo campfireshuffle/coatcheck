@@ -25,7 +25,7 @@ import (
 
 type exportCmd struct {
 	server.ExportInput `embed:""`
-	Path               string `type:"path" help:"Merge into the mcpServers in this file. A key there that isn't CoatCheck's is an error."`
+	Path               string `type:"path" help:"Merge into the mcpServers in this file. Other keys stay; one with a CoatCheck server's name is an error."`
 	DryRun             bool   `help:"Show the change to the file without writing it."`
 }
 
