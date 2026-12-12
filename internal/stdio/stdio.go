@@ -494,28 +494,31 @@ func (h *Host) fromChild(s *session) {
 
 // end stops the session's child and its process group, once. lost is why
 // the connection to the child broke, or nil when CoatCheck ended the
-// session. A lost child counts toward the backoff, and the calls it left get
-// an error before the session closes, so the harness sees why and then a 404.
+// session. A lost child counts toward the backoff. The calls left get an
+// error before the session closes, so the harness sees why and then a 404.
 func (h *Host) end(s *session, lost error) {
 	s.end.Do(func() {
 		h.mu.Lock()
 		if s.program.sessions[s.id] == s {
 			delete(s.program.sessions, s.id)
 		}
+		name := s.program.spec.Name
 		h.mu.Unlock()
 		s.idle.Stop()
 		byItself := s.child.stop()
 		last := s.child.lastLine()
+		why := name + " stopped"
 		if lost != nil {
-			why := reason(s.child.cmd, byItself, lost, last)
-			name := h.exited(s, why)
-			s.mu.Lock()
-			for id := range s.calls {
-				failure := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: name + " exited: " + why}
-				s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})
-			}
-			s.mu.Unlock()
+			cause := reason(s.child.cmd, byItself, lost, last)
+			h.exited(s, cause)
+			why = name + " exited: " + cause
 		}
+		s.mu.Lock()
+		for id := range s.calls {
+			failure := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: why}
+			s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})
+		}
+		s.mu.Unlock()
 		s.up.Close()
 	})
 }
@@ -533,8 +536,8 @@ func reason(cmd *exec.Cmd, byItself bool, lost error, last string) string {
 	return why
 }
 
-// exited records why s's child ended and returns its server's name.
-func (h *Host) exited(s *session, why string) string {
+// exited records why s's child ended.
+func (h *Host) exited(s *session, why string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s.mu.Lock()
@@ -547,7 +550,6 @@ func (h *Host) exited(s *session, why string) string {
 	} else {
 		p.failures, p.backoff = 0, 0
 	}
-	return p.spec.Name
 }
 
 // failed records a child that could not start.

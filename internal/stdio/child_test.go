@@ -72,6 +72,11 @@ func serve() {
 		_, err := req.Session.ListRoots(ctx, nil)
 		return &mcp.CallToolResult{StructuredContent: map[string]string{"error": err.Error()}}, nil
 	})
+	// hang opens the FIFO, so the caller knows the call arrived, and never answers.
+	raw("hang", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
+		select {}
+	})
 	raw("crash", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fmt.Fprintln(os.Stderr, "dying")
 		os.Exit(3)

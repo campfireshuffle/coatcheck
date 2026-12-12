@@ -23,6 +23,7 @@ mutants = [
     ("group-survives", host, "\tsyscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)\n", "", "TestStopsKillTheGroup"),
     ("exit-via-pipe", host, "\t\tcmd.Wait()\n", "\t\tcmd.Process.Wait()\n", "TestExitWithHeldOutput"),
     ("line-capped", host, "MaxLineLength: -1", "MaxLineLength: 0", "TestLargeMessage"),
+    ("stop-skips-calls", host, "\t\twhy := name + \" stopped\"\n", "\t\twhy := name + \" stopped\"\n\t\tif lost == nil {\n\t\t\ts.calls = nil\n\t\t}\n", "TestStopFailsCalls"),
     ("calls-hang", host, "s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})", "_, _ = id, failure", "TestCrashEndsTheSession"),
     ("session-outlives-child", host, "if s.program.sessions[s.id] == s {", "if false {", "TestCrashEndsTheSession"),
     ("sessionless-accepted", host, " || !initialize(msg)", " || !initialize(msg) && false", "TestClientFallsBackToInitialize"),

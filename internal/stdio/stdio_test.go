@@ -353,6 +353,30 @@ func TestStopsKillTheGroup(t *testing.T) {
 	}
 }
 
+// A call in flight when CoatCheck stops its session gets an error.
+func TestStopFailsCalls(t *testing.T) {
+	spec, fifo := fifoSpec(t)
+	c := newHarness(t, spec)
+	session := c.initialize()
+	answered := make(chan map[string]any)
+	go func() { answered <- c.call(session, tool(2, "hang", "{}")) }()
+	f, err := os.Open(fifo) // the call has reached the child
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	c.host.Configure(nil)
+	select {
+	case got := <-answered:
+		failure, _ := got["error"].(map[string]any)
+		if msg, _ := failure["message"].(string); msg != "child stopped" {
+			t.Fatalf("hang answered %v", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call hangs after its session stopped")
+	}
+}
+
 // Requests keep a session alive past the idle timeout; without them it ends.
 func TestRequestsResetIdle(t *testing.T) {
 	spec, fifo := fifoSpec(t)
