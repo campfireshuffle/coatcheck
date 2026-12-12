@@ -126,9 +126,9 @@ func TestExportEmpty(t *testing.T) {
 func TestExportUpsert(t *testing.T) {
 	cfg := exportConfig(t)
 	stale := strings.Replace(cfg.Endpoint(cfg.Server("alpha")), "alpha-", "gone-", 1)
-	// The same address with one more digit on the port is another server.
+	// The same address with one more digit on the port is another daemon.
 	u, _ := url.Parse(cfg.Endpoint(cfg.Server("alpha")))
-	boundary := strings.Replace(u.String(), ":"+u.Port()+"/", ":"+u.Port()+"0/", 1)
+	boundary := "http://" + u.Host + "0/v1/mcp/other-0123456789ab"
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	other := `{"command": "npx", "args": ["-y", "pkg"], "env": {"N": 1.50, "U": "\u00e9 & <x>"}}`
 	writeJSON(t, file, `{
@@ -509,5 +509,32 @@ func TestExportNaturalOrder(t *testing.T) {
 	out := mustCLI(t, "export")
 	if a, b, c := strings.Index(out, `"svc-1"`), strings.Index(out, `"svc-2"`), strings.Index(out, `"svc-10"`); a > b || b > c {
 		t.Errorf("order:\n%s", out)
+	}
+}
+
+// Entries written before the listen address changed are still CoatCheck's,
+// and move to the new address. Another daemon's entries stay as written.
+func TestExportAfterListenChanges(t *testing.T) {
+	cfg := exportConfig(t)
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	moved := func(name, address string) string {
+		return strings.Replace(cfg.Endpoint(cfg.Server(name)), config.DefaultListen, address, 1)
+	}
+	writeJSON(t, file, `{"mcpServers": {
+		"linear": {"type": "http", "url": "`+moved("linear", "127.0.0.1:7000")+`"},
+		"other": {"type": "http", "url": "http://127.0.0.1:7000/v1/mcp/other-0123456789ab"}
+	}}`, 0o600)
+	if out, err := runExport(t, "--path", file, "--profile", "work"); err != nil || out != "updated linear\n" {
+		t.Fatalf("export = %v %q", err, out)
+	}
+	servers, _ := parsed(t, file)
+	if !sameJSON(servers["linear"], json.RawMessage(entry(cfg, "linear"))) || servers["other"] == nil {
+		t.Errorf("servers: %v", servers)
+	}
+
+	// The same server on another host is not this daemon's.
+	writeJSON(t, file, `{"mcpServers": {"linear": {"type": "http", "url": "`+moved("linear", "192.0.2.1:7777")+`"}}}`, 0o600)
+	if _, err := runExport(t, "--path", file, "--profile", "work"); err == nil || !strings.Contains(err.Error(), "isn't CoatCheck's") {
+		t.Errorf("another host: %v", err)
 	}
 }

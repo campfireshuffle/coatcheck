@@ -127,7 +127,7 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 	bySuffix := map[string]string{}
 	for _, s := range servers {
 		want[s.name] = s.value
-		segment, _ := endpoint(s.value, "")
+		segment, _, _ := endpoint(s.value, "")
 		bySuffix[config.Suffix(segment)] = s.name
 	}
 	present := map[string]bool{}
@@ -138,8 +138,11 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 	var changes []change
 	served := map[string]bool{}
 	for _, m := range existing {
-		segment, owned := endpoint(m.value, address)
+		segment, onHost, onPort := endpoint(m.value, address)
 		name, routed := bySuffix[config.Suffix(segment)]
+		// An entry for an exported server on another port was written before
+		// the listen address changed.
+		owned := onPort || onHost && routed
 		// The key CoatCheck wrote is the name in the endpoint it wrote.
 		ours := owned && segment == m.name+"-"+config.Suffix(segment)
 		value, exported := want[m.name]
@@ -229,27 +232,28 @@ func setRaw(doc []byte, path string, value []byte) ([]byte, error) {
 }
 
 // endpoint returns the path segment of an entry's url that names a server,
-// and whether the url is an endpoint of the daemon at address. The daemon
-// binds the address its config names, so localhost there is the loopback IP
-// here: any loopback host on the daemon's port is its own.
-func endpoint(value json.RawMessage, address string) (segment string, owned bool) {
+// and whether the url is on the host and the port of the daemon at address.
+// The daemon binds the address its config names, so localhost there is the
+// loopback IP here: any loopback host is the daemon's host.
+func endpoint(value json.RawMessage, address string) (segment string, onHost, onPort bool) {
 	var entry struct {
 		URL string `json:"url"`
 	}
 	if json.Unmarshal(value, &entry) != nil {
-		return "", false
+		return "", false, false
 	}
 	u, err := url.Parse(entry.URL)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	rest, found := strings.CutPrefix(u.Path, "/v1/mcp/")
 	if u.Scheme != "http" || !found {
-		return "", false
+		return "", false, false
 	}
 	segment, _, _ = strings.Cut(rest, "/")
 	host, port, err := net.SplitHostPort(address)
-	return segment, err == nil && u.Port() == port && (strings.EqualFold(u.Hostname(), host) || loopback(u.Hostname()) && loopback(host))
+	onHost = err == nil && (strings.EqualFold(u.Hostname(), host) || loopback(u.Hostname()) && loopback(host))
+	return segment, onHost, onHost && u.Port() == port
 }
 
 func loopback(host string) bool {
