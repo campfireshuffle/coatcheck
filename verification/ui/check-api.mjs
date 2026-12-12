@@ -98,9 +98,10 @@ await check('stdio-invalid', 'a command, variable names and a folder path', () =
   assert.deepEqual(plan({ address: '' }), { kind: 'invalid', field: 'address', message: 'Enter a command.' })
   assert.deepEqual(plan({ env: [['1X', 'v']] }), { kind: 'invalid', field: 'env', message: "1X isn't a variable name." })
   assert.deepEqual(plan({ env: [['', 'v']] }), { kind: 'invalid', field: 'env', message: 'Enter a variable name.' })
+  assert.deepEqual(plan({ env: [['TZ', 'UTC'], ['TZ', 'GMT']] }), { kind: 'invalid', field: 'env', message: 'TZ is set twice.' })
   assert.deepEqual(plan({ cwd: 'work' }), { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' })
-  assert.deepEqual(serverProblem('server q: env: "X-Y" is not a variable name'), { field: 'env', message: 'env: "X-Y" is not a variable name' })
-  assert.deepEqual(serverProblem('server q: command: unterminated quoted string'), { field: 'address', message: 'command: unterminated quoted string' })
+  assert.deepEqual(serverProblem('server q: env: "X-Y" is not a variable name'), { field: 'env', message: '"X-Y" is not a variable name' })
+  assert.deepEqual(serverProblem('server q: command: unterminated quoted string'), { field: 'address', message: 'unterminated quoted string' })
 })
 await check('stdio', 'status keeps the command, variables and folder', () => {
   const [s] = parseStatus({ servers: [{ id: 's', name: 'm', transport: 'stdio', command: 'npx -y pkg', env: { A: '1' }, cwd: '~/w', profiles: [] }], profiles: [] }).servers

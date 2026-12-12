@@ -357,15 +357,23 @@ for mode in normal reduced; do
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-delete.js" > "$scratch/delete.json"
     ab eval 'JSON.stringify(Boolean(document.querySelector("[data-config-error]")))' > "$scratch/unlocked.json"
-    # stdio servers: their rows, then Add server and Edit on stdio; the Add dialog stays open for its rules.
+    # stdio servers: their rows, then Add server and Edit on stdio; the Add dialog stays open for its rules,
+    # then for how it fits a laptop and a phone.
     ab network unroute "$url/fixture/status" >/dev/null
     ab network route "$url/fixture/status" --body "$stdio" >/dev/null
+    ab set viewport 1280 800 >/dev/null
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-stdio.js" > "$scratch/stdio.json"
     ab eval "(async () => { $settle })()" >/dev/null
     ab a11y --json --selector '[role=dialog]' > "$scratch/stdio-axe.json"
     if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/stdio.png" >/dev/null; fi
+    for size in '1280 800' '390 844'; do
+      ab set viewport $size >/dev/null
+      ab eval --stdin < "$checks/check-stdio-fit.js" > "$scratch/stdio-fit-${size%% *}.json"
+      if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/stdio-fit-${size%% *}.png" >/dev/null; fi
+    done
+    ab set viewport 1100 850 >/dev/null
     # A config file that does not load: its reason shows and no control offers a change.
     ab network unroute "$url/fixture/status" >/dev/null
     ab network route "$url/fixture/status" --body "$locked" >/dev/null

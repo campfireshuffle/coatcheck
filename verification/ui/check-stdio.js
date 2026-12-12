@@ -71,10 +71,10 @@
   await openAdd()
   const types = [...dialog().querySelectorAll('[role="radio"]')].map(el => el.textContent.trim())
   const label = dialog().querySelector('label[for="address"]')?.textContent ?? null
-  type(dialog().querySelector('#name'), 'time')
+  type(dialog()?.querySelector('#name'), 'time')
   await submit()
   const noCommand = errors()
-  type(dialog().querySelector('#address'), 'uvx mcp-server-time')
+  type(dialog()?.querySelector('#address'), 'uvx mcp-server-time')
   button('Add variable')?.click()
   await until(() => envRows().length === 1)
   const newRowFocus = document.activeElement?.getAttribute('aria-label') ?? null
@@ -83,21 +83,33 @@
   await submit()
   const badName = errors()
   type(envRows()[0]?.[0], 'TZ')
-  type(dialog().querySelector('#cwd'), 'work')
+  button('Add variable')?.click()
+  await until(() => envRows().length === 2)
+  type(envRows()[1]?.[0], 'TZ')
+  type(envRows()[1]?.[1], 'GMT')
+  await submit()
+  const twice = errors()
+  const twiceSent = [...sent]
+  dialog()?.querySelectorAll('[aria-label="Remove TZ"]')[1]?.click()
+  await until(() => envRows().length === 1)
+  type(dialog()?.querySelector('#cwd'), 'work')
   await submit()
   const badCwd = errors()
-  type(dialog().querySelector('#cwd'), '~/work')
+  type(dialog()?.querySelector('#cwd'), '~/work')
   await submit()
   const added = body(sent.find(call => call.startsWith('set_server ')))
   await closed()
 
   // 3. The daemon's reason about a variable shows under the variables.
   await openAdd()
-  type(dialog().querySelector('#name'), 'q')
-  type(dialog().querySelector('#address'), 'x')
+  type(dialog()?.querySelector('#name'), 'q')
+  type(dialog()?.querySelector('#address'), 'x')
   window.__mcp.fail = 'server q: env: "X-Y" is not a variable name'
   await submit()
   const refused = errors()
+  window.__mcp.fail = "server q: command: unquoted |: run it with sh -c '…'"
+  await submit()
+  const refusedCommand = errors()
   window.__mcp.fail = null
   dialog()?.querySelector('[data-slot="dialog-close"]')?.click()
   await closed()
@@ -130,8 +142,8 @@
 
   // 6. Left open: stdio with one variable.
   await openAdd()
-  type(dialog().querySelector('#name'), 'memory-2')
-  type(dialog().querySelector('#address'), 'npx -y @modelcontextprotocol/server-memory')
+  type(dialog()?.querySelector('#name'), 'memory-2')
+  type(dialog()?.querySelector('#address'), 'npx -y @modelcontextprotocol/server-memory')
   button('Add variable')?.click()
   await until(() => envRows().length === 1)
   type(envRows()[0]?.[0], 'MEMORY_FILE_PATH')
@@ -144,5 +156,5 @@
   }))
   const overflow = dialog().scrollWidth - dialog().clientWidth
 
-  return JSON.stringify({rows, types, label, noCommand, newRowFocus, badName, badCwd, added, refused, opened, edited, duplicated, sizes, overflow})
+  return JSON.stringify({rows, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, duplicated, sizes, overflow})
 })()

@@ -23,7 +23,8 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
-    stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus fixed; do
+    stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice stdio-prefix \
+    stdio-name stdio-footer fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -359,6 +360,18 @@ elif case == 'stdio-type':
 elif case == 'stdio-focus':
     # A new variable row leaves focus on Add variable.
     mutate('ServerDialog.tsx', "setAdded(key)", "setAdded(-1)")
+elif case == 'stdio-twice':
+    # Two rows with one name save, the last one winning.
+    mutate('api.ts', "if (twice) return", "if (twice && false) return")
+elif case == 'stdio-prefix':
+    # A refusal keeps the field name its label already says.
+    mutate('api.ts', "message: reason.replace(/^(command|env): /, '')", "message: reason")
+elif case == 'stdio-name':
+    # Name and value split the row evenly.
+    mutate('ServerDialog.tsx', 'className="flex-3"', 'className="flex-2"')
+elif case == 'stdio-footer':
+    # The whole dialog scrolls and takes Cancel and Add with it.
+    mutate('ServerDialog.tsx', '"flex max-h-[calc(100dvh-2rem)] flex-col"', '"max-h-[calc(100dvh-2rem)] overflow-y-auto"')
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -488,7 +501,9 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-source ]] || property=source
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type ]] || property=stdio-rows
-    [[ $case_name != stdio-focus ]] || property=stdio-invalid
+    [[ $case_name != stdio-focus && $case_name != stdio-twice && $case_name != stdio-prefix ]] || property=stdio-invalid
+    [[ $case_name != stdio-name ]] || property=stdio-name
+    [[ $case_name != stdio-footer ]] || property=stdio-footer
     case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
     esac

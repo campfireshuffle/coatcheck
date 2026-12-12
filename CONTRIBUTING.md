@@ -33,7 +33,7 @@ another check using the same ports.
 | Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 140 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
-| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 109 variants |
+| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 127 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 8 variants |
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
@@ -235,8 +235,10 @@ in the emoji search on a fresh page, the first Status sort, a dimmed dragged row
 Settings, a config file that does not load (its reason in a banner, every change to the
 config off while Copy and sign-in stay), stdio servers (their command as the
 subtitle, the ready and trouble states, the form's errors for the command,
-a variable name and the folder, what Add and Edit send, Duplicate, and axe on
-the open form), and fuzzed profile icon labels that must stay inside their tile
+a variable name, a repeated one and the folder, refusals without their field's name,
+what Add and Edit send, Duplicate, axe on the open form, and at 1280 and 390
+pixels a long variable name that shows and twelve variables that scroll under
+Cancel and Add), and fuzzed profile icon labels that must stay inside their tile
 (`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
 official client, against an admin MCP in memory. The daemon has no servers, so the run never touches the
 Keychain.
@@ -254,7 +256,7 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 108 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 126 broken
 variants from `git archive HEAD` and requires each to fail on its own property,
 while the product passes. It runs five at a time on ports 17991–17995 (about twenty minutes).
 `UI_DOCTOR_CASES="stdio-edit fixed"` runs only the cases named.

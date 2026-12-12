@@ -281,7 +281,9 @@ none = {'address': None, 'env': None, 'cwd': None}
 check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["badName"] == {**none, 'env': "1X isn't a variable name."}
       and stdio["badCwd"] == {**none, 'cwd': 'Enter a path starting with / or ~.'} and stdio["newRowFocus"] == 'Variable name',
       f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
-check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'}, f"stdio-invalid: a refused variable shows {stdio['refused']}")
+check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
+check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
+      f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
 check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env': {'TZ': 'UTC'}, 'cwd': '~/work', 'profiles': []},
       f"stdio-add: sent {stdio['added']}")
 check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextprotocol/server-memory', 'env': ['DEBUG=1', 'TOKEN=x'], 'cwd': '~/work'}
@@ -291,6 +293,11 @@ check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextproto
 check(stdio["duplicated"] == ['duplicate_server {"server":"01900000-0000-7000-8000-00000000c001"}'], f"stdio-duplicate: sent {stdio['duplicated']}")
 small = {name: size for name, size in stdio["sizes"].items() if size < 40}
 check(len(stdio["sizes"]) >= 8 and not small and stdio["overflow"] <= 0, f"stdio-hit: {small or stdio['sizes']}, overflow {stdio['overflow']}")
+for width, least in ((1280, 1), (390, .75)):
+    fit = json.loads(json.loads((scratch / f"stdio-fit-{width}.json").read_text()))
+    check(fit["nameShown"][0] == 'MEMORY_FILE_PATH' and fit["nameShown"][1] >= least, f"stdio-name at {width}: {fit['nameShown']} shows")
+    check(fit["dialog"] and fit["scrolls"] and fit["footer"] == ['Cancel shows', 'Add shows'],
+          f"stdio-footer at {width}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
 rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
 check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}")
