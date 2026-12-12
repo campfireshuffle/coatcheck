@@ -108,8 +108,9 @@ A server can run a command that speaks MCP over stdio, the way harness
 configs do:
 
 ```sh
-coatcheck server add --name github --command "npx -y @modelcontextprotocol/server-github" \
-  --env GITHUB_PERSONAL_ACCESS_TOKEN=… --cwd ~/code
+coatcheck server add --name github \
+  --command "op run -- npx -y @modelcontextprotocol/server-github" \
+  --env GITHUB_PERSONAL_ACCESS_TOKEN=op://Private/GitHub/token --cwd ~/code
 ```
 
 Harnesses reach it at its endpoint like any other server, and `export` lists
@@ -137,7 +138,8 @@ its exit status and last stderr line, and new sessions wait, from 1 second up
 to 5 minutes, until one starts.
 
 Values in `env` are stored in the config as written. Keep secrets out of it:
-run the server through a wrapper such as `op run -- npx …`.
+store a reference there and run the server through a wrapper that resolves
+it, as `op run --` does above.
 
 ## Config and state
 
