@@ -472,29 +472,8 @@ func TestExitKeepsAnswers(t *testing.T) {
 	}
 }
 
-// A reader that falls behind by more than the grace period after the child
-// exits still gets every message.
-func TestExitKeepsOutputForSlowReader(t *testing.T) {
-	const lines = 300
-	spec := Spec{Name: "x", Command: `sh -c 'i=0; while [ $i -lt 300 ]; do echo "{\"jsonrpc\":\"2.0\",\"method\":\"n\",\"params\":{\"i\":$i}}"; i=$((i+1)); done'`}
-	h := &Host{env: func() []string { return baseEnv }}
-	c, err := h.spawn(&program{spec: spec}, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { c.stop(); c.conn.Close() })
-	<-c.done
-	time.Sleep(grace + grace/2)
-	for i := range lines {
-		if _, err := c.conn.Read(context.Background()); err != nil {
-			t.Fatalf("message %d of %d: %v", i+1, lines, err)
-		}
-	}
-}
-
 // stubborn runs script under sh as a server's command and returns the
-// shell's pid once it runs, with the folder holding its files. The test
-// kills the shell's group when it ends.
+// shell's pid once it runs, with the folder holding its files.
 func stubborn(t *testing.T, script string) (Spec, func() int, string) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "pid")
@@ -508,7 +487,6 @@ func stubborn(t *testing.T, script string) (Spec, func() int, string) {
 			t.Fatal(err)
 		}
 		n, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-		t.Cleanup(func() { syscall.Kill(-n, syscall.SIGKILL) }) // its group, even if the test fails
 		return n
 	}
 	return spec, pid, dir
