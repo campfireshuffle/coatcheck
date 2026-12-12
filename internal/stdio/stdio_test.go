@@ -690,6 +690,22 @@ func TestStopsChecks(t *testing.T) {
 	}
 }
 
+// A check ends its child as a session does: stdin first, so what the child
+// writes as it exits still has a reader.
+func TestCheckLetsTheChildFinish(t *testing.T) {
+	spec := childSpec("farewell", nil)
+	spec.Cwd = t.TempDir()
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	<-h.Checked(serverID)
+	if got, _ := os.ReadFile(filepath.Join(spec.Cwd, "farewell")); string(got) != "wrote" {
+		t.Fatalf("the child's last write: %q", got)
+	}
+	if got := h.State(serverID).Trouble; got != "" {
+		t.Fatalf("trouble %q", got)
+	}
+}
+
 // A message over the go-sdk's default line limit passes, as over HTTP.
 func TestLargeMessage(t *testing.T) {
 	c := newHarness(t, childSpec("serve", nil))

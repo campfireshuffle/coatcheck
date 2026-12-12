@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +23,8 @@ import (
 // TEST_CHILD is set: "serve" for a go-sdk server, "exit" for one that dies
 // at once, "answer" for one that answers ANSWERS calls together and exits,
 // "chatter" for one that writes a notification every few milliseconds,
+// "farewell" for one that answers initialize and, once its stdin ends,
+// writes one more message and notes in its folder whether that worked,
 // "lines" for one that starts a chatter outside its group, writes 300
 // notifications, prints the chatter's pid on stderr and exits, "detach" for
 // one that starts a sleep in a session of its own, holding the FIFO, writes
@@ -53,6 +56,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	case "answer":
 		answer()
+		os.Exit(0)
+	case "farewell":
+		farewell()
 		os.Exit(0)
 	case "chatter":
 		for {
@@ -203,4 +209,28 @@ func answer() {
 		fmt.Fprintf(&out, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"done"}]}}`+"\n", id)
 	}
 	os.Stdout.WriteString(out.String())
+}
+
+// farewell answers initialize, then, once stdin ends, writes a message and
+// records in the file farewell whether it could.
+func farewell() {
+	signal.Ignore(syscall.SIGPIPE)
+	decoder := json.NewDecoder(os.Stdin)
+	for {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if decoder.Decode(&msg) != nil {
+			break
+		}
+		if msg.Method == "initialize" {
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"child","version":"1"}}}`+"\n", msg.ID)
+		}
+	}
+	result := "wrote"
+	if _, err := fmt.Println(`{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"bye"}}`); err != nil {
+		result = err.Error()
+	}
+	os.WriteFile("farewell", []byte(result), 0o600)
 }

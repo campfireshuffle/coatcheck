@@ -777,10 +777,11 @@ func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck"}, nil)
 	session, err := client.Connect(ctx, connected{c.conn}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	// As a session ends: the child gets to exit while its stdout is read.
+	byItself := c.stop()
 	if err == nil {
 		session.Close()
 	}
-	byItself := c.stop()
 	c.conn.Close()
 	switch {
 	case err == nil:
