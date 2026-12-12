@@ -365,7 +365,7 @@ flowchart LR
   H[Harness] -->|"POST initialize, no session"| N[start child]
   N --> T["StreamableServerTransport (session id from crypto/rand.Text)"]
   H -->|"Mcp-Session-Id"| T
-  T <-->|pump| C[CommandTransport]
+  T <-->|pump| C[IOTransport]
   C <-->|"stdin / stdout"| P[child process group]
   P -->|stderr lines| L["daemon log as [name] …, last 20 in status"]
 ```
@@ -395,19 +395,24 @@ flowchart LR
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the
-  session. `CommandTransport.Close` closes stdin, waits, then sends SIGTERM
-  and SIGKILL; then the whole process group gets SIGKILL, so what `npx` or
-  `sh` started stops too.
-- **Exit.** A child that exits ends its session: each call it left gets a
+  session. Its calls in flight get a JSON-RPC error. The host closes the
+  child's stdin and gives it 1 second to exit; then the whole process group
+  gets SIGKILL, so what `npx` or `sh` started stops too.
+- **Exit.** The host starts and waits for each child itself, and waiting
+  closes the child's stdout, so an exit is seen even while a grandchild
+  still holds the pipe. Messages have no size cap, as over HTTP. A child
+  that exits ends its session: each call it left gets a
   JSON-RPC error with the exit status and last stderr line, and then the
   session is gone, so the next request gets 404 and the harness starts a new
   one. A child is never restarted inside a session.
 - **Backoff.** A child that exits within 10 seconds of starting is a
-  failure, even if it answered `initialize`; one that lived longer resets
-  the count. After
+  failure, even if it answered `initialize`. A child still alive 10 seconds
+  after it started resets the count at that moment, answered or not, and
+  `status` stops showing "keeps exiting". After
   3 in a row, new sessions get 503 "<name> keeps exiting: <reason>" for 1
   second, doubling to 5 minutes, and `status` shows the reason.
-- **Check.** Adding a server or changing what it runs starts it once and
+- **Check.** Starting the daemon, adding a server or changing what it runs
+  starts it once and
   initializes it with a go-sdk client, within 10 seconds. `set_server` waits
   for it as for a URL check; a failure shows in `status` until a session
   starts.
