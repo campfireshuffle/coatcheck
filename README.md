@@ -30,12 +30,15 @@ CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
 refreshes them. A sign-in ends only when the server's sign-in service refuses
 a refresh; `status` then shows the server as not signed in, with the reason.
 
-`status` prints one line per server: name, profiles, sign-in state and
-endpoint. Before `sign-in`:
+`status` prints one line per server: name, profiles, state and endpoint.
+Before `sign-in`:
 
 ```
 linear  -  not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
+
+After it, the state is `signed in`. A server that needs no sign-in, such as a
+folder or stdio server, shows `ready`. One that can't be used shows why.
 
 Problems, such as a config that doesn't load, come first, on stderr.
 
