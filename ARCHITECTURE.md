@@ -1,7 +1,7 @@
 # Architecture
 
-CoatCheck is one Go binary. `coatcheck serve` runs a single HTTP listener on
-loopback (default `127.0.0.1:7777`). It serves the MCP endpoints, the admin
+CoatCheck is one Go binary. `coatcheck serve` runs a single HTTP listener at
+the config's `listen` address (default `127.0.0.1:7777`). It serves the MCP endpoints, the admin
 MCP and the embedded web UI. The admin MCP is the only way to change
 anything: the CLI, the UI and agents all call its tools.
 
@@ -34,7 +34,8 @@ Every change keeps these rules. Each one has a check in `CONTRIBUTING.md`.
    in the data, and `status`, the UI and the CLI show it: skipped skills,
    a config that doesn't load, a refused change, an ended sign-in.
 4. **Ownership is compared, not guessed.** An entry is CoatCheck's when its
-   URL is `http`, its host is any loopback name, and its port and
+   URL is `http`, its host is the daemon's (any loopback name for a loopback
+   daemon), and its port and
    `/v1/mcp/` path are the daemon's. An edit
    to an entry CoatCheck owns sets only `type` and `url`.
 5. **The UI changes through mutations.** Every change is a TanStack Query
@@ -117,7 +118,8 @@ and where it writes the address it listens on.
 
 `serve` locks `daemon` before it reads or binds anything, so a second `serve`
 on the same state refuses and names the running daemon's address. Once it
-listens, it writes that address into the file, and empties it when it stops.
+listens, it writes that address into the file, with `127.0.0.1` for an
+unspecified host (`0.0.0.0`, `[::]`), and empties it when it stops.
 On SIGINT or SIGTERM it stops accepting requests, then waits up to 15
 seconds for stdio servers to stop and for refreshes in flight to save their
 tokens, since the authorization server may already have retired the old
@@ -125,8 +127,11 @@ refresh token, and then exits.
 The lock, not the file, says a daemon is running: the CLI uses the address
 only while the file is locked, so an address left by a daemon that stopped
 never leads to whatever listens there now. The listener never moves: a
-`listen` changed in the file applies at the next start, and until then
-`status` shows `restart` and the log says so.
+`listen` changed in the file, by hand or with `set_settings`, applies at the
+next start, and until then `status` shows `restart` and the log says so.
+
+`listen` is `localhost` or an IP address, with a port. Endpoints, exports and
+the OAuth redirect use that host, or `127.0.0.1` when it is unspecified.
 
 The daemon polls the config file every 250 ms and applies an edit made outside
 CoatCheck (by hand, an editor or a `git pull`) once it has held for 100 ms.
@@ -413,8 +418,26 @@ flowchart LR
 
 Under `/v1` there are three routes: `/v1/mcp/<server>`, `/v1/oauth/callback`
 and `/v1/admin/mcp`. Anything else under `/v1` is not found. Every request
-needs a loopback `Host` and, when present, a local `Origin`, which blocks DNS
-rebinding and requests from other web pages. A tool call that carries an
+passes one guard:
+
+```mermaid
+flowchart LR
+  R[Request] --> L{listen on loopback?}
+  L -->|yes| H{Host names this machine?}
+  L -->|no| O
+  H -->|no| F[403]
+  H -->|yes| O{Origin, if any, is the listener's own?}
+  O -->|no| F
+  O -->|yes| N[Route]
+```
+
+On a loopback listener the `Host` must be a loopback, private, unspecified
+or own IP, `localhost`, the machine's hostname, or a name under `.localhost`,
+`.local` or `.internal`, on any port. That blocks DNS rebinding. On any other
+listener the owner chose the network, so every `Host` passes. In both cases
+an `Origin`, when present, must be `http://` and the listen address,
+`127.0.0.1` or `localhost` on its port, which blocks requests from other web
+pages. A tool call that carries an
 `Origin` also needs `X-Coatcheck: 1` (the body is read with case-sensitive
 keys, as the SDK reads it, so `"METHOD"` never hides a `"method"`), which a page on another origin cannot
 add without a CORS preflight that CoatCheck never grants. Clients without an
@@ -440,11 +463,13 @@ again, after the SDK has checked the schema.
 | `set_profile` | Adds a profile, or renames it or changes its icon | `profile add`, `profile edit` |
 | `remove_profile` | Removes a profile; its servers stay | `profile remove` |
 | `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--path` itself |
+| `set_settings` | Writes `listen` to the config, to apply after a restart; returns the settings and the `restart` note | `settings [--listen ADDR]` |
 
 Servers and profiles are named by name or id. `status` lists them by name,
 numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
 UI starts in. Tools that change or remove what exists (`set_server`,
-`set_profile`, `remove_server`, `remove_profile`, `sign_out`) are marked
+`set_profile`, `remove_server`, `remove_profile`, `sign_out`,
+`set_settings`) are marked
 destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
@@ -461,7 +486,8 @@ it first`, or the parse error). With no `daemon` file, an unlocked one, or
 nothing but another program answering there, it says how to start the daemon.
 `status` prints problems (`configError`, `restart`) to stderr and the table to
 stdout. `export --path` counts an entry as CoatCheck's when its URL is an
-endpoint on the daemon's port at a loopback host, so
+endpoint on the daemon's port at its host, or at any loopback host for a
+loopback daemon, so
 `listen = "localhost:PORT"` and the `127.0.0.1:PORT` it binds are one daemon.
 An update sets only `type` and `url` in such an entry; its other keys stay.
 Such an entry under another key stands for the server its endpoint's suffix
@@ -534,7 +560,8 @@ field, without the field's name. A rejected save focuses the first wrong field a
 scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`
 prints from the status the page already has, for the servers in view, in the
 profile, or selected. Settings show the address, the config and state paths and
-the admin MCP endpoint. While `status` has a `configError`, a banner above the list
+the admin MCP endpoint, and a Listen field that saves through `set_settings`
+and says when a restart is needed. While `status` has a `configError`, a banner above the list
 shows it and every control that would change the config is off; copying,
 signing in and signing out still work, since they never write it.
 

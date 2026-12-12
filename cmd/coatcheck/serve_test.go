@@ -141,3 +141,27 @@ func TestStopDuringRefreshKeepsTheSignIn(t *testing.T) {
 		t.Fatalf("call after a restart = %d %v", code, err)
 	}
 }
+
+// A daemon on every address records 127.0.0.1, so the CLI and export reach it there.
+func TestServeOnEveryAddress(t *testing.T) {
+	keyring.MockInit()
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Close()
+	_, port, _ := net.SplitHostPort(free.Addr().String())
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := (&config.Config{Listen: "0.0.0.0:" + port}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COATCHECK_CONFIG", path)
+	address, stop := start(t)
+	defer stop()
+	if address != "127.0.0.1:"+port {
+		t.Fatalf("daemon file = %q", address)
+	}
+	if out, err := runCLI(t, "status", "--json"); err != nil || !strings.Contains(out, `"listen": "0.0.0.0:`+port+`"`) {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+}

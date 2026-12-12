@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/zalando/go-keyring"
 )
 
 // callTool calls an admin tool on h with args as JSON. It returns the structured
@@ -59,4 +61,35 @@ func readStatus(t *testing.T, h http.Handler) Status {
 		t.Fatal(err)
 	}
 	return st
+}
+
+// set_settings writes listen into the config file; the daemon keeps its
+// address and the status says a restart applies it.
+func TestSetSettings(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	h := New(path, cfg, nil).Handler()
+	for _, bad := range []string{`{"listen":"0.0.0.0"}`, `{"listen":"example.com:7777"}`, `{"listen":"127.0.0.1:0"}`, `{"listen":7777}`, `{"port":"1"}`} {
+		if _, err := callTool(h, "set_settings", bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	if out := mustTool(t, h, "set_settings", `{}`); string(out) != `{"listen":"`+config.DefaultListen+`"}` {
+		t.Fatalf("read settings: %s", out)
+	}
+	out := mustTool(t, h, "set_settings", `{"listen":"0.0.0.0:7777"}`)
+	if want := `{"listen":"0.0.0.0:7777","restart":"listen 0.0.0.0:7777: restart to apply"}`; string(out) != want {
+		t.Fatalf("set_settings = %s, want %s", out, want)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "listen = \"0.0.0.0:7777\"") {
+		t.Fatalf("config.toml:\n%s", raw)
+	}
+	st := readStatus(t, h)
+	if st.Listen != config.DefaultListen || st.Restart != "listen 0.0.0.0:7777: restart to apply" {
+		t.Fatalf("status listen %q, restart %q", st.Listen, st.Restart)
+	}
+	mustTool(t, h, "set_settings", `{"listen":"`+config.DefaultListen+`"}`)
+	if st := readStatus(t, h); st.Restart != "" {
+		t.Fatalf("restart %q after setting the running address back", st.Restart)
+	}
 }

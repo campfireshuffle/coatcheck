@@ -30,7 +30,7 @@ another check using the same ports.
 |---|---|---|
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
-| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 140 mutations |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 170 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 129 variants |
@@ -47,7 +47,7 @@ concurrency checks.
 ### Config validation
 
 Proves the config refuses what it must and accepts what it should: listen
-addresses and ports, plain HTTP only to loopback upstreams, upstream URLs with
+addresses (localhost or any IP, with a port) and the endpoint host each gives, plain HTTP only to loopback upstreams, upstream URLs with
 a query, credentials (`user:pass@`) or a fragment, name and id rules (UUIDv7, unique 12-hex suffixes, re-rolled on a
 clash), `url` xor `dir`, profiles that list existing servers once each,
 profiles as tags (any number per server, none deleted with a profile, all
@@ -125,9 +125,12 @@ mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
 
-`python3 verification/auth/doctor.py` applies 140 source mutations through Go
+`python3 verification/auth/doctor.py` applies 170 source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
-the proxy (query passthrough, origin binding, redirects, empty bodies), the
+the request guard (one mutation per rule of the `Host` check, and the
+`Origin` check on every listener), the listen address (what it accepts,
+`127.0.0.1` for an unspecified host, `set_settings`), the proxy (query
+passthrough, origin binding, redirects, empty bodies), the
 sign-in states (what ends a sign-in, renewal and its wait), persistence (what
 deletes or rewrites a session file, and when), the config watcher and writes,
 how the CLI finds its daemon, skills folders and the registration metadata.

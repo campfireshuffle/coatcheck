@@ -1,5 +1,5 @@
 // Package server wires the MCP endpoints, the admin MCP, the OAuth callback
-// and the web UI onto one loopback listener.
+// and the web UI onto one listener.
 package server
 
 import (
@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -58,7 +60,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		upstreams:  map[string]error{},
 		checking:   map[string]chan struct{}{},
 		failed:     map[string]failedSignIn{},
-		auth:       auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", vault.NewStore(config.Sessions(configPath))),
+		auth:       auth.NewManager(cfg.Base()+"/v1/oauth/callback", vault.NewStore(config.Sessions(configPath))),
 		signIns:    map[string]*context.CancelFunc{},
 		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
 	}
@@ -133,23 +135,43 @@ func (s *Server) mcp(upstream http.Handler) http.Handler {
 	})
 }
 
-// guard rejects requests that did not come from this machine's own origin,
-// which blocks DNS rebinding and drive-by requests from web pages.
+// guard blocks DNS rebinding and drive-by requests from web pages. On a
+// loopback listener the Host must name this machine; a browser's Origin
+// must be the listener's own.
 func (s *Server) guard(next http.Handler) http.Handler {
 	listen := s.config().Listen
 	_, port, _ := net.SplitHostPort(listen)
-	hosts := map[string]bool{listen: true, "127.0.0.1:" + port: true, "localhost:" + port: true}
+	origins := map[string]bool{listen: true, "127.0.0.1:" + port: true, "localhost:" + port: true}
+	loopback := config.Loopback(listen)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hosts[r.Host] {
+		if loopback && !localHost(r.Host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && !hosts[strings.TrimPrefix(o, "http://")] {
+		if o := r.Header.Get("Origin"); o != "" && !origins[strings.TrimPrefix(o, "http://")] {
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// localHost reports whether a Host header names this machine or its local
+// network: a loopback, private, unspecified or own IP, localhost, this
+// machine's hostname, or a name under .localhost, .local or .internal.
+func localHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
+	}
+	host = strings.ToLower(host)
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || config.Own(ip)
+	}
+	if name, err := os.Hostname(); host == "" || host == "localhost" || err == nil && host == strings.ToLower(name) {
+		return true
+	}
+	return strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
 }
 
 type ServerStatus struct {
@@ -327,6 +349,12 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // succeeds; stranded says a sign-in could not be deleted, and is then never
 // read again.
 func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
+	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) })
+}
+
+// mutateFile is mutate with the file's listen address to change, since the
+// running config keeps the address the daemon listens on.
+func (s *Server) mutateFile(change func(c *config.Config, listen *string) error) (stranded bool, err error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
@@ -339,7 +367,7 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	cfg.Listen = current.Listen
 	keepSkills(cfg, current)
 	before := proxiedURLs(cfg)
-	if err := change(cfg); err != nil {
+	if err := change(cfg, &listen); err != nil {
 		return false, err
 	}
 	cfg.Listen = listen // the file keeps its own, even while the listener cannot move
@@ -348,6 +376,7 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 	if err != nil {
 		return false, err
 	}
+	s.wantListen(listen, current.Listen)
 	after := proxiedURLs(cfg)
 	for id, was := range before {
 		// A folder server may have a sign-in file left by a hand edit.

@@ -42,14 +42,15 @@ type cli struct {
 	Help    helpFlag         `help:"Show help."`
 	Version kong.VersionFlag `help:"Print the version."`
 
-	Serve   serveCmd   `cmd:"" help:"Run the daemon."`
-	Status  statusCmd  `cmd:"" help:"Show servers, profiles, endpoints and sign-in state."`
-	Server  serverCmd  `cmd:"" help:"Add, change, copy and remove servers."`
-	SignIn  signInCmd  `cmd:"" help:"Sign in to a server in your browser."`
-	SignOut signOutCmd `cmd:"" help:"Forget the sign-in for a server."`
-	Profile profileCmd `cmd:"" help:"Add, change and remove profiles."`
-	Export  exportCmd  `cmd:"" help:"Print MCP JSON for your servers, or write it into a harness's file."`
-	UI      uiCmd      `cmd:"" name:"ui" help:"Open the web UI."`
+	Serve    serveCmd    `cmd:"" help:"Run the daemon."`
+	Status   statusCmd   `cmd:"" help:"Show servers, profiles, endpoints and sign-in state."`
+	Server   serverCmd   `cmd:"" help:"Add, change, copy and remove servers."`
+	SignIn   signInCmd   `cmd:"" help:"Sign in to a server in your browser."`
+	SignOut  signOutCmd  `cmd:"" help:"Forget the sign-in for a server."`
+	Profile  profileCmd  `cmd:"" help:"Add, change and remove profiles."`
+	Export   exportCmd   `cmd:"" help:"Print MCP JSON for your servers, or write it into a harness's file."`
+	Settings settingsCmd `cmd:"" help:"Show or change settings, such as the address to listen on."`
+	UI       uiCmd       `cmd:"" name:"ui" help:"Open the web UI."`
 }
 
 type serverCmd struct {
@@ -147,7 +148,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	address := l.Addr().String()
+	address := config.Local(l.Addr().String())
 	if err := daemon.Truncate(0); err != nil {
 		return err
 	}
@@ -701,6 +702,22 @@ func (c profileRemoveCmd) Run(d *admin) error {
 		return err
 	}
 	fmt.Printf("removed %s\n", name)
+	return nil
+}
+
+type settingsCmd struct {
+	server.SettingsInput `embed:""`
+}
+
+func (c settingsCmd) Run(d *admin) error {
+	var out server.Settings
+	if err := d.call("set_settings", c.SettingsInput, &out); err != nil {
+		return err
+	}
+	fmt.Printf("listen %s\n", out.Listen)
+	if out.Restart != "" {
+		fmt.Fprintln(os.Stderr, out.Restart)
+	}
 	return nil
 }
 

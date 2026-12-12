@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +40,67 @@ func TestAdminGuards(t *testing.T) {
 		h.ServeHTTP(w, r)
 		if w.Code != tc.want {
 			t.Errorf("%+v: %d %s", tc, w.Code, w.Body)
+		}
+	}
+}
+
+// A loopback listener answers only Hosts that name this machine or its
+// local network; any other listener answers every Host. Either refuses a
+// cross-site Origin.
+func TestHostGuard(t *testing.T) {
+	keyring.MockInit()
+	name, _ := os.Hostname()
+	own := "" // an address of this machine that is neither loopback nor private
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if ip := a.(*net.IPNet).IP; !ip.IsLoopback() && !ip.IsPrivate() {
+			own = net.JoinHostPort(ip.String(), "7777")
+		}
+	}
+	local := []string{"127.0.0.1:7777", "127.9.9.9", "[::1]:7777", "localhost:7777", "LOCALHOST", "10.0.0.5:7777", "192.168.1.5", "172.16.0.1:1", "[fd00::1]:7777", "[::1]", "[fd00::1]", "[::ffff:127.0.0.1]:7777", "0.0.0.0:7777", "[::]:7777",
+		strings.ToLower(name) + ":7777", strings.ToUpper(name), "app.localhost:7777", "box.local", "svc.internal:7777", ""}
+	if own != "" {
+		local = append(local, own)
+	}
+	foreign := []string{"evil.example.com:7777", "evil.example.com", "8.8.8.8:7777", "localhost.evil.com", "local", "evil.example.local.com", "[2001:4860::1]:7777"}
+	for _, tc := range []struct {
+		listen string
+		hosts  map[string][]string // want status: hosts
+	}{
+		{"127.0.0.1:7777", map[string][]string{"200": local, "403": foreign}},
+		{"localhost:7777", map[string][]string{"200": local, "403": foreign}},
+		{"0.0.0.0:7777", map[string][]string{"200": append(local, foreign...)}},
+		{"[::]:7777", map[string][]string{"200": append(local, foreign...)}},
+		{"192.168.1.5:7777", map[string][]string{"200": append(local, foreign...)}},
+	} {
+		cfg, path := credentialConfig(t, "https://example.com/mcp")
+		cfg.Listen = tc.listen
+		h := New(path, cfg, nil).Handler()
+		send := func(host, origin string) int {
+			r := httptest.NewRequest("POST", "http://127.0.0.1:7777/v1/admin/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			r.Host = host
+			r.Header.Set("Origin", origin)
+			r.Header.Set(BrowserHeader, "1")
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Accept", "application/json, text/event-stream")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w.Code
+		}
+		for want, hosts := range tc.hosts {
+			for _, host := range hosts {
+				if got := send(host, ""); fmt.Sprint(got) != want {
+					t.Errorf("listen %s, Host %q: %d, want %s", tc.listen, host, got, want)
+				}
+			}
+		}
+		for _, origin := range []string{"https://evil.example.com", "http://evil.example.com:7777", "http://box.local:7777", "null"} {
+			if got := send("127.0.0.1:7777", origin); got != 403 {
+				t.Errorf("listen %s, Origin %q: %d, want 403", tc.listen, origin, got)
+			}
+		}
+		if got := send("127.0.0.1:7777", "http://127.0.0.1:7777"); got != 200 {
+			t.Errorf("listen %s, own Origin: %d", tc.listen, got)
 		}
 	}
 }

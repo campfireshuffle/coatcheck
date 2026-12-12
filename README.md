@@ -151,7 +151,8 @@ change something, without comments or default values. Edit it by hand or
 `git pull` it, and the running daemon applies it at once. If the file goes
 missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
-restart.
+restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
+by hand.
 
 Removing a server from the file by hand doesn't delete its sign-in, so
 undoing the edit brings it back. Only signing out, removing the server or
@@ -167,14 +168,32 @@ its state, so give both the same variables.
 `http://127.0.0.1:7777/v1/admin/mcp` is how everything manages CoatCheck. The
 CLI and the UI call its tools, and an agent can too: `status`, `set_server`,
 `duplicate_server`, `remove_server`, `link`, `sign_in`, `sign_out`,
-`set_profile`, `remove_profile` and `export`. Run `coatcheck --help` for the
+`set_profile`, `remove_profile`, `set_settings` and `export`. Run `coatcheck --help` for the
 commands.
 
 ## Security
 
-CoatCheck listens on loopback only. It does not yet authenticate local
-clients, so any process on your Mac can use your signed-in servers. That is
-tracked in [issue #2](https://github.com/campfireshuffle/coatcheck/issues/2).
+CoatCheck doesn't authenticate clients. Anything that can reach its address
+can use your signed-in servers. That is tracked in
+[issue #2](https://github.com/campfireshuffle/coatcheck/issues/2).
+
+By default it listens on `127.0.0.1:7777`, so only processes on your Mac can
+reach it. There it answers only requests addressed to this machine or a local
+network name, which stops DNS rebinding. The admin MCP refuses browser
+requests from other sites in every mode.
+
+To use it from other devices, such as over a tailnet, listen on every
+network and restart:
+
+```sh
+coatcheck settings --listen 0.0.0.0:7777
+```
+
+Then any device that can reach your Mac on port 7777 can use your sign-ins,
+with no check of who it is. Only do this on a network you trust, and block
+the port elsewhere with a firewall or tailnet ACLs. Sign in from a browser on
+the Mac itself. Exports and printed endpoints still use `127.0.0.1`; other
+devices use your Mac's address instead.
 
 ## Credits
 

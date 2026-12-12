@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,8 @@ func TestListenValidation(t *testing.T) {
 		ok     bool
 	}{
 		{"", true}, {"127.0.0.1:7777", true}, {"127.2.3.4:1", true}, {"127.255.255.255:65535", true}, {"[::1]:7777", true}, {"localhost:7777", true},
-		{"0.0.0.0:7777", false}, {":7777", false}, {"[::]:7777", false}, {"10.0.0.5:7777", false}, {"localhost.evil.com:7777", false},
+		{"0.0.0.0:7777", true}, {"[::]:7777", true}, {"10.0.0.5:7777", true}, {"100.64.1.2:7777", true}, {"[fd00::1]:7777", true},
+		{":7777", false}, {"localhost.evil.com:7777", false}, {"example.com:7777", false}, {"0.0.0.0", false}, {"[::]", false}, {"10.0.0.5:", false},
 		{"127.0.0.1:0", false}, {"127.0.0.1:65536", false}, {"127.0.0.1:07777", false}, {"127.0.0.1:", false}, {"127.0.0.1", false}, {"127.0.0.1:-1", false}, {"127.0.0.1:abc", false},
 	} {
 		t.Run(tt.listen, func(t *testing.T) {
@@ -110,6 +112,19 @@ func TestValidationNames(t *testing.T) {
 	}
 }
 
+// A listener on every address is reached at 127.0.0.1; any other at its own address.
+func TestEndpointHost(t *testing.T) {
+	for listen, want := range map[string]string{"0.0.0.0:7777": "127.0.0.1:7777", "[::]:7777": "127.0.0.1:7777", "127.0.0.1:7777": "127.0.0.1:7777", "localhost:7777": "localhost:7777", "[::1]:7777": "[::1]:7777", "10.0.0.5:7777": "10.0.0.5:7777"} {
+		cfg := &Config{Listen: listen}
+		if err := cfg.SetServer("work", "x", "https://example.com/mcp"); err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Endpoint(cfg.Server("work")); !strings.HasPrefix(got, "http://"+want+"/v1/mcp/work-") {
+			t.Errorf("listen %s: endpoint %s, want host %s", listen, got, want)
+		}
+	}
+}
+
 // A server URL naming coatcheck's own listener would send its requests back into itself.
 func TestSelfURLRefused(t *testing.T) {
 	for _, tc := range []struct {
@@ -127,6 +142,8 @@ func TestSelfURLRefused(t *testing.T) {
 		{"127.0.0.1:7777", "http://127.0.0.1:7778/mcp", false},
 		{"127.0.0.1:7777", "https://example.com:7777/mcp", false},
 		{"127.0.0.1:7777", "http://localhost/mcp", false},
+		{"0.0.0.0:7777", "http://127.0.0.1:7777/mcp", true},
+		{"0.0.0.0:7777", "https://example.com:7777/mcp", false},
 	} {
 		t.Run(tc.listen+" "+tc.url, func(t *testing.T) {
 			added := &Config{Listen: tc.listen}
@@ -144,5 +161,25 @@ func TestSelfURLRefused(t *testing.T) {
 				t.Fatalf("edit kept %q", edited.Server("work").URL)
 			}
 		})
+	}
+}
+
+// On a listener on every address, this machine's own addresses reach it too.
+func TestSelfOwnAddress(t *testing.T) {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		ip := a.(*net.IPNet).IP
+		if !Self("0.0.0.0:7777", net.JoinHostPort(ip.String(), "7777")) {
+			t.Errorf("%s is not self", ip)
+		}
+		if ip.To4() != nil && !Self("0.0.0.0:7777", net.JoinHostPort("::ffff:"+ip.String(), "7777")) {
+			t.Errorf("%s as an IPv6 address is not self", ip)
+		}
+		if Self("0.0.0.0:7777", net.JoinHostPort(ip.String(), "7778")) {
+			t.Errorf("%s on another port is self", ip)
+		}
+	}
+	if Self("0.0.0.0:7777", "203.0.113.9:7777") {
+		t.Error("a foreign address is self")
 	}
 }

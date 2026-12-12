@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -292,10 +293,16 @@ func (c *Config) Route(segment string) *Server {
 	return nil
 }
 
+// Base is the listener's URL as this machine reaches it, for endpoints and
+// the sign-in callback.
+func (c *Config) Base() string {
+	return "http://" + Local(c.Listen)
+}
+
 // Endpoint is the server's local URL. It never changes on a rename of
 // anything else or a change of profiles.
 func (c *Config) Endpoint(s *Server) string {
-	return "http://" + c.Listen + "/v1/mcp/" + s.Name + "-" + Suffix(s.ID)
+	return c.Base() + "/v1/mcp/" + s.Name + "-" + Suffix(s.ID)
 }
 
 // ProfilesOf lists the IDs of the profiles s is in, in config order.
@@ -434,7 +441,7 @@ func (c *Config) validate() error {
 	if c.Listen == "" {
 		c.Listen = DefaultListen
 	}
-	if err := validateListen(c.Listen); err != nil {
+	if err := ValidateListen(c.Listen); err != nil {
 		return err
 	}
 	ids := map[string]bool{}
@@ -559,23 +566,55 @@ func Port(u *url.URL) string {
 	return map[string]string{"http": "80", "https": "443"}[u.Scheme]
 }
 
-// Self reports whether address, a host and port, reaches the loopback
-// listener at listen: any loopback or unspecified host on its port.
+// Self reports whether address, a host and port, may reach the listener at
+// listen: a loopback, unspecified or own host on its port.
 func Self(listen, address string) bool {
 	_, own, _ := net.SplitHostPort(listen)
 	host, port, err := net.SplitHostPort(address)
 	if err != nil || port != own {
 		return false
 	}
-	ip := net.ParseIP(host)
-	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && (ip.IsLoopback() || ip.IsUnspecified() || Own(ip))
 }
 
-func validateListen(address string) error {
+// Own reports whether ip is one of this machine's interface addresses.
+func Own(ip netip.Addr) bool {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if prefix, err := netip.ParsePrefix(a.String()); err == nil && prefix.Addr().Unmap() == ip.Unmap() {
+			return true
+		}
+	}
+	return false
+}
+
+// Loopback reports whether listen binds only this machine's loopback.
+func Loopback(listen string) bool {
+	host, _, _ := net.SplitHostPort(listen)
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && ip.Unmap().IsLoopback()
+}
+
+// Local is listen as this machine reaches it: 127.0.0.1 for an unspecified host.
+func Local(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if ip, ipErr := netip.ParseAddr(host); err == nil && ipErr == nil && ip.IsUnspecified() {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return listen
+}
+
+// ValidateListen checks a listen address: localhost or an IP, and a port.
+func ValidateListen(address string) error {
 	host, port, err := net.SplitHostPort(address)
 	number, portErr := strconv.ParseUint(port, 10, 16)
-	if err != nil || portErr != nil || number == 0 || strconv.FormatUint(number, 10) != port || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
-		return fmt.Errorf("listen must be a loopback address with port 1-65535")
+	_, ipErr := netip.ParseAddr(host)
+	if err != nil || portErr != nil || number == 0 || strconv.FormatUint(number, 10) != port || (host != "localhost" && ipErr != nil) {
+		return fmt.Errorf("listen must be localhost or an IP address, with port 1-65535")
 	}
 	return nil
 }

@@ -814,3 +814,32 @@ func TestCommandServer(t *testing.T) {
 		t.Fatalf("status:\n%s", out)
 	}
 }
+
+// settings shows the listen address, and with --listen writes it to the
+// config, to apply after a restart.
+func TestSettings(t *testing.T) {
+	path := daemon(t, &config.Config{Listen: config.DefaultListen})
+	if out := mustCLI(t, "settings"); out != "listen "+config.DefaultListen+"\n" {
+		t.Errorf("settings = %q", out)
+	}
+	if out := mustCLI(t, "settings", "--listen", "0.0.0.0:7777"); out != "listen 0.0.0.0:7777\nlisten 0.0.0.0:7777: restart to apply\n" {
+		t.Errorf("settings --listen = %q", out)
+	}
+	if cfg, err := config.Load(path); err != nil || cfg.Listen != "0.0.0.0:7777" {
+		t.Fatalf("config listen %v %v", cfg, err)
+	}
+	if _, err := runCLI(t, "settings", "--listen", "0.0.0.0"); err == nil || !strings.Contains(err.Error(), "listen must be") {
+		t.Errorf("bad listen: %v", err)
+	}
+	if out, _ := runCLI(t, "settings", "--help"); !strings.Contains(out, "--listen=ADDR") || !strings.Contains(out, "0.0.0.0:7777") {
+		t.Errorf("settings --help:\n%s", out)
+	}
+}
+
+// The CLI checks --listen before it looks for the daemon.
+func TestSettingsCheckedFirst(t *testing.T) {
+	t.Setenv("COATCHECK_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	if _, err := runCLI(t, "settings", "--listen", "example.com:7777"); err == nil || !strings.Contains(err.Error(), "listen must be") {
+		t.Errorf("settings --listen example.com:7777: %v", err)
+	}
+}

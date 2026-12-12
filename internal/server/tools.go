@@ -137,6 +137,25 @@ type ProfileInput struct {
 	Profile string `json:"profile" required:"" help:"The profile, by name or id."`
 }
 
+// SettingsInput changes the daemon's settings. Fields left out stay as they are.
+type SettingsInput struct {
+	Listen string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Applies after a restart."`
+}
+
+func (in SettingsInput) Validate() error {
+	if in.Listen == "" {
+		return nil
+	}
+	return config.ValidateListen(in.Listen)
+}
+
+// Settings are the daemon's settings as the config file sets them.
+type Settings struct {
+	Listen string `json:"listen"`
+	// Set but not in use until a restart.
+	Restart string `json:"restart,omitempty"`
+}
+
 type ExportInput struct {
 	Profiles []string `json:"profiles,omitempty" name:"profile" sep:"none" help:"Only servers in this profile. Repeat for more."`
 }

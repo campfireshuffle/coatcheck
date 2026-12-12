@@ -90,7 +90,7 @@ func TestAdminToolsAndSkill(t *testing.T) {
 	h := New(path, cfg, nil).Handler()
 	result := adminCall(t, h, "tools/list", `{}`)
 	tools := result["tools"].([]any)
-	if len(tools) != 10 {
+	if len(tools) != 11 {
 		t.Fatalf("tools = %v", tools)
 	}
 	expectedAnnotations := map[string]map[string]any{
@@ -105,6 +105,7 @@ func TestAdminToolsAndSkill(t *testing.T) {
 		"duplicate_server": {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false},
 		"link":             {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": false},
 		"export":           {"readOnlyHint": true, "idempotentHint": false},
+		"set_settings":     {"readOnlyHint": false, "idempotentHint": false, "destructiveHint": true},
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {
