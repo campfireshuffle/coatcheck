@@ -105,6 +105,40 @@ func TestHostGuard(t *testing.T) {
 	}
 }
 
+// Over a real loopback connection, every Host the guard allows reaches the
+// admin MCP and a skills server too.
+func TestHostGuardOnListener(t *testing.T) {
+	keyring.MockInit()
+	folder := t.TempDir()
+	writeFolderSkill(t, folder, "Reviews code.")
+	path := folderConfig(t, folder)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := httptest.NewUnstartedServer(nil)
+	cfg.Listen = listener.Listener.Addr().String()
+	listener.Config.Handler = New(path, cfg, nil).Handler()
+	listener.Start()
+	defer listener.Close()
+	for _, route := range []string{"/v1/admin/mcp", "/v1/mcp/team-" + config.Suffix(alphaID)} {
+		for _, host := range []string{"localhost", "box.local", "host.docker.internal", "10.0.0.5:7777"} {
+			r, _ := http.NewRequest("POST", listener.URL+route, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			r.Host = host
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Accept", "application/json, text/event-stream")
+			resp, err := http.DefaultClient.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Errorf("%s, Host %q: %d", route, host, resp.StatusCode)
+			}
+		}
+	}
+}
+
 func TestManagementNeverReturnsStoredToken(t *testing.T) {
 	keyring.MockInit()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`)) }))

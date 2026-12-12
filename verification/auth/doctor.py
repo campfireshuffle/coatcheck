@@ -159,6 +159,8 @@ mutants=[
 ('sign-out-by-kind','internal/auth/manager.go','\tif a == nil {\n\t\tif err := m.store.Delete(id); err != nil {','\tif a == nil {\n\t\treturn nil\n\t\tif err := m.store.Delete(id); err != nil {','./internal/server','TestHandEditedFolderLosesTheSignIn'),
 ('removal-by-proxied','internal/server/server.go','\t\turls[srv.ID] = srv.URL\n','\t\tif srv.URL != "" {\n\t\t\turls[srv.ID] = srv.URL\n\t\t}\n','./internal/server','TestHandEditedFolderLosesTheSignIn'),
 ('guard-case-insensitive','internal/server/admin.go','json.DontMatchCaseInsensitiveStructFields','0','./internal/server','TestRequestGuards'),
+('admin-sdk-host-check','internal/server/admin.go','JSONResponse: true, DisableLocalhostProtection: true}','JSONResponse: true}','./internal/server','TestHostGuardOnListener'),
+('skills-sdk-host-check','internal/skills/mcp.go','JSONResponse: true, DisableLocalhostProtection: true}','JSONResponse: true}','./internal/server','TestHostGuardOnListener'),
 ('host-guard-everywhere','internal/server/server.go','if loopback && !localHost(r.Host) {','if _ = loopback; !localHost(r.Host) {','./internal/server','TestHostGuard'),
 ('host-guard-off','internal/server/server.go','if loopback && !localHost(r.Host) {','if _ = loopback; false {','./internal/server','TestHostGuard'),
 ('host-guard-any-ip','internal/server/server.go','return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || config.Own(ip)','return ip.IsValid()','./internal/server','TestHostGuard'),

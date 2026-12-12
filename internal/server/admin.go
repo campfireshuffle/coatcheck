@@ -73,7 +73,7 @@ func (s *Server) adminMCP() http.Handler {
 	if err := set.AddTo(server); err != nil {
 		panic(err)
 	}
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))

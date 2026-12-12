@@ -433,7 +433,9 @@ flowchart LR
 
 On a loopback listener the `Host` must be a loopback, private, unspecified
 or own IP, `localhost`, the machine's hostname, or a name under `.localhost`,
-`.local` or `.internal`, on any port. That blocks DNS rebinding. On any other
+`.local` or `.internal`, on any port. That blocks DNS rebinding. The guard
+runs on every route, so the admin MCP and skills servers turn off the SDK's own
+Host check. On any other
 listener the owner chose the network, so every `Host` passes. In both cases
 an `Origin`, when present, must be `http://` and the listen address,
 `127.0.0.1` or `localhost` on its port, which blocks requests from other web
