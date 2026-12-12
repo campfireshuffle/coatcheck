@@ -396,15 +396,16 @@ flowchart LR
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the
-  session. Its calls in flight get a JSON-RPC error. The host first lists
+  session. Its calls in flight get a JSON-RPC error, except at shutdown,
+  where they are dropped when the HTTP server closes. The host first lists
   the child's descendants by parent PID (`kern.proc`, read with
   `unix.SysctlKinfoProcSlice`), which finds those that left the group too,
   such as a browser started with `setsid`. It closes the child's stdin and
   gives it 1 second to exit, then sends the group and each listed
   descendant SIGTERM and gives them another second, then SIGKILL, so what
-  `npx` or `sh` started stops too. A process whose parent had already
-  exited belongs to launchd and can't be traced to the child, so it keeps
-  running.
+  `npx` or `sh` started stops too. A process that left the group and whose
+  parent had already exited belongs to launchd and can't be traced to the
+  child, so it keeps running.
 - **Exit.** When a child exits, the host kills its process group and every
   descendant it can still trace at once, and counts the bytes left in the
   stdout and stderr pipes. A child can't exit while it writes, so those bytes end what it wrote. The harness gets

@@ -49,7 +49,7 @@ concurrency checks.
 Proves the config refuses what it must and accepts what it should: listen
 addresses (localhost or any IP, with a port) and the endpoint host each gives, plain HTTP only to loopback upstreams, upstream URLs with
 a query, credentials (`user:pass@`) or a fragment, name and id rules (UUIDv7, unique 12-hex suffixes, re-rolled on a
-clash), `url` xor `dir`, profiles that list existing servers once each,
+clash), exactly one of `url`, `dir` or `command`, profiles that list existing servers once each,
 profiles as tags (any number per server, none deleted with a profile, all
 left when a server goes), endpoints that route by the server's suffix alone
 and never change with profiles, profile icons (1 to 64 bytes, no control
@@ -340,7 +340,7 @@ resource listing, DNS-rebinding protection, the Skills scenarios, legacy
 initialization and the stateless transport scenarios, at 2025-11-25 and
 2026-07-28. Four probes need diagnostic tools the product does not have; the
 check accepts exactly those four "Not testable" results and fails on any other
-failure or warning. Product tests in `internal/server` cover the ten tools,
+failure or warning. Product tests in `internal/server` cover the 11 tools,
 their schemas with formats and patterns, descriptions and annotations, the
 browser header, and that no other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
 against an in-process daemon and check that bad input fails before any call.
@@ -361,7 +361,7 @@ naturally, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. The tests are in
-`cmd/coatcheck`; the doctor applies 24 source mutations to `export.go`, each
+`cmd/coatcheck`; the doctor applies 26 source mutations to `export.go`, each
 of which must fail its test.
 
 ```sh
