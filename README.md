@@ -118,8 +118,9 @@ session's first request and stopped when the session ends, after 8 hours
 without requests, when you change the command, env or cwd, or when the daemon
 stops. Stopping a process stops everything it started.
 
-- `--command` is split like a shell line, then run without a shell. For
-  pipes or `$VARS`, write `sh -c '…'`.
+- `--command` is split like a shell line, then run without a shell. An
+  unquoted `|`, `;`, `&`, `<` or `>` is an error; for those or `$VARS`,
+  write `sh -c '…'`.
 - The process gets your login shell's environment, read when the daemon
   starts, plus `--env`. Repeat `--env` for more; on `server edit` it replaces
   the server's env.

@@ -183,6 +183,7 @@ func TestValidatesBeforeSending(t *testing.T) {
 		"server add --name linear":                               "needs a name and a url, dir or command",
 		"server add --name linear --url ftp://example.com":       "url must be http(s)",
 		"server add --name a --url https://e.com --dir /tmp":     "not both",
+		"server add --name a --command x|y":                      "unquoted |: run it with sh -c",
 		"server edit --url https://example.com/mcp":              "missing flags: --server",
 		"profile add --icon x":                                   "a new profile needs a name",
 		"export --dry-run":                                       "export: --dry-run needs --path",

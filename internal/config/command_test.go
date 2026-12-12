@@ -37,6 +37,7 @@ func TestCommandServers(t *testing.T) {
 		"command = \"sh -c 'echo\"":                              "command: invalid command line string",
 		"command = \"x\"\nenv = { \"1A\" = \"1\" }":              `env: "1A" is not a variable name with a value`,
 		"command = \"x\"\ncwd = \"relative\"":                    "cwd must be absolute or under ~/",
+		"command = \"npx pkg | tee log\"":                        "command: unquoted |: run it with sh -c '…'",
 	} {
 		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
 		_, err := Load(path)

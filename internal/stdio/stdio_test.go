@@ -492,6 +492,7 @@ func TestCheck(t *testing.T) {
 		"missing":  {Spec{Name: "x", Command: "definitely-not-a-command --flag"}, "command not found: definitely-not-a-command"},
 		"exits":    {childSpec("exit", nil), "exit status 1: boom"},
 		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, "invalid command line string"},
+		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
 		"not mcp":  {Spec{Name: "x", Command: "sh -c 'echo not json; echo oops >&2; exit 2'"}, "exit status 2: oops"},
 		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": onlyHere(t)}}, "exit status 4: found"},
 	}
@@ -547,5 +548,22 @@ func TestWords(t *testing.T) {
 	}
 	if _, err := Words("  "); err == nil {
 		t.Fatal("an empty command split")
+	}
+	if got, err := Words(`sh -c 'npx pkg | tee log' "a&b" x\;y`); err != nil || len(got) != 5 {
+		t.Fatalf("quoted operators: %q %v", got, err)
+	}
+	for command, operator := range map[string]string{
+		"npx -y pkg | tee log":          "|",
+		"node server.js > out.log":      ">",
+		"uvx pkg; echo hi":              ";",
+		"a&b":                           "&",
+		"op run -- npx pkg 2>/dev/null": ">",
+		"x < in":                        "<",
+	} {
+		_, err := Words(command)
+		want := "unquoted " + operator + ": run it with sh -c '…'"
+		if err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %q", command, err, want)
+		}
 	}
 }

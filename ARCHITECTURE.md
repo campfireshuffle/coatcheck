@@ -373,7 +373,8 @@ flowchart LR
   400; a dual-era client then falls back to `initialize`. An unknown session
   gets 404.
 - **Command.** `command` is split with go-shellwords, with no expansion, and
-  run without a shell. The program is looked up on the child's own `PATH`.
+  run without a shell. An unquoted shell operator (`|`, `;`, `&`, `<`, `>`)
+  fails validation and points to `sh -c '…'`. The program is looked up on the child's own `PATH`.
   The child runs in `cwd`, by default the home folder, in a process group of
   its own.
 - **Environment.** The daemon reads the login shell's environment once

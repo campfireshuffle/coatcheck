@@ -42,13 +42,21 @@ func (s Spec) same(o Spec) bool {
 	return s.Command == o.Command && maps.Equal(s.Env, o.Env) && s.Cwd == o.Cwd
 }
 
-// Words splits a command line the way a shell would, without expanding anything.
+// Words splits a command line the way a shell would, without expanding
+// anything. A pipe, list or redirect needs a shell, so it is an error.
 func Words(command string) ([]string, error) {
-	words, err := shellwords.Parse(command)
-	if err == nil && len(words) == 0 {
-		err = errors.New("command is empty")
+	parser := shellwords.NewParser()
+	words, err := parser.Parse(command)
+	switch {
+	case err != nil:
+		return nil, err
+	case parser.Position >= 0:
+		operator := strings.TrimLeft(command[parser.Position:], "0123456789")[:1]
+		return nil, fmt.Errorf("unquoted %s: run it with sh -c '…'", operator)
+	case len(words) == 0:
+		return nil, errors.New("command is empty")
 	}
-	return words, err
+	return words, nil
 }
 
 const (

@@ -32,6 +32,7 @@ mutants = [
     ("child-waits", host, "s.child.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})", "_ = refusal", "TestChildRequestWithoutStream"),
     ("rename-restarts", host, "ok && spec.same(p.spec) {", "ok && spec.same(p.spec) && spec.Name == p.spec.Name {", "TestRenameKeepsSessions"),
     ("change-keeps", host, "return s.Command == o.Command && maps.Equal(s.Env, o.Env) && s.Cwd == o.Cwd", "return s.Command == o.Command && maps.Equal(s.Env, s.Env)", "TestStopsKillTheGroup"),
+    ("operator-dropped", host, "case parser.Position >= 0:", "case false:", "TestWords"),
     ("daemon-path", host, "program, err := lookPath(words[0], path)", "program, err := exec.LookPath(words[0] + path[:0])", "TestCheck"),
     ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
     ("shutdown-skips", host, "h.closed = true\n\tfor _, p := range h.programs {", "h.closed = true\n\tfor _, p := range []*program{} {", "TestStopsKillTheGroup"),
