@@ -369,10 +369,10 @@ grandchild included; that a crash mid-call answers with an error and then
 503 with the last stderr line and a doubling backoff; that a request without
 a session gets 400 and a go-sdk client falls back to `initialize`; that a
 child's request with no stream open gets an error at once; that the child
-gets the login environment, read from a shell that starts clean, plus its own; and that the check names a missing
+gets the login environment, read from a shell that starts clean (from the user database when `SHELL` is unset), plus its own; and that the check names a missing
 command or the exit status. `internal/server` and `cmd/coatcheck` test the
 routing, `transport` in `status`, export as `http`, the CLI flags and the
-check on add. The doctor applies 28 mutations, each of which must fail the
+check on add. The doctor applies 30 mutations, each of which must fail the
 test it names. Needs no ports.
 
 ```sh

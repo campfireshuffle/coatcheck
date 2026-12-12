@@ -377,12 +377,13 @@ flowchart LR
   The child runs in `cwd`, by default the home folder, in a process group of
   its own.
 - **Environment.** The daemon reads the login shell's environment once
-  (`$SHELL -l -c '/usr/bin/env -0'`, 10 seconds). The shell starts from the
+  (`$SHELL -l -c '/usr/bin/env -0'`, 10 seconds). Without `SHELL`, as under
+  launchd, the shell is the user's `UserShell` from `dscl`. The shell starts from the
   basics, as in a new terminal: the PATH
   `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
   and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`,
-  so nothing else of the daemon's environment reaches a child. Without a
-  shell the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
+  so nothing else of the daemon's environment reaches a child. If there is no
+  shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, and shutdown each end the
   session. `CommandTransport.Close` closes stdin, waits, then sends SIGTERM

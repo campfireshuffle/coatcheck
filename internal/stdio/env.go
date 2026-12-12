@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,7 +32,37 @@ var ShellEnv = sync.OnceValue(LoginEnv)
 // LoginEnv is the environment a terminal would give a command: the user's
 // login shell's, read once with a 10 second limit. Without it, commands get
 // StandardPath and the basics from the daemon's own environment.
-func LoginEnv() []string { return readEnv(os.Getenv("SHELL"), 10*time.Second) }
+func LoginEnv() []string { return readEnv(loginShell(userShell), 10*time.Second) }
+
+// loginShell is SHELL, or the user database's shell when SHELL is unset,
+// as under launchd.
+func loginShell(fromUsers func() (string, error)) string {
+	if shell := os.Getenv("SHELL"); shell != "" {
+		return shell
+	}
+	shell, err := fromUsers()
+	if err != nil {
+		slog.Warn("login shell not found", "error", err)
+	}
+	return shell
+}
+
+// userShell reads the current user's shell from Directory Services.
+func userShell() (string, error) {
+	me, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command("/usr/bin/dscl", ".", "-read", filepath.Join("/Users", me.Username), "UserShell").Output()
+	if err != nil {
+		return "", err
+	}
+	shell, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "UserShell: ")
+	if !ok || !filepath.IsAbs(shell) {
+		return "", fmt.Errorf("no UserShell for %s: %q", me.Username, out)
+	}
+	return shell, nil
+}
 
 // shellOnly are variables that describe the shell that printed the
 // environment, not the one a command runs in.

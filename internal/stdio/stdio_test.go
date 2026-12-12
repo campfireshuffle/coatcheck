@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -452,6 +454,32 @@ func TestReadEnv(t *testing.T) {
 		if !slices.Contains(got, "PATH="+StandardPath) || !slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "HOME=/") }) {
 			t.Fatalf("fallback from %q: %v", shell, got)
 		}
+	}
+}
+
+func TestLoginShell(t *testing.T) {
+	shell := filepath.Join(t.TempDir(), "shell")
+	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'PATH=/login/bin\\0'\n"), 0o755)
+	fromUsers := func() (string, error) { return shell, nil }
+	t.Setenv("SHELL", "")
+	if got := readEnv(loginShell(fromUsers), 10*time.Second); !slices.Equal(got, []string{"PATH=/login/bin"}) {
+		t.Fatalf("without SHELL: %v", got)
+	}
+	if got := loginShell(func() (string, error) { return "", errors.New("no user") }); got != "" {
+		t.Fatalf("lookup failed but got %q", got)
+	}
+	t.Setenv("SHELL", "/bin/from-env")
+	if got := loginShell(fromUsers); got != "/bin/from-env" {
+		t.Fatalf("SHELL lost to %q", got)
+	}
+}
+
+func TestUserShell(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("reads Directory Services")
+	}
+	if shell, err := userShell(); err != nil || !filepath.IsAbs(shell) {
+		t.Fatalf("user shell %q, %v", shell, err)
 	}
 }
 
