@@ -251,8 +251,26 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	s.http.ServeHTTP(w, r)
+	answer := &delivery{ResponseWriter: w}
+	s.http.ServeHTTP(answer, r)
+	if !answer.wrote {
+		h.end(s, nil) // the harness gave up on initialize, so it can't reach the session
+	}
 }
+
+// delivery notes whether any of a response was written.
+type delivery struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (d *delivery) Write(b []byte) (int, error) {
+	n, err := d.ResponseWriter.Write(b)
+	d.wrote = d.wrote || n > 0 && err == nil
+	return n, err
+}
+
+func (d *delivery) Unwrap() http.ResponseWriter { return d.ResponseWriter }
 
 func initialize(msg jsonrpc.Message) bool {
 	req, ok := msg.(*jsonrpc.Request)

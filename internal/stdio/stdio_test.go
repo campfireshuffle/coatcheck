@@ -1066,3 +1066,63 @@ func TestWords(t *testing.T) {
 		}
 	}
 }
+
+// abandon starts script as a server's command, sends initialize and gives
+// up once the child runs. It returns the child's pid, its folder, and a
+// channel closed when the endpoint has returned.
+func abandon(t *testing.T, script string) (int, string, <-chan struct{}) {
+	spec, pid, dir := stubborn(t, script)
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	checked := h.Checked(serverID)
+	h.mu.Lock()
+	h.programs[serverID].stopCheck()
+	h.mu.Unlock()
+	<-checked
+	returned := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r, serverID)
+		close(returned)
+	}))
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "POST", ts.URL, strings.NewReader(initializeBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	go func() {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	child := pid()
+	cancel()
+	return child, dir, returned
+}
+
+func waitExit(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); alive(pid); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child %d still runs", pid)
+		}
+	}
+}
+
+// A harness that gives up before the child answers initialize never gets
+// the session, so the session ends and its child stops.
+func TestAbandonedInitialize(t *testing.T) {
+	child, _, _ := abandon(t, "exec sleep 60")
+	waitExit(t, child)
+}
+
+// An answer that comes after the harness gave up ends nothing late: the
+// session has already ended.
+func TestLateInitializeAnswer(t *testing.T) {
+	answer := `{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"serverInfo\":{\"name\":\"x\",\"version\":\"1\"}}}`
+	child, dir, returned := abandon(t, `read line; while [ ! -e go ]; do sleep 0.01; done; echo "`+answer+`"; exec cat`)
+	<-returned
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitExit(t, child)
+}
