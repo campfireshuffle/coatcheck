@@ -417,7 +417,7 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 		exited: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
 	}
 	// No cap on a message's size, as over HTTP.
-	c.conn, _ = (&mcp.IOTransport{Reader: outRead, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
+	c.conn, _ = (&mcp.IOTransport{Reader: drain{c}, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
 	go func() {
 		cmd.Wait()
 		close(c.exited)
@@ -433,7 +433,8 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 //
 // Killing the group closes stdout for anything in it that still holds it;
 // what the child wrote stays in the pipe until the reader drains it. A
-// holder outside the group gets the grace period, then reading stops.
+// holder outside the group can keep writing; reading stops after the grace
+// period passes with nothing to read.
 func (c *child) run() {
 	select {
 	case <-c.exited:
@@ -444,9 +445,24 @@ func (c *child) run() {
 	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
 	c.cmd.Process.Kill() // in case it left its group
 	<-c.exited
-	c.stdout.SetReadDeadline(time.Now().Add(grace))
+	c.stdout.SetReadDeadline(time.Now().Add(grace)) // for a read already waiting
 	close(c.done)
 }
+
+// drain reads the child's stdout. Once the group is gone, each read gets the
+// grace period anew, so a slow reader still gets everything in the pipe.
+type drain struct{ c *child }
+
+func (d drain) Read(b []byte) (int, error) {
+	select {
+	case <-d.c.done:
+		d.c.stdout.SetReadDeadline(time.Now().Add(grace))
+	default:
+	}
+	return d.c.stdout.Read(b)
+}
+
+func (d drain) Close() error { return d.c.stdout.Close() }
 
 // ask closes the child's stdin, then sends its group SIGTERM, each with the
 // grace period to exit. It reports whether the child exited before SIGTERM.
