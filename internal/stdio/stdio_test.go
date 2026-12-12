@@ -1073,6 +1073,22 @@ func TestWords(t *testing.T) {
 // channel closed when the endpoint has returned.
 func abandon(t *testing.T, script string) (int, string, <-chan struct{}) {
 	spec, pid, dir := stubborn(t, script)
+	_, url, returned := endpoint(t, spec)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := initializeRequest(ctx, url, initializeBody)
+	go func() {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	child := pid()
+	cancel()
+	return child, dir, returned
+}
+
+// endpoint serves spec once its start check is over. It returns the host,
+// the URL and a channel closed when a request to it has returned.
+func endpoint(t *testing.T, spec Spec) (*Host, string, <-chan struct{}) {
 	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
 	t.Cleanup(func() { h.Close(context.Background()) })
 	checked := h.Checked(serverID)
@@ -1086,18 +1102,14 @@ func abandon(t *testing.T, script string) (int, string, <-chan struct{}) {
 		close(returned)
 	}))
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "POST", ts.URL, strings.NewReader(initializeBody))
+	return h, ts.URL, returned
+}
+
+func initializeRequest(ctx context.Context, url, body string) *http.Request {
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	go func() {
-		if resp, err := http.DefaultClient.Do(req); err == nil {
-			resp.Body.Close()
-		}
-	}()
-	child := pid()
-	cancel()
-	return child, dir, returned
+	return req
 }
 
 func waitExit(t *testing.T, pid int) {
@@ -1126,4 +1138,25 @@ func TestLateInitializeAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitExit(t, child)
+}
+
+// An initialize the transport refuses gives the harness no session, so the
+// session ends, which stops its child, before the request returns.
+func TestRefusedInitialize(t *testing.T) {
+	h, url, returned := endpoint(t, Spec{Name: "x", Command: "sleep 60", Cwd: t.TempDir()})
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18"},"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+	resp, err := http.DefaultClient.Do(initializeRequest(context.Background(), url, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", resp.StatusCode)
+	}
+	<-returned
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := len(h.programs[serverID].sessions); n != 0 {
+		t.Fatalf("%d sessions left", n)
+	}
 }

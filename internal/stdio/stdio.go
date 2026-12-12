@@ -253,15 +253,23 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	answer := &delivery{ResponseWriter: w}
 	s.http.ServeHTTP(answer, r)
-	if !answer.wrote {
-		h.end(s, nil) // the harness gave up on initialize, so it can't reach the session
+	if !answer.wrote || answer.status >= 300 {
+		h.end(s, nil) // the harness has no session it can reach
 	}
 }
 
-// delivery notes whether any of a response was written.
+// delivery notes the status of a response and whether any of it was written.
 type delivery struct {
 	http.ResponseWriter
-	wrote bool
+	status int
+	wrote  bool
+}
+
+func (d *delivery) WriteHeader(status int) {
+	if d.status == 0 {
+		d.status = status
+	}
+	d.ResponseWriter.WriteHeader(status)
 }
 
 func (d *delivery) Write(b []byte) (int, error) {
