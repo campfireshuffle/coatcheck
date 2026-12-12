@@ -540,6 +540,21 @@ func TestCrashLoopBacksOff(t *testing.T) {
 	}
 }
 
+// A command that can't start says so, not that it keeps exiting.
+func TestCantStart(t *testing.T) {
+	c := newHarness(t, Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/nonexistent/zz"})
+	for range maxFailures {
+		c.send("POST", "", initializeBody)
+	}
+	want := "can't start: cwd /nonexistent/zz: no such file or directory"
+	if r := c.send("POST", "", initializeBody); r.status != 503 || !strings.Contains(r.body, "x "+want) {
+		t.Fatalf("after %d failures: %d %s", maxFailures, r.status, r.body)
+	}
+	if got := c.host.State(serverID).Trouble; got != want {
+		t.Fatalf("trouble %q", got)
+	}
+}
+
 // A child gets the login environment plus its server's variables, in its folder.
 func TestEnvironment(t *testing.T) {
 	dir := t.TempDir()

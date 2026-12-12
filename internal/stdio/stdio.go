@@ -99,7 +99,7 @@ type program struct {
 	failures int // quick exits in a row
 	backoff  time.Duration
 	until    time.Time // no new session before this, while failing
-	exited   string    // why the last child ended on its own
+	trouble  string    // what went wrong with the last child, as status shows it
 	stderr   []string  // the last lines any child wrote
 
 	checking chan struct{} // closed when the check ends
@@ -155,7 +155,7 @@ func (h *Host) State(id string) State {
 	st := State{Checking: p.checking != nil, Stderr: append([]string(nil), p.stderr...)}
 	switch {
 	case p.failures >= maxFailures:
-		st.Trouble = "keeps exiting: " + p.exited
+		st.Trouble = p.trouble
 	case p.checkErr != nil:
 		st.Trouble = p.checkErr.Error()
 	}
@@ -250,11 +250,11 @@ func initialize(msg jsonrpc.Message) bool {
 }
 
 type backingOff struct {
-	name, why string
-	wait      time.Duration
+	name, trouble string
+	wait          time.Duration
 }
 
-func (e backingOff) Error() string { return e.name + " keeps exiting: " + e.why }
+func (e backingOff) Error() string { return e.name + " " + e.trouble }
 
 // session is one harness session and the child that serves it.
 type session struct {
@@ -283,7 +283,7 @@ func (h *Host) start(id string) (*session, error) {
 	}
 	if wait := time.Until(p.until); p.failures >= maxFailures && wait > 0 {
 		h.mu.Unlock()
-		return nil, backingOff{p.spec.Name, p.exited, wait}
+		return nil, backingOff{p.spec.Name, p.trouble, wait}
 	}
 	spec, quick := p.spec, h.quick
 	h.mu.Unlock()
@@ -553,7 +553,7 @@ func (h *Host) exited(s *session, why string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := s.program
-	p.exited = why
+	p.trouble = "keeps exiting: " + why
 	if quick := time.Since(s.started) < h.quick; quick {
 		h.failLocked(p)
 	}
@@ -573,7 +573,7 @@ func (h *Host) settled(s *session) {
 func (h *Host) failed(p *program, why string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	p.exited = why
+	p.trouble = "can't start: " + why
 	h.failLocked(p)
 }
 

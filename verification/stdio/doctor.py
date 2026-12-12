@@ -40,6 +40,7 @@ mutants = [
     ("operator-dropped", host, "case parser.Position >= 0:", "case false:", "TestWords"),
     ("variable-run", host, "ok && ValidEnvName(name) {", "ok && false {", "TestCheck"),
     ("tilde-literal", host, 'strings.CutPrefix(words[0], "~/"); ok {', 'strings.CutPrefix(words[0], "~/"); false {', "TestTildeProgram"),
+    ("start-is-exit", host, "p.trouble = \"can't start: \" + why", "p.trouble = \"keeps exiting: \" + why", "TestCantStart"),
     ("daemon-path", host, "program, err := lookPath(words[0], path)", "program, err := exec.LookPath(words[0] + path[:0])", "TestCheck"),
     ("no-start-check", host, "\th.Configure(specs)\n", "\tfor id, spec := range specs {\n\t\th.programs[id] = &program{spec: spec, sessions: map[string]*session{}}\n\t}\n", "TestStartChecks"),
     ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
