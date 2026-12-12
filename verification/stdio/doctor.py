@@ -30,7 +30,7 @@ mutants = [
     ("descendants-skipped", host, "\t\tnext = append(next, children[pid]...)\n", "", "TestStopsKillTheGroup"),
     ("reused-pid-killed", host, "ok && p.start == start {", "ok && (p.start == start || true) {", "TestReusedPidSpared"),
     ("exit-via-pipe", host, "\t\tcmd.Wait()\n", "\t\tcmd.Process.Wait()\n", "TestExitWithHeldOutput"),
-    ("stdout-cut-at-exit", host, "\tc.stdout.count()\n", "\tc.stdout.Close()\n", "TestExitKeepsAnswers"),
+    ("stdout-cut-at-exit", host, "\tc.stdout.count()\n", "\tc.stdout.Close()\n", "TestExitKeepsOutputForSlowReader"),
     ("pipe-not-counted", host, "unix.IoctlGetInt(int(fd), fionread)", "unix.IoctlGetInt(int(fd), 0)", "TestExitKeepsOutputForSlowReader"),
     ("deadline-after-exit", host, "o.file.SetReadDeadline(time.Time{})", "o.file.SetReadDeadline(time.Now().Add(grace))", "TestExitKeepsOutputForSlowReader"),
     ("count-ignored", host, "\t\tif o.left == 0 {\n", "\t\tif false {\n", "TestExitWithHeldOutput"),
@@ -73,7 +73,8 @@ mutants = [
     ("no-start-check", host, "\th.Configure(specs)\n", "\tfor id, spec := range specs {\n\t\th.programs[id] = &program{spec: spec, sessions: map[string]*session{}}\n\t}\n", "TestStartChecks"),
     ("no-check", host, "\t\t\th.check(p)\n", "", "TestCheck"),
     ("shutdown-skips", host, "h.closed = true\n\tfor _, p := range h.programs {", "h.closed = true\n\tfor _, p := range []*program{} {", "TestStopsKillTheGroup"),
-    ("no-idle", host, "time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, nil) }) })", "time.AfterFunc(h.idle, func() {})", "TestStopsKillTheGroup"),
+    ("no-idle", host, "time.AfterFunc(h.idle, func() { h.expire(s) })", "time.AfterFunc(h.idle, func() {})", "TestStopsKillTheGroup"),
+    ("idle-joins-unlocked", host, "\th.mu.Lock()\n\tdefer h.mu.Unlock()\n\tif !h.closed {\n\t\th.stopping.Go", "\tif true {\n\t\th.stopping.Go", "TestIdleAtClose", "-race"),
     ("idle-not-reset", host, "\t\t\ts.idle.Reset(h.idle)\n", "", "TestRequestsResetIdle"),
     ("no-login-env", host, "env := merge(h.env(), spec.Env)", "env := merge(nil, spec.Env)", "TestEnvironment"),
     ("cwd-not-folder", host, "case !info.IsDir():", "case false && !info.IsDir():", "TestCheck"),
@@ -100,7 +101,7 @@ if reference.returncode != 0:
     sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
 
 failed = []
-for name, source, old, new, test in mutants:
+for name, source, old, new, test, *flags in mutants:
     original = (root / source).read_text()
     assert original.count(old) == 1, (name, original.count(old))
     folder = scratch / name
@@ -109,7 +110,7 @@ for name, source, old, new, test in mutants:
     mutated.write_text(original.replace(old, new))
     overlay = folder / "overlay.json"
     overlay.write_text(json.dumps({"Replace": {str(root / source): str(mutated)}}))
-    command = ["go", "test", "./" + str(pathlib.Path(source).parent), "-overlay", str(overlay), "-run", "^" + test + "$", "-count=1", "-v"]
+    command = ["go", "test", "./" + str(pathlib.Path(source).parent), "-overlay", str(overlay), "-run", "^" + test + "$", "-count=1", "-v", *flags]
     result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
     (folder / "test.log").write_text(result.stdout)
     killed = result.returncode != 0 and "--- FAIL: " + test in result.stdout and "[build failed]" not in result.stdout
