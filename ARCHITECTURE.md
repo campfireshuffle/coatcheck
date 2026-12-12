@@ -503,7 +503,12 @@ arrives, a plain search field takes the keys typed into it. On a desktop the sid
 panels; the sidebar's width in pixels is saved in `localStorage` after a drag,
 so a wider window shows it as wide. The trigger, or a drag to the edge,
 collapses it for the visit. On a phone the sidebar is a sheet. The list is one TanStack Table sorted by name or status,
-with a checkbox column for selection (select all, Shift for a range). A row's
+with a checkbox column for selection (select all, Shift for a range). A
+row's subtitle is its host, command or folder, and its icon its type. The
+server dialog's Type switch reads HTTP · stdio · Skills; stdio takes a command,
+`NAME = value` rows for the env, and an optional working folder. A stdio server
+in trouble shows the same amber state as any other, with the exit status and
+last stderr line as its reason. A row's
 menu edits the server, ticks its profiles, duplicates it, signs it out or
 deletes it. While rows are selected a bar below the list does the same to all
 of them: Profiles, Copy MCP JSON, Sign out, Delete; on a phone it shows only

@@ -8,6 +8,10 @@ export type Server = {
   name: string
   url: string
   dir: string
+  /** A stdio server's command line, its environment variables and the folder it runs in. */
+  command: string
+  env: Record<string, string>
+  cwd: string
   icon: string
   /** The IDs of its profiles. */
   profiles: string[]
@@ -101,6 +105,8 @@ const text = (v: unknown) => (typeof v === 'string' ? v : '')
 const strings = (v: unknown) =>
   Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string' && s !== '') : []
 const objects = (v: unknown) => (Array.isArray(v) ? v.filter(isObject) : [])
+const env = (v: unknown) =>
+  Object.fromEntries(isObject(v) ? Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string') : [])
 const signInError = (v: unknown): SignInError | null =>
   isObject(v) && text(v.cause) ? { cause: text(v.cause), detail: text(v.detail) } : null
 
@@ -118,6 +124,9 @@ export function parseStatus(raw: unknown): Status {
         name,
         url: text(s.url),
         dir: text(s.dir),
+        command: text(s.command),
+        env: env(s.env),
+        cwd: text(s.cwd),
         icon: text(s.icon),
         profiles: strings(s.profiles),
         endpoint: text(s.endpoint),
@@ -145,7 +154,17 @@ export function parseStatus(raw: unknown): Status {
 }
 
 /** Fields left out keep what the server has; `profiles` replaces its profiles. */
-export type ServerSpec = { name?: string; url?: string; dir?: string; icon?: string; profiles?: string[] }
+export type ServerSpec = {
+  name?: string
+  url?: string
+  dir?: string
+  command?: string
+  /** Replaces the server's variables. */
+  env?: Record<string, string>
+  cwd?: string
+  icon?: string
+  profiles?: string[]
+}
 export type ProfileSpec = { name?: string; icon?: string }
 
 // Targets are IDs, so a rename elsewhere never redirects a call.
@@ -173,8 +192,9 @@ export function mcpJSON(servers: Server[]) {
   return JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2) + '\n'
 }
 
-/** The upstream host, or the folder with a home folder written as ~, without ever throwing on odd input. */
+/** The upstream host, the command, or the folder with a home folder written as ~, without ever throwing on odd input. */
 export function source(server: Server) {
+  if (server.command) return server.command
   if (server.dir) return server.dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
   try {
     return new URL(server.url).host || server.url
@@ -200,10 +220,13 @@ export function origin(url: string) {
 export const clearsSignIn = (server: Server, spec: ServerSpec) =>
   !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
 
+/** The server form's fields that can be wrong. */
+export type ServerField = 'name' | 'address' | 'env' | 'cwd'
+
 export type Plan =
   | { kind: 'save'; target: string | undefined; spec: ServerSpec }
   | { kind: 'exists'; server: Server }
-  | { kind: 'invalid'; field: 'name' | 'address'; message: string }
+  | { kind: 'invalid'; field: ServerField; message: string }
 
 /**
  * What saving the server form does. Adding or renaming never touches another server:
@@ -212,7 +235,7 @@ export type Plan =
 export function planServer(
   status: Status,
   editing: Server | undefined,
-  form: { name: string; kind: 'url' | 'dir'; address: string; profiles: string[] },
+  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; profiles: string[] },
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
@@ -222,14 +245,28 @@ export function planServer(
     const taken = status.servers.find((s) => s.name === form.name && s.id !== editing?.id)
     if (taken) return { kind: 'exists', server: taken }
   }
+  let upstream: ServerSpec
   if (form.kind === 'url') {
     let ok = false
     try {
       ok = ['https:', 'http:'].includes(new URL(form.address).protocol)
     } catch {}
     if (!ok) return { kind: 'invalid', field: 'address', message: 'Enter a URL starting with https://.' }
-  } else if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a folder path.' }
-  const upstream = form.kind === 'url' ? { url: form.address } : { dir: form.address }
+    upstream = { url: form.address }
+  } else if (form.kind === 'dir') {
+    if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a folder path.' }
+    upstream = { dir: form.address }
+  } else {
+    if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a command.' }
+    // Blank rows are dropped; the rest replace the server's variables.
+    const rows = (form.env ?? []).filter(([name, value]) => name || value)
+    const bad = rows.find(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+    if (bad) return { kind: 'invalid', field: 'env', message: bad[0] ? `${bad[0]} isn't a variable name.` : 'Enter a variable name.' }
+    const cwd = form.cwd ?? ''
+    if (cwd && !/^(\/|~$|~\/)/.test(cwd)) return { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' }
+    // A cwd left out keeps the server's, so clearing one sets the default, home.
+    upstream = { command: form.address, env: Object.fromEntries(rows), ...(cwd || editing?.cwd ? { cwd: cwd || '~' } : {}) }
+  }
   return {
     kind: 'save',
     target: editing?.id,
@@ -238,9 +275,10 @@ export function planServer(
 }
 
 /** Why the daemon refused a server, without the "server NAME: " it starts with, and the field it is about. */
-export function serverProblem(message: string): { field: 'name' | 'address'; message: string } {
+export function serverProblem(message: string): { field: ServerField; message: string } {
   const reason = message.replace(/^server [^\s:]+: /, '')
-  return { field: /\bnames?\b/.test(reason) ? 'name' : 'address', message: reason }
+  const field = /^(env|cwd)\b/.exec(reason)?.[1] as ServerField | undefined
+  return { field: field ?? (/\bnames?\b/.test(reason) ? 'name' : 'address'), message: reason }
 }
 
 /** One sentence for any failure, with the daemon's reason when it gave one. */

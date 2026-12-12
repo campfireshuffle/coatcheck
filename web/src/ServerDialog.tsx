@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, TriangleAlertIcon } from 'lucide-react'
+import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { api, ApiError, clearsSignIn, describe, planServer, serverProblem, type Profile, type Server, type ServerSpec, type Status } from '@/api'
+import { api, ApiError, clearsSignIn, describe, planServer, serverProblem, type ServerField, type Profile, type Server, type ServerSpec, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,8 +24,14 @@ import { saveKey, serverDialog, touch, useEditing, type ServerRequest } from '@/
 import { noAutofill, ProfileIcon } from '@/shared'
 import { isDeleting, usePending } from '@/store'
 
-type Kind = 'url' | 'dir'
-type Problem = { field: 'name' | 'address'; message: string } | { field: 'exists'; server: Server } | null
+type Kind = 'url' | 'command' | 'dir'
+type Problem = { field: ServerField; message: string } | { field: 'exists'; server: Server } | null
+type EnvRow = { key: number; name: string; value: string }
+const kinds = {
+  url: { label: 'Server URL', Icon: GlobeIcon, placeholder: 'https://mcp.linear.app/mcp' },
+  command: { label: 'Command', Icon: SquareTerminalIcon, placeholder: 'npx -y @playwright/mcp' },
+  dir: { label: 'Skills folder', Icon: FolderIcon, placeholder: '~/code/team-skills' },
+}
 /** The one dialog that adds and edits servers; it stays mounted so it can animate out. */
 export function ServerDialog({ status }: { status: Status }) {
   const request = serverDialog.use()
@@ -34,6 +40,8 @@ export function ServerDialog({ status }: { status: Status }) {
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && serverDialog.close()}>
       <DialogContent
+        // The stdio form can be taller than a phone.
+        className="has-[#cwd]:max-h-[calc(100dvh-2rem)] has-[#cwd]:overflow-y-auto"
         {...serverDialog.focus}
         onOpenAutoFocus={(e) => {
           serverDialog.focus.onOpenAutoFocus(e)
@@ -53,14 +61,17 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   const pending = usePending()
   const editing = useEditing(status.servers, request.server, serverDialog)
   const [name, setName] = useState(editing?.name ?? '')
-  const [kind, setKind] = useState<Kind>(editing?.dir ? 'dir' : 'url')
-  const [address, setAddress] = useState(editing ? editing.dir || editing.url : '')
+  const [kind, setKind] = useState<Kind>(editing?.command ? 'command' : editing?.dir ? 'dir' : 'url')
+  const [address, setAddress] = useState(editing ? editing.command || editing.dir || editing.url : '')
+  const [env, setEnv] = useState<EnvRow[]>(() => Object.entries(editing?.env ?? {}).map(([name, value], key) => ({ key, name, value })))
+  const [cwd, setCwd] = useState(editing?.cwd ?? '')
   const [chosen, setChosen] = useState(request.profiles)
   const [problem, setProblem] = useState<Problem>(null)
   const profiles = status.profiles.filter((p) => !isDeleting(pending, p.id))
   const spec: ServerSpec = kind === 'url' ? { url: address.trim() } : { dir: address.trim() }
   const warn = editing !== undefined && clearsSignIn(editing, spec)
   const verb = editing ? 'save' : 'add'
+  const { Icon } = kinds[kind]
   // Edit from the taken-name stop swaps the form under focus; on touch the dialog takes it back.
   const form = useRef<HTMLFormElement>(null)
   useEffect(() => {
@@ -82,7 +93,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   })
 
   const edit = (server: Server) => serverDialog.open({ server: server.id, profiles: server.profiles })
-  const errorFor = (field: 'name' | 'address') =>
+  const errorFor = (field: ServerField) =>
     problem && problem.field === field ? <FieldError>{problem.message}</FieldError> : null
 
   return (
@@ -93,7 +104,14 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       onChange={() => setProblem(null)}
       onSubmit={(e) => {
         e.preventDefault()
-        const plan = planServer(status, editing, { name: name.trim(), kind, address: address.trim(), profiles: chosen.filter((id) => profiles.some((p) => p.id === id)) })
+        const plan = planServer(status, editing, {
+          name: name.trim(),
+          kind,
+          address: address.trim(),
+          env: env.map((row) => [row.name.trim(), row.value]),
+          cwd: cwd.trim(),
+          profiles: chosen.filter((id) => profiles.some((p) => p.id === id)),
+        })
         if (plan.kind === 'save') save.mutate(plan)
         else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)
       }}
@@ -101,7 +119,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
       <DialogHeader>
         <DialogTitle>{editing ? `Edit ${editing.name}` : 'Add server'}</DialogTitle>
         <DialogDescription className={editing ? 'sr-only' : undefined}>
-          A remote MCP server, or a folder of skills.
+          An MCP server by URL or command, or a folder of skills.
         </DialogDescription>
       </DialogHeader>
       <FieldGroup>
@@ -139,7 +157,10 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
             aria-labelledby="kind-label"
           >
             <SegmentedControlItem value="url">
-              <GlobeIcon aria-hidden /> Remote
+              <GlobeIcon aria-hidden /> HTTP
+            </SegmentedControlItem>
+            <SegmentedControlItem value="command">
+              <SquareTerminalIcon aria-hidden /> stdio
             </SegmentedControlItem>
             <SegmentedControlItem value="dir">
               <FolderIcon aria-hidden /> Skills
@@ -147,16 +168,18 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           </SegmentedControl>
         </Field>
         <Field data-invalid={problem?.field === 'address' || undefined}>
-          <FieldLabel htmlFor="address">{kind === 'url' ? 'Server URL' : 'Skills folder'}</FieldLabel>
+          <FieldLabel htmlFor="address">{kinds[kind].label}</FieldLabel>
           <InputGroup>
-            <InputGroupAddon>{kind === 'url' ? <GlobeIcon aria-hidden /> : <FolderIcon aria-hidden />}</InputGroupAddon>
+            <InputGroupAddon>
+              <Icon aria-hidden />
+            </InputGroupAddon>
             <InputGroupInput
               id="address"
               name="address"
               type={kind === 'url' ? 'url' : 'text'}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              placeholder={kind === 'url' ? 'https://mcp.linear.app/mcp' : '~/code/team-skills'}
+              placeholder={kinds[kind].placeholder}
               {...noAutofill}
               autoCapitalize="none"
               spellCheck={false}
@@ -172,6 +195,26 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
             </p>
           )}
         </Field>
+        {kind === 'command' && (
+          <>
+            <EnvRows rows={env} onChange={setEnv} invalid={problem?.field === 'env'} error={errorFor('env')} />
+            <Field data-invalid={problem?.field === 'cwd' || undefined}>
+              <FieldLabel htmlFor="cwd">Working folder</FieldLabel>
+              <Input
+                id="cwd"
+                name="cwd"
+                value={cwd}
+                onChange={(e) => setCwd(e.target.value)}
+                placeholder="~"
+                {...noAutofill}
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={problem?.field === 'cwd' || undefined}
+              />
+              {errorFor('cwd')}
+            </Field>
+          </>
+        )}
         <Field>
           <FieldLabel id="profile-label">Profiles</FieldLabel>
           <ProfilePicker profiles={profiles} value={chosen} onChange={setChosen} />
@@ -189,6 +232,66 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+/** A stdio server's variables, one name = value row each. */
+function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange: (rows: EnvRow[]) => void; invalid: boolean; error: ReactNode }) {
+  const [added, setAdded] = useState<number>()
+  const set = (key: number, change: Partial<EnvRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...change } : row)))
+  return (
+    <Field data-invalid={invalid || undefined}>
+      <FieldLabel id="env-label">Environment</FieldLabel>
+      <div role="group" aria-labelledby="env-label" className="flex flex-col gap-2">
+        {rows.map((row) => (
+          <div key={row.key} data-env className="flex items-center gap-2">
+            <Input
+              aria-label="Variable name"
+              value={row.name}
+              onChange={(e) => set(row.key, { name: e.target.value })}
+              placeholder="NAME"
+              {...noAutofill}
+              autoCapitalize="characters"
+              spellCheck={false}
+              aria-invalid={invalid || undefined}
+              autoFocus={row.key === added}
+            />
+            <span aria-hidden className="text-muted-foreground">=</span>
+            <Input
+              aria-label={`Value of ${row.name.trim() || 'variable'}`}
+              value={row.value}
+              onChange={(e) => set(row.key, { value: e.target.value })}
+              placeholder="value"
+              {...noAutofill}
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove ${row.name.trim() || 'variable'}`}
+              onClick={() => onChange(rows.filter((r) => r.key !== row.key))}
+            >
+              <MinusIcon aria-hidden />
+            </Button>
+          </div>
+        ))}
+        <Button
+          type="button"
+          variant="outline"
+          className="self-start"
+          onClick={() => {
+            const key = Math.max(-1, ...rows.map((r) => r.key)) + 1
+            onChange([...rows, { key, name: '', value: '' }])
+            setAdded(key)
+          }}
+        >
+          <PlusIcon aria-hidden /> Add variable
+        </Button>
+      </div>
+      {error}
+    </Field>
   )
 }
 

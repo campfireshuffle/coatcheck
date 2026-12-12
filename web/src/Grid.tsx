@@ -24,6 +24,7 @@ import {
   LogOutIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  SquareTerminalIcon,
   TagsIcon,
   Trash2Icon,
   XIcon,
@@ -209,10 +210,14 @@ export function Grid({
   )
 }
 
+/** The server's type, as an icon and its name. */
+const typeOf = (server: Server | undefined) =>
+  server?.command ? { Icon: SquareTerminalIcon, label: 'stdio' } : server?.dir ? { Icon: FolderIcon, label: 'Skills folder' } : { Icon: GlobeIcon, label: 'HTTP' }
+
 /** What follows the pointer: the first server's name on a raised card, with how many are dragged. */
 export function Lifted({ servers }: { servers: Server[] }) {
   const [server] = servers
-  const Icon = server?.dir ? FolderIcon : GlobeIcon
+  const { Icon } = typeOf(server)
   return (
     <div data-lifted className="bg-popover text-popover-foreground flex h-11 w-60 items-center gap-2 rounded-lg border px-3 shadow-lg">
       <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
@@ -335,12 +340,12 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
 }
 
 function NameCell({ server }: { server: Server }) {
-  const Icon = server.dir ? FolderIcon : GlobeIcon
+  const { Icon, label } = typeOf(server)
   return (
     <div className="min-w-0">
       <div className="font-name truncate font-medium">{server.name}</div>
       <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-        <Icon aria-label={server.dir ? 'Skills folder' : 'Remote'} className="size-3 shrink-0" />
+        <Icon aria-label={label} className="size-3 shrink-0" />
         <span className="truncate">{source(server)}</span>
       </div>
     </div>
