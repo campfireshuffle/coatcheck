@@ -589,6 +589,8 @@ func TestCheck(t *testing.T) {
 		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
 		"not mcp":  {Spec{Name: "x", Command: "sh -c 'echo not json; echo oops >&2; exit 2'"}, "exit status 2: oops"},
 		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": onlyHere(t)}}, "exit status 4: found"},
+		"no cwd":   {Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/nonexistent/zz"}, "cwd /nonexistent/zz: no such file or directory"},
+		"file cwd": {Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/etc/hosts"}, "cwd /etc/hosts: not a folder"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

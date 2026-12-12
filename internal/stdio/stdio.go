@@ -337,6 +337,12 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	case spec.Cwd != "":
 		dir = spec.Cwd
 	}
+	switch info, err := os.Stat(dir); {
+	case err != nil:
+		return nil, fmt.Errorf("cwd %s: %w", spec.Cwd, errors.Unwrap(err))
+	case !info.IsDir():
+		return nil, fmt.Errorf("cwd %s: not a folder", spec.Cwd)
+	}
 	return &exec.Cmd{Path: program, Args: words, Env: env, Dir: dir, SysProcAttr: &syscall.SysProcAttr{Setpgid: true}}, nil
 }
 
