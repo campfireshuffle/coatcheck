@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, saveServer, source, warnings } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, describe, mcpJSON, parseStatus, planServer, saveServer, source, warnings } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 
 // An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
@@ -125,15 +125,15 @@ await check('duplicate', 'duplicate names the server alone', async () => {
   assert.deepEqual(sent(), ['duplicate_server', { server: 'sid-alpha' }])
 })
 
-// A new origin clears the server's sign-in, so the form must say so first.
-await check('origin-warning', 'new host', () =>
-  assert.equal(clearsSignIn(alpha, { url: 'https://mcp2.example.com/mcp', profiles: [] }), true))
-await check('origin-warning', 'url to folder', () =>
-  assert.equal(clearsSignIn(alpha, { dir: '/skills', profiles: [] }), true))
-await check('origin-warning', 'same origin, new path', () =>
-  assert.equal(clearsSignIn(alpha, { url: 'https://MCP.example.com:443/v2', profiles: [] }), false))
-await check('origin-warning', 'nothing signed in', () =>
-  assert.equal(clearsSignIn({ ...alpha, signedIn: false }, { url: 'https://x.example/mcp', profiles: [] }), false))
+// What a server change did comes from the daemon: the name it has now and whether it lost its sign-in.
+await check('signed-out', 'a save says what it did', async () => {
+  answer = () => ({ content: [], structuredContent: { id: 'sid-alpha', name: 'alpha', changed: true, signedOut: true } })
+  try {
+    assert.deepEqual(await api.setServer('sid-alpha', { dir: '/skills' }), { name: 'alpha', signedOut: true, warning: '' })
+  } finally {
+    answer = () => ({ content: [], structuredContent: { result: 'ok' } })
+  }
+})
 
 await check('profile', 'create, rename and delete by ID', async () => {
   await api.setProfile(undefined, { name: 'research', icon: '🧪' })
@@ -293,4 +293,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')

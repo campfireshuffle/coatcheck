@@ -69,7 +69,6 @@ for mode in ("normal", "reduced"):
             check("all" not in control["transition"].split(", "),
                   f"transition {name}: transition {control['transition']}")
     check(result["exists"], f"existing-name {mode}: adding a taken name showed no inline error with Edit")
-    check(result["originWarning"], f"origin-warning {mode}: a new origin showed no sign-in warning before Save")
     check(result["sidebar"][:2] == ['All servers', 'No profile'] and result["sidebar"][2:5] == ['example', 'research', 'work'] and result["sidebar"][-1] == 'Settings',
           f"sidebar {mode}: the sidebar lists {result['sidebar']}")
     want = {'all': ['demo', 'docs', 'relay', 'solo'], 'work': ['docs', 'relay'], 'none': ['solo'], 'research': []}
@@ -244,6 +243,7 @@ check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed else
 check(dialogs["emptyName"] == 'a new server needs a name and a url, dir or command', f"server-empty: an empty name says {dialogs['emptyName']!r}")
 check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
       f"server-error: a refused folder shows {dialogs['refused']}")
+check(dialogs["signedOut"] == 'Saved relay. It\'s signed out now.', f"signed-out: a save that cost the sign-in said {dialogs['signedOut']!r}")
 check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
 check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")
 check(json.loads((scratch / "emoji-preload.json").read_text()) == "true", "emoji-preload: the picker's code had not loaded when its tile was pressed")

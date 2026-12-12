@@ -2,7 +2,7 @@
 // fixture served at /fixture/status, and export with its servers' endpoints; every other tool call is recorded in
 // window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail: a message, or
 // {text, field} for a refusal that names the input at fault.
-// window.__mcp.warning, when set, is the warning on every answer that succeeds.
+// window.__mcp.answer, when set, is added to every answer that succeeds; set_server answers with the server's name.
 // A listen saved with set_settings shows in the status as waiting for a restart.
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
 // other tool answers; window.__mcp.edit(status)
@@ -40,7 +40,11 @@
       return reply(message.id, { isError: true, content: [{ type: 'text', text }], ...(field ? { structuredContent: { field } } : {}) })
     }
     if (name === 'set_settings') window.__mcp.listen = args.listen
-    const warning = window.__mcp.warning
-    return reply(message.id, { content: [], structuredContent: { result: 'ok', ...(warning ? { warning } : {}) } })
+    let answer = { result: 'ok' }
+    if (name === 'set_server') {
+      const { servers } = await (await fetch('/fixture/status')).json()
+      answer = { name: args.name ?? servers.find((s) => s.id === args.server)?.name, changed: true }
+    }
+    return reply(message.id, { content: [], structuredContent: { ...answer, ...window.__mcp.answer } })
   }
 })()

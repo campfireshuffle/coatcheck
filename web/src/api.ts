@@ -177,12 +177,18 @@ export type ServerSpec = {
   profiles?: string[]
 }
 export type ProfileSpec = { name?: string; icon?: string }
+/** What a server change did: the name it has now, and whether it lost its sign-in. */
+export type ServerChange = { name: string; signedOut: boolean; warning: string }
 
 // Targets are IDs, so a rename elsewhere never redirects a call.
 export const api = {
   status: async () => parseStatus(await call('status')),
-  /** Adds a server named `spec.name`, or with `server` changes that one. */
-  setServer: (server: string | undefined, spec: ServerSpec) => call('set_server', { ...(server ? { server } : {}), ...spec }),
+  /** Adds a server named `spec.name`, or with `server` changes that one; says what the change did. */
+  setServer: async (server: string | undefined, spec: ServerSpec): Promise<ServerChange> => {
+    const r = await call('set_server', { ...(server ? { server } : {}), ...spec })
+    const change = isObject(r) ? r : {}
+    return { name: text(change.name), signedOut: change.signedOut === true, warning: text(change.warning) }
+  },
   duplicateServer: (server: string) => call('duplicate_server', { server }),
   removeServer: (server: string, hiding = false) => call('remove_server', { server }, hiding),
   /** Puts the server in the profile, or with `unlink` takes it out; its other profiles stay. */
@@ -217,19 +223,6 @@ export function source(server: Server) {
     return server.url
   }
 }
-
-/** scheme://host:port; a sign-in belongs to it, so changing it clears the sign-in. */
-export function origin(url: string) {
-  try {
-    return new URL(url).origin
-  } catch {
-    return url
-  }
-}
-
-/** Whether saving this spec over the server clears its sign-in. */
-export const clearsSignIn = (server: Server, spec: ServerSpec) =>
-  !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
 
 export type Plan =
   // link, unlink: the profiles ticked and unticked in the form, sent one by one so a tag made elsewhere stays.

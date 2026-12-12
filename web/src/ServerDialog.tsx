@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon, TriangleAlertIcon } from 'lucide-react'
+import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { ApiError, clearsSignIn, describe, planServer, saveServer, type Plan, type Profile, type Server, type ServerSpec, type Status } from '@/api'
+import { ApiError, describe, planServer, saveServer, type Plan, type Profile, type Server, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -73,8 +73,6 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   const [chosen, setChosen] = useState(request.profiles)
   const [problem, setProblem] = useState<Problem>(null)
   const profiles = status.profiles.filter((p) => !isDeleting(pending, p.id))
-  const spec: ServerSpec = kind === 'url' ? { url: address.trim() } : { dir: address.trim() }
-  const warn = editing !== undefined && clearsSignIn(editing, spec)
   const verb = editing ? 'save' : 'add'
   const { Icon } = kinds[kind]
   // Edit from the taken-name stop swaps the form under focus; on touch the dialog takes it back.
@@ -92,9 +90,9 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   const save = useMutation({
     mutationKey: saveKey(request.server),
     mutationFn: (plan: Extract<Plan, { kind: 'save' }>) => saveServer(plan),
-    onSuccess: () => {
+    onSuccess: (change) => {
       serverDialog.close()
-      toast.success(editing ? `Saved ${name.trim()}` : `Added ${name}`)
+      toast.success(!editing ? `Added ${change.name}` : change.signedOut ? `Saved ${change.name}. It's signed out now.` : `Saved ${change.name}`)
     },
     onError: (e) => {
       // The daemon's reason, under the field it names; describe() words a server that has gone.
@@ -201,12 +199,6 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
               />
             </InputGroup>
             {errorFor('address')}
-            {warn && (
-              <p role="alert" data-warning="origin" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
-                <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-                New origin: {editing?.name} will need a new sign-in.
-              </p>
-            )}
           </Field>
           {kind === 'command' && (
             <>
@@ -250,7 +242,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" variant={warn ? 'destructive' : 'default'} disabled={save.isPending}>
+        <Button type="submit" disabled={save.isPending}>
           {save.isPending && <Spinner />}
           {editing ? 'Save' : 'Add'}
         </Button>

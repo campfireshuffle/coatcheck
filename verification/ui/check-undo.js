@@ -27,12 +27,12 @@
     return {start: sent.length, toast, hidden, focus}
   }
   // 1. No Undo: the removal follows once the window ends.
-  window.__mcp.warning = 'the old sign-in could not be removed'
+  window.__mcp.answer = {warning: 'the old sign-in could not be removed'}
   const first = await remove()
   await until(() => sent.length > first.start, undoMs + 3000)
   const waited = sent.slice(first.start)
   const warned = (await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => /sign-in could not be removed/.test(el.textContent))))?.textContent ?? null
-  window.__mcp.warning = null
+  window.__mcp.answer = null
   await until(() => !document.querySelector('[data-sonner-toast]'), 3000)
   // 2. Undo: the row comes back and nothing is sent.
   const second = await remove()

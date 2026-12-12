@@ -321,7 +321,7 @@
   ])
   measure(open.dialog, 'exists')
 
-  // Edit, then a new origin: the warning must show before Save is pressed.
+  // Edit relay from the taken-name stop.
   const editButton = exists && [...exists.querySelectorAll('button')].find(b => b.textContent.trim() === 'Edit')
   editButton?.click()
   const address = editButton && await until(() =>
@@ -330,7 +330,6 @@
   const editProfiles = address && chosen()
   if (address) type(address, 'https://other.example/mcp')
   await new Promise(requestAnimationFrame)
-  const originWarning = Boolean(open.dialog.querySelector('[data-warning="origin"]'))
   measure(open.dialog, 'edit')
   // A save that went through has closed the dialog already.
   const closing = open.dialog.isConnected ? onAnimation('closed') : Promise.resolve(open)
@@ -409,7 +408,7 @@
   reopened.querySelector('[data-slot="dialog-close"]').click()
   await gone(() => document.querySelector('[data-slot="dialog-content"]'))
 
-  return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), originWarning, profileItems, contextItems, rowItems, tagItems,
+  return {coarse, reduced, phone, controls, overlaps, overflow, exists: Boolean(exists), profileItems, contextItems, rowItems, tagItems,
     sidebar, listed, rowStops, statuses, preselected, picked, stays, editProfiles, arrowKind, header, selectMs, settingsText, listenShown, listenRefused, listenSaved, listenSent, listenReopened, sheetFocus,
     openFocus, editFocus, profileFocus, renameReturned, iconLabel, iconControls, emptyName, returned,
     scale: [open.scale, close.scale], motionTranslation: [...open.translation, ...close.translation]}

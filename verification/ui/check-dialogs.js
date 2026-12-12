@@ -1,7 +1,7 @@
 // The server dialog: Edit relay from its row starts at the address; relay deleted elsewhere
 // while its dialog is open closes the dialog, which never offers Add; so does work's when it is
 // renamed elsewhere; the daemon's refusal of an empty name shows under the name, and its refusal of a
-// folder under the folder, whatever the words. Then the first click on Status
+// folder under the folder, whatever the words. A save the daemon says cost the sign-in says so. Then the first click on Status
 // puts what needs action first, and research, with no servers, offers no Copy MCP JSON.
 (async () => {
   const until = (find, ms = 3000) => new Promise(resolve => {
@@ -94,17 +94,28 @@
   dialog()?.querySelector('[data-slot="dialog-close"]')?.click()
   await closed()
 
-  // 5. Sort by Status.
+  // 5. Edit relay onto another origin; the daemon signs it out.
+  item(await openMenu(document.querySelector('[aria-label="Actions for relay"]')), 'Edit…')?.click()
+  await until(() => dialog()?.querySelector('#address'))
+  await settle()
+  type(dialog()?.querySelector('#address'), 'https://other.example/mcp')
+  window.__mcp.answer = {signedOut: true}
+  dialog()?.querySelector('button[type="submit"]')?.click()
+  const signedOut = (await until(() => [...document.querySelectorAll('[data-sonner-toast]')].find(el => el.textContent.includes('Saved relay'))))?.textContent.trim() ?? null
+  window.__mcp.answer = null
+  await closed()
+
+  // 6. Sort by Status.
   ;[...document.querySelectorAll('th button')].find(b => b.textContent.trim() === 'Status')?.click()
   await new Promise(requestAnimationFrame)
   const statusSort = [...document.querySelectorAll('th')].find(th => th.textContent.trim() === 'Status')?.getAttribute('aria-sort') ?? null
 
-  // 6. An empty profile's menu.
+  // 7. An empty profile's menu.
   const menu = await openMenu(document.querySelector('[aria-label="Actions for research"]'))
   const copy = item(menu, 'Copy MCP JSON')
   const emptyCopy = copy ? copy.hasAttribute('data-disabled') : null
   if (menu) press(menu, 'Escape')
   await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
 
-  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, statusSort, emptyCopy})
+  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, signedOut, statusSort, emptyCopy})
 })()

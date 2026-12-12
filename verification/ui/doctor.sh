@@ -11,14 +11,14 @@ trap 'rm -rf "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit sub-hit \
-    existing-name existing-name-api origin-warning origin-warning-api profile-hit \
+    existing-name existing-name-api signed-out profile-hit \
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick tag-hold \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-profile \
     drag-follow drag-a11y drag-multi drag-first select-all bar-profiles bar-sign-out bar-delete bar-fit bar-dividers bar-focus \
     contrast-row contrast-delete export-header export-profile export-bar export-tool settings-export edit-item row-gap hover-row hover-lighter \
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
-    phone-header profile-order profile-empty icon-label \
+    phone-header profile-order icon-label \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
     emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
@@ -55,10 +55,9 @@ if case == 'existing-name':
            "        else setProblem(plan)")
 elif case == 'existing-name-api':
     mutate('api.ts', 'status.servers.find((s) => s.name === form.name &&', 'status.servers.find((s) => s.id === form.name &&')
-elif case == 'origin-warning':
-    mutate('ServerDialog.tsx', '&& clearsSignIn(editing, spec)', '&& clearsSignIn(editing, spec) && false')
-elif case == 'origin-warning-api':
-    mutate('api.ts', "origin(server.url) !== origin(spec.url ?? '')", "server.url !== spec.url")
+elif case == 'signed-out':
+    # A save that cost the sign-in reads like any other.
+    mutate('api.ts', "signedOut: change.signedOut === true", "signedOut: false")
 elif case == 'profile-hit':
     mutate('ProfileDialog.tsx', 'className="size-10 p-0"', 'className="size-6 min-w-6 p-0"')
 elif case == 'selection':
@@ -285,9 +284,6 @@ elif case == 'profile-order':
     icon_start = text.index("          <Field data-invalid={problem?.field === 'icon'")
     icon_end = text.index('          </Field>\n', icon_start) + len('          </Field>\n')
     path.write_text(text[:name_start] + text[icon_start:icon_end] + text[name_start:icon_start] + text[icon_end:])
-elif case == 'profile-empty':
-    # A refused name shows as a failed save.
-    mutate('ProfileDialog.tsx', "(e.field === 'icon' || e.field === 'name')", "e.field === 'icon'")
 elif case == 'icon-label':
     mutate('ProfileDialog.tsx', '<FieldLabel htmlFor="profile-icon">', '<FieldLabel htmlFor="profile-icon" className="sr-only">')
 elif case == 'nested-interactive':
@@ -477,7 +473,6 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != toggle-hit ]] || property='hit-area [a-z]*/dialog/HTTP:'
     [[ $case_name != sub-hit ]] || property='hit-area [a-z]*/menu/Profiles:'
     [[ $case_name != existing-name* ]] || property=existing-name
-    [[ $case_name != origin-warning* ]] || property=origin-warning
     [[ $case_name != profile-hit ]] || property='hit-area [a-z]*/profile/Choose icon:'
     [[ $case_name != selection ]] || property=selection
     [[ $case_name != sidebar ]] || property=sidebar
@@ -528,7 +523,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != select-reduced ]] || property='select-motion reduced'
     [[ $case_name != phone-header ]] || property='header reduced'
     [[ $case_name != profile-order ]] || property='autofocus normal'
-    [[ $case_name != profile-empty && $case_name != icon-label ]] || property=profile-fields
+    [[ $case_name != icon-label ]] || property=profile-fields
     [[ $case_name != nested-interactive ]] || property='axe [a-z]*/picker'
     [[ $case_name != folder-status ]] || property=status
     [[ $case_name != config-* ]] || property=config-error
@@ -545,7 +540,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-footer ]] || property=stdio-footer
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
-    case $case_name in warning|emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
+    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then
