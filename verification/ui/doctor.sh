@@ -15,7 +15,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick tag-hold \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-profile \
     drag-follow drag-a11y drag-multi drag-first select-all bar-profiles bar-sign-out bar-delete bar-fit bar-dividers bar-focus \
-    contrast-row contrast-delete export-header export-profile export-bar settings-export edit-item row-gap hover-row hover-lighter \
+    contrast-row contrast-delete export-header export-profile export-bar export-tool settings-export edit-item row-gap hover-row hover-lighter \
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order profile-empty icon-label \
@@ -24,7 +24,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice stdio-prefix \
-    stdio-name stdio-footer stdio-reject stdio-red stdio-remove fixed \
+    stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
@@ -400,6 +400,12 @@ elif case == 'stdio-remove':
 elif case == 'stdio-red':
     # A repeated name turns every name red.
     mutate('ServerDialog.tsx', "(problem.rows ?? env.map((_, i) => i))", "env.map((_, i) => i)")
+elif case == 'stdio-group':
+    # The whole Environment field is marked invalid, so every row takes the reason's color.
+    mutate('ServerDialog.tsx', '    <Field>\n      <FieldLabel id="env-label">', '    <Field data-invalid={invalid.length > 0 || undefined}>\n      <FieldLabel id="env-label">')
+elif case == 'export-tool':
+    # The page builds the entries from its status instead of asking the export tool.
+    mutate('api.ts', "const exported = await call('export')", "const exported = { mcpServers: Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }])) }")
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -534,7 +540,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-focus && $case_name != stdio-twice && $case_name != stdio-prefix ]] || property=stdio-invalid
     [[ $case_name != stdio-name ]] || property=stdio-name
     [[ $case_name != stdio-footer ]] || property=stdio-footer
-    [[ $case_name != stdio-reject && $case_name != stdio-red ]] || property=stdio-reject
+    [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
     case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
