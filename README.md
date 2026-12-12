@@ -59,8 +59,7 @@ coatcheck export --path ~/.cursor/mcp.json --profile work  # merge into a file
 of the file alone. A key in the file that isn't CoatCheck's but has a
 CoatCheck server's name is an error, and nothing is written. In its entries it sets only `type` and `url`, so other
 settings you add stay. It prints each change (`added linear`,
-`renamed one → uno`). `--dry-run` shows the changes without writing;
-`--overwrite` replaces the file with only CoatCheck's servers.
+`renamed one → uno`). `--dry-run` shows the changes without writing.
 
 ## Profiles
 

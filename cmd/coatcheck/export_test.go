@@ -83,10 +83,8 @@ func TestExportPrints(t *testing.T) {
 	if out, err := runExport(t, "--profile", "nowhere"); err == nil || !strings.Contains(err.Error(), `no profile "nowhere"`) {
 		t.Fatalf("unknown profile: %v %s", err, out)
 	}
-	for _, args := range [][]string{{"--dry-run"}, {"--overwrite"}} {
-		if _, err := runExport(t, args...); err == nil {
-			t.Errorf("%v without --path must fail", args)
-		}
+	if _, err := runExport(t, "--dry-run"); err == nil {
+		t.Error("--dry-run without --path must fail")
 	}
 }
 
@@ -201,21 +199,6 @@ func TestExportUpdatesItsOwnEntries(t *testing.T) {
 	}
 	if out, err := runExport(t, "--path", file, "--profile", "work"); err != nil || out != "no changes\n" {
 		t.Errorf("repeat = %v %q", err, out)
-	}
-}
-
-func TestExportOverwrite(t *testing.T) {
-	cfg := exportConfig(t)
-	file := filepath.Join(t.TempDir(), "mcp.json")
-	writeJSON(t, file, `{"theme": 1, "mcpServers": {"local": {"command": "x"}, "alpha": `+entry(cfg, "alpha")+`}}`, 0o600)
-	out, err := runExport(t, "--path", file, "--overwrite", "--profile", "work")
-	if err != nil || out != "removed local\nremoved alpha\nadded linear\nremoved theme (top-level key)\n" {
-		t.Fatalf("overwrite = %v %q", err, out)
-	}
-	raw, _ := os.ReadFile(file)
-	want := "{\n  \"mcpServers\": {\n    \"linear\": {\n      \"type\": \"http\",\n      \"url\": \"" + cfg.Endpoint(cfg.Server("linear")) + "\"\n    }\n  }\n}\n"
-	if string(raw) != want {
-		t.Errorf("overwritten file:\n%s\nwant\n%s", raw, want)
 	}
 }
 
@@ -358,19 +341,6 @@ func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 	}
 }
 
-// Overwrite keeps an entry that already says what export would write.
-func TestExportOverwriteKeepsCurrentEntries(t *testing.T) {
-	cfg := exportConfig(t)
-	file := filepath.Join(t.TempDir(), "mcp.json")
-	writeJSON(t, file, `{"theme": 1, "mcpServers": {"linear": `+entry(cfg, "linear")+`}}`, 0o600)
-	if out, err := runExport(t, "--path", file, "--overwrite", "--profile", "work"); err != nil || out != "removed theme (top-level key)\n" {
-		t.Fatalf("overwrite = %v %q", err, out)
-	}
-	if servers, top := parsed(t, file); len(top) != 1 || len(servers) != 1 || servers["linear"] == nil {
-		t.Errorf("overwritten file: %v", top)
-	}
-}
-
 // Names are keys, never paths: dots, digits and wildcards in a name edit only that entry.
 func TestExportOddNames(t *testing.T) {
 	cfg := exportConfig(t)
@@ -401,10 +371,6 @@ func TestExportRefusesForeignKey(t *testing.T) {
 	if raw, _ := os.ReadFile(file); string(raw) != before {
 		t.Errorf("file changed:\n%s", raw)
 	}
-	// --overwrite makes the file only CoatCheck's servers, so it may replace the key.
-	if _, err := runExport(t, "--path", file, "--profile", "work", "--overwrite"); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // A leading colon is part of the name too: the entry reported removed is gone.
@@ -418,13 +384,6 @@ func TestExportColonNames(t *testing.T) {
 		t.Fatalf("export = %v %q", err, out)
 	}
 	if servers, top := parsed(t, file); len(servers) != 2 || servers[":1"] == nil || servers["linear"] == nil || top[":top"] == nil {
-		t.Errorf("file: %v %v", top, servers)
-	}
-	out, err = runExport(t, "--path", file, "--profile", "work", "--overwrite")
-	if err != nil || out != "removed :1\nremoved :top (top-level key)\n" {
-		t.Fatalf("overwrite = %v %q", err, out)
-	}
-	if servers, top := parsed(t, file); len(top) != 1 || len(servers) != 1 {
 		t.Errorf("file: %v %v", top, servers)
 	}
 }

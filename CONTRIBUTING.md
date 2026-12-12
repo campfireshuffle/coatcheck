@@ -38,7 +38,7 @@ another check using the same ports.
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
-| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 27 mutations |
+| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 24 mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
@@ -349,7 +349,7 @@ naturally, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. The tests are in
-`cmd/coatcheck`; the doctor applies 27 source mutations to `export.go`, each
+`cmd/coatcheck`; the doctor applies 24 source mutations to `export.go`, each
 of which must fail its test.
 
 ```sh

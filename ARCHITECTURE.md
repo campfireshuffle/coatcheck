@@ -392,7 +392,7 @@ Such an entry under another key stands for the server its endpoint's suffix
 routes to. If the key is the name in that endpoint, CoatCheck wrote it, so it
 moves to the server's current name in place; otherwise it is the user's alias
 and keeps its key. A key that isn't CoatCheck's but has a CoatCheck server's
-name stops the export before anything is written; `--overwrite` replaces it.
+name stops the export before anything is written.
 Servers are written in natural order, as `status` lists them, and the file
 always ends in one newline.
 A call gives up after 10 seconds, a sign-in after 6 minutes. Options are

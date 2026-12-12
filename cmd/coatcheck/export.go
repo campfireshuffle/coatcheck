@@ -26,17 +26,12 @@ import (
 type exportCmd struct {
 	server.ExportInput `embed:""`
 	Path               string `type:"path" help:"Merge into the mcpServers in this file. A key there that isn't CoatCheck's is an error."`
-	Overwrite          bool   `help:"Replace the whole file with CoatCheck's servers."`
 	DryRun             bool   `help:"Show the change to the file without writing it."`
 }
 
 func (c exportCmd) Validate() error {
 	switch {
 	case c.Path != "":
-	case c.Overwrite && c.DryRun:
-		return errors.New("--overwrite and --dry-run need --path")
-	case c.Overwrite:
-		return errors.New("--overwrite needs --path")
 	case c.DryRun:
 		return errors.New("--dry-run needs --path")
 	}
@@ -63,7 +58,7 @@ func (c exportCmd) Run(d *admin) error {
 		_, err := os.Stdout.Write(document([]byte(`{"mcpServers": ` + string(object(servers)) + `}`)))
 		return err
 	}
-	return exportFile(c.Path, d.listen, servers, c.Overwrite, c.DryRun)
+	return exportFile(c.Path, d.listen, servers, c.DryRun)
 }
 
 // member is one key of a JSON object, in file order, with its value as written.
@@ -79,7 +74,7 @@ func (c change) String() string { return c.verb + " " + c.name + c.note }
 // exportFile puts servers into path's mcpServers. Entries with an endpoint
 // of the daemon at address are CoatCheck's: those not exported are removed.
 // Everything else stays as written unless an exported name takes its place.
-func exportFile(path, address string, servers []member, overwrite, dry bool) error {
+func exportFile(path, address string, servers []member, dry bool) error {
 	target, mode, raw, err := readTarget(path)
 	if err != nil {
 		return err
@@ -95,25 +90,13 @@ func exportFile(path, address string, servers []member, overwrite, dry bool) err
 			return fmt.Errorf("%s: mcpServers: %w; left it unchanged", path, err)
 		}
 	}
-	var dropped []change
-	if overwrite {
-		for _, m := range top {
-			if m.name != "mcpServers" {
-				dropped = append(dropped, change{"remove", m.name, " (top-level key)"})
-				if raw, err = sjson.DeleteBytes(raw, key(m.name)); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	merged, changes, err := merge(existing, servers, address, overwrite)
+	merged, changes, err := merge(existing, servers, address)
 	if err != nil {
 		return err
 	}
 	if raw, err = setRaw(raw, "mcpServers", object(merged)); err != nil {
 		return err
 	}
-	changes = append(changes, dropped...)
 	if len(changes) == 0 {
 		fmt.Println("no changes")
 		return nil
@@ -139,7 +122,7 @@ func exportFile(path, address string, servers []member, overwrite, dry bool) err
 // keep their place and new ones follow in order. An entry of CoatCheck's
 // under another name stands for its server; it moves to the server's new
 // name only if its key is the name CoatCheck gave it.
-func merge(existing, servers []member, address string, overwrite bool) ([]member, []change, error) {
+func merge(existing, servers []member, address string) ([]member, []change, error) {
 	want := map[string]json.RawMessage{}
 	bySuffix := map[string]string{}
 	for _, s := range servers {
@@ -172,12 +155,9 @@ func merge(existing, servers []member, address string, overwrite bool) ([]member
 				changes = append(changes, change{"update", m.name, ""})
 				m.value = updated
 			}
-		case exported && !overwrite:
-			// Never take over an entry someone else wrote.
-			return nil, nil, fmt.Errorf("%s in the file isn't CoatCheck's; rename or remove it, or use --overwrite", m.name)
 		case exported:
-			changes = append(changes, change{"replace", m.name, ""})
-			m.value = value
+			// Never take over an entry someone else wrote.
+			return nil, nil, fmt.Errorf("%s in the file isn't CoatCheck's; rename or remove it", m.name)
 		case routed && ours && (present[name] || served[name]):
 			changes = append(changes, change{"remove", m.name, ""})
 			continue
@@ -194,7 +174,7 @@ func merge(existing, servers []member, address string, overwrite bool) ([]member
 			}
 			m.value = updated
 			served[name] = true
-		case overwrite || owned:
+		case owned:
 			changes = append(changes, change{"remove", m.name, ""})
 			continue
 		}
@@ -233,21 +213,11 @@ func object(ms []member) []byte {
 func patch(entry, fields json.RawMessage) ([]byte, error) {
 	set, err := members(fields)
 	for _, f := range set {
-		if entry, err = setRaw(entry, key(f.name), f.value); err != nil {
+		if entry, err = setRaw(entry, gjson.Escape(f.name), f.value); err != nil {
 			return nil, err
 		}
 	}
 	return entry, err
-}
-
-// key is the sjson path of one literal object key. A leading colon is
-// sjson's "force a key" modifier, so it is escaped like the rest.
-func key(name string) string {
-	escaped := gjson.Escape(name)
-	if strings.HasPrefix(escaped, ":") {
-		escaped = `\` + escaped
-	}
-	return escaped
 }
 
 // setRaw sets the value at a key path that exists or whose parent object does.

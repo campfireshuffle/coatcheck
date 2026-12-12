@@ -184,7 +184,6 @@ func TestValidatesBeforeSending(t *testing.T) {
 		"server edit --url https://example.com/mcp":              "missing flags: --server",
 		"profile add --icon x":                                   "a new profile needs a name",
 		"export --dry-run":                                       "export: --dry-run needs --path",
-		"export --overwrite":                                     "export: --overwrite needs --path",
 	} {
 		if _, err := runCLI(t, strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", args, err, want)
