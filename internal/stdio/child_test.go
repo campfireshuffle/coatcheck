@@ -74,8 +74,9 @@ func serve() {
 		os.Exit(3)
 		return nil, nil
 	})
-	// spawn starts a grandchild that holds the FIFO open until it dies.
-	raw("spawn", func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	// spawn starts a grandchild that holds the FIFO open until it dies, and
+	// the child's stdout too when asked.
+	raw("spawn", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
 		if err != nil {
 			return nil, err
@@ -83,6 +84,9 @@ func serve() {
 		defer fifo.Close()
 		sleep := exec.Command("sleep", "1000")
 		sleep.Stdout = fifo
+		if string(req.Params.Arguments) == `{"hold":"stdout"}` {
+			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
+		}
 		if err := sleep.Start(); err != nil {
 			return nil, err
 		}

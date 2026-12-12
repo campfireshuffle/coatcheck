@@ -29,7 +29,8 @@ const serverID = "server-1"
 var baseEnv = []string{"PATH=" + os.Getenv("PATH"), "BASE=login"}
 
 func childSpec(mode string, env map[string]string) Spec {
-	own := map[string]string{"TEST_CHILD": mode}
+	// Under -race a child would otherwise sleep a second as it exits.
+	own := map[string]string{"TEST_CHILD": mode, "GORACE": "atexit_sleep_ms=0"}
 	for k, v := range env {
 		own[k] = v
 	}
@@ -268,7 +269,7 @@ func TestSessionsAreIsolated(t *testing.T) {
 
 // group starts a grandchild in a session and returns the child's pid and a
 // channel closed when the grandchild is gone.
-func group(t *testing.T, c *harness, session string, fifo string) (int, <-chan struct{}) {
+func group(t *testing.T, c *harness, session string, fifo string, arguments ...string) (int, <-chan struct{}) {
 	t.Helper()
 	gone := make(chan struct{})
 	go func() {
@@ -280,7 +281,8 @@ func group(t *testing.T, c *harness, session string, fifo string) (int, <-chan s
 		io.Copy(io.Discard, f) // EOF once the grandchild, the only writer, dies
 		f.Close()
 	}()
-	got := structured(t, c.call(session, tool(8, "spawn", "{}")))
+	got := structured(t, c.call(session, tool(8, "spawn", append(arguments, "{}")[0])))
+	t.Cleanup(func() { syscall.Kill(int(got["grandchild"].(float64)), syscall.SIGKILL) })
 	return int(got["pid"].(float64)), gone
 }
 
@@ -339,6 +341,7 @@ func TestStopsKillTheGroup(t *testing.T) {
 			pid, gone := group(t, c, session, fifo)
 			stop(c, session)
 			waitGone(t, gone)
+			c.host.stopping.Wait()
 			if alive(pid) {
 				t.Fatalf("child %d still runs", pid)
 			}
@@ -392,6 +395,30 @@ func TestCrashEndsTheSession(t *testing.T) {
 	if got := c.host.State(serverID); got.Trouble != "" || !slices.Contains(got.Stderr, "dying") {
 		t.Fatalf("state after one crash: %+v", got)
 	}
+}
+
+// A child that exits while its own child holds stdout ends its session the
+// same way, and takes that grandchild with it.
+func TestExitWithHeldOutput(t *testing.T) {
+	spec, fifo := fifoSpec(t)
+	c := newHarness(t, spec)
+	session := c.initialize()
+	_, gone := group(t, c, session, fifo, `{"hold":"stdout"}`)
+	answered := make(chan map[string]any)
+	go func() { answered <- c.call(session, tool(3, "crash", "{}")) }()
+	select {
+	case got := <-answered:
+		failure, _ := got["error"].(map[string]any)
+		if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+			t.Fatalf("crash answered %v", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call hangs after the child exited")
+	}
+	if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
+		t.Fatalf("after the exit: %d %s", r.status, r.body)
+	}
+	waitGone(t, gone)
 }
 
 // A child that answers initialize and exits within 10s still fails; one that

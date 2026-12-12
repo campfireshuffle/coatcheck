@@ -1,9 +1,10 @@
 // Package stdio serves stdio MCP servers over Streamable HTTP. Each HTTP
 // session gets its own child process, started by its initialize. The go-sdk
 // transports speak both sides; a pump passes messages between them
-// unchanged.
+// unchanged. The host runs and waits for each child itself, so a child's
+// exit ends its session even while something it started holds stdout.
 //
-//	harness ── HTTP ──▶ StreamableServerTransport ◀─ pump ─▶ CommandTransport ── stdin/stdout ──▶ child
+//	harness ── HTTP ──▶ StreamableServerTransport ◀─ pump ─▶ IOTransport ── stdin/stdout ──▶ child
 package stdio
 
 import (
@@ -67,6 +68,9 @@ const (
 	quickExit   = 10 * time.Second
 	maxFailures = 3
 	maxBackoff  = 5 * time.Minute
+	// A child gets this long to exit once its stdin closes; then its
+	// process group is killed.
+	grace = time.Second
 )
 
 // Host runs the children of every stdio server.
@@ -117,7 +121,7 @@ func (h *Host) Configure(specs map[string]Spec) {
 		}
 		delete(h.programs, id)
 		for _, s := range p.sessions {
-			h.stopping.Go(func() { h.end(s, false) })
+			h.stopping.Go(func() { h.end(s, nil) })
 		}
 	}
 	for id, spec := range specs {
@@ -169,7 +173,7 @@ func (h *Host) Close(ctx context.Context) error {
 	h.closed = true
 	for _, p := range h.programs {
 		for _, s := range p.sessions {
-			h.stopping.Go(func() { h.end(s, false) })
+			h.stopping.Go(func() { h.end(s, nil) })
 		}
 	}
 	h.mu.Unlock()
@@ -199,7 +203,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 		case s == nil:
 			http.Error(w, "session not found", http.StatusNotFound)
 		case r.Method == http.MethodDelete:
-			h.end(s, false)
+			h.end(s, nil)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet || r.Method == http.MethodPost:
 			s.idle.Reset(h.idle)
@@ -253,9 +257,7 @@ type session struct {
 	program *program
 	http    *mcp.StreamableServerTransport
 	up      mcp.Connection // the harness
-	child   mcp.Connection
-	cmd     *exec.Cmd
-	stderr  <-chan string // its last line, once the child and its group stop writing
+	child   *child
 	started time.Time
 	idle    *time.Timer
 	end     sync.Once
@@ -281,18 +283,15 @@ func (h *Host) start(id string) (*session, error) {
 	h.mu.Unlock()
 
 	s := &session{id: rand.Text(), program: p, started: time.Now(), calls: map[jsonrpc.ID]bool{}}
-	cmd, err := h.command(spec)
-	if err == nil {
-		s.cmd = cmd
-		s.child, s.stderr, err = h.run(p, cmd, 0)
-	}
+	var err error
+	s.child, err = h.spawn(p, spec)
 	if err != nil {
 		h.failed(p, err.Error())
 		return nil, err
 	}
 	s.http = &mcp.StreamableServerTransport{SessionID: s.id}
 	s.up, _ = s.http.Connect(context.Background()) // fails only when connected twice
-	s.idle = time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, false) }) })
+	s.idle = time.AfterFunc(h.idle, func() { h.stopping.Go(func() { h.end(s, nil) }) })
 
 	h.mu.Lock()
 	running := h.programs[id] == p && !h.closed
@@ -301,7 +300,7 @@ func (h *Host) start(id string) (*session, error) {
 	}
 	h.mu.Unlock()
 	if !running {
-		h.end(s, false)
+		h.end(s, nil)
 		return nil, errors.New("no such server")
 	}
 	go h.fromHarness(s)
@@ -342,21 +341,79 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	return &exec.Cmd{Path: program, Args: words, Env: env, Dir: dir, SysProcAttr: &syscall.SysProcAttr{Setpgid: true}}, nil
 }
 
-// run starts cmd over a CommandTransport. Its stderr goes to the log and
-// to p's last lines; the channel gets the last line once every process
-// holding stderr has closed it.
-func (h *Host) run(p *program, cmd *exec.Cmd, terminate time.Duration) (mcp.Connection, <-chan string, error) {
+// child is a running command and its process group.
+type child struct {
+	conn   mcp.Connection // its stdin and stdout
+	cmd    *exec.Cmd
+	stderr <-chan string // its last line, once the child and its group stop writing
+	exited chan struct{} // closed once the child has exited, and its stdout with it
+}
+
+// spawn starts spec's command. Its stderr goes to the log and to p's last
+// lines. Waiting for the child closes its stdout, so the connection ends
+// when the child exits, whoever else holds the pipe.
+func (h *Host) spawn(p *program, spec Spec) (*child, error) {
+	cmd, err := h.command(spec)
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	cmd.Stderr = write
-	conn, err := (&mcp.CommandTransport{Command: cmd, TerminateDuration: terminate}).Connect(context.Background())
+	err = cmd.Start()
 	write.Close()
 	if err != nil {
 		read.Close()
-		return nil, nil, err
+		return nil, err
 	}
+	conn, _ := (&mcp.IOTransport{Reader: stdout, Writer: stdin}).Connect(context.Background())
+	c := &child{conn: conn, cmd: cmd, stderr: h.logStderr(p, read), exited: make(chan struct{})}
+	go func() {
+		cmd.Wait()
+		close(c.exited)
+	}()
+	return c, nil
+}
+
+// stop closes the child's stdin, gives it the grace period to exit, then
+// kills its process group. It reports whether the child exited by itself.
+func (c *child) stop() bool {
+	c.conn.Close()
+	byItself := true
+	select {
+	case <-c.exited:
+	case <-time.After(grace):
+		byItself = false
+	}
+	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+	<-c.exited
+	return byItself
+}
+
+// lastLine is the child's last line of stderr, or "" when something outside
+// its group still holds stderr a second after it stopped.
+func (c *child) lastLine() string {
+	select {
+	case line := <-c.stderr:
+		return line
+	case <-time.After(time.Second):
+		return ""
+	}
+}
+
+// logStderr logs each line from read and keeps the last ones in p; the
+// channel gets the last line once every writer has closed read.
+func (h *Host) logStderr(p *program, read *os.File) <-chan string {
 	last := make(chan string, 1)
 	go func() {
 		defer read.Close()
@@ -377,7 +434,7 @@ func (h *Host) run(p *program, cmd *exec.Cmd, terminate time.Duration) (mcp.Conn
 		io.Copy(io.Discard, read) // past a line too long to keep
 		last <- line
 	}()
-	return conn, last, nil
+	return last
 }
 
 // fromHarness passes the harness's messages to the child.
@@ -393,8 +450,8 @@ func (h *Host) fromHarness(s *session) {
 			s.calls[req.ID] = true
 			s.mu.Unlock()
 		}
-		if err := s.child.Write(ctx, msg); err != nil {
-			h.end(s, true)
+		if err := s.child.conn.Write(ctx, msg); err != nil {
+			h.end(s, err)
 			return
 		}
 	}
@@ -405,9 +462,9 @@ func (h *Host) fromHarness(s *session) {
 func (h *Host) fromChild(s *session) {
 	ctx := context.Background()
 	for {
-		msg, err := s.child.Read(ctx)
+		msg, err := s.child.conn.Read(ctx)
 		if err != nil {
-			h.end(s, true)
+			h.end(s, err)
 			return
 		}
 		if resp, ok := msg.(*jsonrpc.Response); ok {
@@ -423,16 +480,17 @@ func (h *Host) fromChild(s *session) {
 		if err := s.up.Write(ctx, msg); err != nil {
 			if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
 				refusal := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "no client stream is open for this request"}
-				s.child.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})
+				s.child.conn.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})
 			}
 		}
 	}
 }
 
-// end stops the session's child and its process group, once. A child that
-// exited on its own counts toward the backoff, and the calls it left get an
-// error before the session closes, so the harness sees why and then a 404.
-func (h *Host) end(s *session, exited bool) {
+// end stops the session's child and its process group, once. lost is why
+// the connection to the child broke, or nil when CoatCheck ended the
+// session. A lost child counts toward the backoff, and the calls it left get
+// an error before the session closes, so the harness sees why and then a 404.
+func (h *Host) end(s *session, lost error) {
 	s.end.Do(func() {
 		h.mu.Lock()
 		if s.program.sessions[s.id] == s {
@@ -440,15 +498,10 @@ func (h *Host) end(s *session, exited bool) {
 		}
 		h.mu.Unlock()
 		s.idle.Stop()
-		err := s.child.Close()
-		syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
-		last := ""
-		select {
-		case last = <-s.stderr:
-		case <-time.After(time.Second): // something outside the group holds stderr
-		}
-		if exited {
-			why := reason(s.cmd, err, last)
+		byItself := s.child.stop()
+		last := s.child.lastLine()
+		if lost != nil {
+			why := reason(s.child.cmd, byItself, lost, last)
 			name := h.exited(s, why)
 			s.mu.Lock()
 			for id := range s.calls {
@@ -461,14 +514,12 @@ func (h *Host) end(s *session, exited bool) {
 	})
 }
 
-// reason is why a child ended: its exit status and last line of stderr.
-func reason(cmd *exec.Cmd, err error, last string) string {
-	why := "exited"
-	switch {
-	case cmd.ProcessState != nil:
+// reason is why a child ended: its exit status when it exited by itself,
+// else what broke, and its last line of stderr.
+func reason(cmd *exec.Cmd, byItself bool, lost error, last string) string {
+	why := lost.Error()
+	if byItself {
 		why = cmd.ProcessState.String()
-	case err != nil:
-		why = err.Error()
 	}
 	if last != "" {
 		why += ": " + last
@@ -532,36 +583,25 @@ func (h *Host) check(p *program) {
 }
 
 func (h *Host) probe(spec Spec, p *program) error {
-	cmd, err := h.command(spec)
-	if err != nil {
-		return err
-	}
-	conn, last, err := h.run(p, cmd, time.Second)
+	c, err := h.spawn(p, spec)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck"}, nil)
-	session, err := client.Connect(ctx, connected{conn}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	session, err := client.Connect(ctx, connected{c.conn}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err == nil {
 		session.Close()
-	} else {
-		conn.Close()
 	}
-	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	if err == nil {
+	byItself := c.stop()
+	switch {
+	case err == nil:
 		return nil
-	}
-	line := ""
-	select {
-	case line = <-last:
-	case <-time.After(time.Second):
-	}
-	if ctx.Err() != nil {
+	case ctx.Err() != nil:
 		return errors.New("no answer to initialize within 10s")
 	}
-	return errors.New(reason(cmd, err, line))
+	return errors.New(reason(c.cmd, byItself, err, c.lastLine()))
 }
 
 // connected is a transport whose connection is already open.
