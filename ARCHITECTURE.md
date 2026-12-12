@@ -506,7 +506,8 @@ collapses it for the visit. On a phone the sidebar is a sheet. The list is one T
 with a checkbox column for selection (select all, Shift for a range). A
 row's subtitle is its host, command or folder, and its icon its type. The
 server dialog's Type switch reads HTTP · stdio · Skills; stdio takes a command,
-`NAME = value` rows for the env, and an optional working folder. A stdio server
+`NAME = value` rows for the env, each name once, and an optional working
+folder. A long form scrolls between its title and its buttons. A stdio server
 in trouble shows the same amber state as any other, with the exit status and
 last stderr line as its reason. A row's
 menu edits the server, ticks its profiles, duplicates it, signs it out or
@@ -529,7 +530,7 @@ not they all succeed. Starting a sign-in takes the server out of a sign-out
 still waiting, as Undo does. A Delete from a menu moves focus to the next item. An
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
 says so; the server dialog shows a refusal in the daemon's words under its
-field. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`
+field, without the field's name. Copy MCP JSON (the header's copy button, a profile's menu, the bar) builds the JSON `coatcheck export`
 prints from the status the page already has, for the servers in view, in the
 profile, or selected. Settings show the address, the config and state paths and
 the admin MCP endpoint. While `status` has a `configError`, a banner above the list

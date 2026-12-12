@@ -262,6 +262,8 @@ export function planServer(
     const rows = (form.env ?? []).filter(([name, value]) => name || value)
     const bad = rows.find(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
     if (bad) return { kind: 'invalid', field: 'env', message: bad[0] ? `${bad[0]} isn't a variable name.` : 'Enter a variable name.' }
+    const twice = rows.find(([name], i) => rows.findIndex(([other]) => other === name) !== i)
+    if (twice) return { kind: 'invalid', field: 'env', message: `${twice[0]} is set twice.` }
     const cwd = form.cwd ?? ''
     if (cwd && !/^(\/|~$|~\/)/.test(cwd)) return { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' }
     // A cwd left out keeps the server's, so clearing one sets the default, home.
@@ -274,11 +276,11 @@ export function planServer(
   }
 }
 
-/** Why the daemon refused a server, without the "server NAME: " it starts with, and the field it is about. */
+/** Why the daemon refused a server and the field it is about, without the "server NAME: " or field name it starts with. */
 export function serverProblem(message: string): { field: ServerField; message: string } {
   const reason = message.replace(/^server [^\s:]+: /, '')
   const field = /^(env|cwd)\b/.exec(reason)?.[1] as ServerField | undefined
-  return { field: field ?? (/\bnames?\b/.test(reason) ? 'name' : 'address'), message: reason }
+  return { field: field ?? (/\bnames?\b/.test(reason) ? 'name' : 'address'), message: reason.replace(/^(command|env): /, '') }
 }
 
 /** One sentence for any failure, with the daemon's reason when it gave one. */

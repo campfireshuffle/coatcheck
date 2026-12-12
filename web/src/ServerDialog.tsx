@@ -40,8 +40,8 @@ export function ServerDialog({ status }: { status: Status }) {
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && serverDialog.close()}>
       <DialogContent
-        // The stdio form can be taller than a phone.
-        className="has-[#cwd]:max-h-[calc(100dvh-2rem)] has-[#cwd]:overflow-y-auto"
+        // A tall form scrolls its fields; the title and buttons stay put.
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
         {...serverDialog.focus}
         onOpenAutoFocus={(e) => {
           serverDialog.focus.onOpenAutoFocus(e)
@@ -100,7 +100,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     <form
       ref={form}
       noValidate
-      className="flex flex-col gap-6"
+      className="flex min-h-0 flex-col gap-6"
       onChange={() => setProblem(null)}
       onSubmit={(e) => {
         e.preventDefault()
@@ -122,104 +122,106 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           An MCP server by URL or command, or a folder of skills.
         </DialogDescription>
       </DialogHeader>
-      <FieldGroup>
-        <Field data-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}>
-          <FieldLabel htmlFor="name">Name</FieldLabel>
-          <Input
-            id="name"
-            name="name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="linear"
-            {...noAutofill}
-            autoCapitalize="none"
-            spellCheck={false}
-            aria-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}
-          />
-          {errorFor('name')}
-          {problem?.field === 'exists' && (
-            <div role="alert" data-error="exists" className="flex items-center justify-between gap-3">
-              <span className="text-destructive text-sm">{problem.server.name} already exists.</span>
-              <Button type="button" size="sm" variant="outline" className="text-foreground" onClick={() => edit(problem.server)}>
-                Edit
-              </Button>
-            </div>
-          )}
-        </Field>
-        <Field>
-          <FieldLabel id="kind-label">Type</FieldLabel>
-          <SegmentedControl
-            value={kind}
-            onValueChange={(v) => {
-              setKind(v as Kind)
-              setProblem(null)
-            }}
-            aria-labelledby="kind-label"
-          >
-            <SegmentedControlItem value="url">
-              <GlobeIcon aria-hidden /> HTTP
-            </SegmentedControlItem>
-            <SegmentedControlItem value="command">
-              <SquareTerminalIcon aria-hidden /> stdio
-            </SegmentedControlItem>
-            <SegmentedControlItem value="dir">
-              <FolderIcon aria-hidden /> Skills
-            </SegmentedControlItem>
-          </SegmentedControl>
-        </Field>
-        <Field data-invalid={problem?.field === 'address' || undefined}>
-          <FieldLabel htmlFor="address">{kinds[kind].label}</FieldLabel>
-          <InputGroup>
-            <InputGroupAddon>
-              <Icon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              id="address"
-              name="address"
-              type={kind === 'url' ? 'url' : 'text'}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder={kinds[kind].placeholder}
+      <div className="-mx-4 -my-1 min-h-0 overflow-y-auto px-4 py-1">
+        <FieldGroup>
+          <Field data-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}>
+            <FieldLabel htmlFor="name">Name</FieldLabel>
+            <Input
+              id="name"
+              name="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="linear"
               {...noAutofill}
               autoCapitalize="none"
               spellCheck={false}
-              autoFocus={editing !== undefined && !touch()}
-              aria-invalid={problem?.field === 'address' || undefined}
+              aria-invalid={problem?.field === 'name' || problem?.field === 'exists' || undefined}
             />
-          </InputGroup>
-          {errorFor('address')}
-          {warn && (
-            <p role="alert" data-warning="origin" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
-              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-              New origin: {editing?.name} will need a new sign-in.
-            </p>
-          )}
-        </Field>
-        {kind === 'command' && (
-          <>
-            <EnvRows rows={env} onChange={setEnv} invalid={problem?.field === 'env'} error={errorFor('env')} />
-            <Field data-invalid={problem?.field === 'cwd' || undefined}>
-              <FieldLabel htmlFor="cwd">Working folder</FieldLabel>
-              <Input
-                id="cwd"
-                name="cwd"
-                value={cwd}
-                onChange={(e) => setCwd(e.target.value)}
-                placeholder="~"
+            {errorFor('name')}
+            {problem?.field === 'exists' && (
+              <div role="alert" data-error="exists" className="flex items-center justify-between gap-3">
+                <span className="text-destructive text-sm">{problem.server.name} already exists.</span>
+                <Button type="button" size="sm" variant="outline" className="text-foreground" onClick={() => edit(problem.server)}>
+                  Edit
+                </Button>
+              </div>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel id="kind-label">Type</FieldLabel>
+            <SegmentedControl
+              value={kind}
+              onValueChange={(v) => {
+                setKind(v as Kind)
+                setProblem(null)
+              }}
+              aria-labelledby="kind-label"
+            >
+              <SegmentedControlItem value="url">
+                <GlobeIcon aria-hidden /> HTTP
+              </SegmentedControlItem>
+              <SegmentedControlItem value="command">
+                <SquareTerminalIcon aria-hidden /> stdio
+              </SegmentedControlItem>
+              <SegmentedControlItem value="dir">
+                <FolderIcon aria-hidden /> Skills
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </Field>
+          <Field data-invalid={problem?.field === 'address' || undefined}>
+            <FieldLabel htmlFor="address">{kinds[kind].label}</FieldLabel>
+            <InputGroup>
+              <InputGroupAddon>
+                <Icon aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                id="address"
+                name="address"
+                type={kind === 'url' ? 'url' : 'text'}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder={kinds[kind].placeholder}
                 {...noAutofill}
                 autoCapitalize="none"
                 spellCheck={false}
-                aria-invalid={problem?.field === 'cwd' || undefined}
+                autoFocus={editing !== undefined && !touch()}
+                aria-invalid={problem?.field === 'address' || undefined}
               />
-              {errorFor('cwd')}
-            </Field>
-          </>
-        )}
-        <Field>
-          <FieldLabel id="profile-label">Profiles</FieldLabel>
-          <ProfilePicker profiles={profiles} value={chosen} onChange={setChosen} />
-        </Field>
-      </FieldGroup>
+            </InputGroup>
+            {errorFor('address')}
+            {warn && (
+              <p role="alert" data-warning="origin" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+                <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                New origin: {editing?.name} will need a new sign-in.
+              </p>
+            )}
+          </Field>
+          {kind === 'command' && (
+            <>
+              <EnvRows rows={env} onChange={setEnv} invalid={problem?.field === 'env'} error={errorFor('env')} />
+              <Field data-invalid={problem?.field === 'cwd' || undefined}>
+                <FieldLabel htmlFor="cwd">Working folder</FieldLabel>
+                <Input
+                  id="cwd"
+                  name="cwd"
+                  value={cwd}
+                  onChange={(e) => setCwd(e.target.value)}
+                  placeholder="~"
+                  {...noAutofill}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-invalid={problem?.field === 'cwd' || undefined}
+                />
+                {errorFor('cwd')}
+              </Field>
+            </>
+          )}
+          <Field>
+            <FieldLabel id="profile-label">Profiles</FieldLabel>
+            <ProfilePicker profiles={profiles} value={chosen} onChange={setChosen} />
+          </Field>
+        </FieldGroup>
+      </div>
       <DialogFooter>
         <DialogClose asChild>
           <Button type="button" variant="outline">
@@ -247,6 +249,8 @@ function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange:
           <div key={row.key} data-env className="flex items-center gap-2">
             <Input
               aria-label="Variable name"
+              // Names are what people scan for, so they get the wider share.
+              className="flex-3"
               value={row.name}
               onChange={(e) => set(row.key, { name: e.target.value })}
               placeholder="NAME"
@@ -259,6 +263,7 @@ function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange:
             <span aria-hidden className="text-muted-foreground">=</span>
             <Input
               aria-label={`Value of ${row.name.trim() || 'variable'}`}
+              className="flex-2"
               value={row.value}
               onChange={(e) => set(row.key, { value: e.target.value })}
               placeholder="value"

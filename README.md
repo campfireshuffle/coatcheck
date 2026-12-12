@@ -128,7 +128,8 @@ stops. Stopping a process stops everything it started.
 - Its stderr goes to the daemon log, prefixed with the server's name.
 
 In `coatcheck ui`, choose stdio under Type: Command takes the line, Environment
-takes one `NAME = value` row per variable, and Working folder is optional.
+takes one `NAME = value` row per variable, each name once, and Working folder
+is optional.
 
 Adding or changing the command starts it once to check that it answers. A
 command that exits three times in a row before it's up shows in `status` with
