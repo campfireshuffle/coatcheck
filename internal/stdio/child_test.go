@@ -28,7 +28,11 @@ import (
 // "lines" for one that starts a chatter outside its group, writes 300
 // notifications, prints the chatter's pid on stderr and exits, "detach" for
 // one that starts a sleep in a session of its own, holding the FIFO, writes
-// the sleep's pid to it and waits.
+// the sleep's pid and its own to it and waits, "leave" for one that starts
+// a detach in its group and exits once its stdin ends, "term" for one that
+// ignores SIGTERM and starts a "trap" in a session of its own, and "trap"
+// for one that, holding the FIFO, writes its pid to it and on SIGTERM
+// writes term to the file out and exits.
 func TestMain(m *testing.M) {
 	switch os.Getenv("TEST_CHILD") {
 	case "detach":
@@ -42,9 +46,37 @@ func TestMain(m *testing.M) {
 		if err := sleep.Start(); err != nil {
 			os.Exit(1)
 		}
-		fmt.Fprintln(fifo, sleep.Process.Pid)
+		fmt.Fprintln(fifo, sleep.Process.Pid, os.Getpid())
 		fifo.Close()
 		time.Sleep(time.Hour)
+	case "leave":
+		helper := exec.Command(os.Args[0])
+		helper.Env = append(os.Environ(), "TEST_CHILD=detach")
+		if err := helper.Start(); err != nil {
+			os.Exit(1)
+		}
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "term":
+		signal.Ignore(syscall.SIGTERM)
+		helper := exec.Command(os.Args[0])
+		helper.Env = append(os.Environ(), "TEST_CHILD=trap")
+		helper.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := helper.Start(); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(time.Hour)
+	case "trap":
+		terms := make(chan os.Signal, 1)
+		signal.Notify(terms, syscall.SIGTERM)
+		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprintln(fifo, os.Getpid())
+		<-terms
+		os.WriteFile("out", []byte("term\n"), 0o600)
+		os.Exit(0)
 	case "serve":
 		serve()
 		os.Exit(0)

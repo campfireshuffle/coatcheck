@@ -299,8 +299,9 @@ func detached(t *testing.T, c *harness, session, fifo, where string) (int, <-cha
 	return int(got["pid"].(float64)), sleeper(t, fifo)
 }
 
-// sleeper reads the detached sleep's pid from the FIFO and returns a
-// channel closed when the sleep, its only writer, is gone.
+// sleeper reads the pids on the FIFO's first line, which the test kills
+// when it ends, and returns a channel closed when the first of them, the
+// FIFO's only writer, is gone.
 func sleeper(t *testing.T, fifo string) <-chan struct{} {
 	t.Helper()
 	f, err := os.Open(fifo)
@@ -311,8 +312,10 @@ func sleeper(t *testing.T, fifo string) <-chan struct{} {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(line))
-	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	for _, field := range strings.Fields(line) {
+		pid, _ := strconv.Atoi(field)
+		t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	}
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
@@ -519,6 +522,26 @@ func TestCrashStopsDetached(t *testing.T) {
 	waitGone(t, gone)
 }
 
+// A child that exits by itself takes with it what its group started in a
+// session of its own.
+func TestExitStopsDetached(t *testing.T) {
+	_, fifo := fifoSpec(t)
+	spec := childSpec("leave", map[string]string{"FIFO": fifo})
+	h := &Host{env: func() []string { return baseEnv }}
+	c, err := h.spawn(&program{spec: spec}, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL) })
+	gone := sleeper(t, fifo)
+	c.stdin.Close()
+	<-c.done
+	if !c.byItself {
+		t.Fatal("the child was signalled")
+	}
+	waitGone(t, gone)
+}
+
 // A process that took the pid of one the child started is left alone.
 func TestReusedPidSpared(t *testing.T) {
 	stranger := exec.Command("sleep", "1000")
@@ -641,6 +664,26 @@ func TestStopOrder(t *testing.T) {
 				t.Fatalf("the child saw %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// What the child started in a session of its own gets SIGTERM before
+// SIGKILL, as the child does.
+func TestStopTermsDetached(t *testing.T) {
+	_, fifo := fifoSpec(t)
+	spec := childSpec("term", map[string]string{"FIFO": fifo})
+	spec.Cwd = t.TempDir()
+	h := &Host{env: func() []string { return baseEnv }}
+	c, err := h.spawn(&program{spec: spec}, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL) })
+	gone := sleeper(t, fifo)
+	c.stop()
+	waitGone(t, gone)
+	if got, _ := os.ReadFile(filepath.Join(spec.Cwd, "out")); string(got) != "term\n" {
+		t.Fatalf("the detached process saw %q, want SIGTERM", got)
 	}
 }
 
