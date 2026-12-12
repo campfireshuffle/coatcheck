@@ -341,12 +341,14 @@ elif case == 'undo-keys':
 elif case == 'emoji-preload':
     # The picker's code loads only when its tile is pressed.
     mutate('ProfileDialog.tsx', '  useEffect(() => void loadPicker(), [])\n', '')
-    mutate('ProfileDialog.tsx', 'import { lazy, Suspense, useEffect, useState }', 'import { lazy, Suspense, useState }')
+    mutate('ProfileDialog.tsx', 'import { useEffect, useState }', 'import { useState }')
+    mutate('ProfileDialog.tsx', 'import { IconPicker, loadPicker }', 'import { IconPicker }')
 elif case == 'emoji-cold':
     # Keys typed before the picker loads land nowhere.
-    mutate('ProfileDialog.tsx', 'value={search}\n                  onChange={(e) => setSearch(e.target.value)}', 'value=""\n                  readOnly')
+    mutate('IconPicker.tsx', 'value={search}\n                  onChange={(e) => setSearch(e.target.value)}', 'value=""\n                  readOnly')
     mutate('ProfileDialog.tsx', '  useEffect(() => void loadPicker(), [])\n', '')
-    mutate('ProfileDialog.tsx', 'import { lazy, Suspense, useEffect, useState }', 'import { lazy, Suspense, useState }')
+    mutate('ProfileDialog.tsx', 'import { useEffect, useState }', 'import { useState }')
+    mutate('ProfileDialog.tsx', 'import { IconPicker, loadPicker }', 'import { IconPicker }')
 elif case == 'sidebar-toggle':
     # The open sidebar's toggle looks pressed at rest.
     mutate('components/ui/sidebar.tsx', 'className={cn("aria-expanded:bg-transparent", className)}', 'className={cn(className)}')
