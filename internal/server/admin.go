@@ -42,9 +42,9 @@ func (s *Server) adminMCP() http.Handler {
 	additive := &mcp.ToolAnnotations{DestructiveHint: &no}
 	tool(server, &mcp.Tool{Name: "status", Description: "List servers, profiles, endpoints and sign-in state.", Annotations: readOnly},
 		func(context.Context, StatusInput) (Status, error) { return s.statusData(), nil })
-	tool(server, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command, icon and profiles. Fields left out stay as they are. A new URL origin signs the server out.", Annotations: destructive},
+	tool(server, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon and profiles. Fields left out stay as they are. A new URL origin signs the server out.", Annotations: destructive},
 		func(_ context.Context, in SetServerInput) (ServerStatus, error) { return s.setServer(in) })
-	tool(server, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles, signed out, for a second account.", Annotations: additive},
+	tool(server, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account.", Annotations: additive},
 		func(_ context.Context, in DuplicateServerInput) (ServerStatus, error) { return s.duplicateServer(in) })
 	tool(server, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.removeServer(in) })

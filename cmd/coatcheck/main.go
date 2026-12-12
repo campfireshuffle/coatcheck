@@ -56,7 +56,7 @@ type cli struct {
 type serverCmd struct {
 	Add       serverAddCmd       `cmd:"" help:"Add a server. It needs --name, and --url, --dir or --command."`
 	Edit      serverEditCmd      `cmd:"" help:"Change a server. Options left out stay as they are."`
-	Duplicate serverDuplicateCmd `cmd:"" help:"Copy a server into the same profiles, signed out, for a second account."`
+	Duplicate serverDuplicateCmd `cmd:"" help:"Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account."`
 	Remove    serverRemoveCmd    `cmd:"" help:"Remove a server and its sign-in."`
 	Link      serverLinkCmd      `cmd:"" help:"Put a server in a profile."`
 	Unlink    serverUnlinkCmd    `cmd:"" help:"Take a server out of a profile."`
