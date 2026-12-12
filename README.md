@@ -131,8 +131,8 @@ parent had already exited: macOS hands that one to launchd, and CoatCheck
 can't trace it back.
 
 - `--command` is split like a shell line, then run without a shell. An
-  unquoted `|`, `;`, `&`, `<` or `>` is an error; for those or `$VARS`,
-  write `sh -c '…'`.
+  unquoted `|`, `;`, `&`, `<` or `>` is an error, and `$VARS` stay as
+  written. For either, write `sh -c '…'`.
 - The process gets your login shell's environment, read when the daemon
   starts, plus `--env`. That covers `.zprofile`, not `.zshrc`, so set PATH
   in `.zprofile`. Repeat `--env` for more; on `server edit` it replaces
