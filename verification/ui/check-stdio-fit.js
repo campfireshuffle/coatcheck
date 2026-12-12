@@ -1,6 +1,7 @@
 // The open stdio form at this viewport: how much of its first variable's name shows, and whether with
 // a dozen variables the fields scroll while the dialog, Cancel and Add stay on screen. Then, with the
-// fields scrolled to the top, a repeated name and a refusal each focus a field and show their reason.
+// fields scrolled to the top, a repeated name and a refusal each focus a field and show their reason,
+// and removing a row clears the reason.
 (async () => {
   const settle = async () => {
     await new Promise(requestAnimationFrame)
@@ -54,11 +55,21 @@
   window.__mcp.fail = 'server memory-2: env: "X-Y" is not a variable name'
   const refused = await rejected()
   window.__mcp.fail = null
-  type(names()[11], '')
+  // Removing a row above the repeat leaves no row red and no stale reason.
+  type(names()[11], 'V4')
+  await rejected()
+  rows()[1].querySelector('button[aria-label^="Remove"]').click()
+  await settle()
+  const removed = {
+    reason: dialog.querySelector('[data-slot="field-error"]')?.textContent.trim() ?? null,
+    red: names().flatMap((el, i) => el.getAttribute('aria-invalid') === 'true' ? [i] : []),
+  }
+  type(names()[10], '')
   await settle()
   return JSON.stringify({
     twice,
     refused,
+    removed,
     nameShown,
     dialog: onScreen(dialog),
     footer: [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')].map(b => `${b.textContent.trim()} ${onScreen(b) ? 'shows' : 'hidden'}`),

@@ -206,7 +206,11 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
             <>
               <EnvRows
                 rows={env}
-                onChange={setEnv}
+                // A removed or added row moves the rest, so a reason by place no longer fits.
+                onChange={(rows) => {
+                  setEnv(rows)
+                  setProblem(null)
+                }}
                 invalid={problem?.field === 'env' ? (problem.rows ?? env.map((_, i) => i)) : []}
                 error={errorFor('env')}
               />

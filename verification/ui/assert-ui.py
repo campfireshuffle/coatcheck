@@ -302,6 +302,7 @@ for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
     check(fit["twice"] == {'reason': 'V4 is set twice.', 'shows': True, 'red': [4, 11], 'focus': 4}
           and fit["refused"] == {'reason': '"X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
           f"stdio-reject at {size}: repeated name {fit['twice']}, refusal {fit['refused']}")
+    check(fit["removed"] == {'reason': None, 'red': []}, f"stdio-remove at {size}: after removing a row {fit['removed']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
 rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
 check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}")
