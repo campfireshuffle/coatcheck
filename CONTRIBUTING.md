@@ -212,8 +212,7 @@ row menu and its Profiles ticks by keyboard with the count changing before
 the daemon answers and staying through a status poll during a slow save, two
 quick ticks that both land, focus back on the sheet's
 trigger when it closes, a profile's menu from ⋯ and from a right-click, real
-pointer drags from mid-row onto a profile that add it and, with Option, move
-it, with the lifted card under the pointer, a drag of two selected rows that
+pointer drags from mid-row onto a profile that add it, from any list, with the lifted card under the pointer, a drag of two selected rows that
 tags both, select all and Shift ranges, the action bar's Profiles, Sign out and
 Delete with focus moving to Select all, the bar inside a 390 px screen with its
 dividers as tall as its buttons, color contrast with rows selected, Copy MCP

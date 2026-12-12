@@ -432,8 +432,8 @@ menu edits the server, ticks its profiles, duplicates it, signs it out or
 deletes it. While rows are selected a bar below the list does the same to all
 of them: Profiles, Copy MCP JSON, Sign out, Delete; on a phone it shows only
 icons. Sign out turns off rather than leaving, so the bar keeps its width. Dropping a row (`@dnd-kit/react`) on a
-profile adds it there, and a selected row carries the whole selection, itself first;
-holding Option moves them out of the chosen profile. Drags start from a mouse
+profile adds it there, and a selected row carries the whole selection, itself first.
+Drags start from a mouse
 or pen only; on touch, selection and the bar do the same. Profile changes are
 one admin call per server, sent one after another. Every change is a TanStack
 Query mutation: it cancels status reads in flight and shows its result at once,

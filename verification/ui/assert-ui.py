@@ -160,9 +160,9 @@ check(hold["shown"] and hold["saved"] and hold["ms"] >= 6000 and hold["counts"] 
 check(tags["duplicated"] == [f'duplicate_server {{"server":"{IDS["sid"]}"}}'], f"duplicate: sent {tags['duplicated']}")
 check(len(tags["quick"]) == 2 and sorted(body(tags["quick"][-1])["profiles"]) == sorted([IDS['pid'], IDS['rid'], IDS['wid']]),
       f"tag-quick: two ticks at once sent {tags['quick']}")
-# Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research; with ⌥ from work,
-# one that moves it; with demo selected too, a card counting two and one set_server for each.
-for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('move', [(IDS['lid'], [IDS['rid']])]),
+# Real pointer drags of relay onto research: a lifted card, research lit, one set_server that adds research, from work too;
+# with demo selected too, a card counting two and one set_server for each.
+for drag, want in (('add', [(IDS['lid'], [IDS['wid'], IDS['rid']])]), ('profile', [(IDS['lid'], [IDS['wid'], IDS['rid']])]),
                    ('multi', [(IDS['lid'], [IDS['wid'], IDS['rid']]), (IDS['sid'], [IDS['pid'], IDS['rid']])])):
     over = json.loads(json.loads((scratch / f"drag-{drag}-over.json").read_text()))
     sent = json.loads(json.loads((scratch / f"drag-{drag}.json").read_text()))

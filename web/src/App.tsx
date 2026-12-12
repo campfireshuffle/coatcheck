@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useMemo, useState, type ReactNode } from 'react'
 import { useIsMutating, useQuery } from '@tanstack/react-query'
 import { FileWarningIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
@@ -53,19 +53,6 @@ export default function App() {
       {data && <SettingsDialog status={data} />}
     </MotionConfig>
   )
-}
-
-/** Whether ⌥ was down at the last pointer event: a drop with it moves instead of adding. */
-function useAltKey() {
-  const alt = useRef(false)
-  useEffect(() => {
-    const track = (e: PointerEvent | KeyboardEvent) => (alt.current = e.altKey)
-    for (const type of ['pointermove', 'keydown', 'keyup'] as const) window.addEventListener(type, track, true)
-    return () => {
-      for (const type of ['pointermove', 'keydown', 'keyup'] as const) window.removeEventListener(type, track, true)
-    }
-  }, [])
-  return alt
 }
 
 /**
@@ -157,7 +144,6 @@ function Workspace({ status }: { status: Status }) {
   const title = shown === 'all' ? 'All servers' : shown === 'none' ? 'No profile' : profile!.name
   const chosen = useMemo(() => listed.filter((s) => picked[s.id]), [listed, picked])
   const [drag, setDrag] = useState<Drag>({})
-  const alt = useAltKey()
   const locked = status.configError !== ''
 
   return (
@@ -176,9 +162,8 @@ function Workspace({ status }: { status: Status }) {
         setDrag({})
         const to = profiles.find((p) => p.id === operation.target?.data.profile)
         if (canceled || !drag.servers || !to) return
-        const from = alt.current ? profile : undefined
-        const changed = drag.servers.filter((s) => !s.profiles.includes(to.id) || (from && from.id !== to.id))
-        if (changed.length > 0) void tag(changed, to, from)
+        const changed = drag.servers.filter((s) => !s.profiles.includes(to.id))
+        if (changed.length > 0) void tag(changed, to)
       }}
     >
       <Locked value={locked}>

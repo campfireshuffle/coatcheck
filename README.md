@@ -75,7 +75,7 @@ coatcheck server unlink --server linear --profile work
 ```
 
 In the UI, pick a profile in the sidebar to see its servers, and drag a row
-onto a profile to add it there (hold Option to move it). Tick rows to change
+onto a profile to add it there. Tick rows to change
 several at once from the bar below the list. Deleting a profile keeps its
 servers. Deletes and sign-outs can be undone until their toast closes.
 

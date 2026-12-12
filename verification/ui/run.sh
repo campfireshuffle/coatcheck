@@ -194,12 +194,12 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-select.js" > "$scratch/select.json"
-    # Real pointer drags of relay: onto research adds the tag; from work with ⌥ held moves it;
+    # Real pointer drags of relay: onto research adds the tag, from All and from work alike;
     # with demo selected too, both go.
-    for drag in add move multi; do
+    for drag in add profile multi; do
       ab open "$url" >/dev/null
       ab wait --text 'Sign in' >/dev/null
-      if [[ $drag == move ]]; then ab click '[data-profile="work"] [data-sidebar="menu-button"]' >/dev/null; ab wait '[data-title]' >/dev/null; fi
+      if [[ $drag == profile ]]; then ab click '[data-profile="work"] [data-sidebar="menu-button"]' >/dev/null; ab wait '[data-title]' >/dev/null; fi
       if [[ $drag == multi ]]; then ab click '[aria-label="Select demo"]' >/dev/null; ab click '[aria-label="Select relay"]' >/dev/null; ab wait '[data-bar]' >/dev/null; fi
       ab eval --stdin < "$checks/check-drag.js" > "$scratch/drag-$drag-setup.json"
       ab mouse move $(python3 -c 'import json,sys; b=json.loads(json.load(open(sys.argv[1])))["from"]; print(b[0], b[1])' "$scratch/drag-$drag-setup.json") >/dev/null
@@ -211,9 +211,7 @@ for mode in normal reduced; do
         dim: [...document.querySelectorAll("[data-dragging]")].map(row => getComputedStyle(row).opacity),
         over: [...document.querySelectorAll("[data-over]")].map(el => el.dataset.profile)})' > "$scratch/drag-$drag-over.json"
       if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/drag-$drag.png" >/dev/null; fi
-      if [[ $drag == move ]]; then ab keydown Alt >/dev/null; fi
       ab mouse up >/dev/null
-      if [[ $drag == move ]]; then ab keyup Alt >/dev/null; fi
       ab eval "(async () => { $settle; await new Promise(r => setTimeout(r, 300)); return JSON.stringify(window.__mcp.sent) })()" > "$scratch/drag-$drag.json"
     done
     ab open "$url" >/dev/null

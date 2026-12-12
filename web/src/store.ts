@@ -81,10 +81,9 @@ export function setProfiles(servers: Server[], edit: (profiles: string[]) => str
   })
 }
 
-/** Adds the servers to `to`; with `from`, takes them out of that one too, so they move. */
-export function tag(servers: Server[], to: Profile, from?: Profile) {
-  const verb = from && servers.some((s) => s.profiles.includes(from.id)) ? 'Moved' : 'Added'
-  return setProfiles(servers, (profiles) => [...profiles.filter((id) => id !== from?.id && id !== to.id), to.id], `${verb} ${named(servers)} to ${to.name}`)
+/** Adds the servers to `to`. */
+export function tag(servers: Server[], to: Profile) {
+  return setProfiles(servers, (profiles) => [...profiles.filter((id) => id !== to.id), to.id], `Added ${named(servers)} to ${to.name}`)
 }
 
 /** Adds a copy of the server in the same profiles, signed out, under the next free name. */

@@ -13,7 +13,7 @@ start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit sub-hit \
     existing-name existing-name-api origin-warning origin-warning-api profile-hit \
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick tag-hold \
-    tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-move \
+    tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-profile \
     drag-follow drag-a11y drag-multi drag-first select-all bar-profiles bar-sign-out bar-delete bar-fit bar-dividers bar-focus \
     contrast-row contrast-delete export-header export-profile export-bar settings-export edit-item row-gap hover-row hover-lighter \
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
@@ -123,10 +123,12 @@ elif case == 'undo-delete':
     mutate('App.tsx', 'status.profiles.filter((p) => !isDeleting(pending, p.id))', 'status.profiles.filter(() => isDeleting !== undefined)')
 elif case == 'drag-add':
     # A drop onto a profile does nothing.
-    mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to, from)', 'if (from === to) void tag(changed, to, from)')
-elif case == 'drag-move':
-    # Option is ignored: every drop adds.
-    mutate('App.tsx', 'const from = alt.current ? profile : undefined', 'const from = alt.current && !alt ? profile : undefined')
+    mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to)', 'if (changed.length < 0) void tag(changed, to)')
+elif case == 'drag-profile':
+    # A drop from a profile's list moves the server out of that profile.
+    mutate('App.tsx', 'refreshStatus, statusQuery, tag,', 'refreshStatus, setProfiles, statusQuery, tag,')
+    mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to)',
+           "if (changed.length > 0) void (profile ? setProfiles(changed, (ids) => [...ids.filter((id) => id !== profile.id && id !== to.id), to.id], '') : tag(changed, to))")
 elif case == 'drag-follow':
     # The lifted card keeps its place in the row, so a row grabbed mid-way drags a card the pointer has left.
     mutate('App.tsx', 'modifiers={[FollowPointer]}', 'modifiers={[FollowPointer].slice(1)}')
@@ -423,7 +425,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != undo-cancel && $case_name != undo-hide ]] || property=undo-remove
     [[ $case_name != undo-delete ]] || property=undo-delete
     [[ $case_name != drag-add ]] || property=drag-add
-    [[ $case_name != drag-move ]] || property=drag-move
+    [[ $case_name != drag-profile ]] || property=drag-profile
     [[ $case_name != drag-follow ]] || property=drag-follow
     [[ $case_name != drag-a11y ]] || property=drag-a11y
     [[ $case_name != drag-multi ]] || property=drag-multi
