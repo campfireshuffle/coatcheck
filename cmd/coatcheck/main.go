@@ -379,7 +379,7 @@ func (c statusCmd) Run(d *admin) error {
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, s := range st.Servers {
-		fmt.Fprintln(w, strings.Join([]string{s.Name, profileNames(st, s.Profiles), state(s), s.Endpoint}, "\t"))
+		fmt.Fprintln(w, strings.Join([]string{s.Name, s.Transport, profileNames(st, s.Profiles), state(s), s.Endpoint}, "\t"))
 	}
 	if err := w.Flush(); err != nil {
 		return err

@@ -129,7 +129,7 @@ func TestCommands(t *testing.T) {
 	}
 	mustCLI(t, "server", "edit", "--server", "linear-2", "--name", "second", "--icon", "2")
 	out = mustCLI(t, "status")
-	if !strings.Contains(out, "linear  home  not signed in  http") || !strings.Contains(out, "second  home  not signed in  http") {
+	if !strings.Contains(out, "linear  http  home  not signed in  http") || !strings.Contains(out, "second  http  home  not signed in  http") {
 		t.Errorf("status:\n%s", out)
 	}
 	var st server.Status
@@ -229,13 +229,13 @@ func TestSignIn(t *testing.T) {
 	if out := mustCLI(t, "sign-in", "--server", "echo"); out != "echo: no sign-in needed\n" {
 		t.Errorf("sign-in = %q", out)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "echo   -  ready          http") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "echo   http  -  ready          http") {
 		t.Errorf("status = %q", out)
 	}
 	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
 		t.Errorf("failed sign-in = %q %v", out, err)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  -  sign-in failed: authorization failed  http") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  sign-in failed: authorization failed  http") {
 		t.Errorf("status after a failed sign-in = %q", out)
 	}
 }
@@ -810,7 +810,7 @@ func TestCommandServer(t *testing.T) {
 	if _, err := runCLI(t, "server", "edit", "--server", "local", "--env", "1A=x"); err == nil || !strings.Contains(err.Error(), `"1A" is not a variable name`) {
 		t.Fatalf("bad env name: %v", err)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "local  -  command not found: no-such-command") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "local  stdio  -  command not found: no-such-command") {
 		t.Fatalf("status:\n%s", out)
 	}
 }
@@ -870,7 +870,7 @@ func TestStatusShowsChecking(t *testing.T) {
 	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
 	t.Cleanup(func() { stdio.ShellEnv = shellEnv; srv.Close(context.Background()) })
 	mustCLI(t, "server", "add", "--name", "slow", "--command", "sleep 60")
-	if out := mustCLI(t, "status"); !strings.Contains(out, "slow  -  checking") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "slow  stdio  -  checking") {
 		t.Fatalf("status:\n%s", out)
 	}
 }
