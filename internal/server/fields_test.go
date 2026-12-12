@@ -63,6 +63,11 @@ func TestRefusalNamesTheField(t *testing.T) {
 		{"duplicate_server", `{"server":"none"}`}:                "server",
 		{"duplicate_server", `{"server":"work","name":"other"}`}: "name",
 		{"set_settings", `{"listen":"0.0.0.0"}`}:                 "listen",
+		{"remove_server", `{"server":"none"}`}:                   "server",
+		{"sign_in", `{"server":"none"}`}:                         "server",
+		{"sign_out", `{"server":"none"}`}:                        "server",
+		{"remove_profile", `{"profile":"none"}`}:                 "profile",
+		{"export", `{"profiles":["y","none"]}`}:                  "profiles",
 	} {
 		out, err := callTool(h, call[0], call[1])
 		var refusal struct{ Field string }

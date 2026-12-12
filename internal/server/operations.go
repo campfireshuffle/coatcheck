@@ -202,7 +202,7 @@ func (s *Server) view(id string) ServerStatus {
 }
 
 func (s *Server) removeServer(in ServerInput) (Result, error) {
-	stranded, err := s.mutate(func(c *config.Config) error { return c.RemoveServer(in.Server) })
+	stranded, err := s.mutate(func(c *config.Config) error { return refuse("server", c.RemoveServer(in.Server)) })
 	if stranded {
 		return Result{"removed", oldSignIn}, err
 	}
@@ -264,6 +264,9 @@ func (s *Server) setSettings(in SettingsInput) (Result, error) {
 // removeProfile deletes a profile; its servers stay, with their sign-ins.
 func (s *Server) removeProfile(in ProfileInput) (Result, error) {
 	_, err := s.mutate(func(c *config.Config) error {
+		if c.Profile(in.Profile) == nil {
+			return refuse("profile", fmt.Errorf("no profile %q", in.Profile))
+		}
 		_, err := c.RemoveProfile(in.Profile)
 		return err
 	})
@@ -277,7 +280,7 @@ func (s *Server) export(in ExportInput) (ExportResult, error) {
 	for _, ref := range in.Profiles {
 		p := cfg.Profile(ref)
 		if p == nil {
-			return ExportResult{}, fmt.Errorf("no profile %q", ref)
+			return ExportResult{}, refuse("profiles", fmt.Errorf("no profile %q", ref))
 		}
 		ids = append(ids, p.ID)
 	}
@@ -293,7 +296,7 @@ func (s *Server) export(in ExportInput) (ExportResult, error) {
 func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	srv := s.config().Server(in.Server)
 	if srv == nil {
-		return Result{}, fmt.Errorf("no server %q", in.Server)
+		return Result{}, refuse("server", fmt.Errorf("no server %q", in.Server))
 	}
 	if srv.URL == "" {
 		return Result{Result: "no sign-in needed"}, nil
@@ -356,7 +359,7 @@ func (s *Server) signingIn(key string, cancel context.CancelFunc) func() {
 func (s *Server) signOut(in ServerInput) (Result, error) {
 	srv := s.config().Server(in.Server)
 	if srv == nil {
-		return Result{}, fmt.Errorf("no server %q", in.Server)
+		return Result{}, refuse("server", fmt.Errorf("no server %q", in.Server))
 	}
 	if srv.URL == "" {
 		// A server hand-edited to a folder or command may still have a sign-in file.
