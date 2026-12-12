@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -493,25 +492,22 @@ func (c serverEditCmd) Run(d *admin) error {
 	if err := c.ServerSpec.Canonical(); err != nil {
 		return err
 	}
-	var st server.Status
-	if err := d.call("status", server.StatusInput{}, &st); err != nil {
-		return err
-	}
-	var s server.ServerStatus
+	var s server.ServerChange
 	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
 		return err
 	}
-	before := find(st, c.Server)
-	if c.Dir == "" && before != nil && before.Name == s.Name && before.URL == s.URL && before.Dir == s.Dir && before.Icon == s.Icon && slices.Equal(before.Profiles, s.Profiles) &&
-		before.Command == s.Command && maps.Equal(before.Env, s.Env) && before.Cwd == s.Cwd {
+	if !s.Changed {
 		fmt.Println("nothing to change")
 		return nil
 	}
 	fmt.Printf("changed %s\n", s.Name)
 	switch {
-	case before != nil && before.SignedIn && !s.SignedIn && s.URL != "":
+	case s.SignedOut && s.URL != "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
-	case s.Unavailable != "":
+	case s.SignedOut:
+		fmt.Println("  signed out")
+	}
+	if s.Unavailable != "" {
 		fmt.Printf("    %s\n", s.Unavailable)
 	}
 	return nil

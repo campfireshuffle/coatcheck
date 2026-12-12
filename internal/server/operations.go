@@ -28,11 +28,18 @@ type failedSignIn struct {
 	err *auth.Error
 }
 
-func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
+func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 	var id, rawURL string
+	var changed, wasSignedIn bool
 	stranded, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Server, &config.Server{Name: in.Name}
 		previous := c.Server(ref)
+		var before config.Server
+		var beforeProfiles []string
+		if previous != nil {
+			before, beforeProfiles = *previous, c.ProfilesOf(previous)
+			wasSignedIn, _, _ = s.auth.State(previous.ID)
+		}
 		if other := c.Server(in.Name); in.Name != "" && other != nil && other != previous {
 			return refuse("name", fmt.Errorf("server names: %s is already used", in.Name))
 		}
@@ -98,13 +105,17 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 			}
 		}
 		srv, err := c.ReplaceServer(ref, definition, in.Profiles)
-		if err == nil {
-			id, rawURL = srv.ID, srv.URL
+		if err != nil {
+			return err
 		}
-		return err
+		id, rawURL = srv.ID, srv.URL
+		changed = previous == nil || in.Dir != "" || srv.Name != before.Name || srv.URL != before.URL || srv.Dir != before.Dir ||
+			srv.Command != before.Command || !maps.Equal(srv.Env, before.Env) || srv.Cwd != before.Cwd || srv.Icon != before.Icon ||
+			!slices.Equal(c.ProfilesOf(srv), beforeProfiles)
+		return nil
 	})
 	if err != nil {
-		return ServerStatus{}, err
+		return ServerChange{}, err
 	}
 	// Status right after an add, a new URL or a new command says whether the
 	// server needs a sign-in or starts, unless the server is slow to say; the
@@ -119,11 +130,12 @@ func (s *Server) setServer(in SetServerInput) (ServerStatus, error) {
 		s.mu.RUnlock()
 	}
 	awaitCheck(done)
-	view := s.view(id)
+	out := ServerChange{ServerStatus: s.view(id), Changed: changed}
+	out.SignedOut = wasSignedIn && !out.SignedIn
 	if stranded {
-		view.Warning = oldSignIn
+		out.Warning = oldSignIn
 	}
-	return view, nil
+	return out, nil
 }
 
 // oldSignIn is why a change that signed a server out left its file. The
@@ -148,7 +160,7 @@ func awaitCheck(done <-chan struct{}) {
 var checkWait = 3 * time.Second
 
 // duplicateServer copies a server, signed out, into the same profiles.
-func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) {
+func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) {
 	var id string
 	_, err := s.mutate(func(c *config.Config) error {
 		from := c.Server(in.Server)
@@ -167,11 +179,11 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerStatus, error) 
 		return err
 	})
 	if err != nil {
-		return ServerStatus{}, err
+		return ServerChange{}, err
 	}
 	// A copy of a command starts its own check; a URL's is already done.
 	awaitCheck(s.stdio.Checked(id))
-	return s.view(id), nil
+	return ServerChange{ServerStatus: s.view(id), Changed: true}, nil
 }
 
 // freeName is name-2, name-3 and so on: the first name no server has.

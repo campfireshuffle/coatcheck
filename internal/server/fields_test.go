@@ -72,3 +72,35 @@ func TestRefusalNamesTheField(t *testing.T) {
 		}
 	}
 }
+
+// set_server says what happened: whether anything changed, and whether the
+// server was signed out, whatever moved it off its sign-in.
+func TestSetServerOutcome(t *testing.T) {
+	s, command := stdioServer(t)
+	h := s.Handler()
+	path := s.configPath
+	signIn(t, path, workSrvID, "https://example.com/mcp")
+	outcome := func(args string) (changed, signedOut bool, name string) {
+		var out struct {
+			Changed, SignedOut bool
+			Name               string
+		}
+		if err := json.Unmarshal(mustTool(t, h, "set_server", args), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Changed, out.SignedOut, out.Name
+	}
+	if changed, signedOut, _ := outcome(`{"server":"work","url":"https://example.com/mcp"}`); changed || signedOut {
+		t.Errorf("same url: changed %t, signed out %t", changed, signedOut)
+	}
+	if changed, signedOut, name := outcome(`{"server":"work","name":"job","icon":"J"}`); !changed || signedOut || name != "job" {
+		t.Errorf("rename: changed %t, signed out %t, name %q", changed, signedOut, name)
+	}
+	cmd, _ := json.Marshal(command)
+	if changed, signedOut, _ := outcome(`{"server":"job","command":` + string(cmd) + `}`); !changed || !signedOut {
+		t.Errorf("to a command: changed %t, signed out %t", changed, signedOut)
+	}
+	if changed, signedOut, _ := outcome(`{"name":"fresh","url":"https://example.com/fresh"}`); !changed || signedOut {
+		t.Errorf("add: changed %t, signed out %t", changed, signedOut)
+	}
+}

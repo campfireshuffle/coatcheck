@@ -196,7 +196,15 @@ type ServerStatus struct {
 	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
-	Warning     string      `json:"warning,omitempty"` // what a change that was saved left undone
+}
+
+// ServerChange is a server after set_server or duplicate_server, and what
+// the change did.
+type ServerChange struct {
+	ServerStatus
+	Changed   bool   `json:"changed"`             // anything differs, or a folder was read again
+	SignedOut bool   `json:"signedOut,omitempty"` // it had a sign-in and has none now
+	Warning   string `json:"warning,omitempty"`   // what a change that was saved left undone
 }
 
 type Status struct {

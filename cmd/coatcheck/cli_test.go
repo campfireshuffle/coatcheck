@@ -41,11 +41,18 @@ func daemon(t *testing.T, cfg *config.Config) string {
 // served is daemon, and gives the daemon too.
 func served(t *testing.T, cfg *config.Config) (string, *server.Server) {
 	t.Helper()
+	return servedWith(t, cfg, func(string) {})
+}
+
+// servedWith is served, and runs prepare on the config's path before the daemon starts.
+func servedWith(t *testing.T, cfg *config.Config, prepare func(path string)) (string, *server.Server) {
+	t.Helper()
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
+	prepare(path)
 	t.Setenv("COATCHECK_CONFIG", path)
 	// Like serve: hold the lock and write the bound address, which for
 	// localhost is the loopback IP.
@@ -917,6 +924,31 @@ func TestWarningPrinted(t *testing.T) {
 		t.Errorf("remove = %q", out)
 	}
 	if out := mustCLI(t, "server", "edit", "--server", "other", "--url", "https://other.example/mcp"); !strings.HasPrefix(out, "changed other\n") || !strings.HasSuffix(out, "\n  the old sign-in could not be removed\n") {
+		t.Errorf("edit = %q", out)
+	}
+}
+
+// A signed-in server moved to a command is signed out, and edit says so.
+func TestEditToCommandSignsOut(t *testing.T) {
+	shellEnv := stdio.ShellEnv
+	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
+	t.Cleanup(func() { stdio.ShellEnv = shellEnv })
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	_, srv := servedWith(t, cfg, func(path string) {
+		session := vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "session", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+		session.ResourceOrigin = vault.Origin("https://example.com/mcp")
+		if err := vault.NewStore(config.Sessions(path)).Save(cfg.Server("work").ID, session); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(func() { srv.Close(context.Background()) })
+	if out := mustCLI(t, "status"); !strings.Contains(out, "  signed in") {
+		t.Fatalf("status before:\n%s", out)
+	}
+	if out := mustCLI(t, "server", "edit", "--server", "work", "--command", "no-such-command"); !strings.HasPrefix(out, "changed work\n  signed out\n") {
 		t.Errorf("edit = %q", out)
 	}
 }

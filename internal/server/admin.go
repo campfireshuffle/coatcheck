@@ -55,9 +55,9 @@ func (s *Server) adminMCP() http.Handler {
 	tool(server, checks, &mcp.Tool{Name: "status", Description: "List servers, profiles, endpoints and sign-in state.", Annotations: readOnly},
 		func(context.Context, StatusInput) (Status, error) { return s.statusData(), nil })
 	tool(server, checks, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon and profiles. Fields left out stay as they are. A new URL origin signs the server out.", Annotations: destructive},
-		func(_ context.Context, in SetServerInput) (ServerStatus, error) { return s.setServer(in) })
+		func(_ context.Context, in SetServerInput) (ServerChange, error) { return s.setServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account.", Annotations: additive},
-		func(_ context.Context, in DuplicateServerInput) (ServerStatus, error) { return s.duplicateServer(in) })
+		func(_ context.Context, in DuplicateServerInput) (ServerChange, error) { return s.duplicateServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.removeServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "link", Description: "Put a server in a profile, or take it out with unlink. Its endpoint and sign-in stay.", Annotations: additive},
