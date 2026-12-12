@@ -44,7 +44,8 @@
     return {
       reason: error?.textContent.trim() ?? null,
       shows: Boolean(at && at.top >= Math.max(0, shown.top) && at.bottom <= Math.min(innerHeight, shown.bottom)),
-      red: names().flatMap((el, i) => el.getAttribute('aria-invalid') === 'true' ? [i] : []),
+      // A row is red when it is marked invalid or its text takes the reason's color.
+      red: names().flatMap((el, i) => el.getAttribute('aria-invalid') === 'true' || getComputedStyle(el).color === getComputedStyle(error).color ? [i] : []),
       focus: focused >= 0 ? focused : document.activeElement?.id || null,
     }
   }

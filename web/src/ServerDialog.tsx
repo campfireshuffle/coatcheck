@@ -259,7 +259,8 @@ function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange:
   const [added, setAdded] = useState<number>()
   const set = (key: number, change: Partial<EnvRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...change } : row)))
   return (
-    <Field data-invalid={invalid.length > 0 || undefined}>
+    // Only the rows at fault turn red, so the field as a whole is never marked invalid.
+    <Field>
       <FieldLabel id="env-label">Environment</FieldLabel>
       <div role="group" aria-labelledby="env-label" className="flex flex-col gap-2">
         {rows.map((row, at) => (
