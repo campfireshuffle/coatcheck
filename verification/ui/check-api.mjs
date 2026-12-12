@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, source } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, clearsSignIn, describe, mcpJSON, parseStatus, planServer, saveServer, source } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 
 // An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
@@ -63,20 +63,25 @@ await check('set-server', 'add a new server', async () => {
   assert.deepEqual(sent(), ['set_server', { name: 'new', url: 'https://example.com/mcp', profiles: ['pid-work'] }])
 })
 // Editing targets the ID; what the form does not show, such as the icon, stays as it is.
+// Profiles change one link at a time, only those ticked or unticked, so a link made elsewhere meanwhile stays.
 await check('set-server', 'edit targets the ID and moves', async () => {
-  const plan = planServer(status, alpha, form({ name: 'alpha', address: 'https://mcp.example.com/v2', profiles: ['pid-home'] }))
-  await api.setServer(plan.target, plan.spec)
-  assert.deepEqual(sent(), ['set_server', { server: 'sid-alpha', url: 'https://mcp.example.com/v2', profiles: ['pid-home'] }])
+  const plan = planServer(status, alpha, form({ name: 'alpha', address: 'https://mcp.example.com/v2', profiles: ['pid-home'], before: ['pid-work'] }))
+  await saveServer(plan)
+  assert.deepEqual(calls.map((c) => [c.tool, c.args]), [
+    ['set_server', { server: 'sid-alpha', url: 'https://mcp.example.com/v2' }],
+    ['link', { server: 'sid-alpha', profile: 'pid-home' }],
+    ['link', { server: 'sid-alpha', profile: 'pid-work', unlink: true }],
+  ])
 })
 await check('set-server', 'edit a folder server', async () => {
-  const plan = planServer(status, skills, form({ name: 'skills', kind: 'dir', address: '/other' }))
-  await api.setServer(plan.target, plan.spec)
-  assert.deepEqual(sent()[1], { server: 'sid-skills', dir: '/other', profiles: ['pid-work'] })
+  const plan = planServer(status, skills, form({ name: 'skills', kind: 'dir', address: '/other', before: ['pid-work'] }))
+  await saveServer(plan)
+  assert.deepEqual(sent()[1], { server: 'sid-skills', dir: '/other' })
 })
 await check('set-server', 'edit renames by ID', async () => {
-  const plan = planServer(status, skills, form({ name: 'team', kind: 'dir', address: '/skills' }))
-  await api.setServer(plan.target, plan.spec)
-  assert.deepEqual(sent()[1], { server: 'sid-skills', name: 'team', dir: '/skills', profiles: ['pid-work'] })
+  const plan = planServer(status, skills, form({ name: 'team', kind: 'dir', address: '/skills', before: ['pid-work'] }))
+  await saveServer(plan)
+  assert.deepEqual(sent()[1], { server: 'sid-skills', name: 'team', dir: '/skills' })
 })
 // A stdio server: the command, its variables (blank rows dropped) and an optional folder.
 await check('stdio', 'add a command', async () => {
@@ -85,14 +90,14 @@ await check('stdio', 'add a command', async () => {
   assert.deepEqual(sent()[1], { name: 'new', command: 'npx -y pkg', env: { TOKEN: 'a=b' }, profiles: ['pid-work'] })
 })
 await check('stdio', 'edit replaces the variables and keeps the folder', async () => {
-  const plan = planServer(status, memory, form({ name: 'memory', kind: 'command', address: 'uvx pkg', env: [], cwd: '~/work' }))
-  await api.setServer(plan.target, plan.spec)
-  assert.deepEqual(sent()[1], { server: 'sid-memory', command: 'uvx pkg', env: {}, cwd: '~/work', profiles: ['pid-work'] })
+  const plan = planServer(status, memory, form({ name: 'memory', kind: 'command', address: 'uvx pkg', env: [], cwd: '~/work', profiles: [] }))
+  await saveServer(plan)
+  assert.deepEqual(sent()[1], { server: 'sid-memory', command: 'uvx pkg', env: {}, cwd: '~/work' })
 })
 await check('stdio', 'clearing the folder sets home', () =>
   assert.equal(planServer(status, memory, form({ name: 'memory', kind: 'command', address: 'npx -y pkg', env: [], cwd: '' })).spec.cwd, '~'))
 await check('stdio', 'a command server becomes a URL server', () =>
-  assert.deepEqual(planServer(status, memory, form({ name: 'memory' })).spec, { url: 'https://example.com/mcp', profiles: ['pid-work'] }))
+  assert.deepEqual(planServer(status, memory, form({ name: 'memory' })).spec, { url: 'https://example.com/mcp' }))
 // The form checks only what it alone can tell, a variable set twice; the daemon judges the rest.
 await check('stdio-invalid', 'a variable set twice', () => {
   const plan = (over) => planServer(status, undefined, form({ kind: 'command', address: 'npx -y pkg', ...over }))

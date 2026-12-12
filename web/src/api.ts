@@ -228,7 +228,8 @@ export const clearsSignIn = (server: Server, spec: ServerSpec) =>
   !server.dir && server.signedIn && origin(server.url) !== origin(spec.url ?? '')
 
 export type Plan =
-  | { kind: 'save'; target: string | undefined; spec: ServerSpec }
+  // link, unlink: the profiles ticked and unticked in the form, sent one by one so a tag made elsewhere stays.
+  | { kind: 'save'; target: string | undefined; spec: ServerSpec; link: string[]; unlink: string[] }
   | { kind: 'exists'; server: Server }
   // rows: the variables at fault, by their place in the form.
   | { kind: 'invalid'; field: 'env'; message: string; rows: number[] }
@@ -241,7 +242,8 @@ export type Plan =
 export function planServer(
   status: Status,
   editing: Server | undefined,
-  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; profiles: string[] },
+  // before: the profiles the form opened with.
+  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; profiles: string[]; before?: string[] },
 ): Plan {
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
@@ -261,11 +263,26 @@ export function planServer(
     // A cwd left out keeps the server's, so clearing one sets the default, home.
     upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])), ...(cwd || editing?.cwd ? { cwd: cwd || '~' } : {}) }
   }
+  const name = !editing || renamed ? { name: form.name } : {}
+  if (!editing) return { kind: 'save', target: undefined, spec: { ...name, ...upstream, profiles: form.profiles }, link: [], unlink: [] }
+  const before = form.before ?? []
   return {
     kind: 'save',
-    target: editing?.id,
-    spec: { ...(!editing || renamed ? { name: form.name } : {}), ...upstream, profiles: form.profiles },
+    target: editing.id,
+    spec: { ...name, ...upstream },
+    link: form.profiles.filter((id) => !before.includes(id)),
+    unlink: before.filter((id) => !form.profiles.includes(id)),
   }
+}
+
+/** Sends a planned save: the server's change, then each profile ticked or unticked. */
+export async function saveServer({ target, spec, link, unlink }: Extract<Plan, { kind: 'save' }>) {
+  const result = await api.setServer(target, spec)
+  if (target) {
+    for (const profile of link) await api.link(target, profile)
+    for (const profile of unlink) await api.link(target, profile, true)
+  }
+  return result
 }
 
 /** One sentence for any failure, with the daemon's reason when it gave one. */

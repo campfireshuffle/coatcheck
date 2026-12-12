@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { api, ApiError, clearsSignIn, describe, planServer, type Profile, type Server, type ServerSpec, type Status } from '@/api'
+import { ApiError, clearsSignIn, describe, planServer, saveServer, type Plan, type Profile, type Server, type ServerSpec, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -91,7 +91,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
 
   const save = useMutation({
     mutationKey: saveKey(request.server),
-    mutationFn: ({ target, spec }: { target: string | undefined; spec: ServerSpec }) => api.setServer(target, spec),
+    mutationFn: (plan: Extract<Plan, { kind: 'save' }>) => saveServer(plan),
     onSuccess: () => {
       serverDialog.close()
       toast.success(editing ? `Saved ${name.trim()}` : `Added ${name}`)
@@ -122,6 +122,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           env: env.map((row) => [row.name.trim(), row.value]),
           cwd: cwd.trim(),
           profiles: chosen.filter((id) => profiles.some((p) => p.id === id)),
+          before: request.profiles.filter((id) => profiles.some((p) => p.id === id)),
         })
         if (plan.kind === 'save') save.mutate(plan)
         else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)

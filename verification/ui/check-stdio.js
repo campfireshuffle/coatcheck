@@ -148,6 +148,7 @@
   type(envRows()[0]?.[1], 'y')
   await submit()
   const edited = body(sent.find(call => call.startsWith('set_server ')))
+  const editCalls = sent.length
   await closed()
 
   // 5. Duplicate memory.
@@ -174,5 +175,5 @@
   }))
   const overflow = dialog().scrollWidth - dialog().clientWidth
 
-  return JSON.stringify({rows, skipped, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, duplicated, sizes, overflow})
+  return JSON.stringify({rows, skipped, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
 })()

@@ -51,7 +51,7 @@ def mutate(name, old, new):
 if case == 'existing-name':
     # Saving over the existing server instead of stopping.
     mutate('ServerDialog.tsx', "else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)",
-           "else if (plan.kind === 'exists') save.mutate({ target: plan.server.id, spec: { url: address } })\n"
+           "else if (plan.kind === 'exists') save.mutate({ kind: 'save', target: plan.server.id, spec: { url: address }, link: [], unlink: [] })\n"
            "        else setProblem(plan)")
 elif case == 'existing-name-api':
     mutate('api.ts', 'status.servers.find((s) => s.name === form.name &&', 'status.servers.find((s) => s.id === form.name &&')

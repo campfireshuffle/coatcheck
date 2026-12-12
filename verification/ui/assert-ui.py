@@ -296,8 +296,8 @@ check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env'
       f"stdio-add: sent {stdio['added']}")
 check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextprotocol/server-memory', 'env': ['DEBUG=1', 'TOKEN=x'], 'cwd': '~/work'}
       and stdio["edited"] == {'server': '01900000-0000-7000-8000-00000000c001', 'command': 'npx -y @modelcontextprotocol/server-memory',
-                              'env': {'TOKEN': 'y'}, 'cwd': '~/work', 'profiles': []},
-      f"stdio-edit: opened {stdio['opened']}, sent {stdio['edited']}")
+                              'env': {'TOKEN': 'y'}, 'cwd': '~/work'} and stdio["editCalls"] == 1,
+      f"stdio-edit: opened {stdio['opened']}, sent {stdio['edited']} in {stdio['editCalls']} calls")
 check(stdio["duplicated"] == ['duplicate_server {"server":"01900000-0000-7000-8000-00000000c001"}'], f"stdio-duplicate: sent {stdio['duplicated']}")
 small = {name: size for name, size in stdio["sizes"].items() if size < 40}
 check(len(stdio["sizes"]) >= 8 and not small and stdio["overflow"] <= 0, f"stdio-hit: {small or stdio['sizes']}, overflow {stdio['overflow']}")
