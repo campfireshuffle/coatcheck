@@ -46,7 +46,8 @@ const sent = () => {
 const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], ...over })
 const alpha = server({ id: 'sid-alpha', name: 'alpha', url: 'https://mcp.example.com/mcp', dir: '', icon: '🔷', profiles: ['pid-work'], signedIn: true })
 const skills = server({ id: 'sid-skills', name: 'skills', url: '', dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
-const status = { listen: '', config: '', profiles: [], servers: [alpha, skills, server({ id: 'sid-alpha-2', name: 'alpha-2', profiles: ['pid-home'] })] }
+const memory = server({ id: 'sid-memory', name: 'memory', url: '', dir: '', command: 'npx -y pkg', env: { TOKEN: 'x' }, cwd: '~/work', icon: 'auto', profiles: [] })
+const status = { listen: '', config: '', profiles: [], servers: [alpha, skills, memory, server({ id: 'sid-alpha-2', name: 'alpha-2', profiles: ['pid-home'] })] }
 const form = (over) => ({ name: 'new', kind: 'url', address: 'https://example.com/mcp', profiles: ['pid-work'], ...over })
 
 // Adding never changes or drops an existing server: a taken name is reported, not sent.
@@ -76,6 +77,34 @@ await check('set-server', 'edit renames by ID', async () => {
   const plan = planServer(status, skills, form({ name: 'team', kind: 'dir', address: '/skills' }))
   await api.setServer(plan.target, plan.spec)
   assert.deepEqual(sent()[1], { server: 'sid-skills', name: 'team', dir: '/skills', profiles: ['pid-work'] })
+})
+// A stdio server: the command, its variables (blank rows dropped) and an optional folder.
+await check('stdio', 'add a command', async () => {
+  const plan = planServer(status, undefined, form({ kind: 'command', address: 'npx -y pkg', env: [['TOKEN', 'a=b'], ['', '']], cwd: '' }))
+  await api.setServer(plan.target, plan.spec)
+  assert.deepEqual(sent()[1], { name: 'new', command: 'npx -y pkg', env: { TOKEN: 'a=b' }, profiles: ['pid-work'] })
+})
+await check('stdio', 'edit replaces the variables and keeps the folder', async () => {
+  const plan = planServer(status, memory, form({ name: 'memory', kind: 'command', address: 'uvx pkg', env: [], cwd: '~/work' }))
+  await api.setServer(plan.target, plan.spec)
+  assert.deepEqual(sent()[1], { server: 'sid-memory', command: 'uvx pkg', env: {}, cwd: '~/work', profiles: ['pid-work'] })
+})
+await check('stdio', 'clearing the folder sets home', () =>
+  assert.equal(planServer(status, memory, form({ name: 'memory', kind: 'command', address: 'npx -y pkg', env: [], cwd: '' })).spec.cwd, '~'))
+await check('stdio', 'a command server becomes a URL server', () =>
+  assert.deepEqual(planServer(status, memory, form({ name: 'memory' })).spec, { url: 'https://example.com/mcp', profiles: ['pid-work'] }))
+await check('stdio-invalid', 'a command, variable names and a folder path', () => {
+  const plan = (over) => planServer(status, undefined, form({ kind: 'command', address: 'npx -y pkg', ...over }))
+  assert.deepEqual(plan({ address: '' }), { kind: 'invalid', field: 'address', message: 'Enter a command.' })
+  assert.deepEqual(plan({ env: [['1X', 'v']] }), { kind: 'invalid', field: 'env', message: "1X isn't a variable name." })
+  assert.deepEqual(plan({ env: [['', 'v']] }), { kind: 'invalid', field: 'env', message: 'Enter a variable name.' })
+  assert.deepEqual(plan({ cwd: 'work' }), { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' })
+  assert.deepEqual(serverProblem('server q: env: "X-Y" is not a variable name'), { field: 'env', message: 'env: "X-Y" is not a variable name' })
+  assert.deepEqual(serverProblem('server q: command: unterminated quoted string'), { field: 'address', message: 'command: unterminated quoted string' })
+})
+await check('stdio', 'status keeps the command, variables and folder', () => {
+  const [s] = parseStatus({ servers: [{ id: 's', name: 'm', transport: 'stdio', command: 'npx -y pkg', env: { A: '1' }, cwd: '~/w', profiles: [] }], profiles: [] }).servers
+  assert.deepEqual([s.command, s.env, s.cwd], ['npx -y pkg', { A: '1' }, '~/w'])
 })
 await check('existing-name', 'a rename onto another server stops', () =>
   assert.deepEqual(planServer(status, skills, form({ name: 'alpha', kind: 'dir', address: '/skills' })), { kind: 'exists', server: alpha }))
@@ -238,10 +267,11 @@ await check('source', 'home folders read as ~', () => {
   assert.equal(source(server({ dir: '/home/someone' })), '~')
   assert.equal(source(server({ dir: '/srv/skills' })), '/srv/skills')
   assert.equal(source(server({ url: 'https://mcp.example.com/mcp', dir: '' })), 'mcp.example.com')
+  assert.equal(source(memory), 'npx -y pkg')
 })
 
 if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source)')
+console.log('PASS: UI API contract (set-server, existing-name, tags, duplicate, origin-warning, profile, export, remove, sign-in, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')

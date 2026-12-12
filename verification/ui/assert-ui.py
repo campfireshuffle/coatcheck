@@ -23,7 +23,7 @@ REQUIRED = {
     'tags': {'example', 'research', 'work'},
     'profile-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
     'context-menu': {'Edit…', 'Copy MCP JSON', 'Delete'},
-    'dialog': {'name', 'address', 'Remote', 'Skills', 'Cancel', 'Add', 'Close'},
+    'dialog': {'name', 'address', 'HTTP', 'stdio', 'Skills', 'Cancel', 'Add', 'Close'},
     'picker': {'example', 'research', 'work'},
     'exists': {'name', 'Edit', 'Add'},
     'edit': {'address', 'Save', 'Close'},
@@ -269,5 +269,30 @@ check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not lo
 check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
+# stdio servers: rows show the command and the same states as any server; the form checks each field
+# and sends the command, its variables and folder; Edit starts from them; Duplicate names the server alone.
+stdio = json.loads(json.loads((scratch / "stdio.json").read_text()))
+check(stdio["rows"] == {'memory': {'type': 'stdio', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
+                        'broken': {'type': 'stdio', 'source': 'uvx broken-mcp',
+                                   'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'}},
+      f"stdio-rows: {stdio['rows']}")
+check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
+none = {'address': None, 'env': None, 'cwd': None}
+check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["badName"] == {**none, 'env': "1X isn't a variable name."}
+      and stdio["badCwd"] == {**none, 'cwd': 'Enter a path starting with / or ~.'} and stdio["newRowFocus"] == 'Variable name',
+      f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
+check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'}, f"stdio-invalid: a refused variable shows {stdio['refused']}")
+check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env': {'TZ': 'UTC'}, 'cwd': '~/work', 'profiles': []},
+      f"stdio-add: sent {stdio['added']}")
+check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextprotocol/server-memory', 'env': ['DEBUG=1', 'TOKEN=x'], 'cwd': '~/work'}
+      and stdio["edited"] == {'server': '01900000-0000-7000-8000-00000000c001', 'command': 'npx -y @modelcontextprotocol/server-memory',
+                              'env': {'TOKEN': 'y'}, 'cwd': '~/work', 'profiles': []},
+      f"stdio-edit: opened {stdio['opened']}, sent {stdio['edited']}")
+check(stdio["duplicated"] == ['duplicate_server {"server":"01900000-0000-7000-8000-00000000c001"}'], f"stdio-duplicate: sent {stdio['duplicated']}")
+small = {name: size for name, size in stdio["sizes"].items() if size < 40}
+check(len(stdio["sizes"]) >= 8 and not small and stdio["overflow"] <= 0, f"stdio-hit: {small or stdio['sizes']}, overflow {stdio['overflow']}")
+axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
+rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
+check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

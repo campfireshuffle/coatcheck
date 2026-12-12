@@ -22,7 +22,8 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
     emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
-    delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source fixed; do
+    delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
+    stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -342,6 +343,22 @@ elif case == 'actions-header':
     mutate('Grid.tsx', "      header: () => <span className=\"sr-only\">Actions</span>,\n", '')
 elif case == 'source':
     mutate('api.ts', "(?:Users|home)", "(?:Nobody)")
+elif case == 'stdio-source':
+    # A command server's subtitle is its empty URL.
+    mutate('api.ts', "  if (server.command) return server.command\n", '')
+elif case == 'stdio-env':
+    # Variables never reach the daemon.
+    mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows),", "upstream = { command: form.address,")
+elif case == 'stdio-invalid':
+    mutate('api.ts', "const bad = rows.find(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))", "const bad = rows.find(() => false)")
+elif case == 'stdio-edit':
+    # Edit opens a command server as HTTP.
+    mutate('ServerDialog.tsx', "useState<Kind>(editing?.command ? 'command' : ", "useState<Kind>(")
+elif case == 'stdio-type':
+    mutate('Grid.tsx', "{ Icon: SquareTerminalIcon, label: 'stdio' }", "{ Icon: SquareTerminalIcon, label: 'HTTP' }")
+elif case == 'stdio-focus':
+    # A new variable row leaves focus on Add variable.
+    mutate('ServerDialog.tsx', "setAdded(key)", "setAdded(-1)")
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -407,7 +424,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != transition ]] || property=transition
     # Each control mutant must fail on its own control, not on a neighbour.
     [[ $case_name != menu-hit ]] || property='hit-area [a-z]*/menu/'
-    [[ $case_name != toggle-hit ]] || property='hit-area [a-z]*/dialog/Remote:'
+    [[ $case_name != toggle-hit ]] || property='hit-area [a-z]*/dialog/HTTP:'
     [[ $case_name != sub-hit ]] || property='hit-area [a-z]*/menu/Profiles:'
     [[ $case_name != existing-name* ]] || property=existing-name
     [[ $case_name != origin-warning* ]] || property=origin-warning
@@ -468,7 +485,11 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
     [[ $case_name != emoji-cold ]] || property=emoji-focus
-    case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source)
+    [[ $case_name != stdio-source ]] || property=source
+    [[ $case_name != stdio-env ]] || property='stdio '
+    [[ $case_name != stdio-type ]] || property=stdio-rows
+    [[ $case_name != stdio-focus ]] || property=stdio-invalid
+    case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then

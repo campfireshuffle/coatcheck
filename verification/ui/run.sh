@@ -100,6 +100,17 @@ locked=$(python3 -c 'import json, sys
 status = json.loads(sys.argv[1])
 status["configError"] = "config.toml is missing; restore it first"
 print(json.dumps(status))' "$fixture")
+# Two stdio servers in no profile: memory runs, broken keeps exiting.
+stdio=$(python3 -c 'import json, sys
+status = json.loads(sys.argv[1])
+def server(n, name, **rest):
+    sid = "01900000-0000-7000-8000-00000000c%03d" % n
+    return {"id": sid, "name": name, "icon": "auto", "transport": "stdio", "profiles": [], "signedIn": False,
+            "endpoint": "%s/v1/mcp/%s-%s" % (sys.argv[2], name, sid[-12:]), **rest}
+status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/server-memory", env={"DEBUG": "1", "TOKEN": "x"}, cwd="~/work", available=True),
+                      server(2, "broken", command="uvx broken-mcp", unavailable="keeps exiting: exit status 1: Error: TOKEN is not set",
+                             stderr=["Starting", "Error: TOKEN is not set"])]
+print(json.dumps(status))' "$fixture" "$url")
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -346,6 +357,15 @@ for mode in normal reduced; do
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-delete.js" > "$scratch/delete.json"
     ab eval 'JSON.stringify(Boolean(document.querySelector("[data-config-error]")))' > "$scratch/unlocked.json"
+    # stdio servers: their rows, then Add server and Edit on stdio; the Add dialog stays open for its rules.
+    ab network unroute "$url/fixture/status" >/dev/null
+    ab network route "$url/fixture/status" --body "$stdio" >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-stdio.js" > "$scratch/stdio.json"
+    ab eval "(async () => { $settle })()" >/dev/null
+    ab a11y --json --selector '[role=dialog]' > "$scratch/stdio-axe.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/stdio.png" >/dev/null; fi
     # A config file that does not load: its reason shows and no control offers a change.
     ab network unroute "$url/fixture/status" >/dev/null
     ab network route "$url/fixture/status" --body "$locked" >/dev/null

@@ -291,10 +291,10 @@
   await Promise.all(open.animations.map(animation => animation.finished))
   measure(open.dialog, 'dialog')
   const openFocus = focused()
-  const remote = [...open.dialog.querySelectorAll('[role="radio"]')].find(el => el.textContent.trim() === 'Remote')
+  const remote = [...open.dialog.querySelectorAll('[role="radio"]')].find(el => el.textContent.trim() === 'HTTP')
   arrow(remote, 'ArrowRight')
   const arrowKind = await Promise.race([
-    until(() => open.dialog.querySelector('label[for="address"]').textContent === 'Skills folder'),
+    until(() => open.dialog.querySelector('label[for="address"]').textContent === 'Command'),
     new Promise(resolve => setTimeout(() => resolve(false), 2000)),
   ])
   remote.click()
