@@ -201,7 +201,8 @@ can use your signed-in servers. That is tracked in
 By default it listens on `127.0.0.1:7777`, so only processes on your Mac can
 reach it. There it answers only requests addressed to this machine or a local
 network name, which stops DNS rebinding. The admin MCP refuses browser
-requests from other sites in every mode.
+requests from other sites in every mode, so the UI works only on your Mac, at
+`127.0.0.1` or `localhost`.
 
 To use it from other devices, such as over a tailnet, listen on every
 network and restart:
