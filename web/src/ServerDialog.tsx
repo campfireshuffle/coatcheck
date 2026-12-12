@@ -25,7 +25,7 @@ import { noAutofill, ProfileIcon } from '@/shared'
 import { isDeleting, usePending } from '@/store'
 
 type Kind = 'url' | 'command' | 'dir'
-type Problem = { field: ServerField; message: string } | { field: 'exists'; server: Server } | null
+type Problem = { field: ServerField; message: string; rows?: number[] } | { field: 'exists'; server: Server } | null
 type EnvRow = { key: number; name: string; value: string }
 const kinds = {
   url: { label: 'Server URL', Icon: GlobeIcon, placeholder: 'https://mcp.linear.app/mcp' },
@@ -77,6 +77,12 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   useEffect(() => {
     if (touch() && !form.current?.contains(document.activeElement)) form.current?.closest<HTMLElement>('[role="dialog"]')?.focus()
   }, [])
+  // A rejected save focuses the first wrong field, then brings its reason into the scrolling fields.
+  useEffect(() => {
+    const wrong = form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+    wrong?.focus()
+    wrong?.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"], [data-error]')?.scrollIntoView({ block: 'nearest' })
+  }, [problem])
 
   const save = useMutation({
     mutationKey: saveKey(request.server),
@@ -198,7 +204,12 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           </Field>
           {kind === 'command' && (
             <>
-              <EnvRows rows={env} onChange={setEnv} invalid={problem?.field === 'env'} error={errorFor('env')} />
+              <EnvRows
+                rows={env}
+                onChange={setEnv}
+                invalid={problem?.field === 'env' ? (problem.rows ?? env.map((_, i) => i)) : []}
+                error={errorFor('env')}
+              />
               <Field data-invalid={problem?.field === 'cwd' || undefined}>
                 <FieldLabel htmlFor="cwd">Working folder</FieldLabel>
                 <Input
@@ -238,14 +249,15 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
 }
 
 /** A stdio server's variables, one name = value row each. */
-function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange: (rows: EnvRow[]) => void; invalid: boolean; error: ReactNode }) {
+/** invalid: the rows at fault, by place; a refusal that names no row marks them all. */
+function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange: (rows: EnvRow[]) => void; invalid: number[]; error: ReactNode }) {
   const [added, setAdded] = useState<number>()
   const set = (key: number, change: Partial<EnvRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...change } : row)))
   return (
-    <Field data-invalid={invalid || undefined}>
+    <Field data-invalid={invalid.length > 0 || undefined}>
       <FieldLabel id="env-label">Environment</FieldLabel>
       <div role="group" aria-labelledby="env-label" className="flex flex-col gap-2">
-        {rows.map((row) => (
+        {rows.map((row, at) => (
           <div key={row.key} data-env className="flex items-center gap-2">
             <Input
               aria-label="Variable name"
@@ -257,7 +269,7 @@ function EnvRows({ rows, onChange, invalid, error }: { rows: EnvRow[]; onChange:
               {...noAutofill}
               autoCapitalize="characters"
               spellCheck={false}
-              aria-invalid={invalid || undefined}
+              aria-invalid={invalid.includes(at) || undefined}
               autoFocus={row.key === added}
             />
             <span aria-hidden className="text-muted-foreground">=</span>

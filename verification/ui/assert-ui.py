@@ -293,11 +293,15 @@ check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextproto
 check(stdio["duplicated"] == ['duplicate_server {"server":"01900000-0000-7000-8000-00000000c001"}'], f"stdio-duplicate: sent {stdio['duplicated']}")
 small = {name: size for name, size in stdio["sizes"].items() if size < 40}
 check(len(stdio["sizes"]) >= 8 and not small and stdio["overflow"] <= 0, f"stdio-hit: {small or stdio['sizes']}, overflow {stdio['overflow']}")
-for width, least in ((1280, 1), (390, .75)):
-    fit = json.loads(json.loads((scratch / f"stdio-fit-{width}.json").read_text()))
-    check(fit["nameShown"][0] == 'MEMORY_FILE_PATH' and fit["nameShown"][1] >= least, f"stdio-name at {width}: {fit['nameShown']} shows")
+for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
+    fit = json.loads(json.loads((scratch / f"stdio-fit-{size}.json").read_text()))
+    check(fit["nameShown"][0] == 'MEMORY_FILE_PATH' and fit["nameShown"][1] >= least, f"stdio-name at {size}: {fit['nameShown']} shows")
     check(fit["dialog"] and fit["scrolls"] and fit["footer"] == ['Cancel shows', 'Add shows'],
-          f"stdio-footer at {width}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
+          f"stdio-footer at {size}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
+    # A rejected Add focuses the first wrong field and shows why, however far the fields scrolled.
+    check(fit["twice"] == {'reason': 'V4 is set twice.', 'shows': True, 'red': [4, 11], 'focus': 4}
+          and fit["refused"] == {'reason': '"X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
+          f"stdio-reject at {size}: repeated name {fit['twice']}, refusal {fit['refused']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
 rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
 check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}")

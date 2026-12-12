@@ -226,7 +226,8 @@ export type ServerField = 'name' | 'address' | 'env' | 'cwd'
 export type Plan =
   | { kind: 'save'; target: string | undefined; spec: ServerSpec }
   | { kind: 'exists'; server: Server }
-  | { kind: 'invalid'; field: ServerField; message: string }
+  // rows: the variables at fault, by their place in the form.
+  | { kind: 'invalid'; field: ServerField; message: string; rows?: number[] }
 
 /**
  * What saving the server form does. Adding or renaming never touches another server:
@@ -259,15 +260,17 @@ export function planServer(
   } else {
     if (!form.address) return { kind: 'invalid', field: 'address', message: 'Enter a command.' }
     // Blank rows are dropped; the rest replace the server's variables.
-    const rows = (form.env ?? []).filter(([name, value]) => name || value)
-    const bad = rows.find(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
-    if (bad) return { kind: 'invalid', field: 'env', message: bad[0] ? `${bad[0]} isn't a variable name.` : 'Enter a variable name.' }
-    const twice = rows.find(([name], i) => rows.findIndex(([other]) => other === name) !== i)
-    if (twice) return { kind: 'invalid', field: 'env', message: `${twice[0]} is set twice.` }
+    const rows = (form.env ?? []).map(([name, value], at) => ({ name, value, at })).filter((row) => row.name || row.value)
+    const bad = rows.find(({ name }) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+    if (bad)
+      return { kind: 'invalid', field: 'env', message: bad.name ? `${bad.name} isn't a variable name.` : 'Enter a variable name.', rows: [bad.at] }
+    const twice = rows.find(({ name }, i) => rows.findIndex((other) => other.name === name) !== i)
+    if (twice)
+      return { kind: 'invalid', field: 'env', message: `${twice.name} is set twice.`, rows: rows.filter((row) => row.name === twice.name).map((row) => row.at) }
     const cwd = form.cwd ?? ''
     if (cwd && !/^(\/|~$|~\/)/.test(cwd)) return { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' }
     // A cwd left out keeps the server's, so clearing one sets the default, home.
-    upstream = { command: form.address, env: Object.fromEntries(rows), ...(cwd || editing?.cwd ? { cwd: cwd || '~' } : {}) }
+    upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])), ...(cwd || editing?.cwd ? { cwd: cwd || '~' } : {}) }
   }
   return {
     kind: 'save',

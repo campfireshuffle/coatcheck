@@ -96,9 +96,9 @@ await check('stdio', 'a command server becomes a URL server', () =>
 await check('stdio-invalid', 'a command, variable names and a folder path', () => {
   const plan = (over) => planServer(status, undefined, form({ kind: 'command', address: 'npx -y pkg', ...over }))
   assert.deepEqual(plan({ address: '' }), { kind: 'invalid', field: 'address', message: 'Enter a command.' })
-  assert.deepEqual(plan({ env: [['1X', 'v']] }), { kind: 'invalid', field: 'env', message: "1X isn't a variable name." })
-  assert.deepEqual(plan({ env: [['', 'v']] }), { kind: 'invalid', field: 'env', message: 'Enter a variable name.' })
-  assert.deepEqual(plan({ env: [['TZ', 'UTC'], ['TZ', 'GMT']] }), { kind: 'invalid', field: 'env', message: 'TZ is set twice.' })
+  assert.deepEqual(plan({ env: [['1X', 'v']] }), { kind: 'invalid', field: 'env', message: "1X isn't a variable name.", rows: [0] })
+  assert.deepEqual(plan({ env: [['', ''], ['', 'v']] }), { kind: 'invalid', field: 'env', message: 'Enter a variable name.', rows: [1] })
+  assert.deepEqual(plan({ env: [['TZ', 'UTC'], ['A', '1'], ['TZ', 'GMT']] }), { kind: 'invalid', field: 'env', message: 'TZ is set twice.', rows: [0, 2] })
   assert.deepEqual(plan({ cwd: 'work' }), { kind: 'invalid', field: 'cwd', message: 'Enter a path starting with / or ~.' })
   assert.deepEqual(serverProblem('server q: env: "X-Y" is not a variable name'), { field: 'env', message: '"X-Y" is not a variable name' })
   assert.deepEqual(serverProblem('server q: command: unterminated quoted string'), { field: 'address', message: 'unterminated quoted string' })

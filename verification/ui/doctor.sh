@@ -24,7 +24,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice stdio-prefix \
-    stdio-name stdio-footer fixed; do
+    stdio-name stdio-footer stdio-reject stdio-red fixed; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -349,9 +349,9 @@ elif case == 'stdio-source':
     mutate('api.ts', "  if (server.command) return server.command\n", '')
 elif case == 'stdio-env':
     # Variables never reach the daemon.
-    mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows),", "upstream = { command: form.address,")
+    mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])),", "upstream = { command: form.address,")
 elif case == 'stdio-invalid':
-    mutate('api.ts', "const bad = rows.find(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))", "const bad = rows.find(() => false)")
+    mutate('api.ts', "const bad = rows.find(({ name }) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))", "const bad = rows.find(() => false)")
 elif case == 'stdio-edit':
     # Edit opens a command server as HTTP.
     mutate('ServerDialog.tsx', "useState<Kind>(editing?.command ? 'command' : ", "useState<Kind>(")
@@ -362,7 +362,7 @@ elif case == 'stdio-focus':
     mutate('ServerDialog.tsx', "setAdded(key)", "setAdded(-1)")
 elif case == 'stdio-twice':
     # Two rows with one name save, the last one winning.
-    mutate('api.ts', "if (twice) return", "if (twice && false) return")
+    mutate('api.ts', "if (twice)\n", "if (twice && false)\n")
 elif case == 'stdio-prefix':
     # A refusal keeps the field name its label already says.
     mutate('api.ts', "message: reason.replace(/^(command|env): /, '')", "message: reason")
@@ -372,6 +372,12 @@ elif case == 'stdio-name':
 elif case == 'stdio-footer':
     # The whole dialog scrolls and takes Cancel and Add with it.
     mutate('ServerDialog.tsx', '"flex max-h-[calc(100dvh-2rem)] flex-col"', '"max-h-[calc(100dvh-2rem)] overflow-y-auto"')
+elif case == 'stdio-reject':
+    # A rejected save leaves focus and the fields where they were.
+    mutate('ServerDialog.tsx', "    wrong?.focus()\n    wrong?.closest", "    wrong?.closest(':not(*)')?.closest")
+elif case == 'stdio-red':
+    # A repeated name turns every name red.
+    mutate('ServerDialog.tsx', "(problem.rows ?? env.map((_, i) => i))", "env.map((_, i) => i)")
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -504,6 +510,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-focus && $case_name != stdio-twice && $case_name != stdio-prefix ]] || property=stdio-invalid
     [[ $case_name != stdio-name ]] || property=stdio-name
     [[ $case_name != stdio-footer ]] || property=stdio-footer
+    [[ $case_name != stdio-reject && $case_name != stdio-red ]] || property=stdio-reject
     case $case_name in emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
       property=$case_name ;;
     esac
