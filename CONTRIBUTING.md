@@ -34,7 +34,7 @@ another check using the same ports.
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 122 variants |
-| Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 8 variants |
+| Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
@@ -270,7 +270,7 @@ while the product passes. It runs five at a time on ports 17991–17995 (about t
 
 Proves the list moves smoothly. Against an in-memory admin MCP with a profile of
 over forty servers, Chrome drives every interaction from inside the page:
-choosing sidebar items one by one and in quick succession, sort, selecting every row and clearing it, dialog open and close, add row, delete and
+choosing sidebar items one by one and in quick succession, sort, selecting every row and clearing it, dialog open, growth and close, add row, delete and
 Undo, a sign-in state change, taking a server out of the chosen profile,
 and a page load. The load is measured on a reload after one warm-up load,
 so it times the page, not Chrome compiling the bundle for the first time.
@@ -280,7 +280,8 @@ from frame to frame, while recording a 60 fps screencast. Then the system
 switches to dark and back. It fails on any layout shift, any frame over 50 ms,
 a 95th-percentile frame interval over 20 ms, motion on anything but transform,
 opacity and colours, a row that glides from one sidebar item's list into the next,
-a row rebuilt by a sort instead of moved, any transition during the
+a row rebuilt by a sort instead of moved, a server dialog whose top edge moves as it grows
+(switching to stdio, adding a variable), any transition during the
 theme switch, or a request leaving 127.0.0.1.
 
 ```sh
@@ -289,10 +290,10 @@ verification/motion/run.sh 18581 [--keep DIR]
 
 Needs the Web UI check's agent-browser and Chrome, and ffmpeg. `--keep DIR`
 saves the screencast, its frames and the measurements.
-`verification/motion/run.sh --doctor 18581` builds eight janky variants (rows
+`verification/motion/run.sh --doctor 18581` builds nine janky variants (rows
 that animate their height or blur in, rows that glide from one list into the next, a status that
 grows the row when signing in, a slow highlight, a theme switch that fades, a
-load that blocks the page for 120 ms, an action bar that grows open) and
+load that blocks the page for 120 ms, an action bar that grows open, a centred server dialog) and
 requires each to fail on its own assertion while the
 product passes. Cases run one at a time, since frame timing is what they measure
 (about two minutes).

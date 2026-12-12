@@ -21,9 +21,10 @@ expect() {
     theme-fade) echo 'transitions theme switch' ;;
     load-jank) echo 'long-frame first-load' ;;
     bar-height) echo 'property select rows' ;;
+    dialog-centre) echo 'dialog-anchor' ;;
   esac
 }
-cases=(fixed height glide status-shift filter slow-colour theme-fade load-jank bar-height)
+cases=(fixed height glide status-shift filter slow-colour theme-fade load-jank bar-height dialog-centre)
 for case_name in "${cases[@]}"; do
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD web | tar -x -C "$scratch/$case_name"
@@ -63,6 +64,9 @@ elif case == 'bar-height':
     # The action bar grows open instead of rising into place.
     mutate('App.tsx', 'initial={{ opacity: 0, y: 8 }}', 'initial={{ opacity: 0, height: 0 }}')
     mutate('App.tsx', 'animate={{ opacity: 1, y: 0 }}', "animate={{ opacity: 1, height: 'auto' }}")
+elif case == 'dialog-centre':
+    # The server dialog is centred again, so it moves up as its content grows.
+    mutate('ServerDialog.tsx', 'top-[10dvh] flex max-h-[80dvh] translate-y-0 flex-col', 'flex max-h-[calc(100dvh-2rem)] flex-col')
 elif case == 'theme-fade':
     # A system theme switch cross-fades every colour to the new theme.
     mutate('index.css', '    transition-duration: 0s;\n', '')

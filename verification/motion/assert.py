@@ -64,6 +64,11 @@ for name in INTERACTIONS:
     print(f"{name}: {r['ms']} ms, {r['frames']} frames, {r['dropped']} dropped, p95 {r['p95Frame']} ms, max {r['maxFrame']} ms, "
           f"shifts {len(r['shifts'])}, motion on {sorted(r['properties'])}")
 
+# A dialog that grows keeps its top edge, so the control under the pointer stays there.
+tops = probe.get('dialog grow', {}).get('tops', [])
+check(len(tops) == 3 and max(tops) - min(tops) <= 1, f"dialog-anchor: the dialog's top went {tops}")
+print(f"dialog grow: top {tops}")
+
 # A system theme switch applies at once: nothing fades to the new colours.
 theme = [read(f'theme-{step}.json') for step in range(3)]
 check([t['dark'] for t in theme] == [False, True, False], f"theme-switch: dark per step {[t['dark'] for t in theme]}")

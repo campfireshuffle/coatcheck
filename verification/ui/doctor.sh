@@ -390,7 +390,7 @@ elif case == 'stdio-name':
     mutate('ServerDialog.tsx', 'className="flex-3"', 'className="flex-2"')
 elif case == 'stdio-footer':
     # The whole dialog scrolls and takes Cancel and Add with it.
-    mutate('ServerDialog.tsx', '"flex max-h-[calc(100dvh-2rem)] flex-col"', '"max-h-[calc(100dvh-2rem)] overflow-y-auto"')
+    mutate('ServerDialog.tsx', '"top-[10dvh] flex max-h-[80dvh] translate-y-0 flex-col"', '"top-[10dvh] max-h-[80dvh] translate-y-0 overflow-y-auto"')
 elif case == 'stdio-reject':
     # A rejected save leaves focus and the fields where they were.
     mutate('ServerDialog.tsx', "    wrong?.focus()\n    wrong?.closest", "    wrong?.closest(':not(*)')?.closest")

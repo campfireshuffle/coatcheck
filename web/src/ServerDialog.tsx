@@ -40,8 +40,9 @@ export function ServerDialog({ status }: { status: Status }) {
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && serverDialog.close()}>
       <DialogContent
+        // Anchored at the top, so a growing form never moves the control under the pointer.
         // A tall form scrolls its fields; the title and buttons stay put.
-        className="flex max-h-[calc(100dvh-2rem)] flex-col"
+        className="top-[10dvh] flex max-h-[80dvh] translate-y-0 flex-col"
         {...serverDialog.focus}
         onOpenAutoFocus={(e) => {
           serverDialog.focus.onOpenAutoFocus(e)

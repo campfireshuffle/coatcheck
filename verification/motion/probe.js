@@ -225,6 +225,18 @@
     await until(dialog)
   })
   await idle()
+  // The dialog's top edge stays put while it grows: switching to stdio, then adding a variable.
+  const top = () => +dialog().getBoundingClientRect().top.toFixed(1)
+  const tops = [top()]
+  ;[...dialog().querySelectorAll('[role="radio"]')].find(el => el.textContent.trim() === 'stdio').click()
+  await until(() => dialog().querySelector('#cwd'))
+  await idle()
+  tops.push(top())
+  ;[...dialog().querySelectorAll('button')].find(b => b.textContent.trim() === 'Add variable').click()
+  await until(() => dialog().querySelector('[data-env]'))
+  await idle()
+  tops.push(top())
+  results['dialog grow'] = {tops}
   await measure('dialog close', closeDialog)
 
   await choose('research')
