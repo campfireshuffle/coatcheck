@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -553,6 +554,30 @@ func TestChildRequestWithoutStream(t *testing.T) {
 	if !strings.Contains(got["error"].(string), "no client stream is open") {
 		t.Fatalf("roots: %v", got)
 	}
+}
+
+// A crash while the server is renamed reads the name safely.
+func TestCrashDuringRename(t *testing.T) {
+	spec := childSpec("serve", nil)
+	c := newHarness(t, spec)
+	session := c.initialize()
+	done := make(chan struct{})
+	renamed := make(chan struct{})
+	go func() {
+		defer close(renamed)
+		for i := 0; ; i++ {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			spec.Name = fmt.Sprint("child-", i%2)
+			c.host.Configure(map[string]Spec{serverID: spec})
+		}
+	}()
+	c.call(session, tool(2, "crash", "{}"))
+	close(done)
+	<-renamed
 }
 
 // A rename keeps the sessions; it changes nothing that runs.

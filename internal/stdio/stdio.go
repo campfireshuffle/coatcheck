@@ -449,10 +449,10 @@ func (h *Host) end(s *session, exited bool) {
 		}
 		if exited {
 			why := reason(s.cmd, err, last)
-			h.exited(s, why)
+			name := h.exited(s, why)
 			s.mu.Lock()
 			for id := range s.calls {
-				failure := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: s.program.spec.Name + " exited: " + why}
+				failure := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: name + " exited: " + why}
 				s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})
 			}
 			s.mu.Unlock()
@@ -476,7 +476,8 @@ func reason(cmd *exec.Cmd, err error, last string) string {
 	return why
 }
 
-func (h *Host) exited(s *session, why string) {
+// exited records why s's child ended and returns its server's name.
+func (h *Host) exited(s *session, why string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s.mu.Lock()
@@ -484,11 +485,12 @@ func (h *Host) exited(s *session, why string) {
 	s.mu.Unlock()
 	p := s.program
 	p.exited = why
-	if !quick {
+	if quick {
+		h.failLocked(p)
+	} else {
 		p.failures, p.backoff = 0, 0
-		return
 	}
-	h.failLocked(p)
+	return p.spec.Name
 }
 
 // failed records a child that could not start.
