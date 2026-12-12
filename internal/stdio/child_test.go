@@ -20,7 +20,8 @@ import (
 
 // The test binary runs itself as the stdio server under test when
 // TEST_CHILD is set: "serve" for a go-sdk server, "exit" for one that dies
-// at once, "answer" for one that answers ANSWERS calls together and exits.
+// at once, "answer" for one that answers ANSWERS calls together and exits,
+// "chatter" for one that writes a notification every few milliseconds.
 func TestMain(m *testing.M) {
 	switch os.Getenv("TEST_CHILD") {
 	case "serve":
@@ -35,6 +36,13 @@ func TestMain(m *testing.M) {
 	case "answer":
 		answer()
 		os.Exit(0)
+	case "chatter":
+		for {
+			if _, err := fmt.Println(`{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"still here"}}`); err != nil {
+				os.Exit(1)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	os.Exit(m.Run())
@@ -89,7 +97,8 @@ func serve() {
 		return nil, nil
 	})
 	// spawn starts a grandchild that holds the FIFO open until it dies, and
-	// the child's stdout too when asked, from its own group if asked.
+	// the child's stdout too when asked, from its own group if asked, and
+	// writes to it if asked.
 	raw("spawn", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
 		if err != nil {
@@ -102,6 +111,11 @@ func serve() {
 		case `{"hold":"stdout"}`:
 			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
 		case `{"hold":"stdout","group":"own"}`:
+			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
+			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		case `{"hold":"stdout","group":"own","write":true}`:
+			sleep = exec.Command(os.Args[0])
+			sleep.Env = append(os.Environ(), "TEST_CHILD=chatter")
 			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
 			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		}

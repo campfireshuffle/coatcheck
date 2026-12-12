@@ -427,7 +427,11 @@ func TestCrashEndsTheSession(t *testing.T) {
 // same way, and takes that grandchild with it. One that left the group
 // can't be stopped, but the session still ends.
 func TestExitWithHeldOutput(t *testing.T) {
-	for name, arguments := range map[string]string{"in the group": `{"hold":"stdout"}`, "own group": `{"hold":"stdout","group":"own"}`} {
+	for name, arguments := range map[string]string{
+		"in the group":       `{"hold":"stdout"}`,
+		"own group":          `{"hold":"stdout","group":"own"}`,
+		"own group, writing": `{"hold":"stdout","group":"own","write":true}`,
+	} {
 		t.Run(name, func(t *testing.T) {
 			spec, fifo := fifoSpec(t)
 			c := newHarness(t, spec)
@@ -447,7 +451,8 @@ func TestExitWithHeldOutput(t *testing.T) {
 			if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
 				t.Fatalf("after the exit: %d %s", r.status, r.body)
 			}
-			if name == "in the group" {
+			structured(t, c.call(c.initialize(), tool(5, "count", "{}"))) // a new session works
+			if name != "own group" {                                      // a writer dies once nobody reads
 				waitGone(t, gone)
 			}
 		})
@@ -472,8 +477,32 @@ func TestExitKeepsAnswers(t *testing.T) {
 	}
 }
 
+// A reader that falls behind by more than the grace period after the child
+// exits still gets every message.
+func TestExitKeepsOutputForSlowReader(t *testing.T) {
+	const lines = 300
+	spec := Spec{Name: "x", Command: `sh -c 'i=0; while [ $i -lt 300 ]; do echo "{\"jsonrpc\":\"2.0\",\"method\":\"n\",\"params\":{\"i\":$i}}"; i=$((i+1)); done'`}
+	h := &Host{env: func() []string { return baseEnv }}
+	c, err := h.spawn(&program{spec: spec}, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.stop(); c.conn.Close() })
+	<-c.done
+	time.Sleep(grace + grace/2)
+	for i := range lines {
+		if _, err := c.conn.Read(context.Background()); err != nil {
+			t.Fatalf("message %d of %d: %v", i+1, lines, err)
+		}
+	}
+	if _, err := c.conn.Read(context.Background()); !errors.Is(err, io.EOF) {
+		t.Fatalf("after the last message: %v", err)
+	}
+}
+
 // stubborn runs script under sh as a server's command and returns the
-// shell's pid once it runs, with the folder holding its files.
+// shell's pid once it runs, with the folder holding its files. The test
+// kills the shell's group when it ends.
 func stubborn(t *testing.T, script string) (Spec, func() int, string) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "pid")
@@ -487,6 +516,7 @@ func stubborn(t *testing.T, script string) (Spec, func() int, string) {
 			t.Fatal(err)
 		}
 		n, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		t.Cleanup(func() { syscall.Kill(-n, syscall.SIGKILL) }) // its group, even if the test fails
 		return n
 	}
 	return spec, pid, dir

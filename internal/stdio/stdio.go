@@ -1,9 +1,9 @@
 // Package stdio serves stdio MCP servers over Streamable HTTP. Each HTTP
 // session gets its own child process, started by its initialize. The go-sdk
 // transports speak both sides; a pump passes messages between them
-// unchanged. When a child exits, its process group is killed, so its
-// session ends even if something it started held stdout, and the host reads
-// what the child wrote to the end.
+// unchanged. When a child exits, its process group is killed, and the host
+// reads exactly what the child wrote, so its session ends even if something
+// it started still holds stdout.
 //
 //	harness ── HTTP ──▶ StreamableServerTransport ◀─ pump ─▶ IOTransport ── stdin/stdout ──▶ child
 package stdio
@@ -30,6 +30,7 @@ import (
 	"github.com/mattn/go-shellwords"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 )
 
 // Spec is what a stdio server runs.
@@ -371,7 +372,7 @@ type child struct {
 	conn   mcp.Connection // its stdin and stdout
 	cmd    *exec.Cmd
 	stdin  io.Closer
-	stdout *os.File
+	stdout *output
 	stderr <-chan string // its last line, once the child and its group stop writing
 
 	exited   chan struct{} // the child has exited and been reaped
@@ -382,7 +383,7 @@ type child struct {
 }
 
 // spawn starts spec's command. Stdout is a pipe of the host's own, so
-// waiting for the child never closes it: the reader drains it to EOF.
+// waiting for the child never closes it: run counts what is left to read.
 // Stderr goes to the log and to p's last lines.
 func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 	cmd, err := h.command(spec)
@@ -413,11 +414,11 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 		return nil, err
 	}
 	c := &child{
-		cmd: cmd, stdin: stdin, stdout: outRead, stderr: h.logStderr(p, errRead),
+		cmd: cmd, stdin: stdin, stdout: &output{file: outRead, left: -1, counted: make(chan struct{})}, stderr: h.logStderr(p, errRead),
 		exited: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
 	}
 	// No cap on a message's size, as over HTTP.
-	c.conn, _ = (&mcp.IOTransport{Reader: outRead, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
+	c.conn, _ = (&mcp.IOTransport{Reader: c.stdout, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
 	go func() {
 		cmd.Wait()
 		close(c.exited)
@@ -431,9 +432,9 @@ func (h *Host) spawn(p *program, spec Spec) (*child, error) {
 //	child exits ─────────────────────────────────────────────────┐
 //	stop ─▶ close stdin ─▶ 1 s ─▶ SIGTERM group ─▶ 1 s ──────────┴─▶ SIGKILL group
 //
-// Killing the group closes stdout for anything in it that still holds it;
-// what the child wrote stays in the pipe until the reader drains it. A
-// holder outside the group gets the grace period, then reading stops.
+// A child can't exit while it is writing, so once it has exited, all it
+// wrote is read or in the pipe. The reader gets exactly those bytes, at its
+// own pace; whatever comes later is from outside the group and is dropped.
 func (c *child) run() {
 	select {
 	case <-c.exited:
@@ -444,9 +445,56 @@ func (c *child) run() {
 	syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
 	c.cmd.Process.Kill() // in case it left its group
 	<-c.exited
-	c.stdout.SetReadDeadline(time.Now().Add(grace))
+	c.stdout.count()
 	close(c.done)
 }
+
+// output is a child's stdout. Once counted, it ends after the bytes that
+// were in the pipe when the child exited.
+type output struct {
+	file    *os.File
+	mu      sync.Mutex // held for each read of file, so the count is exact
+	left    int        // bytes left to read once counted, else -1
+	counted chan struct{}
+}
+
+func (o *output) Read(b []byte) (int, error) {
+	for {
+		o.mu.Lock()
+		if o.left == 0 {
+			o.mu.Unlock()
+			return 0, io.EOF
+		}
+		counted := o.left > 0
+		if counted {
+			b = b[:min(len(b), o.left)]
+		}
+		n, err := o.file.Read(b)
+		if counted {
+			o.left -= n
+		}
+		o.mu.Unlock()
+		if counted || !errors.Is(err, os.ErrDeadlineExceeded) {
+			return n, err
+		}
+		<-o.counted // count stopped this read; read again with the count
+	}
+}
+
+// count stops a read in progress and notes how many bytes are in the pipe.
+func (o *output) count() {
+	o.file.SetReadDeadline(time.Now())
+	o.mu.Lock()
+	o.left = 0
+	if raw, err := o.file.SyscallConn(); err == nil {
+		raw.Control(func(fd uintptr) { o.left, _ = unix.IoctlGetInt(int(fd), fionread) })
+	}
+	o.file.SetReadDeadline(time.Time{})
+	o.mu.Unlock()
+	close(o.counted)
+}
+
+func (o *output) Close() error { return o.file.Close() }
 
 // ask closes the child's stdin, then sends its group SIGTERM, each with the
 // grace period to exit. It reports whether the child exited before SIGTERM.
