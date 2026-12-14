@@ -149,8 +149,8 @@ const cellClass: Record<string, string> = {
   name: `w-36 max-[24rem]:w-28 sm:w-56 lg:w-auto left-10 ${sticky} in-data-scrolled-start:shadow-[inset_-1px_0_0_var(--border)]`,
   type: 'w-24',
   profiles: 'lg:w-[28%]',
-  status: 'w-28 max-[24rem]:w-24 sm:w-36',
-  actions: `w-14 text-right sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
+  status: 'w-28 sm:w-36',
+  actions: `w-12 text-right sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
 }
 
 /** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
@@ -185,11 +185,7 @@ export function Grid({
   const edges = useEdges()
   return (
     <Profiles value={profiles}>
-    {/* Scroll padding as wide as the sticky cells, so a control scrolled into view never lands under them. */}
-    <div
-      ref={edges}
-      className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66 max-[24rem]:*:data-[slot=table-container]:scroll-pl-38 *:data-[slot=table-container]:@container"
-    >
+    <div ref={edges} className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:@container">
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
       <Table className="min-w-200 table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
         <TableHeader>
@@ -342,9 +338,10 @@ const rowBg =
   'h-(--row-height) [--row-bg:var(--background)] hover:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] has-aria-expanded:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] data-[state=selected]:[--row-bg:var(--muted)]'
 
 /**
- * Marks the table's scroll container with which edges have columns behind them, and keeps the room the
- * sticky cells leave between them as --room, for as long as the container keeps its size. What takes focus
- * is scrolled out from under the sticky cells: the browser's own scroll leaves a partly shown control there.
+ * Marks the table's scroll container with which edges have columns behind them. For as long as the container
+ * keeps its size, its scroll padding is as wide as the sticky cells on each side and --room is what they leave
+ * between them. What takes focus is scrolled into that room: the browser's own focus scroll ignores the padding
+ * for a control it already shows in part.
  */
 function useEdges() {
   return useCallback((wrapper: HTMLDivElement | null) => {
@@ -356,24 +353,21 @@ function useEdges() {
     }
     const measure = () => {
       const head = box.querySelector('thead tr') as HTMLTableRowElement
-      const sticky = [...head.cells].filter((c) => getComputedStyle(c).position === 'sticky')
-      box.style.setProperty('--room', `${box.clientWidth - sticky.reduce((sum, c) => sum + c.offsetWidth, 0)}px`)
+      let start = 0
+      let end = 0
+      for (const cell of head.cells) {
+        const style = getComputedStyle(cell)
+        if (style.position !== 'sticky') continue
+        if (style.left !== 'auto') start += cell.offsetWidth
+        else end += cell.offsetWidth
+      }
+      box.style.scrollPaddingInline = `${start}px ${end}px`
+      box.style.setProperty('--room', `${box.clientWidth - start - end}px`)
     }
     const reveal = (e: FocusEvent) => {
       const target = e.target as HTMLElement
-      const cell = target.closest<HTMLTableCellElement>('td, th')
-      if (!cell || getComputedStyle(cell).position === 'sticky') return
-      const view = box.getBoundingClientRect()
-      let start = view.left + box.clientLeft
-      let end = start + box.clientWidth
-      for (const other of (cell.parentElement as HTMLTableRowElement).cells) {
-        if (getComputedStyle(other).position !== 'sticky') continue
-        const r = other.getBoundingClientRect()
-        if (other.cellIndex < cell.cellIndex) start = Math.max(start, r.right)
-        else end = Math.min(end, r.left)
-      }
-      const { left, right } = target.getBoundingClientRect()
-      box.scrollLeft += left < start || right - left > end - start ? left - start : Math.max(0, right - end)
+      const cell = target.closest('td, th')
+      if (cell && getComputedStyle(cell).position !== 'sticky') target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }
     mark()
     measure()

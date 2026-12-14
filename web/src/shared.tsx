@@ -181,7 +181,8 @@ export function StatusCell({ server }: { server: Server }) {
   const name =
     shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : { available: 'Ready', checking: 'Checking', signedIn: 'Signed in' }[shown]
   const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
-  // A reason or a skipped skill can be read from the keyboard too: the dot takes focus and shows it.
+  // A reason or a skipped skill can be read from the keyboard too: the dot takes focus and shows it. In the grid it
+  // is never wider than the room between the sticky cells (--room), so focused it shows whole; its words wrap.
   const more = Boolean(reason) || skipped.length > 0
   return (
     <Tooltip>
@@ -192,7 +193,7 @@ export function StatusCell({ server }: { server: Server }) {
           aria-description={reason || skipped.join('. ') || undefined}
           data-status={shown}
           tabIndex={more ? 0 : undefined}
-          className="focus-visible:ring-ring/50 inline-flex h-10 max-w-full items-center gap-2 rounded-md text-sm outline-none focus-visible:ring-2"
+          className="focus-visible:ring-ring/50 inline-flex h-10 max-w-[min(100%,var(--room,100%))] items-center gap-2 rounded-md text-sm outline-none focus-visible:ring-2"
         >
           <span
             aria-hidden
@@ -201,7 +202,7 @@ export function StatusCell({ server }: { server: Server }) {
               reason || skipped.length ? 'bg-amber-500' : shown === 'checking' ? 'bg-muted-foreground/40' : 'bg-emerald-500',
             )}
           />
-          {reason && <span className="text-muted-foreground truncate">{name}</span>}
+          {reason && <span className="text-muted-foreground leading-tight whitespace-normal">{name}</span>}
           {!reason && skipped.length > 0 && <span className="text-muted-foreground truncate">{skipped.length} skipped</span>}
         </span>
       </TooltipTrigger>
