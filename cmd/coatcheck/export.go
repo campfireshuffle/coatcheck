@@ -55,7 +55,8 @@ func (c exportCmd) Run(d *admin) error {
 }
 
 // ordered is the exported servers in out's order, which must list each once:
-// the file's CoatCheck entries left out of it would be removed.
+// the file's CoatCheck entries left out of it would be removed. A daemon of
+// another version may send another order, or none.
 func ordered(out server.ExportResult, address string) ([]member, error) {
 	listed := map[string]bool{}
 	for _, name := range out.Order {
@@ -64,7 +65,7 @@ func ordered(out server.ExportResult, address string) ([]member, error) {
 		}
 	}
 	if len(listed) != len(out.Order) || len(listed) != len(out.MCPServers) {
-		return nil, fmt.Errorf("the daemon at http://%s sent an export whose order doesn't list each server once, as an older version does; left everything unchanged; next: brew services restart coatcheck (or stop and rerun coatcheck serve)", address)
+		return nil, otherVersion(address)
 	}
 	var servers []member
 	for _, name := range out.Order {
