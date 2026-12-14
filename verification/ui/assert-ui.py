@@ -105,6 +105,12 @@ for mode in ("normal", "reduced"):
     check(len(bar["dividers"]) == 2 and all(abs(d["height"] - bar["button"]["height"]) < .5 and abs(d["middle"] - bar["button"]["middle"]) < .5
                                             and abs(d["before"] - d["after"]) < .5 for d in bar["dividers"]),
           f"bar-dividers {mode}: {bar['dividers']}, buttons {bar['button']}")
+    # With 48 rows and one selected, the bar and its controls are on top of every row at each page and table scroll.
+    cover = json.loads(json.loads((scratch / f"{mode}-cover.json").read_text()))
+    check(cover["rows"] >= 48 and cover["bar"] and cover["tall"] > 0 and not cover["covered"],
+          f"bar-cover {mode}: {cover['rows']} rows, page scrolls {cover['tall']}, bar {cover['bar']}, covered {cover['covered']}")
+    # No servers: the message lies inside the part of the table on screen, at its start and its end.
+    check(len(cover["empty"]) == 2 and all(e and e["inside"] for e in cover["empty"]), f"empty-view {mode}: {cover['empty']}")
     axe = json.loads((scratch / f"{mode}-bar-axe.json").read_text())["data"]
     contrast = [n["html"] for v in axe["violations"] if v["id"] == "color-contrast" for n in v["nodes"]]
     check(axe["counts"]["passes"] > 0 and not contrast, f"axe {mode}/bar: color-contrast {contrast}")
@@ -219,6 +225,12 @@ check(grid["after"] == grid["before"] and len(set(grid["after"].values())) == 1,
 for width in (1280, 1500):
     fits = json.loads(json.loads((scratch / f"fits-{width}.json").read_text()))
     check(fits is not None and fits <= 0, f"grid-fits {width}: the table scrolls sideways {fits}")
+# Focus on each control of the grid, forwards then back: none lies under its row's sticky cells,
+# on a laptop, a phone and at 320 px, where the table scrolls sideways.
+for size in ("normal", "reduced", "320"):
+    focus = json.loads(json.loads((scratch / f"{size}-focus.json").read_text()))
+    check(focus["stops"] >= 4 and (size == "normal" or focus["overflow"] > 0) and not focus["covered"],
+          f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}")
 # On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top and opaque;
 # a line marks each edge with columns behind it.
 sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
