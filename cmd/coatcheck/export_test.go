@@ -333,7 +333,7 @@ func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 	if err == nil {
 		t.Fatal("wrote into a read-only directory")
 	}
-	if msg := err.Error(); !strings.HasSuffix(msg, "/locked/mcp.json: permission denied") || strings.Contains(msg, ".mcp.json.") {
+	if msg := err.Error(); !strings.HasSuffix(msg, "/locked/mcp.json: permission denied") || strings.Contains(msg, ".mcp.json-") {
 		t.Errorf("error = %v, want the file and the cause", err)
 	}
 	if out != "" {

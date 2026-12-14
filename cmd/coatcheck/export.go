@@ -20,6 +20,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 )
 
@@ -296,40 +297,22 @@ var writeTemp = func(f *os.File, data []byte) error {
 // replace swaps target for data in one rename, so readers see the old file
 // or the new one. Its errors name target, never the temporary file.
 func replace(target string, mode fs.FileMode, data []byte) error {
-	err := swap(target, mode, data)
-	var pathErr *fs.PathError
-	var linkErr *os.LinkError
+	return explain(target, files.ReplaceWith(target, mode, func(f *os.File) error { return writeTemp(f, data) }))
+}
+
+// explain words a failure to write target.
+func explain(target string, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("folder %s not found", filepath.Dir(target))
-	case errors.As(err, &pathErr):
-		err = pathErr.Err
-	case errors.As(err, &linkErr):
-		err = linkErr.Err
+	}
+	var failed *fs.PathError
+	if errors.As(err, &failed) {
+		err = failed.Err
 	}
 	return fmt.Errorf("write %s: %w", target, err)
-}
-
-func swap(target string, mode fs.FileMode, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := writeTemp(tmp, data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), target)
 }
 
 // members reads a JSON object's keys in order. Blank input is an empty object.

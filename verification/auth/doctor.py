@@ -29,7 +29,7 @@ mutants=[
 ('refresh-after-sign-out-live','internal/auth/source.go','current := m.accounts[s.id] == a && a.gen == s.gen','current := m.accounts[s.id] == a','authcheck','TestLogoutDuringRefresh'),
 ('sign-out-cancels-sign-in','internal/server/operations.go','\t\t(*cancel)()\n\t}\n\ts.signInsMu.Unlock()\n\treturn Result{Result: "signed out"}','\t\t_ = cancel\n\t}\n\ts.signInsMu.Unlock()\n\treturn Result{Result: "signed out"}','authcheck','TestLogoutDuringLogin'),
 ('sign-in-after-change','internal/auth/manager.go','\tcase !current:\n\t\treturn errServerChanged','\tcase !current && false:\n\t\treturn errServerChanged','./internal/auth','TestSignInAfterChangeIsRefused'),
-('sign-in-in-place','internal/vault/files.go','return os.Rename(tmp.Name(), path)','return os.WriteFile(path, sealed, 0o600)','./internal/vault','TestSaveReplacesTheFile'),
+('sign-in-in-place','internal/files/files.go','\treturn os.Rename(tmp.Name(), path)\n','\traw, _ := os.ReadFile(tmp.Name())\n\treturn os.WriteFile(path, raw, 0o600)\n','./internal/vault','TestSaveReplacesTheFile'),
 ('sweep-on-reload','internal/auth/manager.go','\t\t\tdelete(m.accounts, id)','\t\t\tdelete(m.accounts, id)\n\t\t\tm.store.Delete(id)','./internal/server','TestWatchKeepsWhatAnEditDrops'),
 ('mismatch-deletes','internal/auth/manager.go','\t\tsession = nil\n','\t\tm.store.Delete(id)\n\t\tsession = nil\n','./internal/auth','TestUnboundSessionRequiresSignIn'),
 ('empty-config-on-missing','internal/server/watch.go','cfg, err := config.Reread(s.configPath)','cfg, err := config.Read(s.configPath)','./internal/server','TestWatchKeepsConfigWhenTheFileGoes'),
