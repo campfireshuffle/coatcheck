@@ -146,10 +146,10 @@ const hit = 'after:-inset-3 pointer-coarse:after:-inset-3.5'
 const sticky = 'sticky z-[1] bg-(--row-bg)'
 const cellClass: Record<string, string> = {
   select: `w-10 pr-0 pl-3 sm:pl-4 left-0 ${sticky}`,
-  name: `w-36 sm:w-56 lg:w-auto left-10 ${sticky} in-data-scrolled-start:shadow-[inset_-1px_0_0_var(--border)]`,
+  name: `w-36 max-[24rem]:w-28 sm:w-56 lg:w-auto left-10 ${sticky} in-data-scrolled-start:shadow-[inset_-1px_0_0_var(--border)]`,
   type: 'w-24',
   profiles: 'lg:w-[28%]',
-  status: 'w-28 sm:w-36',
+  status: 'w-28 max-[24rem]:w-24 sm:w-36',
   actions: `w-14 text-right sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
 }
 
@@ -185,10 +185,10 @@ export function Grid({
   const edges = useEdges()
   return (
     <Profiles value={profiles}>
-    {/* Scroll padding as wide as the sticky cells, so a control focused or scrolled into view never lands under them. */}
+    {/* Scroll padding as wide as the sticky cells, so a control scrolled into view never lands under them. */}
     <div
       ref={edges}
-      className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66 *:data-[slot=table-container]:@container"
+      className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66 max-[24rem]:*:data-[slot=table-container]:scroll-pl-38 *:data-[slot=table-container]:@container"
     >
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
       <Table className="min-w-200 table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
@@ -341,7 +341,11 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
 const rowBg =
   'h-(--row-height) [--row-bg:var(--background)] hover:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] has-aria-expanded:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] data-[state=selected]:[--row-bg:var(--muted)]'
 
-/** Marks the table's scroll container with which edges have columns behind them. */
+/**
+ * Marks the table's scroll container with which edges have columns behind them, and keeps the room the
+ * sticky cells leave between them as --room, for as long as the container keeps its size. What takes focus
+ * is scrolled out from under the sticky cells: the browser's own scroll leaves a partly shown control there.
+ */
 function useEdges() {
   return useCallback((wrapper: HTMLDivElement | null) => {
     const box = wrapper?.querySelector<HTMLElement>('[data-slot="table-container"]')
@@ -350,12 +354,39 @@ function useEdges() {
       box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)
       box.toggleAttribute('data-scrolled-end', box.scrollLeft + box.clientWidth < box.scrollWidth - 1)
     }
+    const measure = () => {
+      const head = box.querySelector('thead tr') as HTMLTableRowElement
+      const sticky = [...head.cells].filter((c) => getComputedStyle(c).position === 'sticky')
+      box.style.setProperty('--room', `${box.clientWidth - sticky.reduce((sum, c) => sum + c.offsetWidth, 0)}px`)
+    }
+    const reveal = (e: FocusEvent) => {
+      const target = e.target as HTMLElement
+      const cell = target.closest<HTMLTableCellElement>('td, th')
+      if (!cell || getComputedStyle(cell).position === 'sticky') return
+      const view = box.getBoundingClientRect()
+      let start = view.left + box.clientLeft
+      let end = start + box.clientWidth
+      for (const other of (cell.parentElement as HTMLTableRowElement).cells) {
+        if (getComputedStyle(other).position !== 'sticky') continue
+        const r = other.getBoundingClientRect()
+        if (other.cellIndex < cell.cellIndex) start = Math.max(start, r.right)
+        else end = Math.min(end, r.left)
+      }
+      const { left, right } = target.getBoundingClientRect()
+      box.scrollLeft += left < start || right - left > end - start ? left - start : Math.max(0, right - end)
+    }
     mark()
+    measure()
     box.addEventListener('scroll', mark, { passive: true })
-    const resized = new ResizeObserver(mark)
+    box.addEventListener('focusin', reveal)
+    const resized = new ResizeObserver(() => {
+      mark()
+      measure()
+    })
     resized.observe(box)
     return () => {
       box.removeEventListener('scroll', mark)
+      box.removeEventListener('focusin', reveal)
       resized.disconnect()
     }
   }, [])
@@ -400,7 +431,8 @@ function TypeCell({ server }: { server: Server }) {
 
 /**
  * The server's profiles as pills, in the sidebar's order, on one line. More than fit scroll
- * sideways, so a row keeps its height however many profiles it is in.
+ * sideways, so a row keeps its height however many profiles it is in. The list is never wider than the
+ * room between the sticky cells, so focused it shows whole.
  */
 function ProfilesCell({ server }: { server: Server }) {
   const tagged = use(Profiles).filter((p) => server.profiles.includes(p.id))
@@ -416,7 +448,7 @@ function ProfilesCell({ server }: { server: Server }) {
       data-profiles
       aria-label={`Profiles of ${server.name}`}
       tabIndex={0}
-      className="flex [scrollbar-width:thin] gap-1 overflow-x-auto rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      className="flex max-w-(--room) [scrollbar-width:thin] gap-1 overflow-x-auto rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
     >
       {tagged.map((p) => (
         <li key={p.id} className="bg-muted text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap">
