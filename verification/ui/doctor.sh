@@ -27,7 +27,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
-    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot; do
+    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -434,6 +434,15 @@ elif case == 'status-keyboard':
 elif case == 'status-stops':
     # Every status dot is a tab stop.
     mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={0}")
+elif case == 'status-column':
+    # Status goes back after Profiles, off a phone's first screen.
+    path = src / 'Grid.tsx'
+    text = path.read_text()
+    start = text.index("    helper.accessor((r) => statusRank[shownOf(r)], {")
+    end = text.index('    }),\n', start) + len('    }),\n')
+    block, text = text[start:end], text[:start] + text[end:]
+    at = text.index("    helper.display({\n      id: 'actions',")
+    path.write_text(text[:at] + block + text[at:])
 elif case == 'skipped-dot':
     # A folder that skipped skills looks ready.
     mutate('shared.tsx', "reason || skipped.length ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
@@ -618,6 +627,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != status-keyboard ]] || property=status-keyboard
     [[ $case_name != status-stops ]] || property=status-stops
     [[ $case_name != skipped-dot ]] || property=skipped-dot
+    [[ $case_name != status-column ]] || property=status-column
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '

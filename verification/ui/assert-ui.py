@@ -219,6 +219,7 @@ check(grid["after"] == grid["before"] and len(set(grid["after"].values())) == 1,
 # a line marks each edge with columns behind it.
 sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
 check(sticky["overflow"]["page"] <= 0 and sticky["overflow"]["table"] > 0, f"sticky-scroll: {sticky['overflow']}")
+check(sticky["status"] == {'inView': True, 'onTop': True}, f"status-column: unscrolled, demo's Sign in {sticky['status']}")
 for step, edges in (('start', (False, True)), ('middle', (True, True)), ('end', (True, False))):
     got = sticky["steps"][step]
     check((got["start"], got["end"]) == edges and (got["nameLine"], got["actionsLine"]) == edges, f"sticky-edges {step}: {got}")

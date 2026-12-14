@@ -1,5 +1,6 @@
 // A phone: the page never scrolls sideways, the table does. At its start, middle and end, demo's checkbox, name
 // and ⋯ stay in view and on top, on an opaque background; a line marks each edge with columns behind it.
+// Unscrolled, its status shows too.
 (async () => {
   const frames = async (n = 2) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame) }
   const box = document.querySelector('[data-slot="table-container"]')
@@ -30,6 +31,11 @@
   const room = box.scrollWidth - box.clientWidth
   const overflow = {page: document.scrollingElement.scrollWidth - innerWidth, table: room}
   const steps = {start: await at(0), middle: await at(Math.round(room / 2)), end: await at(room)}
+  // Unscrolled, demo's status (its Sign in) shows beside its name.
   await at(0)
-  return JSON.stringify({overflow, steps})
+  const signIn = row?.querySelector('[aria-label="Sign in to demo"]')
+  const view = box.getBoundingClientRect(), rect = signIn?.getBoundingClientRect()
+  const status = rect ? {inView: rect.left >= view.left - .5 && rect.right <= view.right + .5,
+    onTop: signIn.contains(document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))} : null
+  return JSON.stringify({overflow, steps, status})
 })()

@@ -108,6 +108,13 @@ const columns = helper.columns([
       sortFn: 'alphanumeric',
       cell: ({ row: { original: r } }) => <NameCell server={r} />,
     }),
+    helper.accessor((r) => statusRank[shownOf(r)], {
+      id: 'status',
+      header: 'Status',
+      sortFn: 'basic',
+      sortDescFirst: false,
+      cell: ({ row: { original: r } }) => <StatusCell server={r} />,
+    }),
     helper.accessor((r) => typeOf(r).label, {
       id: 'type',
       header: 'Type',
@@ -118,13 +125,6 @@ const columns = helper.columns([
       id: 'profiles',
       header: () => <span className="text-muted-foreground text-[0.8rem] font-medium">Profiles</span>,
       cell: ({ row: { original: r } }) => <ProfilesCell server={r} />,
-    }),
-    helper.accessor((r) => statusRank[shownOf(r)], {
-      id: 'status',
-      header: 'Status',
-      sortFn: 'basic',
-      sortDescFirst: false,
-      cell: ({ row: { original: r } }) => <StatusCell server={r} />,
     }),
     helper.display({
       id: 'actions',
