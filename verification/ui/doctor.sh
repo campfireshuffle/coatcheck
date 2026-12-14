@@ -430,10 +430,10 @@ elif case == 'sticky-focus':
     mutate('Grid.tsx', ' *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66', '')
 elif case == 'status-keyboard':
     # A status dot never takes focus, so its reason is for the pointer only.
-    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={undefined}")
+    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more && false ? 0 : undefined}")
 elif case == 'status-stops':
     # Every status dot is a tab stop.
-    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={0}")
+    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more || true ? 0 : undefined}")
 elif case == 'status-column':
     # Status goes back after Profiles, off a phone's first screen.
     path = src / 'Grid.tsx'
