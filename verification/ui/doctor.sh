@@ -268,8 +268,12 @@ elif case == 'touch-dialog':
 elif case == 'touch-edit':
     mutate('ServerDialog.tsx', 'autoFocus={editing !== undefined && !touch()}', 'autoFocus={editing !== undefined}')
 elif case == 'select-motion':
+    # Another list's rows fade in, slowly.
+    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals key={list && 0}>')
     mutate('App.tsx', '{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }', "{ type: 'spring', duration: 0.5, bounce: 0 }")
 elif case == 'select-reduced':
+    # Another list's rows fade in under reduced motion.
+    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals key={list && 0}>')
     mutate('App.tsx', 'transition={reduced ? { duration: 0 } :', 'transition={reduced ? { duration: 0.2 } :')
 elif case == 'phone-header':
     mutate('App.tsx', '            Server\n', '            <span className="max-sm:sr-only">Server</span>\n')
