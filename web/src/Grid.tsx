@@ -142,6 +142,7 @@ const hit = 'after:-inset-3 pointer-coarse:after:-inset-3.5'
  * Too narrow for every column, the table scrolls sideways. What says which row it is (the checkbox and
  * the name) stays on the left and its actions on the right; a line marks an edge with more behind it.
  * Sticky cells paint the row's own colour (--row-bg), so a hovered or selected row stays one colour.
+ * On a phone the actions cell is narrow, so its padding is too: its ⋯ (44 px on touch) stays inside it.
  */
 const sticky = 'sticky z-[1] bg-(--row-bg)'
 const cellClass: Record<string, string> = {
@@ -150,7 +151,7 @@ const cellClass: Record<string, string> = {
   type: 'w-24',
   profiles: 'lg:w-[28%]',
   status: 'w-28 sm:w-36',
-  actions: `w-12 text-right sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
+  actions: `w-12 text-right max-sm:px-0.5 sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
 }
 
 /** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
