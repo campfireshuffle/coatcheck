@@ -59,7 +59,7 @@ elif case == 'load-jank':
     # The first status blocks the page for 120 ms.
     mutate('App.tsx', '  const reduced = useReducedMotion()\n',
            '  const reduced = useReducedMotion()\n'
-           '  useEffect(() => { for (const end = performance.now() + 120; data && performance.now() < end; ); }, [data])\n')
+           '  useMemo(() => { for (const end = performance.now() + 120; data && performance.now() < end; ); }, [data])\n')
 elif case == 'bar-height':
     # The action bar grows open instead of rising into place.
     mutate('App.tsx', 'initial={{ opacity: 0, y: 8 }}', 'initial={{ opacity: 0, height: 0 }}')

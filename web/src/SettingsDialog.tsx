@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
+import { Pending } from '@/components/ui/spinner'
 import { settingsDialog } from '@/dialogs'
 import { CopyButton, noAutofill } from '@/shared'
 import { changeKey } from '@/store'
@@ -89,8 +89,7 @@ function ListenForm({ listen, restart }: { listen: string; restart: boolean }) {
             aria-invalid={error ? true : undefined}
           />
           <Button type="submit" variant="outline" disabled={save.isPending || !next}>
-            {save.isPending && <Spinner />}
-            Save
+            <Pending pending={save.isPending}>Save</Pending>
           </Button>
         </div>
         {error ? (

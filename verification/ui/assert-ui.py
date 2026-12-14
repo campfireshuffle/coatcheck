@@ -366,5 +366,9 @@ for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
 rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
 check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}")
+# A pending save moves no button: the spinner shows inside the submit button, which keeps its box.
+for pending in json.loads(json.loads((scratch / "pending.json").read_text())):
+    check(pending["spinner"] and pending["named"] and pending["boxes"] == [pending["before"]],
+          f"pending-box {pending['name']}: spinner {pending['spinner']}, named {pending['named']}, boxes {pending['before']} then {pending['boxes']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

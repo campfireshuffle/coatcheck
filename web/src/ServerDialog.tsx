@@ -18,7 +18,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { Spinner } from '@/components/ui/spinner'
+import { Pending } from '@/components/ui/spinner'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { saveKey, serverDialog, touch, useEditing, type ServerRequest } from '@/dialogs'
 import { IconPicker, loadPicker } from '@/IconPicker'
@@ -264,8 +264,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           </Button>
         </DialogClose>
         <Button type="submit" disabled={save.isPending}>
-          {save.isPending && <Spinner />}
-          {editing ? 'Save' : 'Add'}
+          <Pending pending={save.isPending}>{editing ? 'Save' : 'Add'}</Pending>
         </Button>
       </DialogFooter>
     </form>
