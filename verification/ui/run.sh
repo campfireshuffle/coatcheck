@@ -286,10 +286,13 @@ for mode in normal reduced; do
     ab eval '(async () => { const loaded = () => performance.getEntriesByType("resource").some(e => /emoji-picker/.test(e.name))
       for (let i = 0; i < 120 && !loaded(); i++) await new Promise(requestAnimationFrame)
       return JSON.stringify(loaded()) })()' > "$scratch/emoji-preload.json"
+    # Keys typed while the picker loads land in the field standing in for its search. Once the picker has
+    # replaced that field, its own search has focus, so keys typed then reach it too.
     ab click '#profile-icon' >/dev/null || true
-    for key in p i z z a; do ab press "$key" >/dev/null; done
-    ab eval '(async () => { for (let i = 0; i < 180 && !document.querySelector("[frimousse-root]"); i++) await new Promise(requestAnimationFrame)
-      return JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[frimousse-root] [aria-label=\"Search emoji\"]")?.value ?? null}) })()' > "$scratch/emoji.json"
+    for key in p i z; do ab press "$key" >/dev/null; done
+    ab wait '[frimousse-root] [aria-label="Search emoji"]' >/dev/null || true
+    for key in z a; do ab press "$key" >/dev/null; done
+    ab eval 'JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[frimousse-root] [aria-label=\"Search emoji\"]")?.value ?? null})' > "$scratch/emoji.json"
     # Delete research, then hold the pointer on its toast for 8 s: nothing is sent. Off the toast, the undo window runs out.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
