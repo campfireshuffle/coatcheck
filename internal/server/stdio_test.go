@@ -131,7 +131,7 @@ func TestStdioCheckReportsBadCommand(t *testing.T) {
 		mustTool(t, s.Handler(), "remove_server", `{"server":"local"}`)
 	}
 	_, err := callTool(s.Handler(), "set_server", `{"name":"local","command":"npx pkg | tee log"}`)
-	if err == nil || !strings.Contains(err.Error(), "command: unquoted |: run it with sh -c '…'") {
+	if err == nil || err.Error() != "unquoted |: run it with sh -c '…'" {
 		t.Fatalf("a pipe: %v", err)
 	}
 }

@@ -62,7 +62,7 @@ func TestUpstreamURLValidation(t *testing.T) {
 			if (err == nil) != tt.ok {
 				t.Fatalf("setServer(%q): %v, want ok=%v", tt.url, err, tt.ok)
 			}
-			if !tt.ok && !strings.Contains(err.Error(), "server work:") {
+			if !tt.ok && !strings.Contains(err.Error(), "work: ") {
 				t.Fatalf("missing entry: %v", err)
 			}
 		})
@@ -81,7 +81,7 @@ func TestLoadInvalidEntry(t *testing.T) {
 			if err == nil || cfg != nil {
 				t.Fatalf("Load = %+v, %v; want failure", cfg, err)
 			}
-			if !strings.Contains(err.Error(), "server work:") || !strings.Contains(err.Error(), path) {
+			if !strings.Contains(err.Error(), "work: ") || !strings.Contains(err.Error(), path) {
 				t.Fatalf("missing entry/path: %v", err)
 			}
 			after, err := os.ReadFile(path)

@@ -92,7 +92,7 @@ func run(args []string, options ...kong.Option) error {
 		return printed
 	}
 	if err != nil {
-		return err
+		return unprefixed(err)
 	}
 	d := &admin{}
 	if err := ctx.Run(d, parser); err != nil {
@@ -102,6 +102,23 @@ func run(args []string, options ...kong.Option) error {
 		fmt.Printf("  %s\n", warning)
 	}
 	return nil
+}
+
+// unprefixed is err without the command that Kong puts before a refusal
+// of a command's Validate, such as "server add: ": errors name only a server.
+func unprefixed(err error) error {
+	var parseErr *kong.ParseError
+	if !errors.As(err, &parseErr) {
+		return err
+	}
+	for _, p := range parseErr.Context.Path {
+		if p.Command != nil {
+			if problem, cut := strings.CutPrefix(err.Error(), p.Command.Path()+": "); cut {
+				return errors.New(problem)
+			}
+		}
+	}
+	return err
 }
 
 // helpFlag is --help. Options are only ever spelled out, so it has no -h.

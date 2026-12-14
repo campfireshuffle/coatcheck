@@ -186,17 +186,20 @@ func TestValidatesBeforeSending(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("COATCHECK_CONFIG", path)
+	// Each says the problem in the one form, without the command's name.
 	for args, want := range map[string]string{
-		"server add --name Linear --url https://example.com/mcp": "server names",
-		"server add --name linear":                               "needs a name and a url, dir or command",
-		"server add --name linear --url ftp://example.com":       "url must be http(s)",
-		"server add --name a --url https://e.com --dir /tmp":     "only one of url, dir or command",
-		"server add --name a --command x|y":                      "unquoted |: run it with sh -c",
-		"server edit --url https://example.com/mcp":              "missing flags: --server",
+		"server add --name Linear --url https://example.com/mcp": "server names: use lowercase letters, digits and dashes, not an ID",
+		"server add --name linear":                               "a new server needs a name and a url, dir or command",
+		"server add --name linear --url ftp://example.com":       "url must be http(s) with a host",
+		"server add --name a --url https://e.com --dir /tmp":     "set only one of url, dir or command",
+		"server add --name a --command x|y":                      "unquoted |: run it with sh -c '…'",
+		"server add --name a --command x --env 1=2":              `"1" is not a variable name`,
+		"server edit --url https://example.com/mcp":              "missing flags: --server=STRING",
 		"profile add --icon x":                                   "a new profile needs a name",
-		"export --dry-run":                                       "export: --dry-run needs --path",
+		"settings --listen example.com":                          "listen must be localhost or an IP address, with port 1-65535",
+		"export --dry-run":                                       "--dry-run needs --path",
 	} {
-		if _, err := runCLI(t, strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := runCLI(t, strings.Fields(args)...); err == nil || errorLine(err) != "coatcheck: "+want {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
 	}
@@ -670,9 +673,9 @@ func TestDirAsWritten(t *testing.T) {
 // An icon the config would refuse gets the rule, before the call.
 func TestServerIconChecked(t *testing.T) {
 	daemon(t, &config.Config{Listen: config.DefaultListen})
-	want := "server x: icon must be at most 64 bytes of text without control characters"
+	want := "x: icon must be at most 64 bytes of text without control characters"
 	for _, icon := range []string{"a\tb", strings.Repeat("x", 65)} {
-		if _, err := runCLI(t, "server", "add", "--name", "x", "--url", "https://example.com/mcp", "--icon", icon); err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
+		if _, err := runCLI(t, "server", "add", "--name", "x", "--url", "https://example.com/mcp", "--icon", icon); err == nil || err.Error() != want {
 			t.Errorf("icon %q: %v", icon, err)
 		}
 	}

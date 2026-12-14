@@ -33,15 +33,15 @@ func TestCommandServers(t *testing.T) {
 		"command = \"npx x\"\ndir = \"~/skills\"":                "set exactly one of url, dir or command",
 		"url = \"https://example.com/mcp\"\nenv = { A = \"1\" }": "env and cwd need a command",
 		"dir = \"~/skills\"\ncwd = \"/tmp\"":                     "env and cwd need a command",
-		"command = \"  \"":                                       "command: command is empty",
-		"command = \"sh -c 'echo\"":                              "command: invalid command line string",
-		"command = \"x\"\nenv = { \"1A\" = \"1\" }":              `env: "1A" is not a variable name with a value`,
+		"command = \"  \"":                                       "command is empty",
+		"command = \"sh -c 'echo\"":                              "invalid command line string",
+		"command = \"x\"\nenv = { \"1A\" = \"1\" }":              `"1A" is not a variable name with a value`,
 		"command = \"x\"\ncwd = \"relative\"":                    "cwd must be absolute or under ~/",
-		"command = \"npx pkg | tee log\"":                        "command: unquoted |: run it with sh -c '…'",
+		"command = \"npx pkg | tee log\"":                        "unquoted |: run it with sh -c '…'",
 	} {
 		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
 		_, err := Load(path)
-		if err == nil || err.Error() != path+": server team: "+want {
+		if err == nil || err.Error() != path+": team: "+want {
 			t.Errorf("%q: Load = %v, want %q", body, err, want)
 		}
 	}
