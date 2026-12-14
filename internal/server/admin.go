@@ -59,7 +59,7 @@ func (s *Server) adminMCP() http.Handler {
 	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account.", Annotations: additive},
 		func(_ context.Context, in DuplicateServerInput) (ServerChange, error) { return s.duplicateServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
-		func(_ context.Context, in ServerInput) (Result, error) { return s.removeServer(in) })
+		func(_ context.Context, in ServerInput) (Removed, error) { return s.removeServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "link", Description: "Put a server in a profile, or take it out with unlink. Its endpoint and sign-in stay.", Annotations: additive},
 		func(_ context.Context, in LinkInput) (Result, error) { return s.link(in) })
 	tool(server, checks, &mcp.Tool{Name: "sign_in", Description: "Sign in to a server. May open the user's browser.", Annotations: additive},
@@ -67,9 +67,9 @@ func (s *Server) adminMCP() http.Handler {
 	tool(server, checks, &mcp.Tool{Name: "sign_out", Description: "Forget the sign-in for a server.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.signOut(in) })
 	tool(server, checks, &mcp.Tool{Name: "set_profile", Description: "Add a profile, or change the one named by profile: its name or icon. A profile tags servers; link and set_server choose which.", Annotations: destructive},
-		func(_ context.Context, in SetProfileInput) (config.Profile, error) { return s.setProfile(in) })
+		func(_ context.Context, in SetProfileInput) (ProfileChange, error) { return s.setProfile(in) })
 	tool(server, checks, &mcp.Tool{Name: "remove_profile", Description: "Remove a profile. Its servers stay, with their sign-ins and endpoints.", Annotations: destructive},
-		func(_ context.Context, in ProfileInput) (Result, error) { return s.removeProfile(in) })
+		func(_ context.Context, in ProfileInput) (Removed, error) { return s.removeProfile(in) })
 	tool(server, checks, &mcp.Tool{Name: "set_settings", Description: "Change settings: the address to listen on. Fields left out stay as they are. A new address applies after a restart; status shows it until then.", Annotations: destructive},
 		func(_ context.Context, in SettingsInput) (Result, error) { return s.setSettings(in) })
 	tool(server, checks, &mcp.Tool{Name: "export", Description: "The mcpServers entries for the servers, or for those in the given profiles.", Annotations: readOnly},

@@ -213,6 +213,20 @@ type ServerChange struct {
 	Warning   string `json:"warning,omitempty"`   // what a change that was saved left undone
 }
 
+// ProfileChange is a profile after set_profile, and whether anything differs.
+type ProfileChange struct {
+	config.Profile
+	Changed bool `json:"changed"`
+}
+
+// Removed names what remove_server or remove_profile removed.
+type Removed struct {
+	Result  string `json:"result"` // removed
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Warning string `json:"warning,omitempty"` // what a change that was saved left undone
+}
+
 type Status struct {
 	Listen string `json:"listen"`
 	// The admin MCP's URL as this machine reaches it.

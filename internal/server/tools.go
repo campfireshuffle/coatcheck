@@ -31,8 +31,8 @@ type ServerSpec struct {
 	URL      string            `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
 	Dir      string            `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
 	Command  string            `json:"command,omitempty" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
-	Env      map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
-	Cwd      string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~."`
+	Env      map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env. An empty --env=\"\" clears it." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
+	Cwd      string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~, which an empty --cwd=\"\" restores." description:"Folder the command runs in. Default: ~."`
 	Icon     string            `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
 	Profiles []string          `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more." description:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has."`
 }
@@ -158,7 +158,7 @@ type ProfileInput struct {
 
 // SettingsInput changes the daemon's settings. Fields left out stay as they are.
 type SettingsInput struct {
-	Listen string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Applies after a restart."`
+	Listen string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network; an empty --listen=\"\" restores the default. Applies after a restart." description:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Applies after a restart."`
 }
 
 func (in SettingsInput) Validate() error {

@@ -485,12 +485,12 @@ a saved change left undone.
 | `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
 | `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay. Returns the server with `changed` and `signedOut` | `server add`, `server edit` |
 | `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
-| `remove_server` | Removes a server and its sign-in | `server remove` |
+| `remove_server` | Removes a server and its sign-in. Returns its `id` and `name` | `server remove` |
 | `link` | Puts a server in a profile, or with `unlink` takes it out | `server link`, `server unlink` |
 | `sign_in` | Signs in; may open the browser | `sign-in` |
 | `sign_out` | Forgets a sign-in | `sign-out` |
-| `set_profile` | Adds a profile, or renames it or changes its icon | `profile add`, `profile edit` |
-| `remove_profile` | Removes a profile; its servers stay | `profile remove` |
+| `set_profile` | Adds a profile, or renames it or changes its icon. Returns the profile with `changed` | `profile add`, `profile edit` |
+| `remove_profile` | Removes a profile; its servers stay. Returns its `id` and `name` | `profile remove` |
 | `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--path` itself |
 | `set_settings` | Writes `listen` to the config, to apply after a restart | `settings --listen ADDR` |
 
@@ -504,8 +504,8 @@ explains the tools. No result carries a stored token.
 
 Every command but `serve` and `ui` calls a tool and prints
 the result; a command that names a server or profile in its message calls
-`status` first. `server edit` reads `changed` and `signedOut` from
-`set_server` instead. `coatcheck`, or a group such as `coatcheck server`,
+`status` first. `server edit` and `profile edit` read `changed` from
+their tool instead, and the remove commands the `name` removed. `coatcheck`, or a group such as `coatcheck server`,
 with no command prints its help. The CLI finds the daemon at the address in
 the state's locked `daemon` file, never in the config, and checks that the
 daemon's `status` names the same state before the first call, so it never

@@ -139,8 +139,9 @@ one to launchd, and CoatCheck can't trace it back.
 - The process gets your login shell's environment, read when the daemon
   starts, plus `--env`. That covers `.zprofile`, not `.zshrc`, so set PATH
   in `.zprofile`. Repeat `--env` for more; on `server edit` it replaces
-  the server's env.
-- It runs in your home folder unless `--cwd` says otherwise.
+  the server's env, and `--env=""` clears it.
+- It runs in your home folder unless `--cwd` says otherwise; `--cwd=""`
+  goes back to home.
 - Its stderr goes to the daemon log, prefixed with the server's name.
 
 In `coatcheck ui`, choose stdio under Type: Command takes the line, Environment
@@ -174,7 +175,7 @@ the UI, not by hand. If the file goes
 missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
-by hand. `coatcheck settings` prints the address in use, then a saved one with
+by hand; `--listen=""` goes back to 127.0.0.1:7777. `coatcheck settings` prints the address in use, then a saved one with
 `restart to apply`. The command and the dialog need a running daemon, so to
 start on another port, such as when 7777 is taken, put
 `listen = "127.0.0.1:7778"` in the config first.

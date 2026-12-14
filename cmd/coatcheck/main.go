@@ -496,10 +496,8 @@ func (c serverEditCmd) Validate() error {
 
 func (c serverEditCmd) Run(d *admin, kctx *kong.Context) error {
 	// An empty --cwd goes back to the default folder, home; an empty --env clears the variables.
-	for _, p := range kctx.Path {
-		if p.Flag != nil && p.Flag.Name == "cwd" && c.Cwd == "" {
-			c.Cwd = "~"
-		}
+	if flag(kctx, "cwd") && c.Cwd == "" {
+		c.Cwd = "~"
 	}
 	if err := c.ServerSpec.Canonical(); err != nil {
 		return err
@@ -534,6 +532,11 @@ func (c serverEditCmd) Run(d *admin, kctx *kong.Context) error {
 		fmt.Printf("    %s\n", s.Unavailable)
 	}
 	return nil
+}
+
+// flag reports whether the command line gave the flag with this name, even empty.
+func flag(kctx *kong.Context, name string) bool {
+	return slices.ContainsFunc(kctx.Path, func(p *kong.Path) bool { return p.Flag != nil && p.Flag.Name == name })
 }
 
 // find is the server ref names, by name or ID, or nil.
@@ -583,14 +586,11 @@ type serverRemoveCmd struct {
 }
 
 func (c serverRemoveCmd) Run(d *admin) error {
-	name, _, err := d.names(c.Server, "")
-	if err != nil {
+	var out server.Removed
+	if err := d.call("remove_server", c.ServerInput, &out); err != nil {
 		return err
 	}
-	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
-		return err
-	}
-	fmt.Printf("removed %s\n", name)
+	fmt.Printf("removed %s\n", out.Name)
 	return nil
 }
 
@@ -681,10 +681,11 @@ func (c profileAddCmd) Validate() error {
 }
 
 func (c profileAddCmd) Run(d *admin) error {
-	if err := d.call("set_profile", server.SetProfileInput{ProfileSpec: c.ProfileSpec}, nil); err != nil {
+	var p server.ProfileChange
+	if err := d.call("set_profile", server.SetProfileInput{ProfileSpec: c.ProfileSpec}, &p); err != nil {
 		return err
 	}
-	fmt.Printf("added %s\n", c.Name)
+	fmt.Printf("added %s\n", p.Name)
 	return nil
 }
 
@@ -700,15 +701,11 @@ func (c profileEditCmd) Validate() error {
 }
 
 func (c profileEditCmd) Run(d *admin) error {
-	var st server.Status
-	if err := d.call("status", server.StatusInput{}, &st); err != nil {
-		return err
-	}
-	var p config.Profile
+	var p server.ProfileChange
 	if err := d.call("set_profile", c.SetProfileInput, &p); err != nil {
 		return err
 	}
-	if i := slices.IndexFunc(st.Profiles, func(q config.Profile) bool { return q.ID == c.Profile || q.Name == c.Profile }); i >= 0 && st.Profiles[i].Name == p.Name && st.Profiles[i].Icon == p.Icon {
+	if !p.Changed {
 		fmt.Println("nothing to change")
 		return nil
 	}
@@ -721,14 +718,11 @@ type profileRemoveCmd struct {
 }
 
 func (c profileRemoveCmd) Run(d *admin) error {
-	_, name, err := d.names("", c.Profile)
-	if err != nil {
+	var out server.Removed
+	if err := d.call("remove_profile", c.ProfileInput, &out); err != nil {
 		return err
 	}
-	if err := d.call("remove_profile", c.ProfileInput, nil); err != nil {
-		return err
-	}
-	fmt.Printf("removed %s\n", name)
+	fmt.Printf("removed %s\n", out.Name)
 	return nil
 }
 
@@ -736,8 +730,12 @@ type settingsCmd struct {
 	server.SettingsInput `embed:""`
 }
 
-func (c settingsCmd) Run(d *admin) error {
-	if c.Listen != "" {
+func (c settingsCmd) Run(d *admin, kctx *kong.Context) error {
+	given := c.Listen != ""
+	if flag(kctx, "listen") && !given {
+		c.Listen, given = config.DefaultListen, true // an empty --listen goes back to the default
+	}
+	if given {
 		if err := d.call("set_settings", c.SettingsInput, nil); err != nil {
 			return err
 		}

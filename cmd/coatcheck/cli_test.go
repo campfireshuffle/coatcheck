@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -335,8 +336,9 @@ Flags:
   --command=STRING     Command of a stdio MCP server, such as "npx -y pkg".
                        Runs without a shell.
   --env=NAME=VALUE     A variable for the command. Repeat for more; replaces the
-                       server's env.
-  --cwd=STRING         Folder the command runs in. Default: ~.
+                       server's env. An empty --env="" clears it.
+  --cwd=STRING         Folder the command runs in. Default: ~, which an empty
+                       --cwd="" restores.
   --icon=STRING        Icon: auto, or a short label such as one emoji.
   --profile=PROFILE    Profiles (names or ids) to put the server in; on a
                        change, in place of the ones it has. Repeat for more.
@@ -833,6 +835,26 @@ func TestCommandServer(t *testing.T) {
 	if local := cfg.Server("local"); local.Cwd != "" {
 		t.Fatalf("cleared %+v", local)
 	}
+	// An empty --cwd goes back to home and an empty --env clears the
+	// variables, in either spelling; edits without them keep both.
+	for i, args := range [][]string{{"--cwd", "", "--env", ""}, {"--cwd=", "--env="}} {
+		mustCLI(t, "server", "edit", "--server", "local", "--cwd", ".", "--env", "A=1")
+		if out := mustCLI(t, "server", "edit", "--server", "local", "--icon", strconv.Itoa(i)); !strings.HasPrefix(out, "changed local\n") {
+			t.Fatalf("icon: %q", out)
+		}
+		if local := must(config.Read(path)).Server("local"); local.Cwd != "~/work" || !maps.Equal(local.Env, map[string]string{"A": "1"}) {
+			t.Fatalf("an edit without --cwd or --env changed them: %+v", local)
+		}
+		if out := mustCLI(t, append([]string{"server", "edit", "--server", "local"}, args...)...); !strings.HasPrefix(out, "changed local\n") {
+			t.Fatalf("%v: %q", args, out)
+		}
+		if local := must(config.Read(path)).Server("local"); local.Cwd != "" || local.Env != nil {
+			t.Fatalf("%v saved %+v", args, local)
+		}
+		if out := mustCLI(t, append([]string{"server", "edit", "--server", "local"}, args...)...); out != "nothing to change\n" {
+			t.Fatalf("%v again: %q", args, out)
+		}
+	}
 }
 
 // settings reads the listen address from status, and with --listen writes it
@@ -866,6 +888,16 @@ func TestSettings(t *testing.T) {
 	}
 	if cfg, err := config.Load(path); err != nil || cfg.Listen != "0.0.0.0:7777" {
 		t.Fatalf("config listen %v %v", cfg, err)
+	}
+	// An empty --listen goes back to the default, in either spelling.
+	for _, args := range [][]string{{"--listen", ""}, {"--listen="}} {
+		mustCLI(t, "settings", "--listen", "0.0.0.0:7777")
+		if out := mustCLI(t, append([]string{"settings"}, args...)...); out != "listen "+config.DefaultListen+"\n" {
+			t.Errorf("settings %v = %q", args, out)
+		}
+		if cfg, err := config.Load(path); err != nil || cfg.Listen != config.DefaultListen {
+			t.Fatalf("config listen after %v: %v %v", args, cfg, err)
+		}
 	}
 	if _, err := runCLI(t, "settings", "--listen", "0.0.0.0"); err == nil || !strings.Contains(err.Error(), "listen must be") {
 		t.Errorf("bad listen: %v", err)

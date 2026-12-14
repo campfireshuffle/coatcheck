@@ -201,12 +201,21 @@ func (s *Server) view(id string) ServerStatus {
 	return ServerStatus{}
 }
 
-func (s *Server) removeServer(in ServerInput) (Result, error) {
-	stranded, err := s.mutate(func(c *config.Config) error { return refuse("server", c.RemoveServer(in.Server)) })
-	if stranded {
-		return Result{"removed", oldSignIn}, err
+func (s *Server) removeServer(in ServerInput) (Removed, error) {
+	var out Removed
+	stranded, err := s.mutate(func(c *config.Config) error {
+		if srv := c.Server(in.Server); srv != nil {
+			out = Removed{Result: "removed", ID: srv.ID, Name: srv.Name}
+		}
+		return refuse("server", c.RemoveServer(in.Server))
+	})
+	if err != nil {
+		return Removed{}, err
 	}
-	return Result{Result: "removed"}, err
+	if stranded {
+		out.Warning = oldSignIn
+	}
+	return out, nil
 }
 
 // link puts a server in a profile or takes it out; nothing else about it changes.
@@ -228,10 +237,11 @@ func (s *Server) link(in LinkInput) (Result, error) {
 	return Result{Result: "linked"}, err
 }
 
-func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
-	var out config.Profile
+func (s *Server) setProfile(in SetProfileInput) (ProfileChange, error) {
+	var out ProfileChange
 	_, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Profile, config.Profile{Name: in.Name, Icon: in.Icon}
+		var before config.Profile
 		if ref == "" {
 			if c.Profile(in.Name) != nil {
 				return refuse("name", fmt.Errorf("profile names: %s is already used", in.Name))
@@ -240,11 +250,12 @@ func (s *Server) setProfile(in SetProfileInput) (config.Profile, error) {
 		} else if previous := c.Profile(ref); previous == nil {
 			return refuse("profile", fmt.Errorf("no profile %q", ref))
 		} else {
+			before = *previous
 			definition.Icon = cmp.Or(in.Icon, previous.Icon)
 		}
 		p, err := c.SetProfile(ref, definition)
 		if err == nil {
-			out = *p
+			out = ProfileChange{Profile: *p, Changed: before.ID == "" || p.Name != before.Name || p.Icon != before.Icon}
 		}
 		return err
 	})
@@ -262,15 +273,22 @@ func (s *Server) setSettings(in SettingsInput) (Result, error) {
 }
 
 // removeProfile deletes a profile; its servers stay, with their sign-ins.
-func (s *Server) removeProfile(in ProfileInput) (Result, error) {
+func (s *Server) removeProfile(in ProfileInput) (Removed, error) {
+	var out Removed
 	_, err := s.mutate(func(c *config.Config) error {
 		if c.Profile(in.Profile) == nil {
 			return refuse("profile", fmt.Errorf("no profile %q", in.Profile))
 		}
-		_, err := c.RemoveProfile(in.Profile)
+		p, err := c.RemoveProfile(in.Profile)
+		if err == nil {
+			out = Removed{Result: "removed", ID: p.ID, Name: p.Name}
+		}
 		return err
 	})
-	return Result{Result: "removed"}, err
+	if err != nil {
+		return Removed{}, err
+	}
+	return out, nil
 }
 
 // export lists the servers in the chosen profiles, or all of them, as mcpServers entries.
