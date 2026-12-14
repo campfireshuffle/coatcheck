@@ -230,8 +230,12 @@ for width in (1280, 1500):
 for size in ("normal", "reduced", "320"):
     focus = json.loads(json.loads((scratch / f"{size}-focus.json").read_text()))
     check(focus["stops"] >= 4 and (size == "normal" or focus["overflow"] > 0) and not focus["covered"],
-          f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}")
-# On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top and opaque;
+          f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}, "
+          f"outside a cell {focus['outside']}")
+# At 320 px every status shows its whole word, the two longest among them.
+words = json.loads(json.loads((scratch / "320-words.json").read_text()))
+check({'Folder unavailable', 'Unavailable'} <= {text for text, _ in words} and not any(cut for _, cut in words), f"status-word 320: {words}")
+# On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top, opaque and in their cells;
 # a line marks each edge with columns behind it.
 sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
 check(sticky["overflow"]["page"] <= 0 and sticky["overflow"]["table"] > 0, f"sticky-scroll: {sticky['overflow']}")
@@ -240,6 +244,7 @@ for step, edges in (('start', (False, True)), ('middle', (True, True)), ('end', 
     got = sticky["steps"][step]
     check((got["start"], got["end"]) == edges and (got["nameLine"], got["actionsLine"]) == edges, f"sticky-edges {step}: {got}")
     check(all(p and p["inView"] and p["onTop"] and p["opaque"] for p in got["parts"].values()), f"sticky {step}: {got['parts']}")
+    check(all(p and p["inCell"] for p in got["parts"].values()), f"sticky-inside {step}: {got['parts']}")
 # A real Tab reaches broken's and team's status dots, which show their reasons; a dot with nothing to add is no tab stop.
 # team, a folder that skipped two skills, says so beside an amber dot.
 for name, focus, tooltip in (('broken', 'broken unavailable', ['Keeps exiting: exit status 1: Error: TOKEN is not set']),

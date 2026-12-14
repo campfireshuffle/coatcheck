@@ -224,7 +224,7 @@ dividers as tall as its buttons, the bar and each of its controls on top of
 the rows (sticky cells included) over a list of 48 at each page and table scroll, an
 empty list's message inside the part of the table on screen, every grid control
 focused forwards and back never under its row's sticky cells (at 1100, 390 and
-320 px), color contrast with rows selected, Copy MCP
+320 px), every status word whole at 320 px, color contrast with rows selected, Copy MCP
 JSON from the header, a profile's menus and the bar, taken from the `export` tool, sidebar rows apart with a
 hover that covers the ⋯ and stays lighter than the chosen row, a resized
 sidebar that keeps its width in pixels after a reload in a wider window, the

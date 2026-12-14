@@ -29,7 +29,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
     profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits \
-    bar-cover empty-view focus-reveal focus-room focus-narrow; do
+    bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -428,7 +428,7 @@ elif case == 'sticky-edges':
     mutate('Grid.tsx', "box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)", "box.toggleAttribute('data-scrolled-start', false)")
 elif case == 'sticky-focus':
     # A control scrolled into view lands under the sticky cells.
-    mutate('Grid.tsx', ' *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66', '')
+    mutate('Grid.tsx', "      box.style.scrollPaddingInline = `${start}px ${end}px`\n", '')
 elif case == 'bar-cover':
     # The bar stacks with the rows, so the sticky cells paint over it.
     mutate('App.tsx', "pointer-events-none sticky bottom-4 z-10 ", "pointer-events-none sticky bottom-4 ")
@@ -442,9 +442,20 @@ elif case == 'focus-room':
     # A Profiles list is as wide as its cell, wider than the room the sticky cells leave.
     mutate('Grid.tsx', "flex max-w-(--room) ", "flex ")
 elif case == 'focus-narrow':
-    # At 400 % zoom the Name and Status columns keep their phone widths.
+    # At 400 % zoom the Name column keeps its phone width.
     mutate('Grid.tsx', "w-36 max-[24rem]:w-28 ", "w-36 ")
-    mutate('Grid.tsx', "w-28 max-[24rem]:w-24 ", "w-28 ")
+elif case == 'actions-narrow':
+    # On a phone the actions cell keeps its old width, so the room between the sticky cells is narrower than a status.
+    mutate('Grid.tsx', "actions: `w-12 text-right", "actions: `w-14 text-right")
+elif case == 'actions-inside':
+    # On a phone the actions cell keeps its padding, so a 44 px touch button sticks out of it into the room.
+    mutate('Grid.tsx', "text-right max-sm:px-0.5 sm:w-24", "text-right sm:w-24")
+elif case == 'status-room':
+    # A status may be wider than the room between the sticky cells.
+    mutate('shared.tsx', "max-w-[min(100%,var(--room,100%))]", "max-w-full")
+elif case == 'status-word':
+    # A two-word status stays on one line and is cut.
+    mutate('shared.tsx', "leading-tight whitespace-normal", "leading-tight")
 elif case == 'grid-fits':
     # The grid is too wide for a laptop beside the sidebar, so it scrolls sideways there too.
     mutate('Grid.tsx', '<Table className="min-w-200 ', '<Table className="min-w-280 ')
@@ -655,7 +666,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != profiles-wrap ]] || property=profiles-height
     [[ $case_name != sticky-actions && $case_name != sticky-name && $case_name != sticky-opaque ]] || property='sticky [a-z]*:'
     [[ $case_name != sticky-edges ]] || property=sticky-edges
-    [[ $case_name != sticky-focus ]] || property='hit-area reduced/page/'
+    [[ $case_name != sticky-focus ]] || property='focus-cover reduced'
     [[ $case_name != status-keyboard ]] || property=status-keyboard
     [[ $case_name != status-stops ]] || property=status-stops
     [[ $case_name != skipped-dot ]] || property=skipped-dot
@@ -665,6 +676,9 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != empty-view ]] || property='empty-view reduced'
     [[ $case_name != focus-reveal && $case_name != focus-room ]] || property='focus-cover reduced'
     [[ $case_name != focus-narrow ]] || property='focus-cover 320'
+    [[ $case_name != actions-narrow && $case_name != status-word ]] || property='status-word 320'
+    [[ $case_name != status-room ]] || property='focus-cover 320'
+    [[ $case_name != actions-inside ]] || property='sticky-inside'
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '
