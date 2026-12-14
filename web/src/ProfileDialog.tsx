@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
+import { Pending } from '@/components/ui/spinner'
 import { profileDialog, saveKey, useEditing, type ProfileRequest } from '@/dialogs'
 import { IconPicker, loadPicker } from '@/IconPicker'
 import { noAutofill } from '@/shared'
@@ -126,8 +126,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
           </Button>
         </DialogClose>
         <Button type="submit" disabled={save.isPending}>
-          {save.isPending && <Spinner />}
-          {editing ? 'Save' : 'Create'}
+          <Pending pending={save.isPending}>{editing ? 'Save' : 'Create'}</Pending>
         </Button>
       </DialogFooter>
     </form>
