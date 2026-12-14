@@ -420,6 +420,10 @@ for mode in normal reduced; do
       ab press Tab >/dev/null
       ab eval --stdin < "$checks/check-status.js" > "$scratch/status-$name.json"
     done
+    # A slow save keeps every dialog's buttons where they are while it shows its spinner.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-pending.js" > "$scratch/pending.json"
     # A config file that does not load: its reason shows and no control offers a change.
     ab network unroute "$url/fixture/status" >/dev/null
     ab network route "$url/fixture/status" --body "$locked" >/dev/null

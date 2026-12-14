@@ -236,7 +236,7 @@ runs out once Tab leaves it after ⌥T, a sign-in during a sign-out's undo windo
 that sends only the sign-in, Sign out turning off in the bar during its own
 undo window without moving the other buttons, the sidebar toggle unfilled at
 rest, field-specific save errors in
-the daemon's words, Edit starting at the address, Edit dialogs that close when
+the daemon's words, a slow save in Add server, New profile and Settings that shows its spinner without moving or resizing a button, Edit starting at the address, Edit dialogs that close when
 their server or profile changes elsewhere, the emoji picker's code loading
 with the profile dialog, real keys pressed straight after the icon tile landing
 in the emoji search on a fresh page, the first Status sort, a dimmed dragged row, axe on the page and on
