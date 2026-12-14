@@ -23,9 +23,10 @@ import (
 // takes each refresh token once and only for the resource it was issued for.
 type strictServer struct {
 	*httptest.Server
-	expiresIn int // 0: no expires_in
-	issParam  bool
-	pkce      []string
+	expiresIn      int // 0: no expires_in
+	issParam       bool
+	callbackIssuer string
+	pkce           []string
 
 	mu       sync.Mutex
 	issued   map[string]string // refresh token: resource
@@ -36,6 +37,7 @@ func newStrictServer(t *testing.T, expiresIn int) *strictServer {
 	t.Helper()
 	s := &strictServer{expiresIn: expiresIn, issParam: true, pkce: []string{"S256"}, issued: map[string]string{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+	s.callbackIssuer = s.URL
 	t.Cleanup(s.Close)
 	return s
 }
@@ -112,7 +114,7 @@ func signInAgain(m *Manager, s *strictServer) error {
 		if resp, err := http.Get(link); err == nil {
 			resp.Body.Close()
 		}
-		q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}, "iss": {s.URL}}
+		q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}, "iss": {s.callbackIssuer}}
 		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1/v1/oauth/callback?"+q.Encode(), nil))
 		return nil
 	}
@@ -158,11 +160,20 @@ func TestSignInIsSavedOnlyOnSuccess(t *testing.T) {
 	}
 }
 
+func TestMatchingUnadvertisedIssuer(t *testing.T) {
+	s := newStrictServer(t, 3600)
+	s.issParam = false
+	if _, err := signInStrict(t, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An authorization response the SDK refuses is named as such, never as a
 // discovery request it recovered from.
 func TestIssuerRefusalIsNamed(t *testing.T) {
 	s := newStrictServer(t, 3600)
-	s.issParam = false // the iss the browser hands back is then refused
+	s.issParam = false
+	s.callbackIssuer = "https://different.example"
 	m, err := signInStrict(t, s)
 	var got *Error
 	if !errors.As(err, &got) || !strings.Contains(got.Detail, "iss") || strings.Contains(got.Detail, "404") {

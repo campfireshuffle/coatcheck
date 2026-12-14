@@ -436,8 +436,10 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 			}
 			return res, err
 		},
-		RequestRefreshToken: true,
-		Client:              client,
+		// Some servers send iss without advertising it. The SDK still requires an exact match.
+		AcceptUnadvertisedIss: true,
+		RequestRefreshToken:   true,
+		Client:                client,
 		// The session is saved once the whole flow succeeds. Until then the
 		// SDK reads the issued token as it is, and never refreshes it.
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
