@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -566,5 +570,52 @@ func TestExportAfterListenChanges(t *testing.T) {
 	writeJSON(t, file, `{"mcpServers": {"linear": {"type": "http", "url": "`+moved("linear", "192.0.2.1:7777")+`"}}}`, 0o600)
 	if _, err := runExport(t, "--path", file, "--profile", "work"); err == nil || !strings.Contains(err.Error(), "isn't CoatCheck's") {
 		t.Errorf("another host: %v", err)
+	}
+}
+
+// olderDaemon makes the daemon's export answer carry order instead of the
+// order it computed, or none when order is "", as a daemon before 0.4 does.
+func olderDaemon(t *testing.T, order string) {
+	t.Helper()
+	served := http.DefaultTransport
+	field := regexp.MustCompile(`,?"order":\[[^\]]*\]`)
+	if order != "" {
+		order = `,"order":` + order
+	}
+	http.DefaultTransport = routeTransport(func(r *http.Request) (*http.Response, error) {
+		res, err := served.RoundTrip(r)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			return nil, err
+		}
+		body = field.ReplaceAllLiteral(body, []byte(order))
+		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		res.Header.Del("Content-Length")
+		return res, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = served })
+}
+
+// Export never writes or prints from an answer whose order doesn't list
+// each exported server once: it would remove the ones left out.
+func TestExportNeedsTheOrder(t *testing.T) {
+	for _, order := range []string{"", `[]`, `["alpha","linear","notion"]`, `["alpha","linear","notion","solo","solo"]`, `["alpha","linear","notion","solo","zed"]`} {
+		cfg := exportConfig(t)
+		olderDaemon(t, order)
+		file := filepath.Join(t.TempDir(), "mcp.json")
+		content := `{"mcpServers": {"notion": ` + entry(cfg, "notion") + `}}`
+		writeJSON(t, file, content, 0o600)
+		for _, args := range [][]string{nil, {"--path", file, "--dry-run"}, {"--path", file}} {
+			out, err := runExport(t, args...)
+			if err == nil || !strings.Contains(errorLine(err), "; next: brew services restart coatcheck") || out != "" {
+				t.Errorf("order %s, %v = %v %q", order, args, err, out)
+			}
+		}
+		if raw, _ := os.ReadFile(file); string(raw) != content {
+			t.Errorf("order %s: wrote %s", order, raw)
+		}
 	}
 }

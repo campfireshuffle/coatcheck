@@ -43,19 +43,38 @@ func (c exportCmd) Run(d *admin) error {
 	if err := d.call("export", c.ExportInput, &out); err != nil {
 		return err
 	}
-	var servers []member
-	for _, name := range out.Order {
-		value, err := json.Marshal(out.MCPServers[name])
-		if err != nil {
-			return err
-		}
-		servers = append(servers, member{name, value})
+	servers, err := ordered(out, d.listen)
+	if err != nil {
+		return err
 	}
 	if c.Path == "" {
 		_, err := os.Stdout.Write(document([]byte(`{"mcpServers": ` + string(object(servers)) + `}`)))
 		return err
 	}
 	return exportFile(c.Path, d.listen, servers, c.DryRun)
+}
+
+// ordered is the exported servers in out's order, which must list each once:
+// the file's CoatCheck entries left out of it would be removed.
+func ordered(out server.ExportResult, address string) ([]member, error) {
+	listed := map[string]bool{}
+	for _, name := range out.Order {
+		if _, found := out.MCPServers[name]; found {
+			listed[name] = true
+		}
+	}
+	if len(listed) != len(out.Order) || len(listed) != len(out.MCPServers) {
+		return nil, fmt.Errorf("the daemon at http://%s sent an export without the order of its servers, as an older version does; left everything unchanged; next: brew services restart coatcheck (or stop and rerun coatcheck serve)", address)
+	}
+	var servers []member
+	for _, name := range out.Order {
+		value, err := json.Marshal(out.MCPServers[name])
+		if err != nil {
+			return nil, err
+		}
+		servers = append(servers, member{name, value})
+	}
+	return servers, nil
 }
 
 // member is one key of a JSON object, in file order, with its value as written.
