@@ -186,9 +186,11 @@ Each server has one endpoint:
 `sid12` is the last 12 hex digits of the server's id, and it alone routes;
 the name is there for people. Renaming a server, renaming a profile or
 changing a server's profiles never changes what a pasted endpoint reaches.
-Suffixes are unique; a clash when creating an id rolls a new one. Any other
-path under `/v1/mcp/` is not found: `coatcheck: no such server; next:
-coatcheck status`.
+Suffixes are unique; a clash when creating an id rolls a new one. A
+`/v1/mcp/<server>` whose suffix routes to no server is not found: `coatcheck:
+no such server; next: coatcheck status`. Other paths under `/v1/mcp/`, such
+as `/v1/mcp/` itself or `/v1/mcp/a/b`, get `/v1`'s `coatcheck: no such
+endpoint; next: coatcheck status`.
 
 A config in any other shape is refused with one line that names this one. A
 config with an `admin` key is refused with one line that says to remove it:
@@ -243,11 +245,14 @@ CLI and as plain-text HTTP answers under `/v1/`, read
 `coatcheck: [<server>: ]<problem>[; next: <command>]`: lowercase, with one
 prefix. An admin MCP tool error is the same line without `coatcheck: `,
 which the CLI adds when it prints it. The `/oauth/callback` page is for a
-person and is outside this form. Known exceptions: the MCP SDK's own 405 and
-415 answers on `/v1/admin/mcp` have no prefix and start with a capital, and
-a stdio endpoint's session errors (`session not found; start a new one with
-initialize`, `this server needs a session; send initialize first`) end in
-advice rather than `next: <command>`.
+person and is outside this form. Two kinds of answer don't fit it. The MCP
+SDK's own plain-text HTTP answers on the MCP endpoints (`/v1/admin/mcp`, and
+skills and stdio servers under `/v1/mcp/`), such as for a wrong method,
+content type or `Accept`, or a malformed body, come from the SDK unchanged:
+no prefix, and often a capital. And some of CoatCheck's own lines end in
+advice rather than `next: <command>`, such as a stdio endpoint's session
+errors (`session not found; start a new one with initialize`) and
+`coatcheck: shutting down; try again once it restarts`.
 Only these end a sign-in until the next one:
 
 | What happened | `signInError` |
@@ -638,8 +643,9 @@ changes when the icon does.
 
 - **What it fetches.** `https://<host>` first. If that fails or has no icon,
   its parent domain, one label dropped: `mcp.example.com` becomes
-  `example.com`; a two-label host has no parent. Each fetch gives up after 30
-  seconds.
+  `example.com`; a two-label host has no parent. Each HTTP request besticon
+  makes gives up after 5 seconds; nothing bounds the whole fetch, which may
+  make several requests.
 - **What it keeps.** The best icon between 16 and 256 pixels, as PNG, ICO, GIF
   or JPEG, in the state's `icons/`. SVG, which can carry script, and anything
   over 256 KB are never kept.
@@ -647,11 +653,12 @@ changes when the icon does.
   failure, is kept as `<host>.none` and tried again after a day.
 - **Who gets it.** `GET /v1/icons/<host>` answers only for a host of a
   configured server, else 404 `coatcheck: no site icon`. It answers only the
-  daemon's own UI: a request whose `Sec-Fetch-Site` is present and not
-  `same-origin` or `none` gets 403 `coatcheck: forbidden cross-origin
-  request`. Every answer carries `Cross-Origin-Resource-Policy: same-origin`.
-  So a page elsewhere can't tell configured hosts from others by whether an
-  image loads. The image goes out with `X-Content-Type-Options: nosniff` and
+  daemon's own UI. A request with a foreign `Origin` is refused first by the
+  guard, with 403 `coatcheck: forbidden origin`. Past the guard, the route
+  sets `Cross-Origin-Resource-Policy: same-origin` on every answer, and a
+  request whose `Sec-Fetch-Site` is present and not `same-origin` or `none`
+  gets 403 `coatcheck: forbidden cross-origin request`. So a page elsewhere
+  can't tell configured hosts from others by whether an image loads. The image goes out with `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: default-src 'none'; sandbox`.
 - **Tests.** Only `serve` turns icons on (`ShowIcons`). The Go tests never
   call it, and the icon tests give the cache a fake fetch, so no test reaches
