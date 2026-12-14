@@ -56,3 +56,18 @@ func TestLogoutTargets(t *testing.T) {
 	}
 	mustTool(t, h, "sign_out", `{"server":"work"}`)
 }
+
+// A row shows the first state that holds, as the UI ranks them.
+func TestServerState(t *testing.T) {
+	for want, view := range map[string]ServerStatus{
+		"available":   {Available: true, Unavailable: "folder changed", Checking: true},
+		"unavailable": {Unavailable: "server returned 500", SignedIn: true},
+		"signedIn":    {SignedIn: true, Checking: true},
+		"checking":    {Checking: true},
+		"signedOut":   {},
+	} {
+		if got := view.state(); got != want {
+			t.Errorf("%+v: %s, want %s", view, got, want)
+		}
+	}
+}
