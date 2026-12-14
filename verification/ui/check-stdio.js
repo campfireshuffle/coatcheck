@@ -1,5 +1,5 @@
 // stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state,
-// and team's tooltip stacks its skipped skills;
+// and team's reason stacks its skipped skills;
 // Add server takes a command, variables and a folder; an empty command and the daemon's reasons show under their fields;
 // Edit memory starts from what it has; Duplicate names it alone. It ends with Add server open
 // on stdio with one variable, for the accessibility rules and the screenshots.
@@ -69,15 +69,16 @@
       status: status && `${status.dataset.status} | ${status.getAttribute('aria-label')} | ${status.getAttribute('aria-description') ?? ''}`}]
   }))
 
-  // The skipped skills' reasons under the pointer: one line each, stacked.
+  // The skipped skills' reasons under the pointer: one line each, stacked. The pointer comes from outside the page
+  // and goes back to the body: React's enter and leave events come from pointerover and pointerout.
   const team = document.querySelector('[aria-label="Actions for team"]')?.closest('tr')?.querySelector('[data-status]')
-  team?.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse'}))
-  const tip = await until(() => document.querySelector('[data-slot="tooltip-content"]'))
+  team?.dispatchEvent(new PointerEvent('pointerover', {bubbles: true, pointerType: 'mouse'}))
+  const tip = await until(() => document.querySelector('[data-reason]'))
   const lines = [...(tip?.querySelectorAll('p') ?? [])].map(p => ({text: p.textContent, left: Math.round(p.getBoundingClientRect().left), top: Math.round(p.getBoundingClientRect().top)}))
   const skipped = {lines: lines.map(l => l.text),
     stacked: lines.length > 1 && lines.every((l, i) => l.left === lines[0].left && (i === 0 || l.top > lines[i - 1].top))}
-  team?.dispatchEvent(new PointerEvent('pointerleave', {pointerType: 'mouse'}))
-  await until(() => !document.querySelector('[data-slot="tooltip-content"]'))
+  team?.dispatchEvent(new PointerEvent('pointerout', {bubbles: true, pointerType: 'mouse', relatedTarget: document.body}))
+  skipped.left = Boolean(await until(() => !document.querySelector('[data-reason]')))
 
   // 2. Add a command: each field says what is wrong with it, then one set_server.
   await openAdd()

@@ -339,7 +339,7 @@ check(stdio["rows"] == {'memory': {'type': 'stdio', 'icon': 'glyph', 'source': '
                         'slow': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '},
                         'solo': {'type': 'HTTP', 'icon': '🐙', 'source': 'solo.example.com', 'status': 'signedIn | Signed in | '}},
       f"stdio-rows: {stdio['rows']}")
-check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'], 'stacked': True},
+check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'], 'stacked': True, 'left': True},
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
