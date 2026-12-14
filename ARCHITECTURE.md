@@ -274,7 +274,8 @@ only a sign-in leaves it.
 Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
 issuer discovery, dynamic client registration and PKCE. Registration names
 CoatCheck (`client_uri`, `logo_uri`, `software_id` and `software_version`).
-The browser redirect comes back to `/v1/oauth/callback`. That page waits, up
+The browser redirect comes back to `/oauth/callback`. It sits outside `/v1`
+because OAuth defines its contract, so it never needs a version. That page waits, up
 to 45 seconds, for the code exchange and the saved session, then says
 "Signed in" or why not.
 
@@ -438,9 +439,9 @@ flowchart LR
 
 ## The admin MCP
 
-Under `/v1` there are three routes: `/v1/mcp/<server>`, `/v1/oauth/callback`
-and `/v1/admin/mcp`. Anything else under `/v1` is not found. Every request
-passes one guard:
+Under `/v1` there are two routes: `/v1/mcp/<server>` and `/v1/admin/mcp`.
+Anything else under `/v1` is not found. The sign-in callback is
+`/oauth/callback`. Every request passes one guard:
 
 ```mermaid
 flowchart LR

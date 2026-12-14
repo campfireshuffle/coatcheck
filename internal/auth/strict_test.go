@@ -62,7 +62,7 @@ func (s *strictServer) serve(w http.ResponseWriter, r *http.Request) {
 			"response_types_supported": []string{"code"}, "code_challenge_methods_supported": s.pkce,
 			"authorization_response_iss_parameter_supported": s.issParam})
 	case "/register":
-		reply(201, map[string]any{"client_id": "client", "redirect_uris": []string{"http://127.0.0.1/v1/oauth/callback"}})
+		reply(201, map[string]any{"client_id": "client", "redirect_uris": []string{"http://127.0.0.1/oauth/callback"}})
 	case "/authorize":
 		s.resource = append(s.resource, "authorize "+r.URL.Query().Get("resource"))
 		w.WriteHeader(204)
@@ -104,7 +104,7 @@ func (s *strictServer) sent() []string {
 func signInStrict(t *testing.T, s *strictServer) (*Manager, error) {
 	t.Helper()
 	keyring.MockInit()
-	m, _ := newManager(t, "http://127.0.0.1/v1/oauth/callback", s.URL+"/mcp")
+	m, _ := newManager(t, "http://127.0.0.1/oauth/callback", s.URL+"/mcp")
 	return m, signInAgain(m, s)
 }
 
@@ -115,7 +115,7 @@ func signInAgain(m *Manager, s *strictServer) error {
 			resp.Body.Close()
 		}
 		q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}, "iss": {s.callbackIssuer}}
-		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1/v1/oauth/callback?"+q.Encode(), nil))
+		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1/oauth/callback?"+q.Encode(), nil))
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

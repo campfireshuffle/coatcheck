@@ -60,7 +60,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		upstreams:  map[string]error{},
 		checking:   map[string]chan struct{}{},
 		failed:     map[string]failedSignIn{},
-		auth:       auth.NewManager(cfg.Base()+"/v1/oauth/callback", vault.NewStore(config.Sessions(configPath))),
+		auth:       auth.NewManager(cfg.Base()+"/oauth/callback", vault.NewStore(config.Sessions(configPath))),
 		signIns:    map[string]*context.CancelFunc{},
 		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
 	}
@@ -106,7 +106,7 @@ func (s *Server) config() *config.Config {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/oauth/callback", s.auth.Callback)
+	mux.HandleFunc("GET /oauth/callback", s.auth.Callback)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
 	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
 	mux.Handle("/v1/", http.NotFoundHandler())
