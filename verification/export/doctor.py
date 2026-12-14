@@ -43,6 +43,8 @@ mutants = [
     ("invalid-overwritten", cli, '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),
     ("filter-ignored", cli, 'd.call("export", c.ExportInput, &out)', 'd.call("export", server.ExportInput{}, &out)', "TestExportPrints"),
     ("unsorted", daemon, "\tslices.SortFunc(out.Order, order.CompareString)\n", "\t_ = order\n", "TestExportSorts"),
+    ("order-gaps-fail-open", cli, "len(listed) != len(out.Order) || len(listed) != len(out.MCPServers)", "len(listed) != len(out.Order)", "TestExportNeedsTheOrder"),
+    ("order-repeats-fail-open", cli, "len(listed) != len(out.Order) || len(listed) != len(out.MCPServers)", "len(listed) != len(out.MCPServers)", "TestExportNeedsTheOrder"),
     ("no-trailing-newline", cli, "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
 ]
 
