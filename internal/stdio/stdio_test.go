@@ -414,27 +414,43 @@ func TestStopsKillTheGroup(t *testing.T) {
 	}
 }
 
-// A call in flight when CoatCheck stops its session gets an error.
+// A call in flight when CoatCheck stops its session gets an error, which
+// says when the whole host is stopping; a new session then gets it too.
 func TestStopFailsCalls(t *testing.T) {
-	spec, fifo := fifoSpec(t)
-	c := newHarness(t, spec)
-	session := c.initialize()
-	answered := make(chan map[string]any)
-	go func() { answered <- c.call(session, tool(2, "hang", "{}")) }()
-	f, err := os.Open(fifo) // the call has reached the child
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	c.host.Configure(nil)
-	select {
-	case got := <-answered:
-		failure, _ := got["error"].(map[string]any)
-		if msg, _ := failure["message"].(string); msg != "child stopped" {
-			t.Fatalf("hang answered %v", got)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the call hangs after its session stopped")
+	for name, tc := range map[string]struct {
+		stop func(*Host)
+		want string
+	}{
+		"server removed": {func(h *Host) { h.Configure(nil) }, "coatcheck: child: stopped"},
+		"host stopping":  {(*Host).Stop, "coatcheck: shutting down; try again once it restarts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec, fifo := fifoSpec(t)
+			c := newHarness(t, spec)
+			session := c.initialize()
+			answered := make(chan map[string]any)
+			go func() { answered <- c.call(session, tool(2, "hang", "{}")) }()
+			f, err := os.Open(fifo) // the call has reached the child
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+			tc.stop(c.host)
+			select {
+			case got := <-answered:
+				failure, _ := got["error"].(map[string]any)
+				if msg, _ := failure["message"].(string); msg != tc.want {
+					t.Fatalf("hang answered %v", got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the call hangs after its session stopped")
+			}
+			if name == "host stopping" {
+				if r := c.send("POST", "", initializeBody); r.status != 503 || r.body != tc.want+"\n" {
+					t.Fatalf("new session: %d %s", r.status, r.body)
+				}
+			}
+		})
 	}
 }
 
@@ -493,7 +509,7 @@ func TestCrashEndsTheSession(t *testing.T) {
 	session := c.initialize()
 	before := structured(t, c.call(session, tool(2, "count", "{}")))["pid"]
 	failure, _ := c.call(session, tool(3, "crash", "{}"))["error"].(map[string]any)
-	if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+	if msg, _ := failure["message"].(string); !strings.Contains(msg, "coatcheck: child: exited: exit status 3: dying") {
 		t.Fatalf("crash answered %v", failure)
 	}
 	if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
@@ -534,7 +550,7 @@ func TestExitWithHeldOutput(t *testing.T) {
 			select {
 			case got := <-answered:
 				failure, _ := got["error"].(map[string]any)
-				if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+				if msg, _ := failure["message"].(string); !strings.Contains(msg, "coatcheck: child: exited: exit status 3: dying") {
 					t.Fatalf("crash answered %v", got)
 				}
 			case <-time.After(10 * time.Second):
@@ -865,7 +881,7 @@ func TestCrashLoopBacksOff(t *testing.T) {
 		}
 	}
 	r := c.send("POST", "", initializeBody)
-	if r.status != 503 || !strings.Contains(r.body, "child keeps exiting: exit status 1: boom") {
+	if r.status != 503 || r.body != "coatcheck: child: keeps exiting: exit status 1: boom\n" {
 		t.Fatalf("after %d failures: %d %s", maxFailures, r.status, r.body)
 	}
 	if got := c.host.State(serverID); got.Trouble != "keeps exiting: exit status 1: boom" || len(got.Stderr) != stderrLines || got.Stderr[stderrLines-1] != "boom" {
@@ -886,11 +902,13 @@ func TestCrashLoopBacksOff(t *testing.T) {
 // A command that can't start says so, not that it keeps exiting.
 func TestCantStart(t *testing.T) {
 	c := newHarness(t, Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/nonexistent/zz"})
-	for range maxFailures {
-		c.send("POST", "", initializeBody)
-	}
 	want := "can't start: cwd /nonexistent/zz: no such file or directory"
-	if r := c.send("POST", "", initializeBody); r.status != 503 || !strings.Contains(r.body, "x "+want) {
+	for range maxFailures {
+		if r := c.send("POST", "", initializeBody); r.status != 503 || r.body != "coatcheck: x: "+want+"\n" {
+			t.Fatalf("failed start: %d %s", r.status, r.body)
+		}
+	}
+	if r := c.send("POST", "", initializeBody); r.status != 503 || r.body != "coatcheck: x: "+want+"\n" {
 		t.Fatalf("after %d failures: %d %s", maxFailures, r.status, r.body)
 	}
 	if got := c.host.State(serverID).Trouble; got != want {

@@ -180,10 +180,15 @@ func (h *Host) Checked(id string) <-chan struct{} {
 	return nil
 }
 
-// Close ends every session and check and waits for their children to
-// stop, until ctx ends.
-func (h *Host) Close(ctx context.Context) error {
+// ErrStopping answers the calls in flight, and any new one, once the host
+// stops.
+var ErrStopping = errors.New("shutting down; try again once it restarts")
+
+// Stop ends every session and check without waiting. Each call in flight
+// gets ErrStopping once its child stops.
+func (h *Host) Stop() {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.closed = true
 	for _, p := range h.programs {
 		p.stopCheck()
@@ -191,7 +196,11 @@ func (h *Host) Close(ctx context.Context) error {
 			h.stopping.Go(func() { h.end(s, nil) })
 		}
 	}
-	h.mu.Unlock()
+}
+
+// Close stops the host and waits for its children to stop, until ctx ends.
+func (h *Host) Close(ctx context.Context) error {
+	h.Stop()
 	done := make(chan struct{})
 	go func() {
 		h.stopping.Wait()
@@ -216,7 +225,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 		h.mu.Unlock()
 		switch {
 		case s == nil:
-			http.Error(w, "session not found", http.StatusNotFound)
+			http.Error(w, "coatcheck: session not found; start a new one with initialize", http.StatusNotFound)
 		case r.Method == http.MethodDelete:
 			h.end(s, nil)
 			w.WriteHeader(http.StatusNoContent)
@@ -226,17 +235,17 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 			s.http.ServeHTTP(w, r)
 		default:
 			w.Header().Set("Allow", "GET, POST, DELETE")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			http.Error(w, "coatcheck: method not allowed", http.StatusMethodNotAllowed)
 		}
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+		http.Error(w, "coatcheck: request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if msg, err := jsonrpc.DecodeMessage(body); r.Method != http.MethodPost || err != nil || !initialize(msg) {
-		http.Error(w, "send initialize first: this server needs a session", http.StatusBadRequest)
+		http.Error(w, "coatcheck: this server needs a session; send initialize first", http.StatusBadRequest)
 		return
 	}
 	s, err := h.start(id)
@@ -244,10 +253,10 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 	switch {
 	case errors.As(err, &busy):
 		w.Header().Set("Retry-After", fmt.Sprint(int(busy.wait.Seconds())+1))
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		http.Error(w, "coatcheck: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	case err != nil:
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		http.Error(w, "coatcheck: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -290,7 +299,7 @@ type backingOff struct {
 	wait          time.Duration
 }
 
-func (e backingOff) Error() string { return e.name + " " + e.trouble }
+func (e backingOff) Error() string { return e.name + ": " + e.trouble }
 
 // session is one harness session and the child that serves it.
 type session struct {
@@ -313,7 +322,11 @@ type session struct {
 func (h *Host) start(id string) (*session, error) {
 	h.mu.Lock()
 	p := h.programs[id]
-	if p == nil || h.closed {
+	switch {
+	case h.closed:
+		h.mu.Unlock()
+		return nil, ErrStopping
+	case p == nil:
 		h.mu.Unlock()
 		return nil, errors.New("no such server")
 	}
@@ -329,7 +342,7 @@ func (h *Host) start(id string) (*session, error) {
 	s.child, err = h.spawn(p, spec)
 	if err != nil {
 		h.failed(p, err.Error())
-		return nil, err
+		return nil, fmt.Errorf("%s: can't start: %w", spec.Name, err)
 	}
 	s.http = &mcp.StreamableServerTransport{SessionID: s.id}
 	s.up, _ = s.http.Connect(context.Background()) // fails only when connected twice
@@ -710,17 +723,20 @@ func (h *Host) end(s *session, lost error) {
 		if s.program.sessions[s.id] == s {
 			delete(s.program.sessions, s.id)
 		}
-		name := s.program.spec.Name
+		name, closed := s.program.spec.Name, h.closed
 		h.mu.Unlock()
 		s.idle.Stop()
 		s.settled.Stop()
 		byItself := s.child.stop()
 		last := s.child.lastLine()
-		why := name + " stopped"
-		if lost != nil {
+		why := "coatcheck: " + name + ": stopped"
+		switch {
+		case lost != nil:
 			cause := reason(s.child.cmd, byItself, lost, last)
 			h.exited(s, cause)
-			why = name + " exited: " + cause
+			why = "coatcheck: " + name + ": exited: " + cause
+		case closed:
+			why = "coatcheck: " + ErrStopping.Error()
 		}
 		s.mu.Lock()
 		for id := range s.calls {

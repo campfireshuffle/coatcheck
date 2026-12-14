@@ -159,7 +159,7 @@ mutants=[
 ('unsaved-token-refused','internal/auth/source.go','\t\ta.unsaved = true\n\t\treturn tok, nil','\t\ta.unsaved = true\n\t\treturn nil, err','./internal/proxy','TestUnsavedTokenIsUsed'),
 ('close-no-wait','internal/auth/manager.go','\t\t\ts.mu.Lock() // held for a whole refresh and its save\n\t\t\ts.mu.Unlock()\n','\t\t\t_ = s\n','./internal/proxy','TestCloseSavesARefreshInFlight'),
 ('close-refreshes-after','internal/auth/source.go','\tif s.manager.closing.Load() {','\tif false {','./internal/proxy','TestNoRefreshAfterClose'),
-('serve-exits-at-once','cmd/coatcheck/main.go','\treturn srv.Close(saving)','\t_ = saving\n\treturn nil','./cmd/coatcheck','TestStopDuringRefreshKeepsTheSignIn'),
+('serve-exits-at-once','cmd/coatcheck/main.go','\treturn srv.Close(closing)','\t_ = closing\n\treturn nil','./cmd/coatcheck','TestStopDuringRefreshKeepsTheSignIn'),
 ('sign-out-by-kind','internal/auth/manager.go','\tif a == nil {\n\t\tif err := m.store.Delete(id); err != nil {','\tif a == nil {\n\t\treturn nil\n\t\tif err := m.store.Delete(id); err != nil {','./internal/server','TestHandEditedFolderLosesTheSignIn'),
 ('removal-by-proxied','internal/server/server.go','\t\turls[srv.ID] = srv.URL\n','\t\tif srv.URL != "" {\n\t\t\turls[srv.ID] = srv.URL\n\t\t}\n','./internal/server','TestHandEditedFolderLosesTheSignIn'),
 ('guard-case-insensitive','internal/server/admin.go','json.DontMatchCaseInsensitiveStructFields','0','./internal/server','TestRequestGuards'),
@@ -197,7 +197,7 @@ mutants=[
 ('settings-applied-now','internal/server/server.go','\terr = cfg.Save(s.configPath)\n\tcfg.Listen = current.Listen\n','\terr = cfg.Save(s.configPath)\n','./internal/server','TestSetSettings'),
 ('status-admin-unspecified','internal/server/server.go','Admin: cfg.Base() + "/v1/admin/mcp"','Admin: "http://" + cfg.Listen + "/v1/admin/mcp"','./internal/server','TestStatusAdminURL'),
 ('status-restart-not-address','internal/server/watch.go','\t\trestart = listen\n','\t\trestart = "listen " + listen\n','./internal/server','TestSetSettings'),
-('settings-read-writes','cmd/coatcheck/main.go','\tif c.Listen != "" {\n\t\tif err := d.call("set_settings"','\tif true {\n\t\tif err := d.call("set_settings"','./cmd/coatcheck','TestSettings'),
+('settings-read-writes','cmd/coatcheck/main.go','\tif given {\n\t\tif err := d.call("set_settings"','\tif true {\n\t\tif err := d.call("set_settings"','./cmd/coatcheck','TestSettings'),
 ('settings-shows-saved','cmd/coatcheck/main.go','fmt.Printf("listen %s\\n", st.Listen)','fmt.Printf("listen %s\\n", cmp.Or(st.Restart, st.Listen))','./cmd/coatcheck','TestSettings'),
 ('refresh-log-by-id','internal/proxy/proxy.go','"refresh failed", "server", t.name','"refresh failed", "server", t.server','./internal/proxy','TestRefreshFailureIsLoggedByName'),
 ]

@@ -11,6 +11,7 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/segmentio/encoding/json"
 )
@@ -40,12 +41,26 @@ func (s *Server) adminMCP() http.Handler {
 	checks := map[string]func(json.RawMessage) error{}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if call, ok := req.(*mcp.CallToolRequest); ok && checks[call.Params.Name] != nil {
+			call, ok := req.(*mcp.CallToolRequest)
+			if !ok {
+				return next(ctx, method, req)
+			}
+			if checks[call.Params.Name] != nil {
 				if err := checks[call.Params.Name](call.Params.Arguments); err != nil {
 					return refusal(err), nil
 				}
 			}
-			return next(ctx, method, req)
+			// A call still running when the daemon stops, such as a sign-in
+			// waiting for the browser, ends with why. The request's own
+			// context stays, so the answer still goes out.
+			ctx, done := s.untilStop(ctx)
+			defer done()
+			res, err := next(ctx, method, req)
+			failed, _ := res.(*mcp.CallToolResult)
+			if cause := context.Cause(ctx); (err != nil || failed != nil && failed.IsError) && errors.Is(cause, stdio.ErrStopping) {
+				return refusal(cause), nil
+			}
+			return res, err
 		}
 	})
 	yes, no := true, false
@@ -90,7 +105,7 @@ func (s *Server) adminMCP() http.Handler {
 		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 			if err != nil || callsTool(body) {
-				http.Error(w, "missing "+BrowserHeader+" header", http.StatusForbidden)
+				http.Error(w, "coatcheck: missing "+BrowserHeader+" header", http.StatusForbidden)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))

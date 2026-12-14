@@ -53,6 +53,10 @@ type Server struct {
 	auth  *auth.Manager
 	stdio *stdio.Host
 	icons *icons.Cache // nil until ShowIcons
+
+	// Ended by Stop, with stdio.ErrStopping as its cause.
+	stopping context.Context
+	stop     context.CancelCauseFunc
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
@@ -67,6 +71,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		signIns:    map[string]*context.CancelFunc{},
 		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
 	}
+	s.stopping, s.stop = context.WithCancelCause(context.Background())
 	s.configureAuth(cfg)
 	return s
 }
@@ -91,6 +96,25 @@ func (s *Server) configureAuth(cfg *config.Config) {
 		}
 	}
 	s.auth.Configure(targets)
+}
+
+// Stop answers every call in flight, and any new one, with
+// stdio.ErrStopping, without waiting: proxied and admin calls at once,
+// stdio calls once their child stops. Run it before closing the
+// connections, so each call gets its answer.
+func (s *Server) Stop() {
+	s.stop(stdio.ErrStopping)
+	s.stdio.Stop()
+}
+
+// untilStop is ctx, also ended by Stop.
+func (s *Server) untilStop(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	unhook := context.AfterFunc(s.stopping, func() { cancel(context.Cause(s.stopping)) })
+	return ctx, func() {
+		unhook()
+		cancel(context.Canceled)
+	}
 }
 
 // Close stops the stdio servers and lets the sign-in refreshes in flight
@@ -128,11 +152,13 @@ func (s *Server) mcp(upstream http.Handler) http.Handler {
 			return
 		}
 		if srv == nil || srv.Dir == "" {
-			upstream.ServeHTTP(w, r)
+			ctx, done := s.untilStop(r.Context())
+			defer done()
+			upstream.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		if srv.Skills == nil {
-			http.Error(w, srv.SkillsError, http.StatusServiceUnavailable)
+			http.Error(w, "coatcheck: "+srv.Name+": "+srv.SkillsError, http.StatusServiceUnavailable)
 			return
 		}
 		srv.Skills.ServeHTTP(w, r)
@@ -149,11 +175,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	loopback := config.Loopback(listen)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if loopback && !localHost(r.Host) {
-			http.Error(w, "forbidden host", http.StatusForbidden)
+			http.Error(w, "coatcheck: forbidden host", http.StatusForbidden)
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" && !origins[strings.TrimPrefix(o, "http://")] {
-			http.Error(w, "forbidden origin", http.StatusForbidden)
+			http.Error(w, "coatcheck: forbidden origin", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -483,7 +509,7 @@ func spa(ui fs.FS) http.Handler {
 		}
 		index, err := fs.ReadFile(ui, "index.html")
 		if err != nil {
-			http.Error(w, "web UI not built; run: make web", http.StatusNotFound)
+			http.Error(w, "coatcheck: web UI not built; next: make web", http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

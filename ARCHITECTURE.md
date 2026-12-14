@@ -122,10 +122,14 @@ and where it writes the address it listens on.
 on the same state refuses and names the running daemon's address. Once it
 listens, it writes that address into the file, with `127.0.0.1` for an
 unspecified host (`0.0.0.0`, `[::]`), and empties it when it stops.
-On SIGINT or SIGTERM it stops accepting requests, then waits up to 15
-seconds for stdio servers to stop and for refreshes in flight to save their
-tokens, since the authorization server may already have retired the old
-refresh token, and then exits.
+On SIGINT or SIGTERM it stops accepting requests and answers each call in
+flight, then closes the connections: a proxied call gets 503 and an admin
+call a tool error, both "shutting down; try again once it restarts", and a
+stdio call a JSON-RPC error once its child stops. It waits up to 5 seconds
+for those answers. Within 15 seconds in all it waits for stdio servers to
+stop and for refreshes in flight to save their tokens, since the
+authorization server may already have retired the old refresh token, and
+then exits.
 The lock, not the file, says a daemon is running: the CLI uses the address
 only while the file is locked, so an address left by a daemon that stopped
 never leads to whatever listens there now. The listener never moves: a
@@ -227,8 +231,11 @@ For a URL server the proxy:
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
 
-A missing or ended sign-in returns 503 with `coatcheck sign-in --server <server>`,
-not 401, which would make the harness start its own OAuth flow.
+A missing or ended sign-in returns 503, such as "coatcheck: linear: not signed
+in; next: coatcheck sign-in --server linear", not 401, which would make the
+harness start its own OAuth flow. Every error CoatCheck answers itself, on an
+endpoint or in the CLI, reads `coatcheck: [<server>: ]<problem>`, lowercase,
+with `; next: <command>` where there is one.
 Only these end a sign-in until the next one:
 
 | What happened | `signInError` |
@@ -423,7 +430,7 @@ flowchart LR
   after it started resets the count at that moment, answered or not, and
   `status` stops showing "keeps exiting". After
   3 in a row (a child that can't start counts too, and reads "can't start"),
-  new sessions get 503 "<name> keeps exiting: <reason>" for 1
+  new sessions get 503 "coatcheck: <name>: keeps exiting: <reason>" for 1
   second, doubling to 5 minutes, and `status` shows the reason.
 - **Check.** Starting the daemon, adding a server or changing what it runs
   starts it once and

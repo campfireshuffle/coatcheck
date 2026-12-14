@@ -215,6 +215,19 @@ func TestDaemonNotRunning(t *testing.T) {
 	}
 }
 
+// Every error prints with one coatcheck: prefix, and the next step where there is one.
+func TestErrorLine(t *testing.T) {
+	for err, want := range map[error]string{
+		errDaemonNotRunning: "coatcheck: not running; next: coatcheck serve (or brew services start coatcheck)",
+		errors.New("coatcheck: shutting down; try again once it restarts"): "coatcheck: shutting down; try again once it restarts",
+		errors.New("no server \"x\""):                                      "coatcheck: no server \"x\"",
+	} {
+		if got := errorLine(err); got != want {
+			t.Errorf("%v = %q, want %q", err, got, want)
+		}
+	}
+}
+
 func TestSignIn(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -531,7 +544,7 @@ func TestCallTimesOut(t *testing.T) {
 	previous := timeout[""]
 	timeout[""] = 200 * time.Millisecond
 	t.Cleanup(func() { timeout[""] = previous })
-	want := "CoatCheck at http://" + hung.Addr().String() + " didn't answer within 200ms"
+	want := "the daemon at http://" + hung.Addr().String() + " didn't answer within 200ms"
 	done := make(chan error, 1)
 	go func() {
 		done <- run([]string{"status"})
@@ -701,7 +714,7 @@ func TestDaemonOfAnotherState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	t.Setenv("COATCHECK_CONFIG", path)
 	running(t, path, other.Listen)
-	want := "CoatCheck at http://" + other.Listen + " uses the state in " + config.StateDir(otherPath) + ", not " + config.StateDir(path)
+	want := "the daemon at http://" + other.Listen + " uses the state in " + config.StateDir(otherPath) + ", not " + config.StateDir(path)
 	if _, err := runCLI(t, "profile", "add", "--name", "work"); err == nil || err.Error() != want {
 		t.Errorf("profile add = %v, want %q", err, want)
 	}

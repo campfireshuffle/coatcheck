@@ -34,7 +34,7 @@ import (
 
 var version = "dev"
 
-var errDaemonNotRunning = errors.New("CoatCheck isn't running — start it with: coatcheck serve  (or: brew services start coatcheck)")
+var errDaemonNotRunning = errors.New("not running; next: coatcheck serve (or brew services start coatcheck)")
 
 const description = "Sign in to MCP servers once, use them from every harness."
 
@@ -70,13 +70,15 @@ type profileCmd struct {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		if errors.Is(err, errDaemonNotRunning) {
-			fmt.Fprintln(os.Stderr, err)
-		} else {
-			fmt.Fprintln(os.Stderr, "coatcheck:", err)
-		}
+		fmt.Fprintln(os.Stderr, errorLine(err))
 		os.Exit(1)
 	}
+}
+
+// errorLine is how the CLI prints err: with one coatcheck: prefix, even on a
+// message that came with its own.
+func errorLine(err error) string {
+	return "coatcheck: " + strings.TrimPrefix(err.Error(), "coatcheck: ")
 }
 
 func run(args []string, options ...kong.Option) error {
@@ -173,25 +175,38 @@ func serve(ctx context.Context) error {
 	srv.CheckUpstreams()
 	slog.Info("coatcheck listening", "addr", "http://"+address, "version", version)
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		hs.Close()
-	}()
-	if err := hs.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+	served := make(chan error, 1)
+	go func() { served <- hs.Serve(l) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	// Answer the calls in flight before closing their connections.
+	closing, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	srv.Stop()
+	answering, stopAnswering := context.WithTimeout(closing, answerWait)
+	defer stopAnswering()
+	hs.Shutdown(answering)
+	hs.Close()
+	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	// Stop the stdio servers. A refresh in flight may have retired the old
 	// refresh token: save the new one.
-	saving, cancel := context.WithTimeout(context.Background(), closeWait)
-	defer cancel()
-	return srv.Close(saving)
+	return srv.Close(closing)
 }
 
-// closeWait bounds how long a stopping daemon waits for refreshes in flight
-// and for stdio servers to stop.
+// closeWait bounds how long a stopping daemon waits for the answers to the
+// calls in flight, refreshes in flight and stdio servers to stop.
 // launchd kills a service 20 seconds after asking it to stop, so the wait
 // ends well before that.
 var closeWait = 15 * time.Second
+
+// answerWait bounds the part of closeWait spent answering the calls in
+// flight; a stdio call's answer waits for its child to stop.
+var answerWait = 5 * time.Second
 
 // lock opens the daemon file and locks it for as long as this process runs,
 // so only one daemon uses a state. The running one's address is in the file.
@@ -256,7 +271,7 @@ func (d *admin) check() error {
 		return err
 	}
 	if !sameDir(st.State, config.StateDir(path)) {
-		return fmt.Errorf("CoatCheck at http://%s uses the state in %s, not %s", d.listen, st.State, config.StateDir(path))
+		return fmt.Errorf("the daemon at http://%s uses the state in %s, not %s", d.listen, st.State, config.StateDir(path))
 	}
 	return nil
 }
@@ -286,7 +301,7 @@ func (d *admin) send(name string, in, out any) error {
 		}
 	case <-ctx.Done():
 	}
-	return fmt.Errorf("CoatCheck at http://%s didn't answer within %s", d.listen, wait)
+	return fmt.Errorf("the daemon at http://%s didn't answer within %s", d.listen, wait)
 }
 
 func (d *admin) run(ctx context.Context, name string, in, out any) error {
