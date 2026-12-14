@@ -226,7 +226,7 @@ func TestSignIn(t *testing.T) {
 	}))
 	defer oauth.Close()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("oauth", "", oauth.URL); err != nil {
+	if _, err := cfg.ReplaceServer("oauth", &config.Server{URL: oauth.URL}, nil); err != nil {
 		t.Fatal(err)
 	}
 	daemon(t, cfg)
@@ -260,7 +260,10 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 	} {
 		t.Run(tc.url, func(t *testing.T) {
 			cfg := &config.Config{Listen: config.DefaultListen}
-			if err := cfg.SetServer("work", "x", "https://example.com/mcp"); err != nil {
+			if _, err := cfg.SetProfile("x", config.Profile{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, []string{"x"}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := cfg.SetProfile("y", config.Profile{}); err != nil {
@@ -291,7 +294,10 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 
 func TestSelfURL(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("linear", "work", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ReplaceServer("linear", &config.Server{URL: "https://example.com/mcp"}, []string{"work"}); err != nil {
 		t.Fatal(err)
 	}
 	daemon(t, cfg)
@@ -426,7 +432,10 @@ func TestConfigDoesNotLoad(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := &config.Config{Listen: config.DefaultListen}
-			if err := cfg.SetServer("linear", "work", "https://linear.example.com/mcp"); err != nil {
+			if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cfg.ReplaceServer("linear", &config.Server{URL: "https://linear.example.com/mcp"}, []string{"work"}); err != nil {
 				t.Fatal(err)
 			}
 			want := breakIt(daemon(t, cfg))
@@ -548,7 +557,10 @@ func TestCallTimesOut(t *testing.T) {
 // what happened to its sign-in.
 func TestMessagesNameTheServer(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("linear", "work", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ReplaceServer("linear", &config.Server{URL: "https://example.com/mcp"}, []string{"work"}); err != nil {
 		t.Fatal(err)
 	}
 	folder := t.TempDir()
@@ -656,7 +668,7 @@ func TestServerIconChecked(t *testing.T) {
 // changes nothing there.
 func TestStoppedDaemonFile(t *testing.T) {
 	other := &config.Config{Listen: config.DefaultListen}
-	if err := other.SetServer("linear", "", "https://example.com/mcp"); err != nil {
+	if _, err := other.ReplaceServer("linear", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	otherPath := daemon(t, other)
@@ -907,10 +919,10 @@ func TestExportHelp(t *testing.T) {
 // A change that was saved but left something undone says what, after the change.
 func TestWarningPrinted(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.SetServer("other", "", "https://example.com/other"); err != nil {
+	if _, err := cfg.ReplaceServer("other", &config.Server{URL: "https://example.com/other"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := daemon(t, cfg)
@@ -936,7 +948,7 @@ func TestEditToCommandSignsOut(t *testing.T) {
 	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
 	t.Cleanup(func() { stdio.ShellEnv = shellEnv })
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, srv := servedWith(t, cfg, func(path string) {

@@ -41,7 +41,7 @@ func TestUIRejectsFraming(t *testing.T) {
 func TestLogoutTargets(t *testing.T) {
 	keyring.MockInit()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "echo", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")

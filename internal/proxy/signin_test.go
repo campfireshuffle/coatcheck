@@ -135,7 +135,7 @@ func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 	t.Helper()
 	keyring.MockInit()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", p.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: p.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	srv := cfg.Server("work")
@@ -304,7 +304,7 @@ func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
 func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
 	t.Helper()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", p.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: p.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Server("work").ID = s.id

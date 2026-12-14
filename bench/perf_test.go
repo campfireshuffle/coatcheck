@@ -112,7 +112,10 @@ func newFixture(tb testing.TB) *fixture {
 	f.cfg = &config.Config{Listen: fmt.Sprintf("127.0.0.1:%d", port(tb)+2)}
 	profile := fmt.Sprintf("perf-check-%d", os.Getpid())
 	for i := 0; i < 30; i++ {
-		if err := f.cfg.SetServer(fmt.Sprintf("server-%02d", i), profile, f.direct); err != nil {
+		if _, err := f.cfg.SetProfile(profile, config.Profile{}); err != nil {
+			tb.Fatal(err)
+		}
+		if _, err := f.cfg.ReplaceServer(fmt.Sprintf("server-%02d", i), &config.Server{URL: f.direct}, []string{profile}); err != nil {
 			tb.Fatal(err)
 		}
 	}

@@ -14,12 +14,20 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
-// exportConfig saves alpha (no profile), linear (work) and notion (home).
+// exportConfig saves notion and alpha (home), linear (work and home) and solo (no profile).
 func exportConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	for _, s := range [][2]string{{"notion", "home"}, {"alpha", "home"}, {"linear", "work"}, {"linear", "home"}, {"solo", ""}} {
-		if err := cfg.SetServer(s[0], s[1], "https://"+s[0]+".example.com/mcp"); err != nil {
+	for _, profile := range []string{"home", "work"} {
+		if _, err := cfg.SetProfile(profile, config.Profile{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []struct {
+		name     string
+		profiles []string
+	}{{"notion", []string{"home"}}, {"alpha", []string{"home"}}, {"linear", []string{"work", "home"}}, {"solo", nil}} {
+		if _, err := cfg.ReplaceServer(s.name, &config.Server{URL: "https://" + s.name + ".example.com/mcp"}, s.profiles); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +103,7 @@ func TestExportSorts(t *testing.T) {
 	for i := range 40 {
 		name := fmt.Sprintf("s%02d", (i*7)%40)
 		names = append(names, name)
-		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -424,7 +432,7 @@ func TestExportMissingFolder(t *testing.T) {
 func TestExportOnLocalhost(t *testing.T) {
 	cfg := &config.Config{Listen: "localhost:7777"}
 	for _, name := range []string{"one", "two"} {
-		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -523,7 +531,7 @@ func TestExportKeepsAliases(t *testing.T) {
 func TestExportNaturalOrder(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	for _, name := range []string{"svc-10", "svc-2", "svc-1"} {
-		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

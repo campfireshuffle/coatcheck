@@ -95,7 +95,7 @@ func TestStopDuringRefreshKeepsTheSignIn(t *testing.T) {
 	}
 	free.Close()
 	cfg := &config.Config{Listen: free.Addr().String()}
-	if err := cfg.SetServer("work", "", up.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: up.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")

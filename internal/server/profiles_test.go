@@ -19,7 +19,10 @@ func TestMCPRoutes(t *testing.T) {
 	}))
 	defer up.Close()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("linear", "work", up.URL); err != nil {
+	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ReplaceServer("linear", &config.Server{URL: up.URL}, []string{"work"}); err != nil {
 		t.Fatal(err)
 	}
 	h := New("", cfg, fstest.MapFS{"index.html": {Data: []byte("UI")}}).Handler()

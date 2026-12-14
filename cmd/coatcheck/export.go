@@ -108,8 +108,10 @@ func exportFile(path, address string, servers []member, dry bool) error {
 		}
 		return nil
 	}
-	// Report changes only once they are on disk.
-	if err := replace(target, mode, document(raw)); err != nil {
+	// Report changes only once they are on disk, in one rename, so readers
+	// see the old file or the new one.
+	data := document(raw)
+	if err := explain(target, files.ReplaceWith(target, mode, func(f *os.File) error { return writeTemp(f, data) })); err != nil {
 		return err
 	}
 	for _, c := range changes {
@@ -307,13 +309,8 @@ var writeTemp = func(f *os.File, data []byte) error {
 	return err
 }
 
-// replace swaps target for data in one rename, so readers see the old file
-// or the new one. Its errors name target, never the temporary file.
-func replace(target string, mode fs.FileMode, data []byte) error {
-	return explain(target, files.ReplaceWith(target, mode, func(f *os.File) error { return writeTemp(f, data) }))
-}
-
-// explain words a failure to write target.
+// explain words a failure to write target. It names target, never the
+// temporary file.
 func explain(target string, err error) error {
 	switch {
 	case err == nil:

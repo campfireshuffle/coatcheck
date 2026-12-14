@@ -386,27 +386,6 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	return s, c.validate()
 }
 
-// SetServer points name at rawURL, creating the server if needed, and adds it
-// to profile, creating that too. An empty profile adds it to none.
-func (c *Config) SetServer(name, profile, rawURL string) error {
-	icon := ""
-	if old := c.Server(name); old != nil {
-		icon = old.Icon
-	}
-	s, err := c.ReplaceServer(name, &Server{URL: rawURL, Icon: icon}, nil)
-	if err != nil || profile == "" {
-		return err
-	}
-	p := c.Profile(profile)
-	if p == nil {
-		if p, err = c.SetProfile(profile, Profile{}); err != nil {
-			return err
-		}
-	}
-	c.Link(p, s, true)
-	return c.validate()
-}
-
 // RemoveServer deletes the server found by ref and takes it out of every profile.
 func (c *Config) RemoveServer(ref string) error {
 	s := c.Server(ref)

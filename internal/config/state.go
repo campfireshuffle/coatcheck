@@ -45,12 +45,8 @@ func DaemonFile(path string) string {
 func writeFile(path string, data []byte) error {
 	if err := replace(path, data); err != nil {
 		var failed *fs.PathError
-		var renamed *os.LinkError
-		switch {
-		case errors.As(err, &failed):
+		if errors.As(err, &failed) {
 			err = failed.Err
-		case errors.As(err, &renamed):
-			err = renamed.Err
 		}
 		return fmt.Errorf("save %s: %w", path, err)
 	}
