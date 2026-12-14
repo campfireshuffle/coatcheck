@@ -31,9 +31,19 @@ servers.append({'id': uid(0xc003), 'name': 'loose', 'url': 'https://loose.exampl
 profiles = [{'id': pid, 'name': name, 'icon': icon} for pid, name, icon in PROFILES]
 
 
+def state(server):
+    '''What the server's row shows, derived as the daemon does (ServerStatus.state in internal/server/server.go).'''
+    for key, value in (('available', 'available'), ('unavailable', 'unavailable'), ('signedIn', 'signedIn'), ('checking', 'checking')):
+        if server.get(key):
+            return value
+    return 'signedOut'
+
+
 def status():
     out_servers = [{'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profiles': s['profiles'],
                     'endpoint': f'http://127.0.0.1:{port}/v1/mcp/{s["name"]}-{s["id"][-12:]}', 'signedIn': s['signedIn']} for s in servers]
+    for out in out_servers:
+        out['state'] = state(out)
     out_profiles = [{**p, 'servers': [s['id'] for s in servers if p['id'] in s['profiles']]} for p in profiles]
     return {'listen': f'127.0.0.1:{port}', 'config': '', 'state': '', 'profiles': out_profiles, 'servers': out_servers}
 

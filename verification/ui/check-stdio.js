@@ -94,7 +94,7 @@
   const newRowFocus = document.activeElement?.getAttribute('aria-label') ?? null
   type(envRows()[0]?.[0], '1X')
   type(envRows()[0]?.[1], 'UTC')
-  window.__mcp.fail = {text: 'env: "1X" is not a variable name', field: 'env'}
+  window.__mcp.fail = {text: '"1X" is not a variable name', field: 'env'}
   await submit()
   const badName = errors()
   window.__mcp.fail = null
@@ -124,10 +124,10 @@
   await openAdd()
   type(dialog()?.querySelector('#name'), 'q')
   type(dialog()?.querySelector('#address'), 'x')
-  window.__mcp.fail = {text: 'env: "X-Y" is not a variable name', field: 'env'}
+  window.__mcp.fail = {text: '"X-Y" is not a variable name', field: 'env'}
   await submit()
   const refused = errors()
-  window.__mcp.fail = {text: "command: unquoted |: run it with sh -c '…'", field: 'command'}
+  window.__mcp.fail = {text: "unquoted |: run it with sh -c '…'", field: 'command'}
   await submit()
   const refusedCommand = errors()
   window.__mcp.fail = null

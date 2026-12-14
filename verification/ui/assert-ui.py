@@ -215,6 +215,10 @@ check(len(several["pills"]) == 9 and several["pills"] == several["order"] and se
       and several["table"] and several["cell"] and several["inside"] and several["focusable"] and several["label"] == 'Profiles of demo',
       f"profiles-scroll: {several}")
 check(grid["after"] == grid["before"] and len(set(grid["after"].values())) == 1, f"profiles-height: rows {grid['before']}, then {grid['after']}")
+# At 1280 px and wider the grid fits beside the sidebar; only narrower windows scroll it sideways.
+for width in (1280, 1500):
+    fits = json.loads(json.loads((scratch / f"fits-{width}.json").read_text()))
+    check(fits is not None and fits <= 0, f"grid-fits {width}: the table scrolls sideways {fits}")
 # On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top and opaque;
 # a line marks each edge with columns behind it.
 sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
@@ -322,11 +326,11 @@ check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatt
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': 'env: "1X" is not a variable name'}
+check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
       and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
       f"stdio-invalid: {stdio['noCommand']} (sent {stdio['noCommandSent']}), {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
-check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "command: unquoted |: run it with sh -c '…'"},
+check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
 check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env': {'TZ': 'UTC'}, 'cwd': '~/work', 'profiles': []},
       f"stdio-add: sent {stdio['added']}")
@@ -344,7 +348,7 @@ for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
           f"stdio-footer at {size}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
     # A rejected Add focuses the first wrong field and shows why, however far the fields scrolled.
     check(fit["twice"] == {'reason': 'V4 is set twice.', 'shows': True, 'red': [4, 11], 'focus': 4}
-          and fit["refused"] == {'reason': 'env: "X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
+          and fit["refused"] == {'reason': '"X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
           f"stdio-reject at {size}: repeated name {fit['twice']}, refusal {fit['refused']}")
     check(fit["removed"] == {'reason': None, 'red': []}, f"stdio-remove at {size}: after removing a row {fit['removed']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
