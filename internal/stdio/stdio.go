@@ -56,8 +56,8 @@ func Words(command string) ([]string, error) {
 	parser := shellwords.NewParser()
 	words, err := parser.Parse(command)
 	switch {
-	case err != nil:
-		return nil, err
+	case err != nil: // the parser's one error, for every syntax it can't split
+		return nil, errors.New(`command has an unclosed quote, an unquoted ( or ), or a trailing \`)
 	case parser.Position >= 0:
 		operator := strings.TrimLeft(command[parser.Position:], "0123456789")[:1]
 		return nil, fmt.Errorf("unquoted %s: run it with sh -c '…'", operator)
