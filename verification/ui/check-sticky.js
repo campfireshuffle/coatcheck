@@ -1,5 +1,6 @@
 // A phone: the page never scrolls sideways, the table does. At its start, middle and end, demo's checkbox, name
-// and ⋯ stay in view and on top, on an opaque background; a line marks each edge with columns behind it.
+// and ⋯ stay in view and on top, on an opaque background, inside their own cells (so the room's edge takes no tap
+// meant for them, nor they one meant for the room); a line marks each edge with columns behind it.
 // Unscrolled, its status shows too.
 (async () => {
   const frames = async (n = 2) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame) }
@@ -19,7 +20,9 @@
         if (!el) return [key, null]
         const {left, right, top, bottom} = el.getBoundingClientRect()
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
-        return [key, {inView: left >= view.left - .5 && right <= view.right + .5, onTop: el.contains(hit), opaque: clear(getComputedStyle(el.closest('td')).backgroundColor)}]
+        const cell = el.closest('td').getBoundingClientRect()
+        return [key, {inView: left >= view.left - .5 && right <= view.right + .5, onTop: el.contains(hit), opaque: clear(getComputedStyle(el.closest('td')).backgroundColor),
+          inCell: left >= cell.left - .5 && right <= cell.right + .5}]
       })),
     }
   }

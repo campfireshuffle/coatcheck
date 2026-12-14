@@ -29,7 +29,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
     profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits \
-    bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow status-room status-word; do
+    bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -447,6 +447,9 @@ elif case == 'focus-narrow':
 elif case == 'actions-narrow':
     # On a phone the actions cell keeps its old width, so the room between the sticky cells is narrower than a status.
     mutate('Grid.tsx', "actions: `w-12 text-right", "actions: `w-14 text-right")
+elif case == 'actions-inside':
+    # On a phone the actions cell keeps its padding, so a 44 px touch button sticks out of it into the room.
+    mutate('Grid.tsx', "text-right max-sm:px-0.5 sm:w-24", "text-right sm:w-24")
 elif case == 'status-room':
     # A status may be wider than the room between the sticky cells.
     mutate('shared.tsx', "max-w-[min(100%,var(--room,100%))]", "max-w-full")
@@ -675,6 +678,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != focus-narrow ]] || property='focus-cover 320'
     [[ $case_name != actions-narrow && $case_name != status-word ]] || property='status-word 320'
     [[ $case_name != status-room ]] || property='focus-cover 320'
+    [[ $case_name != actions-inside ]] || property='sticky-inside'
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '
