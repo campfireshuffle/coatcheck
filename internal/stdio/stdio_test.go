@@ -789,6 +789,20 @@ func TestStopsChecks(t *testing.T) {
 	}
 }
 
+// A check cut short by shutdown says so, not how Go cancelled it.
+func TestStopEndsCheckAsStopping(t *testing.T) {
+	spec, pid, _ := stubborn(t, "exec sleep 60")
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	done := h.Checked(serverID)
+	pid() // the check's child runs
+	h.Stop()
+	<-done
+	if got := h.State(serverID).Trouble; got != ErrStopping.Error() {
+		t.Fatalf("trouble %q, want %q", got, ErrStopping)
+	}
+}
+
 // A check ends its child as a session does: stdin first, so what the child
 // writes as it exits still has a reader.
 func TestCheckLetsTheChildFinish(t *testing.T) {
@@ -1151,7 +1165,7 @@ func endpoint(t *testing.T, spec Spec) (*Host, string, <-chan struct{}) {
 	t.Cleanup(func() { h.Close(context.Background()) })
 	checked := h.Checked(serverID)
 	h.mu.Lock()
-	h.programs[serverID].stopCheck()
+	h.programs[serverID].stopCheck(nil)
 	h.mu.Unlock()
 	<-checked
 	returned := make(chan struct{})

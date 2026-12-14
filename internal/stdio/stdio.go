@@ -107,8 +107,8 @@ type program struct {
 	trouble  string    // what went wrong with the last child, as status shows it
 	stderr   []string  // the last lines any child wrote
 
-	checking  chan struct{} // closed when the check ends
-	stopCheck context.CancelFunc
+	checking  chan struct{}           // closed when the check ends
+	stopCheck context.CancelCauseFunc // the cause is what the check reports
 	checkErr  error
 }
 
@@ -134,7 +134,7 @@ func (h *Host) Configure(specs map[string]Spec) {
 			continue
 		}
 		delete(h.programs, id)
-		p.stopCheck()
+		p.stopCheck(nil)
 		for _, s := range p.sessions {
 			h.stopping.Go(func() { h.end(s, nil) })
 		}
@@ -193,7 +193,7 @@ func (h *Host) Stop() {
 	defer h.mu.Unlock()
 	h.closed = true
 	for _, p := range h.programs {
-		p.stopCheck()
+		p.stopCheck(ErrStopping)
 		for _, s := range p.sessions {
 			h.stopping.Go(func() { h.end(s, nil) })
 		}
@@ -802,9 +802,10 @@ func (h *Host) answered(p *program) {
 // check starts p's command once and initializes it, as a harness would,
 // within 10 seconds, unless p.stopCheck ends it first. The caller holds h.mu.
 func (h *Host) check(p *program) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stopped, stop := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithTimeoutCause(stopped, 10*time.Second, errors.New("no answer to initialize within 10s"))
 	done := make(chan struct{})
-	p.checking, p.stopCheck = done, cancel
+	p.checking, p.stopCheck = done, stop
 	spec := p.spec
 	h.stopping.Go(func() {
 		defer cancel()
@@ -832,10 +833,8 @@ func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return errors.New("no answer to initialize within 10s")
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return context.Cause(ctx)
 	case byItself && c.cmd.ProcessState.Success(): // "exit status 0" reads like success
 		byItself, err = false, errors.New("exited before answering initialize")
 	}
