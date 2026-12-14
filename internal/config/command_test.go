@@ -34,7 +34,7 @@ func TestCommandServers(t *testing.T) {
 		"url = \"https://example.com/mcp\"\nenv = { A = \"1\" }": "env and cwd need a command",
 		"dir = \"~/skills\"\ncwd = \"/tmp\"":                     "env and cwd need a command",
 		"command = \"  \"":                                       "command is empty",
-		"command = \"sh -c 'echo\"":                              "invalid command line string",
+		"command = \"sh -c 'echo\"":                              `command has an unclosed quote, an unquoted ( or ), or a trailing \`,
 		"command = \"x\"\nenv = { \"1A\" = \"1\" }":              `"1A" is not a variable name with a value`,
 		"command = \"x\"\ncwd = \"relative\"":                    "cwd must be absolute or under ~/",
 		"command = \"npx pkg | tee log\"":                        "unquoted |: run it with sh -c '…'",

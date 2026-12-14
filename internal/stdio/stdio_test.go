@@ -1024,7 +1024,7 @@ func TestCheck(t *testing.T) {
 		"ready":    {childSpec("serve", nil), ""},
 		"missing":  {Spec{Name: "x", Command: "definitely-not-a-command --flag"}, "command not found: definitely-not-a-command"},
 		"exits":    {childSpec("exit", nil), "exit status 1: boom"},
-		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, "invalid command line string"},
+		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, `command has an unclosed quote, an unquoted ( or ), or a trailing \`},
 		"variable": {Spec{Name: "x", Command: "TOKEN=1 npx pkg"}, "set TOKEN in env, not in the command"},
 		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
 		"clean":    {Spec{Name: "x", Command: "sh -c 'echo hi >&2'"}, "exited before answering initialize: hi"},
@@ -1135,6 +1135,12 @@ func TestWords(t *testing.T) {
 		_, err := Words(command)
 		want := "unquoted " + operator + ": run it with sh -c '…'"
 		if err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %q", command, err, want)
+		}
+	}
+	for _, command := range []string{`sh -c 'echo`, `npx "pkg`, `npx pkg\`, "echo `date", "npx (pkg)", "npx $(pkg"} {
+		want := `command has an unclosed quote, an unquoted ( or ), or a trailing \`
+		if _, err := Words(command); err == nil || err.Error() != want {
 			t.Errorf("%q: %v, want %q", command, err, want)
 		}
 	}
