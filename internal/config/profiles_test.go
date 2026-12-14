@@ -106,7 +106,9 @@ func TestLinkValidation(t *testing.T) {
 		fixture("[[profiles]]\nid = '01900000-0000-4000-8000-00000000c000'\nname = 'x'\n"):    "UUIDv7",
 		fixture("[[profiles]]\nname = 'x'\n"):                                                 "profile x: id is missing",
 		fixture(linear + linear):                                                              "server names: linear is already used",
-		fixture(linear + strings.Replace(linear, "'linear'", "'other'", 1)):                   "unique 12-hex suffix",
+		fixture(linear + strings.Replace(linear, "'linear'", "'other'", 1)):                   ": other: id must end in a unique 12-hex suffix",
+		fixture("[[servers]]\nname = 'linear'\nurl = 'https://example.com/mcp'\n"):            ": linear: id is missing",
+		fixture(strings.Replace(linear, serverID, "01900000-0000-4000-8000-00000000b000", 1)): ": linear: id must be a lowercase UUIDv7",
 	} {
 		if _, _, err := load(t, body); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%q: Load = %v, want one line containing %q", body, err, want)

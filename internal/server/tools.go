@@ -56,12 +56,12 @@ func (in ServerSpec) Validate() error {
 	}
 	if in.Command != "" {
 		if _, err := stdio.Words(in.Command); err != nil {
-			return refuse("command", fmt.Errorf("command: %w", err))
+			return refuse("command", err)
 		}
 	}
 	for name := range in.Env {
 		if !stdio.ValidEnvName(name) {
-			return refuse("env", fmt.Errorf("env: %q is not a variable name", name))
+			return refuse("env", fmt.Errorf("%q is not a variable name", name))
 		}
 	}
 	if in.URL != "" {
@@ -107,7 +107,7 @@ func (in SetServerInput) Validate() error {
 	if in.Server == "" && in.URL == "" && in.Dir == "" && in.Command == "" {
 		return errors.New("a new server needs a name and a url, dir or command")
 	}
-	if err := config.IconError("server", cmp.Or(in.Name, in.Server), in.Icon); err != nil {
+	if err := config.IconError(cmp.Or(in.Name, in.Server), in.Icon); err != nil {
 		return refuse("icon", err)
 	}
 	return in.ServerSpec.Validate()
@@ -152,7 +152,7 @@ func (in SetProfileInput) Validate() error {
 	if in.Name != "" && !config.ValidName(in.Name) {
 		return refuse("name", errors.New("profile names: use lowercase letters, digits and dashes, not an ID"))
 	}
-	return refuse("icon", config.IconError("profile", cmp.Or(in.Name, in.Profile), in.Icon))
+	return refuse("icon", config.IconError("profile "+cmp.Or(in.Name, in.Profile), in.Icon))
 }
 
 type ProfileInput struct {

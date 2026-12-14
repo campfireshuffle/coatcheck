@@ -55,8 +55,8 @@ func TestDirServers(t *testing.T) {
 	}
 
 	for body, want := range map[string]string{
-		"dir = \"~/skills\"\nurl = \"https://example.com/mcp\"": "server team: set exactly one of url, dir or command",
-		"": "server team: set exactly one of url, dir or command",
+		"dir = \"~/skills\"\nurl = \"https://example.com/mcp\"": "team: set exactly one of url, dir or command",
+		"": "team: set exactly one of url, dir or command",
 	} {
 		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
 		_, err := Load(path)
@@ -97,7 +97,7 @@ func TestServerIconRule(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "[[servers]]\nid = '" + serverID + "'\nname = 'team'\nurl = 'https://example.com/mcp'\nicon = '" + strings.Repeat("x", 300) + "'\n"
 	os.WriteFile(path, []byte(fixture(body)), 0o600)
-	if _, err := Load(path); err == nil || err.Error() != path+": server team: icon must be at most 64 bytes of text without control characters" {
+	if _, err := Load(path); err == nil || err.Error() != path+": team: icon must be at most 64 bytes of text without control characters" {
 		t.Fatalf("Load = %v", err)
 	}
 }
