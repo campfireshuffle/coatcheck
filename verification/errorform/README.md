@@ -10,7 +10,7 @@ error), or tells them to run something that isn't a command. Every harness
 and script that reads these lines gets a second shape to handle.
 
 Run: `verification/errorform/run.sh` (about 2 s; exit 1 on a violation).
-`--mutants` runs each broken copy below (about 15 s; exit 1 if one passes).
+`--mutants` runs each broken copy below (about 18 s; exit 1 if one passes).
 `--untag` also fails on tagged violations. `--list` prints every message checked.
 
 The check is `TestErrorForm` in `cmd/coatcheck/errorform_test.go`, so
@@ -41,9 +41,14 @@ Each message the table produces is checked against all of these
    `fs.ErrPermission`, `io.EOF`, `io.ErrUnexpectedEOF`, context errors,
    encoding/json syntax errors, `toml: `, `open `, `dial tcp`, `Post "`,
    `Get "`, `parse "`.
-8. **`next:`** comes after `; ` and is followed by a command that starts with
-   `coatcheck` or `brew` and runs to the end of the line, with at most one
-   `(or <coatcheck|brew command>)`.
+8. **`next:`** comes after `; ` and is followed by a command a user can run,
+   with at most one `(or <command>)` after it. A `coatcheck …` command must
+   parse with the CLI's own Kong model (`cliParser`, built as `run` builds
+   it, parsed but never run): a known command path and its flags, nothing
+   after them. A `brew …` command must be `brew services start coatcheck` or
+   `brew services restart coatcheck`. So `next: coatcheck endpoints` (no
+   such command) and `next: coatcheck status to find the endpoint` (prose
+   after the command) both fail.
 
 ## Exceptions (from ARCHITECTURE.md, "Request path", the error-form paragraph)
 
@@ -68,7 +73,7 @@ Each message the table produces is checked against all of these
 | Not running, stopped daemon file, already running, another state, another version, no answer | `main.go:37,245,293,323,396` |
 | A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Read` (`config.go:173`) via the daemon |
 | A hand-edited config that breaks a rule (19 cases) | `validateServer`, `validateCommand`, `checkID`, `IconError`, profile rules (`config.go:440-545,655`) |
-| `status` with a config that doesn't load: the stderr line | `statusCmd.Run` (`main.go:486`) |
+| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:484-487`) |
 | Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder) | `cmd/coatcheck/export.go:32,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
 | `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
@@ -149,6 +154,8 @@ check to fail on the named rule.
 | bare-library-error | `stdio.Words` returns go-shellwords' error (R2-8: `invalid command line string`) | 7 |
 | capital-start | `errDaemonNotRunning` starts with `Not` | 6 |
 | next-prose | proxy's unknown-suffix line has prose after `next:` (G8 r1: `/v1/mcp/zzz`) | 8 |
+| next-trailing-prose | proxy's unknown-suffix line reads `next: coatcheck status to find the endpoint` (review r3) | 8 |
+| next-not-a-command | server's `/v1` 404 reads `next: coatcheck endpoints`, a command the CLI doesn't have (review r3) | 8 |
 | double-prefix | operations' `no server` carries `coatcheck: ` (caught only on the admin MCP sample) | 2 |
 
 ## Found
@@ -159,11 +166,13 @@ check to fail on the named rule.
   `read <path>: toml: …`. Exit 0, the table follows. `cmd/coatcheck/main.go:484-487`
   prints `st.ConfigError` as is. Whether a stderr line on a successful
   command is an "error CoatCheck answers itself" is for the gatekeeper.
-  The tag hides only those two lines; `--untag` fails on them.
+  The tag hides only those two lines; `--untag` fails on them. The samples
+  are what `coatcheck status` prints to stderr, so the one-line fix (print
+  `"coatcheck: "+problem` at `main.go:486`) makes `--untag` pass.
 
 The trigger's defects are each re-found by a mutant: Kong prefixes
 (command-prefix), `server <name>:` (server-wording; the 19 config cases also
-catch it in `config.go`), prose after `next:` (next-prose), the bare
+catch it in `config.go`), prose after `next:` (next-prose, next-trailing-prose), a `next:` naming no command (next-not-a-command), the bare
 shellwords error (bare-library-error). A `/v1` route falling through to Go's
 `404 page not found` fails rule 2 on the `/v1/nope`, `/v1/mcp/a/b` and
 `DELETE /v1/icons` samples.

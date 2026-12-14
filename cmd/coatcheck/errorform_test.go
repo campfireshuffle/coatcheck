@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -84,9 +85,67 @@ func tagOf(line string) string {
 
 // The rules. Each returns what is wrong with line, or "".
 var (
-	nextCommand = regexp.MustCompile(`^(coatcheck|brew)( [^ ();]+)*( \(or (coatcheck|brew)( [^ ();]+)*\))?$`)
-	serverWord  = regexp.MustCompile(`^server [a-z0-9][a-z0-9-]*$`)
+	serverWord = regexp.MustCompile(`^server [a-z0-9][a-z0-9-]*$`)
+	// brewCommands are the brew commands a next: may name.
+	brewCommands = []string{"brew services start coatcheck", "brew services restart coatcheck"}
 )
+
+// cliParser is the CLI's own Kong model, built as run builds it, that
+// prints nothing and never exits.
+func cliParser() (*kong.Kong, error) {
+	return kong.New(&cli{}, kong.Name("coatcheck"), kong.Vars{"version": version}, kong.NoDefaultHelp(),
+		kong.TypeMapper(reflect.TypeFor[map[string]string](), kong.MapperFunc(envMapper)),
+		kong.Writers(io.Discard, io.Discard), kong.Exit(func(int) {}))
+}
+
+// commandError says why command is not one a user can run: a brew command
+// from brewCommands, or coatcheck with a command path and flags the CLI
+// parses, and nothing after them. "" when it is.
+func commandError(command string) string {
+	words := strings.Fields(command)
+	switch {
+	case strings.Join(words, " ") != command || len(words) == 0:
+		return fmt.Sprintf("%q is not spaced as a command", command)
+	case words[0] == "brew":
+		if !slices.Contains(brewCommands, command) {
+			return fmt.Sprintf("%q is not one of %q", command, brewCommands)
+		}
+		return ""
+	case words[0] != "coatcheck":
+		return fmt.Sprintf("%q starts with neither coatcheck nor brew", command)
+	}
+	parser, err := cliParser()
+	if err != nil {
+		return err.Error()
+	}
+	ctx, err := parser.Parse(words[1:])
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%q does not parse: %v", command, err)
+	case ctx.Selected() == nil:
+		return fmt.Sprintf("%q names no command", command)
+	}
+	return ""
+}
+
+// nextError says what is wrong with the text after "next: ": one command,
+// or one command and "(or <command>)".
+func nextError(next string) string {
+	commands := []string{next}
+	if first, alt, found := strings.Cut(next, " (or "); found {
+		alt, closed := strings.CutSuffix(alt, ")")
+		if !closed {
+			return fmt.Sprintf("%q has an unclosed (or", next)
+		}
+		commands = []string{first, alt}
+	}
+	for _, c := range commands {
+		if e := commandError(c); e != "" {
+			return e
+		}
+	}
+	return ""
+}
 
 // libraryTexts are dependency errors CoatCheck can reach; none may stand
 // alone as the problem.
@@ -100,7 +159,7 @@ func libraryTexts() []string {
 // commandPaths are Kong's command paths, such as "server add", which Kong
 // puts before a refusal.
 func commandPaths(t *testing.T) []string {
-	parser, err := kong.New(&cli{}, kong.Name("coatcheck"))
+	parser, err := cliParser()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +225,8 @@ func formViolations(line string, servers, commands, library []string) []string {
 		if !strings.HasSuffix(rest[:i], "; ") {
 			v = append(v, "next: not after \"; \"")
 		}
-		if !nextCommand.MatchString(strings.TrimPrefix(rest[i:], "next: ")) {
-			v = append(v, "next: not followed by a coatcheck or brew command")
+		if e := nextError(strings.TrimPrefix(rest[i:], "next: ")); e != "" {
+			v = append(v, "next: not followed by a coatcheck or brew command ("+e+")")
 		}
 	}
 	return v
@@ -430,7 +489,9 @@ func formDaemon(t *testing.T, r *formRun) {
 			var st server.Status
 			json.Unmarshal([]byte(mustCLI(t, "status", "--json")), &st)
 			if st.ConfigError != "" {
-				r.add("cmd/coatcheck/main.go (status stderr)", "coatcheck status with a "+name+" config.toml", st.ConfigError)
+				for _, line := range stderrLines(t, "status") {
+					r.add("cmd/coatcheck/main.go (status stderr)", "coatcheck status with a "+name+" config.toml", line)
+				}
 				break
 			}
 			if time.Now().After(deadline) {
@@ -440,6 +501,37 @@ func formDaemon(t *testing.T, r *formRun) {
 		}
 		cancel()
 	}
+}
+
+// stderrLines runs the CLI and returns the lines it printed to stderr,
+// what the user reads apart from the output.
+func stderrLines(t *testing.T, args ...string) []string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = devNull, w
+	runErr := run(args, kong.Exit(func(int) {}))
+	os.Stdout, os.Stderr = stdout, stderr
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runErr != nil {
+		t.Fatalf("%v: %v", args, runErr)
+	}
+	if len(out) == 0 {
+		t.Fatalf("%v printed nothing to stderr", args)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 }
 
 // formExport covers the export guards on the harness's file.

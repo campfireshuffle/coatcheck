@@ -56,6 +56,8 @@ server-wording|internal/proxy/proxy.go|"coatcheck: %s: %s; next: coatcheck sign-
 bare-library-error|internal/stdio/stdio.go|		return nil, errors.New(`command has an unclosed quote, an unquoted ( or ), or a trailing \`)|		return nil, err|bare library error
 capital-start|cmd/coatcheck/main.go|errors.New("not running; next:|errors.New("Not running; next:|capital start
 next-prose|internal/proxy/proxy.go|"coatcheck: no such server; next: coatcheck status"|"coatcheck: no such server; next: see the endpoints in coatcheck status"|next: not followed by a coatcheck or brew command
+next-trailing-prose|internal/proxy/proxy.go|"coatcheck: no such server; next: coatcheck status"|"coatcheck: no such server; next: coatcheck status to find the endpoint"|next: not followed by a coatcheck or brew command
+next-not-a-command|internal/server/server.go|"coatcheck: no such endpoint; next: coatcheck status"|"coatcheck: no such endpoint; next: coatcheck endpoints"|next: not followed by a coatcheck or brew command
 double-prefix|internal/server/operations.go|fmt.Errorf("no server %q"|fmt.Errorf("coatcheck: no server %q"|more than one coatcheck: prefix
 MUTANTS
 	exit $failed
