@@ -45,7 +45,9 @@ node --experimental-strip-types "$checks/check-api.mjs" "$scratch/source"
 printf 'listen = "127.0.0.1:%s"\n' "$port" > "$scratch/config.toml"
 python3 - "$port" <<'PY'
 import socket, sys
+# Only a listener makes the port busy: the last run's closed connections may still linger.
 with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(('127.0.0.1', int(sys.argv[1])))
 PY
 COATCHECK_CONFIG="$scratch/config.toml" "$scratch/coatcheck" serve >"$scratch/daemon.log" 2>&1 &
