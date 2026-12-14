@@ -1,4 +1,4 @@
-import { createContext, startTransition, use, useEffect, useState, type ReactNode } from 'react'
+import { createContext, startTransition, use, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { useDraggable } from '@dnd-kit/react'
 import {
@@ -108,6 +108,17 @@ const columns = helper.columns([
       sortFn: 'alphanumeric',
       cell: ({ row: { original: r } }) => <NameCell server={r} />,
     }),
+    helper.accessor((r) => typeOf(r).label, {
+      id: 'type',
+      header: 'Type',
+      sortFn: 'alphanumeric',
+      cell: ({ row: { original: r } }) => <TypeCell server={r} />,
+    }),
+    helper.display({
+      id: 'profiles',
+      header: () => <span className="text-muted-foreground text-[0.8rem] font-medium">Profiles</span>,
+      cell: ({ row: { original: r } }) => <ProfilesCell server={r} />,
+    }),
     helper.accessor((r) => statusRank[shownOf(r)], {
       id: 'status',
       header: 'Status',
@@ -127,11 +138,19 @@ const Profiles = createContext<Profile[]>([])
 /** A checkbox's target reaches the 40 px floor, 44 px on touch. */
 const hit = 'after:-inset-3 pointer-coarse:after:-inset-3.5'
 
+/**
+ * Too narrow for every column, the table scrolls sideways. What says which row it is (the checkbox and
+ * the name) stays on the left and its actions on the right; a line marks an edge with more behind it.
+ * Sticky cells paint the row's own colour (--row-bg), so a hovered or selected row stays one colour.
+ */
+const sticky = 'sticky z-[1] bg-(--row-bg)'
 const cellClass: Record<string, string> = {
-  select: 'w-10 pr-0 pl-3 sm:pl-4',
-  name: 'min-w-0',
+  select: `w-10 pr-0 pl-3 sm:pl-4 left-0 ${sticky}`,
+  name: `w-36 sm:w-56 lg:w-auto left-10 ${sticky} in-data-scrolled-start:shadow-[inset_-1px_0_0_var(--border)]`,
+  type: 'w-24',
+  profiles: 'lg:w-[28%]',
   status: 'w-28 sm:w-36',
-  actions: 'w-14 text-right sm:w-24',
+  actions: `w-14 text-right sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
 }
 
 /** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
@@ -163,13 +182,14 @@ export function Grid({
     enableSortingRemoval: false,
   })
   const rows = table.getRowModel().rows
+  const edges = useEdges()
   return (
     <Profiles value={profiles}>
-    <div className="overflow-hidden rounded-xl border [--row-height:3.5rem]">
+    <div ref={edges} className="overflow-hidden rounded-xl border [--row-height:3.5rem]">
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
-      <Table className="table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
+      <Table className="min-w-200 table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
+          <TableRow className="[--row-bg:var(--background)] hover:bg-transparent">
             {table.getHeaderGroups()[0]!.headers.map((h) => {
               const sorted = h.column.getIsSorted()
               return (
@@ -212,7 +232,11 @@ export function Grid({
 
 /** The server's type, as an icon and its name. */
 const typeOf = (server: Server | undefined) =>
-  server?.command ? { Icon: SquareTerminalIcon, label: 'stdio' } : server?.dir ? { Icon: FolderIcon, label: 'Skills folder' } : { Icon: GlobeIcon, label: 'HTTP' }
+  server?.command
+    ? { Icon: SquareTerminalIcon, label: 'stdio', short: 'stdio' }
+    : server?.dir
+      ? { Icon: FolderIcon, label: 'Skills folder', short: 'Skills' }
+      : { Icon: GlobeIcon, label: 'HTTP', short: 'HTTP' }
 
 /** What follows the pointer: the first server's name on a raised card, with how many are dragged. */
 export function Lifted({ servers }: { servers: Server[] }) {
@@ -308,6 +332,30 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
   )
 }
 
+/** A row's colour as one opaque value, for its sticky cells: muted/50 is mixed over the page. */
+const rowBg =
+  'h-(--row-height) [--row-bg:var(--background)] hover:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] has-aria-expanded:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] data-[state=selected]:[--row-bg:var(--muted)]'
+
+/** Marks the table's scroll container with which edges have columns behind them. */
+function useEdges() {
+  return useCallback((wrapper: HTMLDivElement | null) => {
+    const box = wrapper?.querySelector<HTMLElement>('[data-slot="table-container"]')
+    if (!box) return
+    const mark = () => {
+      box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)
+      box.toggleAttribute('data-scrolled-end', box.scrollLeft + box.clientWidth < box.scrollWidth - 1)
+    }
+    mark()
+    box.addEventListener('scroll', mark, { passive: true })
+    const resized = new ResizeObserver(mark)
+    resized.observe(box)
+    return () => {
+      box.removeEventListener('scroll', mark)
+      resized.disconnect()
+    }
+  }, [])
+}
+
 type Flex = ReturnType<typeof useTable<typeof features, Server>>['FlexRender']
 
 /** A server row: one height whatever it shows, so a changing status never moves a neighbour. It can be dragged onto a profile. */
@@ -323,7 +371,7 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
       data-row={row.id}
       data-dragging={drag.isDragging || undefined}
       data-state={row.getIsSelected() ? 'selected' : undefined}
-      className="h-(--row-height)"
+      className={rowBg}
     >
       {row.getAllCells().map((cell) => (
         <TableCell key={cell.id} className={`py-0 ${cellClass[cell.column.id]}`}>
@@ -334,14 +382,62 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
   )
 }
 
-/** The server's icon, or its type's glyph without one, then its name over where it points. */
+/** The server's type, as its glyph and a short name. */
+function TypeCell({ server }: { server: Server }) {
+  const { Icon, short } = typeOf(server)
+  return (
+    <span data-type-cell className="text-muted-foreground inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      {short}
+    </span>
+  )
+}
+
+/**
+ * The server's profiles as pills, in the sidebar's order, on one line. More than fit scroll
+ * sideways, so a row keeps its height however many profiles it is in.
+ */
+function ProfilesCell({ server }: { server: Server }) {
+  const tagged = use(Profiles).filter((p) => server.profiles.includes(p.id))
+  if (tagged.length === 0)
+    return (
+      <span className="text-muted-foreground/60 text-sm">
+        <span aria-hidden>—</span>
+        <span className="sr-only">No profile</span>
+      </span>
+    )
+  return (
+    <ul
+      data-profiles
+      aria-label={`Profiles of ${server.name}`}
+      tabIndex={0}
+      className="flex [scrollbar-width:thin] gap-1 overflow-x-auto rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      {tagged.map((p) => (
+        <li key={p.id} className="bg-muted text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap">
+          <span aria-hidden className="max-w-5 overflow-hidden whitespace-pre">{p.icon}</span>
+          <span className="max-w-32 truncate">{p.name}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** The server's icon, else its site's icon, else its type's glyph, then its name over where it points. */
 function NameCell({ server }: { server: Server }) {
   const { Icon, label } = typeOf(server)
+  // An icon that fails to load shows the type's glyph instead, until it changes.
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [server.favicon])
   return (
     <div className="flex min-w-0 items-center gap-3">
       <span role="img" aria-label={label} data-type className="text-muted-foreground shrink-0">
         {server.icon && server.icon !== 'auto' ? (
           <ProfileIcon profile={server} />
+        ) : server.favicon && !broken ? (
+          <span aria-hidden className="bg-muted grid size-8 place-items-center overflow-hidden rounded-lg">
+            <img data-favicon src={server.favicon} alt="" width={20} height={20} className="size-5 object-contain" onError={() => setBroken(true)} />
+          </span>
         ) : (
           <span aria-hidden className="bg-muted grid size-8 place-items-center rounded-lg">
             <Icon className="size-4" />

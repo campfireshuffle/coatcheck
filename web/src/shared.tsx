@@ -184,6 +184,8 @@ export function StatusCell({ server }: { server: Server }) {
   const name =
     shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : { available: 'Ready', checking: 'Checking', signedIn: 'Signed in' }[shown]
   const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
+  // A reason or a skipped skill can be read from the keyboard too: the dot takes focus and shows it.
+  const more = Boolean(reason) || skipped.length > 0
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -192,13 +194,18 @@ export function StatusCell({ server }: { server: Server }) {
           aria-label={name}
           aria-description={reason || skipped.join('. ') || undefined}
           data-status={shown}
-          className="inline-flex h-10 max-w-full items-center gap-2 text-sm"
+          tabIndex={more ? 0 : undefined}
+          className="focus-visible:ring-ring/50 inline-flex h-10 max-w-full items-center gap-2 rounded-md text-sm outline-none focus-visible:ring-2"
         >
           <span
             aria-hidden
-            className={cn('size-2 shrink-0 rounded-full', reason ? 'bg-amber-500' : shown === 'checking' ? 'bg-muted-foreground/40' : 'bg-emerald-500')}
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              reason || skipped.length ? 'bg-amber-500' : shown === 'checking' ? 'bg-muted-foreground/40' : 'bg-emerald-500',
+            )}
           />
           {reason && <span className="text-muted-foreground truncate">{name}</span>}
+          {!reason && skipped.length > 0 && <span className="text-muted-foreground truncate">{skipped.length} skipped</span>}
         </span>
       </TooltipTrigger>
       <TooltipContent className="flex-col items-start">
