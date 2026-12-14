@@ -188,6 +188,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
+// hostname is os.Hostname; tests replace it to name a machine no suffix rule
+// covers.
+var hostname = os.Hostname
+
 // localHost reports whether a Host header names this machine or its local
 // network: a loopback, private, unspecified or own IP, localhost, this
 // machine's hostname, or a name under .localhost, .local or .internal.
@@ -200,7 +204,7 @@ func localHost(hostport string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || config.Own(ip)
 	}
-	if name, err := os.Hostname(); host == "" || host == "localhost" || err == nil && host == strings.ToLower(name) {
+	if name, err := hostname(); host == "" || host == "localhost" || err == nil && host == strings.ToLower(name) {
 		return true
 	}
 	return strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")

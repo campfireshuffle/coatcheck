@@ -49,7 +49,10 @@ func TestAdminGuards(t *testing.T) {
 // cross-site Origin.
 func TestHostGuard(t *testing.T) {
 	keyring.MockInit()
-	name, _ := os.Hostname()
+	// A hostname no suffix rule accepts, so only the exact-name rule allows it.
+	name := "Workstation"
+	hostname = func() (string, error) { return name, nil }
+	t.Cleanup(func() { hostname = os.Hostname })
 	own := "" // an address of this machine that is neither loopback nor private
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {
