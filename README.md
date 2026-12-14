@@ -166,7 +166,7 @@ it, as `op run --` does above.
 | | Path | Holds | Sync it? |
 |---|---|---|---|
 | Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
-| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server | Never |
+| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server; site icons in `icons/` | Never |
 
 The config holds only what you declare. CoatCheck rewrites it only when you
 change something, without comments or default values. Edit it by hand or
@@ -226,6 +226,17 @@ devices use your Mac's address instead.
 Use `0.0.0.0`, not one address such as `192.168.1.5`. Sign-in sends the
 browser back to the listen address over plain http, and sign-in servers
 accept that only for a loopback address.
+
+A server's row shows the icon you picked; with `auto`, the default, its
+site's icon if it has one; else its type's glyph. To find site icons, the
+daemon contacts the site of each HTTPS server whose icon is `auto` itself,
+with no third-party service:
+it asks the server's host and, if that has none, its parent domain with one
+label dropped (`mcp.example.com`, then `example.com`). It keeps a found icon
+for a month and a missing one for a day, and never keeps SVG or anything over
+256 KB. It serves them at `/v1/icons/<host>`, only for hosts in your config
+and only to its own UI: requests from other web pages get 403. Tests never
+fetch icons.
 
 ## Credits
 
