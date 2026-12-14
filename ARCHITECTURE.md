@@ -498,7 +498,7 @@ a saved change left undone.
 | `sign_out` | Forgets a sign-in | `sign-out` |
 | `set_profile` | Adds a profile, or renames it or changes its icon. Returns the profile with `changed` | `profile add`, `profile edit` |
 | `remove_profile` | Removes a profile; its servers stay. Returns its `id` and `name` | `profile remove` |
-| `export` | The `mcpServers` entries, for all servers or some profiles | `export`; the CLI writes `--path` itself |
+| `export` | The `mcpServers` entries, for all servers or some profiles, and their order | `export`; the CLI writes `--path` itself |
 | `set_settings` | Writes `listen` to the config, to apply after a restart | `settings --listen ADDR` |
 
 Servers and profiles are named by name or id. `status` lists them by name,

@@ -19,6 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 )
@@ -131,8 +132,8 @@ func CanonicalDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		dir = filepath.Join(home, dir[1:])
+	if dir, err = files.ExpandHome(dir); err != nil {
+		return "", err
 	}
 	dir, err = filepath.Abs(dir)
 	if err != nil {
@@ -383,27 +384,6 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	s.Command, s.Env, s.Cwd = definition.Command, definition.Env, definition.Cwd
 	s.Skills, s.SkillsError = definition.Skills, definition.SkillsError
 	return s, c.validate()
-}
-
-// SetServer points name at rawURL, creating the server if needed, and adds it
-// to profile, creating that too. An empty profile adds it to none.
-func (c *Config) SetServer(name, profile, rawURL string) error {
-	icon := ""
-	if old := c.Server(name); old != nil {
-		icon = old.Icon
-	}
-	s, err := c.ReplaceServer(name, &Server{URL: rawURL, Icon: icon}, nil)
-	if err != nil || profile == "" {
-		return err
-	}
-	p := c.Profile(profile)
-	if p == nil {
-		if p, err = c.SetProfile(profile, Profile{}); err != nil {
-			return err
-		}
-	}
-	c.Link(p, s, true)
-	return c.validate()
 }
 
 // RemoveServer deletes the server found by ref and takes it out of every profile.

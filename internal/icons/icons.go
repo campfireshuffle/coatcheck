@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/mat/besticon/v3/besticon"
+
+	"github.com/campfireshuffle/coatcheck/internal/files"
 )
 
 const (
@@ -192,16 +194,7 @@ func (c *Cache) save(host string, data []byte, format string) {
 		return
 	}
 	path := filepath.Join(c.dir, host+"."+ext)
-	tmp, err := os.CreateTemp(c.dir, "."+host+"-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if cerr := tmp.Close(); err != nil || cerr != nil {
-		return
-	}
-	if os.Rename(tmp.Name(), path) != nil {
+	if files.Replace(path, 0o600, data) != nil {
 		return
 	}
 	for other := range formats {

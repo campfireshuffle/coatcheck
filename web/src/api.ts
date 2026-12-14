@@ -30,7 +30,12 @@ export type Server = {
   skipped: string[]
   /** Why the last sign-in failed, until the next one. */
   signInError: SignInError | null
+  /** What its row shows, as the daemon decides it from the fields above. */
+  state: ServerState
 }
+
+export type ServerState = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
+const states: readonly string[] = ['available', 'signedIn', 'checking', 'signedOut', 'unavailable'] satisfies ServerState[]
 
 /** Why a sign-in failed, in the daemon's words: one plain line and an optional detail. */
 export type SignInError = { cause: string; detail: string }
@@ -131,6 +136,7 @@ export function parseStatus(raw: unknown): Status {
     const name = text(s.name)
     if (!id || !name) return []
     const unavailable = text(s.unavailable)
+    const state = text(s.state)
     return [
       {
         id,
@@ -150,6 +156,8 @@ export function parseStatus(raw: unknown): Status {
         unavailable,
         skipped: strings(s.skipped),
         signInError: signInError(s.signInError),
+        // The daemon always sends one; a row without it shows as unusable.
+        state: states.includes(state) ? (state as ServerState) : 'unavailable',
       },
     ]
   })

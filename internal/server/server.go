@@ -228,6 +228,23 @@ type ServerStatus struct {
 	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
+	// What the server's row shows: available, unavailable, signedIn,
+	// checking or signedOut, the first that holds.
+	State string `json:"state"`
+}
+
+func (v ServerStatus) state() string {
+	switch {
+	case v.Available:
+		return "available"
+	case v.Unavailable != "":
+		return "unavailable"
+	case v.SignedIn:
+		return "signedIn"
+	case v.Checking:
+		return "checking"
+	}
+	return "signedOut"
 }
 
 // ServerChange is a server after set_server or duplicate_server, and what
@@ -324,6 +341,7 @@ func (s *Server) statusData() Status {
 			view.Unavailable = upstream.Error()
 			recheck = append(recheck, srv.URL)
 		}
+		view.State = view.state()
 		out.Servers = append(out.Servers, view)
 	}
 	sort.Slice(out.Servers, func(i, j int) bool { return order.CompareString(out.Servers[i].Name, out.Servers[j].Name) < 0 })

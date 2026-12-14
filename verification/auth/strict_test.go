@@ -105,7 +105,10 @@ func TestRootMetadataRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Listen: ln.Addr().String()}
-	if err := cfg.SetServer("strict", "work", upstream.URL+"/mcp"); err != nil {
+	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ReplaceServer("strict", &config.Server{URL: upstream.URL + "/mcp"}, []string{"work"}); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")

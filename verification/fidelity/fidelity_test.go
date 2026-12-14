@@ -291,7 +291,7 @@ func run(ctx context.Context, seed uint64, proxied bool, mutant string, query st
 			return out, err
 		}
 		cfg := &config.Config{Listen: route.Listener.Addr().String()}
-		if err := cfg.SetServer("test", "mock", upstream.URL+"/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer("test", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 			return out, err
 		}
 		h := server.New("unused", cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler()
@@ -695,7 +695,7 @@ func TestRedirectFidelity(t *testing.T) {
 	}))
 	defer upstream.Close()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("test", "mock", upstream.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("test", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	route := httptest.NewServer(server.New("unused", cfg, fstest.MapFS{"index.html": {Data: []byte("test")}}).Handler())

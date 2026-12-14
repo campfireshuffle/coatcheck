@@ -4,7 +4,7 @@ import { createContext, useRef, useState } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, mcpJSON, SignInFailed, type Profile, type Server } from '@/api'
+import { api, describe, mcpJSON, SignInFailed, type Profile, type Server, type ServerState } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -122,14 +122,11 @@ export function useSignIn(server: Server) {
   }
 }
 
-export type Shown = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
+export type Shown = ServerState
 
 /** What the daemon reports for the row. */
 export function shownOf(server: Server): Shown {
-  if (server.available) return 'available'
-  if (server.unavailable) return 'unavailable'
-  if (server.signedIn) return 'signedIn'
-  return server.checking ? 'checking' : 'signedOut'
+  return server.state
 }
 
 /** What the row shows, counting a sign-out that is still inside its undo window. */

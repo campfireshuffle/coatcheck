@@ -16,34 +16,34 @@ _atexit.register(_shutil.rmtree, _cache, True)
 root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-export-mutants-", dir=os.environ.get("COATCHECK_EXPORT_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)
-source = "cmd/coatcheck/export.go"
+cli, daemon, files = "cmd/coatcheck/export.go", "internal/server/operations.go", "internal/files/files.go"
 mutants = [
-    ("symlink-replaced", "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
-    ("foreign-dropped", "case owned:", "case true:", "TestExportUpsert"),
-    ("stale-kept", "case owned:", "case false:", "TestExportUpsert"),
-    ("foreign-taken-over", "\t\tcase exported:\n", "\t\tcase false:\n", "TestExportRefusesForeignKey"),
-    ("any-port-owned", "onHost && u.Port() == port", "onHost && port != \"\"", "TestExportUpsert"),
-    ("old-listen-refused", "owned := onPort || onHost && routed", "owned := onPort || onHost && false && routed", "TestExportAfterListenChanges"),
-    ("any-host-owned", "owned := onPort || onHost && routed", "owned := onPort || (onHost || true) && routed", "TestExportAfterListenChanges"),
-    ("localhost-not-own", "(strings.EqualFold(u.Hostname(), host) || loopback(u.Hostname()) && loopback(host))", "strings.EqualFold(u.Hostname(), host)", "TestExportOnLocalhost"),
-    ("host-case-matters", 'strings.EqualFold(host, "localhost")', 'host == "localhost"', "TestExportOnLocalhost"),
-    ("update-skipped", "case exported && sameJSON(m.value, value):", "case exported && owned:", "TestExportUpdatesItsOwnEntries"),
-    ("settings-dropped", "\t\t\t\tm.value = updated\n", "\t\t\t\tm.value = value\n", "TestExportUpdatesItsOwnEntries"),
-    ("settings-always-updated", "\t\t\tif !sameJSON(m.value, updated) {\n", "\t\t\tif true {\n", "TestExportUpdatesItsOwnEntries"),
-    ("rename-by-key", "\t\tcase owned && routed:\n", "\t\tcase false:\n", "TestExportFollowsRename"),
-    ("alias-renamed", "\t\t\tif ours {\n", "\t\t\tif true {\n", "TestExportKeepsAliases"),
-    ("alias-not-standing", "\t\t\tserved[name] = true\n", "", "TestExportKeepsAliases"),
-    ("byte-order", "order.CompareString(a.name, b.name)", "strings.Compare(a.name, b.name) + 0*order.CompareString(\"\", \"\")", "TestExportNaturalOrder"),
-    ("newlines-pile-up", "json.Indent(&b, bytes.TrimSpace(raw), \"\", \"  \")", "json.Indent(&b, raw, \"\", \"  \")", "TestExportEndsInOneNewline"),
-    ("temp-name-shown", "\terr := swap(target, mode, data)\n", "\treturn swap(target, mode, data)\n\terr := swap(target, mode, data)\n", "TestExportReportsOnlyWrittenChanges"),
-    ("missing-folder-unexplained", "\tcase errors.Is(err, fs.ErrNotExist):\n", "\tcase false:\n", "TestExportMissingFolder"),
-    ("in-place-write", 'os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")', "os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0)", "TestExportWriteFailureKeepsFile"),
-    ("mode-lost", "tmp.Chmod(mode)", "tmp.Chmod(0o600)", "TestExportUpsert"),
-    ("dry-run-writes", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n\t\treturn nil\n", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n", "TestExportDryRun"),
-    ("invalid-overwritten", '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),
-    ("filter-ignored", 'd.call("export", c.ExportInput, &out)', 'd.call("export", server.ExportInput{}, &out)', "TestExportPrints"),
-    ("unsorted", "\tslices.SortFunc(servers, func(a, b member) int { return order.CompareString(a.name, b.name) })\n", "\t_ = order\n", "TestExportSorts"),
-    ("no-trailing-newline", "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
+    ("symlink-replaced", cli, "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
+    ("foreign-dropped", cli, "case owned:", "case true:", "TestExportUpsert"),
+    ("stale-kept", cli, "case owned:", "case false:", "TestExportUpsert"),
+    ("foreign-taken-over", cli, "\t\tcase exported:\n", "\t\tcase false:\n", "TestExportRefusesForeignKey"),
+    ("any-port-owned", cli, "onHost && u.Port() == port", "onHost && port != \"\"", "TestExportUpsert"),
+    ("old-listen-refused", cli, "owned := onPort || onHost && routed", "owned := onPort || onHost && false && routed", "TestExportAfterListenChanges"),
+    ("any-host-owned", cli, "owned := onPort || onHost && routed", "owned := onPort || (onHost || true) && routed", "TestExportAfterListenChanges"),
+    ("localhost-not-own", cli, "(strings.EqualFold(u.Hostname(), host) || loopback(u.Hostname()) && loopback(host))", "strings.EqualFold(u.Hostname(), host)", "TestExportOnLocalhost"),
+    ("host-case-matters", cli, 'strings.EqualFold(host, "localhost")', 'host == "localhost"', "TestExportOnLocalhost"),
+    ("update-skipped", cli, "case exported && sameJSON(m.value, value):", "case exported && owned:", "TestExportUpdatesItsOwnEntries"),
+    ("settings-dropped", cli, "\t\t\t\tm.value = updated\n", "\t\t\t\tm.value = value\n", "TestExportUpdatesItsOwnEntries"),
+    ("settings-always-updated", cli, "\t\t\tif !sameJSON(m.value, updated) {\n", "\t\t\tif true {\n", "TestExportUpdatesItsOwnEntries"),
+    ("rename-by-key", cli, "\t\tcase owned && routed:\n", "\t\tcase false:\n", "TestExportFollowsRename"),
+    ("alias-renamed", cli, "\t\t\tif ours {\n", "\t\t\tif true {\n", "TestExportKeepsAliases"),
+    ("alias-not-standing", cli, "\t\t\tserved[name] = true\n", "", "TestExportKeepsAliases"),
+    ("byte-order", daemon, "slices.SortFunc(out.Order, order.CompareString)", "slices.SortFunc(out.Order, func(a, b string) int { return strings.Compare(a, b) + 0*order.CompareString(a, b) })", "TestExportNaturalOrder"),
+    ("newlines-pile-up", cli, "json.Indent(&b, bytes.TrimSpace(raw), \"\", \"  \")", "json.Indent(&b, raw, \"\", \"  \")", "TestExportEndsInOneNewline"),
+    ("temp-name-shown", files, "\t\terr = failed.Err\n", "\t\t_ = failed\n", "TestExportReportsOnlyWrittenChanges"),
+    ("missing-folder-unexplained", cli, "\tcase errors.Is(err, fs.ErrNotExist):\n", "\tcase false:\n", "TestExportMissingFolder"),
+    ("in-place-write", files, 'os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")', "os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)", "TestExportWriteFailureKeepsFile"),
+    ("mode-lost", files, "tmp.Chmod(mode)", "tmp.Chmod(0o600)", "TestExportUpsert"),
+    ("dry-run-writes", cli, "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n\t\treturn nil\n", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n", "TestExportDryRun"),
+    ("invalid-overwritten", cli, '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),
+    ("filter-ignored", cli, 'd.call("export", c.ExportInput, &out)', 'd.call("export", server.ExportInput{}, &out)', "TestExportPrints"),
+    ("unsorted", daemon, "\tslices.SortFunc(out.Order, order.CompareString)\n", "\t_ = order\n", "TestExportSorts"),
+    ("no-trailing-newline", cli, "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
 ]
 
 reference = subprocess.run(["go", "test", "./cmd/coatcheck", "-count=1", "-race"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -51,13 +51,13 @@ reference = subprocess.run(["go", "test", "./cmd/coatcheck", "-count=1", "-race"
 if reference.returncode != 0:
     sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
 
-original = (root / source).read_text()
 failed = []
-for name, old, new, test in mutants:
+for name, source, old, new, test in mutants:
+    original = (root / source).read_text()
     assert original.count(old) == 1, (name, original.count(old))
     folder = scratch / name
     folder.mkdir()
-    mutated = folder / "export.go"
+    mutated = folder / pathlib.Path(source).name
     mutated.write_text(original.replace(old, new))
     overlay = folder / "overlay.json"
     overlay.write_text(json.dumps({"Replace": {str(root / source): str(mutated)}}))
