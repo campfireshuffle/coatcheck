@@ -213,6 +213,14 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-focus.js" > "$scratch/320-focus.json"
+    # With the stdio servers too, every status word is whole.
+    ab network unroute "$url/fixture/status" >/dev/null
+    ab network route "$url/fixture/status" --body "$stdio" >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-words.js" > "$scratch/320-words.json"
+    ab network unroute "$url/fixture/status" >/dev/null
+    ab network route "$url/fixture/status" --body "$fixture" >/dev/null
     ab set device 'iPhone 14' >/dev/null
   fi
   if [[ $mode == normal ]]; then
