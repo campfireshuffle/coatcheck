@@ -133,8 +133,7 @@ for mode in ("normal", "reduced"):
     check(len(result["selectMs"]) == 5 and max(result["selectMs"]) <= limit,
           f"select-motion {mode}: rows rested after {result['selectMs']} ms, limit {limit}")
     check(not result["overlaps"], f"hit-area {mode}: overlapping targets {result['overlaps']}")
-    check(result["overflow"]["page"] <= 0 and result["overflow"]["table"] <= 0,
-          f"overflow {mode}: sideways scroll needed {result['overflow']}")
+    check(result["overflow"]["page"] <= 0, f"overflow {mode}: the page scrolls sideways {result['overflow']}")
     expected_scale = ["1", "1"] if coarse else [".95", ".95"]
     check(result["scale"] == expected_scale and all(value == "0" for value in result["motionTranslation"]),
           f"reduced-motion {mode}: animation scale={result['scale']}, translation={result['motionTranslation']}")
@@ -203,6 +202,36 @@ check(abs(wide["width"] - widths[1]) <= 1, f"resize-px: {widths[1]} px wide, the
 shown = [r['width'] > 0 and not r['inert'] for r in resize]
 check(widths[3] == widths[5] == 0 and resize[3]['inert'] and resize[5]['inert'] and abs(widths[4] - widths[1]) <= 1
       and abs(widths[6] - widths[1]) <= 1 and shown[4] and shown[6], f"hide: widths {widths}, inert {[r['inert'] for r in resize]}")
+# The grid's Type column sorts by type; relay shows its site icon and demo, whose icon fails, its type's glyph.
+grid = json.loads(json.loads((scratch / "grid.json").read_text()))
+check(grid["types"] == {'demo': 'HTTP', 'docs': 'Skills', 'relay': 'HTTP', 'solo': 'HTTP'}, f"type-column: {grid['types']}")
+check(grid["ascending"] == {'sort': 'ascending', 'rows': ['demo', 'relay', 'solo', 'docs']} and grid["descending"] == {'sort': 'descending', 'rows': ['docs', 'demo', 'relay', 'solo']},
+      f"type-sort: first click {grid['ascending']}, second {grid['descending']}")
+check(grid["icons"] == {'demo': 'glyph', 'relay': 'site', 'docs': 'glyph'}, f"favicon: {grid['icons']}")
+# Profiles as pills; none reads "No profile". In nine profiles, demo's pills scroll in their cell and no row grows.
+check(grid["one"] == ['work'] and grid["none"] == {'shown': '—', 'read': 'No profile', 'pills': 0}, f"profiles-column: relay {grid['one']}, solo {grid['none']}")
+several = grid["several"]
+check(len(several["pills"]) == 9 and several["pills"] == several["order"] and several["scrolls"] and several["oneLine"] and several["scrolled"]
+      and several["table"] and several["cell"] and several["inside"] and several["focusable"] and several["label"] == 'Profiles of demo',
+      f"profiles-scroll: {several}")
+check(grid["after"] == grid["before"] and len(set(grid["after"].values())) == 1, f"profiles-height: rows {grid['before']}, then {grid['after']}")
+# On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top and opaque;
+# a line marks each edge with columns behind it.
+sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
+check(sticky["overflow"]["page"] <= 0 and sticky["overflow"]["table"] > 0, f"sticky-scroll: {sticky['overflow']}")
+for step, edges in (('start', (False, True)), ('middle', (True, True)), ('end', (True, False))):
+    got = sticky["steps"][step]
+    check((got["start"], got["end"]) == edges and (got["nameLine"], got["actionsLine"]) == edges, f"sticky-edges {step}: {got}")
+    check(all(p and p["inView"] and p["onTop"] and p["opaque"] for p in got["parts"].values()), f"sticky {step}: {got['parts']}")
+# A real Tab reaches broken's and team's status dots, which show their reasons; a dot with nothing to add is no tab stop.
+# team, a folder that skipped two skills, says so beside an amber dot.
+for name, focus, tooltip in (('broken', 'broken unavailable', ['Keeps exiting: exit status 1: Error: TOKEN is not set']),
+                             ('team', 'team available', ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'])):
+    status = json.loads(json.loads((scratch / f"status-{name}.json").read_text()))
+    check(status["focus"] == focus and status["tooltip"] == tooltip, f"status-keyboard {name}: focus on {status['focus']!r}, tooltip {status['tooltip']}")
+check(status["stops"] == {'memory': -1, 'broken': 0, 'slow': -1, 'team': 0}, f"status-stops: {status['stops']}")
+check(status["team"] == {'text': '2 skipped', 'amber': True} and status["memory"] == {'text': '', 'amber': False},
+      f"skipped-dot: team {status['team']}, memory {status['memory']}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.
 icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
@@ -240,7 +269,10 @@ check(dialogs["editFocus"] == 'address', f"edit-focus: Edit from a row focused {
 check(dialogs["closedOnGone"] and not dialogs["offeredAdd"] and dialogs["toast"] == 'relay was deleted',
       f"edit-gone: closed {dialogs['closedOnGone']}, offered Add {dialogs['offeredAdd']}, toast {dialogs['toast']!r}")
 check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed elsewhere left {dialogs['renamed']!r}")
-check(dialogs["emptyName"] == 'a new server needs a name and a url, dir or command', f"server-empty: an empty name says {dialogs['emptyName']!r}")
+check(dialogs["emptyName"] == 'Enter a name.' and dialogs["emptyAddress"] == 'Enter a folder.' and dialogs["emptySent"] == [],
+      f"server-empty: an empty name says {dialogs['emptyName']!r}, an empty folder {dialogs['emptyAddress']!r}, sent {dialogs['emptySent']}")
+check(dialogs["refusedName"] == {'name': 'server names: use lowercase letters, digits and dashes', 'address': None},
+      f"server-error: a refused name shows {dialogs['refusedName']}")
 check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
       f"server-error: a refused folder shows {dialogs['refused']}")
 check(dialogs["gone"] == "Couldn't add q1: it no longer exists.", f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
@@ -276,11 +308,11 @@ check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not lo
 check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
-# stdio servers: rows show the command and the same states as any server; each refusal shows under its field
+# stdio servers: rows show the command, home folders as ~, and the same states as any server; each refusal shows under its field
 # and sends the command, its variables and folder; Edit starts from them; Duplicate names the server alone.
 stdio = json.loads(json.loads((scratch / "stdio.json").read_text()))
 check(stdio["rows"] == {'memory': {'type': 'stdio', 'icon': 'glyph', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
-                        'broken': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx broken-mcp',
+                        'broken': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx broken-mcp --config ~/.config/broken.toml',
                                    'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'},
                         'slow': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '},
                         'solo': {'type': 'HTTP', 'icon': '🐙', 'source': 'solo.example.com', 'status': 'signedIn | Signed in | '}},
@@ -289,9 +321,9 @@ check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatt
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'a new server needs a name and a url, dir or command'} and stdio["badName"] == {**none, 'env': 'env: "1X" is not a variable name'}
+check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': 'env: "1X" is not a variable name'}
       and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
-      f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
+      f"stdio-invalid: {stdio['noCommand']} (sent {stdio['noCommandSent']}), {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
 check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "command: unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")

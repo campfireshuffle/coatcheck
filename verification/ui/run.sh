@@ -81,15 +81,16 @@ did=01900000-0000-7000-8000-00000000b002
 oid=01900000-0000-7000-8000-00000000b003
 lid=01900000-0000-7000-8000-00000000b004
 # demo is signed out in example; docs is a missing folder and relay is signed in, both in work;
-# solo is in no profile; research is empty.
+# solo is in no profile; research is empty. relay has a site icon; demo's fails to load (the daemon serves no such host).
 fixture=$(python3 -c 'import json, sys
 url = sys.argv[1]
+png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 ids = dict(zip("pid wid rid sid did oid lid".split(), sys.argv[2:]))
 def server(key, name, **rest):
     return {"id": ids[key], "name": name, "icon": "auto", "endpoint": "%s/v1/mcp/%s-%s" % (url, name, ids[key][-12:]), **rest}
-servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False),
+servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False, favicon="/v1/icons/missing.example.com?v=1"),
            server("did", "docs", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
-           server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True),
+           server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True, favicon=png),
            {**server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True), "icon": "🐙"}]
 profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
             {"id": ids["rid"], "name": "research", "icon": "🧪", "servers": []},
@@ -109,7 +110,7 @@ def server(n, name, **rest):
     return {"id": sid, "name": name, "icon": "auto", "transport": "stdio", "profiles": [], "signedIn": False,
             "endpoint": "%s/v1/mcp/%s-%s" % (sys.argv[2], name, sid[-12:]), **rest}
 status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/server-memory", env={"DEBUG": "1", "TOKEN": "x"}, cwd="~/work", available=True),
-                      server(2, "broken", command="uvx broken-mcp", unavailable="keeps exiting: exit status 1: Error: TOKEN is not set",
+                      server(2, "broken", command="uvx broken-mcp --config /Users/someone/.config/broken.toml", unavailable="keeps exiting: exit status 1: Error: TOKEN is not set",
                              stderr=["Starting", "Error: TOKEN is not set"]),
                       server(3, "slow", command="uvx slow-mcp", checking=True),
                       server(4, "team", dir="~/team", transport="skills", available=True,
@@ -192,6 +193,12 @@ for mode in normal reduced; do
   ab eval --stdin < "$checks/check-bar.js" > "$scratch/$mode-bar.json"
   ab a11y --json > "$scratch/$mode-bar-axe.json"
   if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/$mode-bar.png" >/dev/null; fi
+  # On the phone, the table scrolled sideways: what names a row and its actions stay put.
+  if [[ $mode == reduced ]]; then
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-sticky.js" > "$scratch/sticky.json"
+  fi
   if [[ $mode == normal ]]; then
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -209,6 +216,10 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-select.js" > "$scratch/select.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-grid.js" > "$scratch/grid.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/grid.png" >/dev/null; fi
     # Real pointer drags of relay: onto research adds the tag, from All and from work alike;
     # with demo selected too, both go.
     for drag in add profile multi; do
@@ -378,6 +389,15 @@ for mode in normal reduced; do
       if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/stdio-fit-${size// /x}.png" >/dev/null; fi
     done
     ab set viewport 1100 850 >/dev/null
+    # A real Tab from broken's checkbox, then from team's, lands on its status dot and opens its tooltip.
+    for name in broken team; do
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      ab mouse move 2 2 >/dev/null
+      ab eval "document.querySelector('[aria-label=\"Select $name\"]')?.focus()" >/dev/null
+      ab press Tab >/dev/null
+      ab eval --stdin < "$checks/check-status.js" > "$scratch/status-$name.json"
+    done
     # A config file that does not load: its reason shows and no control offers a change.
     ab network unroute "$url/fixture/status" >/dev/null
     ab network route "$url/fixture/status" --body "$locked" >/dev/null

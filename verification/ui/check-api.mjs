@@ -102,7 +102,7 @@ await check('stdio', 'a command server becomes a URL server', () =>
 await check('stdio-invalid', 'a variable set twice', () => {
   const plan = (over) => planServer(status, undefined, form({ kind: 'command', address: 'npx -y pkg', ...over }))
   assert.deepEqual(plan({ env: [['TZ', 'UTC'], ['A', '1'], ['TZ', 'GMT']] }), { kind: 'invalid', field: 'env', message: 'TZ is set twice.', rows: [0, 2] })
-  assert.deepEqual(plan({ address: '', env: [['1X', 'v']], cwd: 'work' }).spec, { name: 'new', command: '', env: { '1X': 'v' }, cwd: 'work', profiles: ['pid-work'] })
+  assert.deepEqual(plan({ env: [['1X', 'v']], cwd: 'work' }).spec, { name: 'new', command: 'npx -y pkg', env: { '1X': 'v' }, cwd: 'work', profiles: ['pid-work'] })
 })
 await check('stdio', 'status keeps the command, variables and folder', () => {
   const [s] = parseStatus({ servers: [{ id: 's', name: 'm', transport: 'stdio', command: 'npx -y pkg', env: { A: '1' }, cwd: '~/w', profiles: [] }], profiles: [] }).servers
@@ -287,8 +287,12 @@ await check('refused', 'a JSON-RPC error keeps its message', () =>
       return true
     })))
 // The server form leaves names and addresses to the daemon, whose refusal names the field at fault.
-await check('server-empty', 'names and addresses go to the daemon', () => {
-  assert.equal(planServer(status, undefined, form({ name: '' })).kind, 'save')
+// An empty field says so under itself without a call; anything else filled in goes to the daemon to judge.
+await check('server-empty', 'an empty name or address stops under its field', () => {
+  assert.deepEqual(planServer(status, undefined, form({ name: '' })), { kind: 'invalid', field: 'name', message: 'Enter a name.' })
+  assert.deepEqual(planServer(status, undefined, form({ address: '' })), { kind: 'invalid', field: 'address', message: 'Enter a URL.' })
+  assert.deepEqual(planServer(status, undefined, form({ kind: 'command', address: '' })), { kind: 'invalid', field: 'address', message: 'Enter a command.' })
+  assert.deepEqual(planServer(status, skills, form({ name: 'skills', kind: 'dir', address: '' })), { kind: 'invalid', field: 'address', message: 'Enter a folder.' })
   assert.equal(planServer(status, undefined, form({ name: 'Local', address: 'ftp://x' })).kind, 'save')
 })
 await check('server-error', 'a refusal keeps its reason and its field', () =>
@@ -304,6 +308,9 @@ await check('source', 'home folders read as ~', () => {
   assert.equal(source(server({ dir: '/srv/skills' })), '/srv/skills')
   assert.equal(source(server({ url: 'https://mcp.example.com/mcp', dir: '' })), 'mcp.example.com')
   assert.equal(source(memory), 'npx -y pkg')
+  // In a command, each word that starts with a home folder; another user's path inside a word stays.
+  assert.equal(source(server({ command: 'node /Users/someone/mcp/index.js --root=/home/other/data' })), 'node ~/mcp/index.js --root=~/data')
+  assert.equal(source(server({ command: 'uvx pkg --x=/opt/home/someone /Users/someone' })), 'uvx pkg --x=/opt/home/someone ~')
 })
 
 if (failed) {
