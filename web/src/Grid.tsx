@@ -188,7 +188,7 @@ export function Grid({
     {/* Scroll padding as wide as the sticky cells, so a control focused or scrolled into view never lands under them. */}
     <div
       ref={edges}
-      className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66"
+      className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66 *:data-[slot=table-container]:@container"
     >
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
       <Table className="min-w-200 table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
@@ -222,8 +222,9 @@ export function Grid({
           </Arrivals>
           {rows.length === 0 && (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={columns.length} className="text-muted-foreground h-(--row-height) text-center">
-                {empty}
+              {/* The message spans what the scroller shows, not the whole table, so a phone sees it. */}
+              <TableCell colSpan={columns.length} className="p-0">
+                <div className="text-muted-foreground sticky left-0 grid h-(--row-height) w-[100cqw] place-items-center px-2">{empty}</div>
               </TableCell>
             </TableRow>
           )}
