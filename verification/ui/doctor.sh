@@ -27,7 +27,8 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
-    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits; do
+    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits \
+    bar-cover empty-view focus-reveal focus-room focus-narrow; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -427,6 +428,22 @@ elif case == 'sticky-edges':
 elif case == 'sticky-focus':
     # A control scrolled into view lands under the sticky cells.
     mutate('Grid.tsx', ' *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66', '')
+elif case == 'bar-cover':
+    # The bar stacks with the rows, so the sticky cells paint over it.
+    mutate('App.tsx', "pointer-events-none sticky bottom-4 z-10 ", "pointer-events-none sticky bottom-4 ")
+elif case == 'empty-view':
+    # The empty-list message is centred across the whole table, off a phone's screen.
+    mutate('Grid.tsx', "sticky left-0 grid h-(--row-height) w-[100cqw]", "grid h-(--row-height)")
+elif case == 'focus-reveal':
+    # Focus is left where the browser puts it, partly under the sticky cells.
+    mutate('Grid.tsx', "box.addEventListener('focusin', reveal)", "box.addEventListener('focusin', () => {})")
+elif case == 'focus-room':
+    # A Profiles list is as wide as its cell, wider than the room the sticky cells leave.
+    mutate('Grid.tsx', "flex max-w-(--room) ", "flex ")
+elif case == 'focus-narrow':
+    # At 400 % zoom the Name and Status columns keep their phone widths.
+    mutate('Grid.tsx', "w-36 max-[24rem]:w-28 ", "w-36 ")
+    mutate('Grid.tsx', "w-28 max-[24rem]:w-24 ", "w-28 ")
 elif case == 'grid-fits':
     # The grid is too wide for a laptop beside the sidebar, so it scrolls sideways there too.
     mutate('Grid.tsx', '<Table className="min-w-200 ', '<Table className="min-w-280 ')
@@ -639,6 +656,10 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != skipped-dot ]] || property=skipped-dot
     [[ $case_name != status-column ]] || property=status-column
     [[ $case_name != grid-fits ]] || property='grid-fits 1280'
+    [[ $case_name != bar-cover ]] || property=bar-cover
+    [[ $case_name != empty-view ]] || property='empty-view reduced'
+    [[ $case_name != focus-reveal && $case_name != focus-room ]] || property='focus-cover reduced'
+    [[ $case_name != focus-narrow ]] || property='focus-cover 320'
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '

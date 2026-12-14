@@ -33,7 +33,7 @@ another check using the same ports.
 | Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 183 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
-| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 146 variants |
+| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 151 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
@@ -219,7 +219,11 @@ trigger when it closes, a profile's menu from ⋯ and from a right-click, real
 pointer drags from mid-row onto a profile that add it, from any list, with the lifted card under the pointer, a drag of two selected rows that
 tags both, select all and Shift ranges, the action bar's Profiles, Sign out and
 Delete with focus moving to Select all, the bar inside a 390 px screen with its
-dividers as tall as its buttons, color contrast with rows selected, Copy MCP
+dividers as tall as its buttons, the bar and each of its controls on top of
+the rows (sticky cells included) over a list of 48 at each page and table scroll, an
+empty list's message inside the part of the table on screen, every grid control
+focused forwards and back never under its row's sticky cells (at 1100, 390 and
+320 px), color contrast with rows selected, Copy MCP
 JSON from the header, a profile's menus and the bar, taken from the `export` tool, sidebar rows apart with a
 hover that covers the ⋯ and stays lighter than the chosen row, a resized
 sidebar that keeps its width in pixels after a reload in a wider window, the
@@ -261,7 +265,7 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 145 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 150 broken
 variants from `git archive HEAD` and requires each to fail on its own property,
 while the product passes. It runs five at a time on ports 17991–17995 (about twenty minutes).
 `UI_DOCTOR_CASES="stdio-edit fixed"` runs only the cases named.

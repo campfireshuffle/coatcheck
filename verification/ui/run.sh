@@ -193,11 +193,25 @@ for mode in normal reduced; do
   ab eval --stdin < "$checks/check-bar.js" > "$scratch/$mode-bar.json"
   ab a11y --json > "$scratch/$mode-bar-axe.json"
   if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/$mode-bar.png" >/dev/null; fi
+  # The action bar over a list taller than the window, and an empty list's message (check-cover.js);
+  # then focus through the grid, never under its sticky cells.
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval --stdin < "$checks/check-cover.js" > "$scratch/$mode-cover.json"
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval --stdin < "$checks/check-focus.js" > "$scratch/$mode-focus.json"
   # On the phone, the table scrolled sideways: what names a row and its actions stay put.
   if [[ $mode == reduced ]]; then
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-sticky.js" > "$scratch/sticky.json"
+    # 320 px wide, as 1280 px at 400 % zoom.
+    ab set viewport 320 700 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-focus.js" > "$scratch/320-focus.json"
+    ab set device 'iPhone 14' >/dev/null
   fi
   if [[ $mode == normal ]]; then
     ab open "$url" >/dev/null
