@@ -19,6 +19,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order icon-label \
+    pending-box \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
     emoji-focus server-error server-gone api-gone tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
@@ -503,6 +504,9 @@ elif case == 'stdio-group':
 elif case == 'export-tool':
     # The page builds the entries from its status instead of asking the export tool.
     mutate('api.ts', "const exported = await call('export')", "const exported = { mcpServers: Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }])) }")
+elif case == 'pending-box':
+    # The spinner sits beside the label instead of over it, so a pending save widens the button.
+    mutate('components/ui/spinner.tsx', 'className="inline-grid place-items-center *:[grid-area:1/1]"', 'className="contents"')
 if case == 'baseline':
     # Stock controls, with neither the 40 px floor nor the 44 px one on touch.
     for name in ('button.tsx', 'input.tsx'):
@@ -620,6 +624,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != settings ]] || property=settings
     [[ $case_name != listen-* ]] || property=settings-listen
     [[ $case_name != listen-pending && $case_name != listen-admin ]] || property=settings-pending
+    [[ $case_name != pending-box ]] || property=pending-box
     [[ $case_name != focus-return ]] || property=focus-return
     [[ $case_name != sheet-focus ]] || property='sheet-focus reduced'
     [[ $case_name != autofill ]] || property='autofill autofill-profile'
