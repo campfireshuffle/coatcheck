@@ -16,7 +16,7 @@ _atexit.register(_shutil.rmtree, _cache, True)
 root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-export-mutants-", dir=os.environ.get("COATCHECK_EXPORT_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)
-cli, daemon, files = "cmd/coatcheck/export.go", "internal/server/operations.go", "internal/files/files.go"
+cli, daemon, files, admin = "cmd/coatcheck/export.go", "internal/server/operations.go", "internal/files/files.go", "cmd/coatcheck/main.go"
 mutants = [
     ("symlink-replaced", cli, "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
     ("foreign-dropped", cli, "case owned:", "case true:", "TestExportUpsert"),
@@ -46,6 +46,11 @@ mutants = [
     ("order-gaps-fail-open", cli, "len(listed) != len(out.Order) || len(listed) != len(out.MCPServers)", "len(listed) != len(out.Order)", "TestExportNeedsTheOrder"),
     ("order-repeats-fail-open", cli, "len(listed) != len(out.Order) || len(listed) != len(out.MCPServers)", "len(listed) != len(out.MCPServers)", "TestExportNeedsTheOrder"),
     ("no-trailing-newline", cli, "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
+    ("answers-unchecked", admin, "\tif out != nil && !publishes(d.schemas[name], reflect.TypeOf(out).Elem()) {\n", "\tif false {\n", "TestOlderDaemonRefused"),
+    ("items-unchecked", admin, 'return publishes(s["items"], t.Elem())', "return true", "TestOlderDaemonRefused"),
+    ("omitempty-required", admin, '!strings.Contains(options, "omitempty") && !slices.Contains(required, any(name))', '!strings.Contains(options, "never") && !slices.Contains(required, any(name))', "TestDaemonOfThisVersion"),
+    ("version-unchecked", admin, "released(version) && theirs.Version != version {", "released(version) && false {", "TestDaemonOfAnotherVersion"),
+    ("dev-compared", admin, "theirs != nil && released(theirs.Version) && released(version) && theirs.Version != version {", "theirs != nil && theirs.Version != version {", "TestDaemonOfThisVersion"),
 ]
 
 reference = subprocess.run(["go", "test", "./cmd/coatcheck", "-count=1", "-race"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
