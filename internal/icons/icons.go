@@ -100,17 +100,22 @@ func (c *Cache) Version(host string) string {
 	return strconv.FormatInt(info.ModTime().UnixMilli(), 36)
 }
 
+// NotFound answers that there is no icon.
+func NotFound(w http.ResponseWriter) {
+	http.Error(w, "coatcheck: no site icon", http.StatusNotFound)
+}
+
 // Serve writes host's icon, or 404 when there is none.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, host string) {
 	path, info := c.stored(host)
 	format := strings.TrimPrefix(filepath.Ext(path), ".")
 	if info == nil || formats[format] == "" || !valid(host) {
-		http.NotFound(w, r)
+		NotFound(w)
 		return
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		http.NotFound(w, r)
+		NotFound(w)
 		return
 	}
 	w.Header().Set("Content-Type", formats[format])

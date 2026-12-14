@@ -42,7 +42,7 @@ type Proxy struct {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	srv := p.Config().Route(r.PathValue("server"))
 	if srv == nil {
-		http.Error(w, "coatcheck: no such server; next: coatcheck status lists the endpoints", http.StatusNotFound)
+		http.Error(w, "coatcheck: no such server; next: coatcheck status", http.StatusNotFound)
 		return
 	}
 	upstream, err := url.Parse(srv.URL)
