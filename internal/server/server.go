@@ -137,7 +137,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/icons/{host}", s.icon)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
 	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
-	mux.Handle("/v1/", http.NotFoundHandler())
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "coatcheck: no such endpoint; next: coatcheck status", http.StatusNotFound)
+	})
 	mux.Handle("/", spa(s.ui))
 	return s.guard(mux)
 }
@@ -535,15 +537,18 @@ func spa(ui fs.FS) http.Handler {
 	})
 }
 
-// icon serves the site icon of a configured HTTP server's host, and no other.
+// icon serves the site icon of a configured HTTP server's host, and no other,
+// to the daemon's own UI only: a page on another origin could otherwise tell
+// configured hosts from the rest by whether the image loads.
 func (s *Server) icon(w http.ResponseWriter, r *http.Request) {
-	host := r.PathValue("host")
-	if s.icons == nil {
-		http.NotFound(w, r)
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		http.Error(w, "coatcheck: forbidden cross-origin request", http.StatusForbidden)
 		return
 	}
-	if !slices.ContainsFunc(s.config().Servers, func(srv *config.Server) bool { return icons.Host(srv.URL) == host }) {
-		http.NotFound(w, r)
+	host := r.PathValue("host")
+	if s.icons == nil || !slices.ContainsFunc(s.config().Servers, func(srv *config.Server) bool { return icons.Host(srv.URL) == host }) {
+		icons.NotFound(w)
 		return
 	}
 	s.icons.Serve(w, r, host)
