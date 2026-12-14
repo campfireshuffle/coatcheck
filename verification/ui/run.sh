@@ -220,6 +220,14 @@ for mode in normal reduced; do
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-grid.js" > "$scratch/grid.json"
     if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/grid.png" >/dev/null; fi
+    # How far the grid scrolls sideways beside the sidebar on a laptop and a wider screen.
+    for width in 1280 1500; do
+      ab set viewport "$width" 850 >/dev/null
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      ab eval 'JSON.stringify((box => box && box.scrollWidth - box.clientWidth)(document.querySelector("[data-slot=table-container]")))' > "$scratch/fits-$width.json"
+    done
+    ab set viewport 1100 850 >/dev/null
     # Real pointer drags of relay: onto research adds the tag, from All and from work alike;
     # with demo selected too, both go.
     for drag in add profile multi; do

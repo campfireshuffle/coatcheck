@@ -27,7 +27,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
-    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column; do
+    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -423,6 +423,9 @@ elif case == 'sticky-edges':
 elif case == 'sticky-focus':
     # A control scrolled into view lands under the sticky cells.
     mutate('Grid.tsx', ' *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66', '')
+elif case == 'grid-fits':
+    # The grid is too wide for a laptop beside the sidebar, so it scrolls sideways there too.
+    mutate('Grid.tsx', '<Table className="min-w-200 ', '<Table className="min-w-280 ')
 elif case == 'status-keyboard':
     # A status dot never takes focus, so its reason is for the pointer only.
     mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more && false ? 0 : undefined}")
@@ -631,6 +634,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != status-stops ]] || property=status-stops
     [[ $case_name != skipped-dot ]] || property=skipped-dot
     [[ $case_name != status-column ]] || property=status-column
+    [[ $case_name != grid-fits ]] || property='grid-fits 1280'
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '
