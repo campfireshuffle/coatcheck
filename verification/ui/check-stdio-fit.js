@@ -53,7 +53,7 @@
   type(names()[11], 'V4')
   const twice = await rejected()
   type(names()[11], 'V11')
-  window.__mcp.fail = {text: 'env: "X-Y" is not a variable name', field: 'env'}
+  window.__mcp.fail = {text: '"X-Y" is not a variable name', field: 'env'}
   const refused = await rejected()
   window.__mcp.fail = null
   // Removing a row above the repeat leaves no row red and no stale reason.

@@ -326,11 +326,11 @@ check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatt
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': 'env: "1X" is not a variable name'}
+check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
       and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
       f"stdio-invalid: {stdio['noCommand']} (sent {stdio['noCommandSent']}), {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
-check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "command: unquoted |: run it with sh -c '…'"},
+check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
 check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env': {'TZ': 'UTC'}, 'cwd': '~/work', 'profiles': []},
       f"stdio-add: sent {stdio['added']}")
@@ -348,7 +348,7 @@ for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
           f"stdio-footer at {size}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
     # A rejected Add focuses the first wrong field and shows why, however far the fields scrolled.
     check(fit["twice"] == {'reason': 'V4 is set twice.', 'shows': True, 'red': [4, 11], 'focus': 4}
-          and fit["refused"] == {'reason': 'env: "X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
+          and fit["refused"] == {'reason': '"X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
           f"stdio-reject at {size}: repeated name {fit['twice']}, refusal {fit['refused']}")
     check(fit["removed"] == {'reason': None, 'red': []}, f"stdio-remove at {size}: after removing a row {fit['removed']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
