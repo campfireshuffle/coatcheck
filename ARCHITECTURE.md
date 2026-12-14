@@ -62,7 +62,8 @@ you declare: `listen` and two lists. It can live in a dotfiles repo.
   it.
 - Server and profile icons are at most 64 bytes of text without control
   characters, checked on input and when the file is read. A server's icon
-  shows in its row; `auto`, the default, shows its type.
+  shows in its row; `auto`, the default, shows its site's icon if it has
+  one (see [Site icons](#site-icons)), else its type.
 - A **profile** is a tag. It has an `id`, a `name`, an `icon` (a short text
   label, usually one emoji) and `servers`, the ids of the servers in it. A
   server can be in any number of profiles, or none. Deleting a profile never
@@ -111,11 +112,14 @@ state in a `state` folder beside it, so a throwaway `COATCHECK_CONFIG` never
 touches the real sign-ins. The state is `sessions/`: one encrypted file per
 signed-in server, named by its id. A server with a file is signed in; one
 without is signed out. Beside it is `daemon`, which the running daemon locks
-and where it writes the address it listens on.
+and where it writes the address it listens on, and `icons/`, the site icons
+the daemon fetched: one `<host>.<format>` file per host, or an empty
+`<host>.none` for a host with none.
 
 ```
 ~/.local/state/coatcheck/sessions/01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f
 ~/.local/state/coatcheck/daemon
+~/.local/state/coatcheck/icons/example.com.png
 ```
 
 `serve` locks `daemon` before it reads or binds anything, so a second `serve`
@@ -183,7 +187,8 @@ Each server has one endpoint:
 the name is there for people. Renaming a server, renaming a profile or
 changing a server's profiles never changes what a pasted endpoint reaches.
 Suffixes are unique; a clash when creating an id rolls a new one. Any other
-path under `/v1/mcp/` is not found.
+path under `/v1/mcp/` is not found: `coatcheck: no such server; next:
+coatcheck status`.
 
 A config in any other shape is refused with one line that names this one. A
 config with an `admin` key is refused with one line that says to remove it:
@@ -233,9 +238,16 @@ For a URL server the proxy:
 
 A missing or ended sign-in returns 503, such as "coatcheck: linear: not signed
 in; next: coatcheck sign-in --server linear", not 401, which would make the
-harness start its own OAuth flow. Every error CoatCheck answers itself, on an
-endpoint or in the CLI, reads `coatcheck: [<server>: ]<problem>`, lowercase,
-with `; next: <command>` where there is one.
+harness start its own OAuth flow. Errors CoatCheck answers itself, in the
+CLI and as plain-text HTTP answers under `/v1/`, read
+`coatcheck: [<server>: ]<problem>[; next: <command>]`: lowercase, with one
+prefix. An admin MCP tool error is the same line without `coatcheck: `,
+which the CLI adds when it prints it. The `/oauth/callback` page is for a
+person and is outside this form. Known exceptions: the MCP SDK's own 405 and
+415 answers on `/v1/admin/mcp` have no prefix and start with a capital, and
+a stdio endpoint's session errors (`session not found; start a new one with
+initialize`, `this server needs a session; send initialize first`) end in
+advice rather than `next: <command>`.
 Only these end a sign-in until the next one:
 
 | What happened | `signInError` |
@@ -446,9 +458,10 @@ flowchart LR
 
 ## The admin MCP
 
-Under `/v1` there are two routes: `/v1/mcp/<server>` and `/v1/admin/mcp`.
-Anything else under `/v1` is not found. The sign-in callback is
-`/oauth/callback`. Every request passes one guard:
+Under `/v1` there are three routes: `/v1/mcp/<server>`, `/v1/admin/mcp` and
+`GET /v1/icons/<host>` (see [Site icons](#site-icons)). Anything else under
+`/v1` is not found: `coatcheck: no such endpoint; next: coatcheck status`.
+The sign-in callback is `/oauth/callback`. Every request passes one guard:
 
 ```mermaid
 flowchart LR
@@ -459,6 +472,9 @@ flowchart LR
   H -->|yes| O{Origin, if any, is the listener's own?}
   O -->|no| F
   O -->|yes| N[Route]
+  N -->|"GET /v1/icons/…"| S{Sec-Fetch-Site absent, same-origin or none?}
+  S -->|no| F
+  S -->|yes| I[Icon]
 ```
 
 On a loopback listener the `Host` must be a loopback, private, unspecified
@@ -473,7 +489,9 @@ pages. A tool call that carries an
 `Origin` also needs `X-Coatcheck: 1` (the body is read with case-sensitive
 keys, as the SDK reads it, so `"METHOD"` never hides a `"method"`), which a page on another origin cannot
 add without a CORS preflight that CoatCheck never grants. Clients without an
-`Origin`, such as the CLI and agents, need no header.
+`Origin`, such as the CLI and agents, need no header. The icon route adds a
+check of its own after the guard, since an `<img>` sends no `Origin`: see
+[Site icons](#site-icons).
 
 The endpoint is the official Go SDK's stateless Streamable HTTP handler. Each
 tool takes one Go input struct in `internal/server/tools.go`. Its tags are
@@ -532,7 +550,10 @@ Such an entry under another key stands for the server its endpoint's suffix
 routes to. If the key is the name in that endpoint, CoatCheck wrote it, so it
 moves to the server's current name in place; otherwise it is the user's alias
 and keeps its key. A key that isn't CoatCheck's but has a CoatCheck server's
-name stops the export before anything is written.
+name stops the export before anything is written. So does an `export`
+result whose `order` doesn't list each server once, such as an older
+daemon's, which has no `order`: the CLI prints and writes nothing, since the
+file's CoatCheck entries left out of the order would be removed.
 Servers are written in natural order, as `status` lists them, and the file
 always ends in one newline.
 A call gives up after 10 seconds, a sign-in after 6 minutes. Options are
@@ -568,8 +589,9 @@ panels; the sidebar's width in pixels is saved in `localStorage` after a drag,
 so a wider window shows it as wide. The trigger, or a drag to the edge,
 collapses it for the visit. On a phone the sidebar is a sheet. The list is one TanStack Table sorted by name or status,
 with a checkbox column for selection (select all, Shift for a range). A
-row's subtitle is its host, command or folder, and its icon its own, or its
-type when that is `auto`. The server dialog edits its icon. Its Type switch reads HTTP · stdio · Skills; stdio takes a command,
+row's subtitle is its host, command or folder. Its icon is the one the user
+picked; when that is `auto`, its site's icon if the daemon has one; else, or
+if the image fails to load, its type's glyph. The server dialog edits its icon. Its Type switch reads HTTP · stdio · Skills; stdio takes a command,
 `NAME = value` rows for the env, each name once, and an optional working
 folder. A long form scrolls between its title and its buttons. A stdio server
 in trouble shows the same amber state as any other, with the exit status and
@@ -604,13 +626,44 @@ field. It starts from the address waiting for a restart, if any, saves through
 shows it and every control that would change the config is off; copying,
 signing in and signing out still work, since they never write it.
 
+## Site icons
+
+A server whose `url` is `https://` on a domain name (not an IP, `localhost`,
+a `.localhost` name or a single label) and whose icon is `auto` shows its
+site's icon. The daemon fetches it itself with besticon, so no host name goes
+to a third-party favicon service. Reading `status` starts a fetch in the
+background for each such host with no icon kept or an expired one; a later
+`status` gives the server a `favicon`, a URL on the daemon whose `?v=`
+changes when the icon does.
+
+- **What it fetches.** `https://<host>` first. If that fails or has no icon,
+  its parent domain, one label dropped: `mcp.example.com` becomes
+  `example.com`; a two-label host has no parent. Each fetch gives up after 30
+  seconds.
+- **What it keeps.** The best icon between 16 and 256 pixels, as PNG, ICO, GIF
+  or JPEG, in the state's `icons/`. SVG, which can carry script, and anything
+  over 256 KB are never kept.
+- **How long.** A found icon is fetched again after a month. No icon, or any
+  failure, is kept as `<host>.none` and tried again after a day.
+- **Who gets it.** `GET /v1/icons/<host>` answers only for a host of a
+  configured server, else 404 `coatcheck: no site icon`. It answers only the
+  daemon's own UI: a request whose `Sec-Fetch-Site` is present and not
+  `same-origin` or `none` gets 403 `coatcheck: forbidden cross-origin
+  request`. Every answer carries `Cross-Origin-Resource-Policy: same-origin`.
+  So a page elsewhere can't tell configured hosts from others by whether an
+  image loads. The image goes out with `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`.
+- **Tests.** Only `serve` turns icons on (`ShowIcons`). The Go tests never
+  call it, and the icon tests give the cache a fake fetch, so no test reaches
+  the network.
+
 ## Libraries
 
 Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
 stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 `httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
-(frontmatter), go-shellwords (stdio command lines) and gjson/sjson
-(`export --path`). What stays ours, and why:
+(frontmatter), go-shellwords (stdio command lines), gjson/sjson
+(`export --path`) and besticon (site icons). What stays ours, and why:
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
