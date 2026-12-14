@@ -230,7 +230,8 @@ for width in (1280, 1500):
 for size in ("normal", "reduced", "320"):
     focus = json.loads(json.loads((scratch / f"{size}-focus.json").read_text()))
     check(focus["stops"] >= 4 and (size == "normal" or focus["overflow"] > 0) and not focus["covered"],
-          f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}")
+          f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}, "
+          f"outside a cell {focus['outside']}")
 # On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top and opaque;
 # a line marks each edge with columns behind it.
 sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
