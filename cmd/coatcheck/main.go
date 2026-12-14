@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -80,7 +81,7 @@ func main() {
 
 func run(args []string, options ...kong.Option) error {
 	parser, err := kong.New(&cli{}, append([]kong.Option{kong.Name("coatcheck"), kong.Description(description),
-		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}), kong.NoDefaultHelp()}, options...)...)
+		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}), kong.NoDefaultHelp(), kong.TypeMapper(reflect.TypeFor[map[string]string](), kong.MapperFunc(envMapper))}, options...)...)
 	if err != nil {
 		return err
 	}
@@ -165,6 +166,7 @@ func serve(ctx context.Context) error {
 	defer daemon.Truncate(0)
 	go stdio.ShellEnv() // read once, before the first command needs it
 	srv := server.New(path, cfg, web.Dist())
+	srv.ShowIcons()
 	if err := srv.Watch(ctx); err != nil {
 		return err
 	}
@@ -492,12 +494,26 @@ func (c serverEditCmd) Validate() error {
 	return c.SetServerInput.Validate()
 }
 
-func (c serverEditCmd) Run(d *admin) error {
+func (c serverEditCmd) Run(d *admin, kctx *kong.Context) error {
+	// An empty --cwd goes back to the default folder, home; an empty --env clears the variables.
+	for _, p := range kctx.Path {
+		if p.Flag != nil && p.Flag.Name == "cwd" && c.Cwd == "" {
+			c.Cwd = "~"
+		}
+	}
 	if err := c.ServerSpec.Canonical(); err != nil {
 		return err
 	}
+	in := any(c.SetServerInput)
+	if c.Env != nil && len(c.Env) == 0 {
+		// omitempty would drop an empty env; {} is what clears it.
+		in = struct {
+			server.SetServerInput
+			Env map[string]string `json:"env"`
+		}{c.SetServerInput, map[string]string{}}
+	}
 	var s server.ServerChange
-	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
+	if err := d.call("set_server", in, &s); err != nil {
 		return err
 	}
 	if !s.Changed {
@@ -754,4 +770,25 @@ func (uiCmd) Run(d *admin) error {
 		return err
 	}
 	return exec.Command("open", strings.TrimSuffix(st.Admin, "v1/admin/mcp")).Run()
+}
+
+// envMapper reads --env NAME=VALUE into the map, and an empty --env as an
+// empty map, which clears the server's variables.
+func envMapper(ctx *kong.DecodeContext, target reflect.Value) error {
+	var value string
+	if err := ctx.Scan.PopValueInto("env", &value); err != nil {
+		return err
+	}
+	if target.IsNil() {
+		target.Set(reflect.MakeMap(target.Type()))
+	}
+	if value == "" {
+		return nil
+	}
+	name, val, ok := strings.Cut(value, "=")
+	if !ok {
+		return fmt.Errorf("expected \"<key>=<value>\" but got %q", value)
+	}
+	target.SetMapIndex(reflect.ValueOf(name), reflect.ValueOf(val))
+	return nil
 }
