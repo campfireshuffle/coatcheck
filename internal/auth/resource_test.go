@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestRefreshSendsResource(t *testing.T) {
 	const issued = "https://mcp.example.com/issued/for"
 	var got []string
 	tokens := strictRefresh(t, issued, &got)
-	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 	session := expired(tokens.URL)
 	session.Resource = issued
 	session.ResourceOrigin = vault.Origin(serverURL)
@@ -98,5 +99,36 @@ func TestResourceTransportTouchesOnlyRefreshes(t *testing.T) {
 		if bodies[i] != want[i] {
 			t.Errorf("request %d sent %q, want %q", i, bodies[i], want[i])
 		}
+	}
+}
+
+// A session signed in before the callback moved keeps refreshing: a refresh
+// never sends the redirect URI it was registered with.
+func TestRefreshOutlivesCallbackMove(t *testing.T) {
+	const serverURL = "https://mcp.example.com/mcp"
+	var form url.Values
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		form = r.PostForm
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "fresh", "token_type": "Bearer", "expires_in": 600})
+	}))
+	t.Cleanup(tokens.Close)
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
+	session := expired(tokens.URL)
+	session.RedirectURL = "http://127.0.0.1/v1/oauth/callback"
+	if err := store.Save(serverID, session); err != nil {
+		t.Fatal(err)
+	}
+	m.Configure(map[string]string{serverID: serverURL})
+	src, err := m.TokenSource(context.Background(), serverID, serverURL)
+	if err != nil || src == nil {
+		t.Fatalf("TokenSource: %v, %v", src, err)
+	}
+	if tok, err := src.Token(); err != nil || tok.AccessToken != "fresh" {
+		t.Fatalf("refresh: %v", err)
+	}
+	if form.Get("grant_type") != "refresh_token" || form.Has("redirect_uri") {
+		t.Fatalf("refresh sent %v", form)
 	}
 }

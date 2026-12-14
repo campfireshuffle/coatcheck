@@ -41,7 +41,7 @@ func signInUpstream(t *testing.T, token http.HandlerFunc) string {
 		case "/register":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(201)
-			fmt.Fprint(w, `{"client_id":"client","redirect_uris":["http://127.0.0.1/v1/oauth/callback"]}`)
+			fmt.Fprint(w, `{"client_id":"client","redirect_uris":["http://127.0.0.1/oauth/callback"]}`)
 		case "/token":
 			token(w, r)
 		default:
@@ -73,7 +73,7 @@ func browse(m *Manager, query url.Values, before func()) <-chan tab {
 		u, _ := url.Parse(link)
 		query.Set("state", u.Query().Get("state"))
 		w := httptest.NewRecorder()
-		m.Callback(w, httptest.NewRequest("GET", "http://127.0.0.1/v1/oauth/callback?"+query.Encode(), nil))
+		m.Callback(w, httptest.NewRequest("GET", "http://127.0.0.1/oauth/callback?"+query.Encode(), nil))
 		shown <- tab{w.Code, w.Body.String()}
 		return nil
 	}
@@ -118,7 +118,7 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 			sessions = t.TempDir()
 			t.Cleanup(func() { os.Chmod(sessions, 0o700) })
 			store := vault.NewStore(sessions)
-			m := NewManager("http://127.0.0.1/v1/oauth/callback", store)
+			m := NewManager("http://127.0.0.1/oauth/callback", store)
 			m.Configure(map[string]string{serverID: upstream})
 			m.client.Timeout = 500 * time.Millisecond
 			shown := browse(m, tc.query, tc.before)
@@ -169,7 +169,7 @@ func TestCallbackPageWaitIsBounded(t *testing.T) {
 		}
 		issue(w, r)
 	})
-	m, _ := newManager(t, "http://127.0.0.1/v1/oauth/callback", upstream)
+	m, _ := newManager(t, "http://127.0.0.1/oauth/callback", upstream)
 	m.wait = 50 * time.Millisecond
 	shown = browse(m, url.Values{"code": {"c"}}, nil)
 	err := m.Login(ctx, serverID, upstream)

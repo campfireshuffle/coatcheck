@@ -146,7 +146,7 @@ func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 	if err := store.Save(srv.ID, session); err != nil {
 		t.Fatal(err)
 	}
-	m := auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", store)
+	m := auth.NewManager("http://"+cfg.Listen+"/oauth/callback", store)
 	m.Configure(map[string]string{srv.ID: srv.URL})
 	mux := http.NewServeMux()
 	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})
@@ -308,7 +308,7 @@ func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
 		t.Fatal(err)
 	}
 	cfg.Server("work").ID = s.id
-	m := auth.NewManager("http://"+cfg.Listen+"/v1/oauth/callback", s.store)
+	m := auth.NewManager("http://"+cfg.Listen+"/oauth/callback", s.store)
 	m.Configure(map[string]string{s.id: p.URL + "/mcp"})
 	mux := http.NewServeMux()
 	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})

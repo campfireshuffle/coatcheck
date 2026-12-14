@@ -676,7 +676,7 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 	var manager *auth.Manager
 	callback := listen(t, 18103, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { manager.Callback(w, q) }))
 	store := r.store()
-	manager = auth.NewManager(callback.URL+"/v1/oauth/callback", store)
+	manager = auth.NewManager(callback.URL+"/oauth/callback", store)
 	ctx, cancel := context.WithCancel(context.Background())
 	upstream := r.up.URL + "/work/mcp"
 	id := r.key("work")
@@ -702,7 +702,7 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 		if err != nil || stored == nil || stored.Token.RefreshToken != latest || tok.RefreshToken != latest {
 			t.Fatalf("P3 refresh persistence step=%d err=%v", step, err)
 		}
-		manager = auth.NewManager(callback.URL+"/v1/oauth/callback", store)
+		manager = auth.NewManager(callback.URL+"/oauth/callback", store)
 		manager.Configure(map[string]string{id: upstream})
 	}
 }

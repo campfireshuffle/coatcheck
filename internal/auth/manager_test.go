@@ -56,7 +56,7 @@ func TestPersistEveryTokenField(t *testing.T) {
 				json.NewEncoder(w).Encode(response)
 			}))
 			defer endpoint.Close()
-			m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+			m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 			cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
 			storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "same", RefreshToken: "old", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
 			m.Configure(map[string]string{serverID: "https://example.com/mcp"})
@@ -80,7 +80,7 @@ func TestPersistEveryTokenField(t *testing.T) {
 }
 
 func TestTokenSourceRejectsStaleOrigin(t *testing.T) {
-	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "bound", Expiry: time.Now().Add(time.Hour)})
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
 	if signedIn, why, err := m.State(serverID); err != nil || !signedIn || why != nil {
@@ -104,7 +104,7 @@ func TestTokenSourceRejectsStaleOrigin(t *testing.T) {
 
 // A file signed in to another origin is never handed out, nor deleted.
 func TestUnboundSessionRequiresSignIn(t *testing.T) {
-	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 	if err := store.Save(serverID, vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "unbound"})); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestDamagedSessionNeedsSignIn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, serverID), []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager("http://127.0.0.1/v1/oauth/callback", vault.NewStore(dir))
+	m := NewManager("http://127.0.0.1/oauth/callback", vault.NewStore(dir))
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
 	signedIn, refused, err := m.State(serverID)
 	if signedIn || err != nil || refused == nil || refused.Cause != "stored sign-in is damaged" || refused.Detail != "sign in again" {
@@ -147,7 +147,7 @@ func TestUnsavedTokenIsSavedLater(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
 	store := vault.NewStore(dir)
-	m := NewManager("http://127.0.0.1/v1/oauth/callback", store)
+	m := NewManager("http://127.0.0.1/oauth/callback", store)
 	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
 	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
@@ -184,7 +184,7 @@ func TestSignInAfterChangeIsRefused(t *testing.T) {
 		"moved":   {serverID: "https://other.example/mcp"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback", "https://example.com/mcp")
+			m, store := newManager(t, "http://127.0.0.1/oauth/callback", "https://example.com/mcp")
 			m.mu.Lock()
 			a := m.accounts[serverID]
 			m.mu.Unlock()
@@ -215,7 +215,7 @@ func TestRefreshAfterSignOut(t *testing.T) {
 				w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
 			}))
 			defer endpoint.Close()
-			m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+			m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 			cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
 			storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
 			m.Configure(map[string]string{serverID: "https://example.com/mcp"})
@@ -244,7 +244,7 @@ func TestRefreshAfterSignOut(t *testing.T) {
 // The file of a server the config no longer has is kept, unused, and is the
 // server's sign-in again when the config has it back.
 func TestConfigureKeepsDroppedFiles(t *testing.T) {
-	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 	storeSession(t, store, "https://example.com", &oauth2.Config{}, &oauth2.Token{AccessToken: "kept", Expiry: time.Now().Add(time.Hour)})
 	targets := map[string]string{serverID: "https://example.com/mcp"}
 	m.Configure(targets)
@@ -271,7 +271,7 @@ func TestRenewalBacksOff(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "access-" + strconv.Itoa(refreshes), "refresh_token": "refresh", "token_type": "Bearer", "expires_in": 3600})
 	}))
 	defer endpoint.Close()
-	m, store := newManager(t, "http://127.0.0.1/v1/oauth/callback")
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
 	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
 	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
 	m.Configure(map[string]string{serverID: "https://example.com/mcp"})

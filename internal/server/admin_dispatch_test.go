@@ -156,7 +156,7 @@ func TestManagementNeverReturnsStoredToken(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ method, path, body string }{
-		{"GET", "/v1/oauth/callback?state=missing", ""}, {"POST", xWorkPath, `{"jsonrpc":"2.0","id":0,"method":"ping"}`},
+		{"GET", "/oauth/callback?state=missing", ""}, {"POST", xWorkPath, `{"jsonrpc":"2.0","id":0,"method":"ping"}`},
 	} {
 		w := credentialRequest(h, tc.method, tc.path, tc.body)
 		assertSafe(tc.path, map[string]any{"status": w.Code, "headers": w.Header(), "body": w.Body.String()})

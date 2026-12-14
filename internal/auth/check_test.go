@@ -233,7 +233,7 @@ func TestCheckRefusesSelf(t *testing.T) {
 	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) }))
 	defer own.Close()
 	_, port, _ := net.SplitHostPort(own.Listener.Addr().String())
-	m, _ := newManager(t, own.URL+"/v1/oauth/callback")
+	m, _ := newManager(t, own.URL+"/oauth/callback")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, host := range []string{"localhost", "127.0.0.1", "127.1.2.3"} {
