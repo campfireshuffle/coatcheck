@@ -22,7 +22,8 @@ Releases use GoReleaser (`.goreleaser.yaml`).
 
 Each check below runs the real code against an independent reference. Most
 also have a doctor: deliberate breakages that the check must catch on the
-property it tests, not on a setup error or a timeout. Run every command from the repository
+property it tests, not on a setup error or a timeout. Each doctor prints how
+many breakages it ran and caught. Run every command from the repository
 root. Checks that bind fixed loopback ports must not run at the same time as
 another check using the same ports.
 
@@ -30,16 +31,16 @@ another check using the same ports.
 |---|---|---|
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
-| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 183 mutations |
-| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, mutations |
+| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
-| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 152 variants |
-| Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
+| Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, variants |
+| Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, variants |
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
-| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, 28 mutations |
-| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, 73 mutations |
+| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, mutations |
+| Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
@@ -125,7 +126,7 @@ mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
 
-`python3 verification/auth/doctor.py` applies 183 source mutations through Go
+`python3 verification/auth/doctor.py` applies source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
 the request guard (one mutation per rule of the `Host` check, and the
 `Origin` check on every listener), the listen address (what it accepts,
@@ -169,7 +170,7 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` applies 14 mutations. It keeps the file on sign-out, lets a refresh
+verification/concurrency/doctor.py` applies mutations. It keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
@@ -265,7 +266,7 @@ npm install --global agent-browser@0.45.0
 agent-browser install
 ```
 
-`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and 151 broken
+`verification/ui/run.sh --doctor 17991` rebuilds an old baseline and broken
 variants from `git archive HEAD` and requires each to fail on its own property,
 while the product passes. It runs five at a time on ports 17991–17995 (about twenty minutes).
 `UI_DOCTOR_CASES="stdio-edit fixed"` runs only the cases named.
@@ -294,7 +295,7 @@ verification/motion/run.sh 18581 [--keep DIR]
 
 Needs the Web UI check's agent-browser and Chrome, and ffmpeg. `--keep DIR`
 saves the screencast, its frames and the measurements.
-`verification/motion/run.sh --doctor 18581` builds nine janky variants (rows
+`verification/motion/run.sh --doctor 18581` builds janky variants (rows
 that animate their height or blur in, rows that glide from one list into the next, a status that
 grows the row when signing in, a slow highlight, a theme switch that fades, a
 load that blocks the page for 120 ms, an action bar that grows open, a centred server dialog) and
@@ -367,7 +368,7 @@ keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. It refuses a
 daemon's answer whose order doesn't list each server once, as an older
 daemon's does, and then prints and writes nothing. The tests are in
-`cmd/coatcheck`; the doctor applies 28 source mutations to `export.go`, the
+`cmd/coatcheck`; the doctor applies source mutations to `export.go`, the
 daemon's `export` and the shared file replace, each of which must fail its test.
 
 ```sh
@@ -395,7 +396,7 @@ child's request with no stream open gets an error at once; that the child
 gets the login environment, read from a shell that starts clean (from the user database when `SHELL` is unset), plus its own; and that the check runs at start and names a missing
 command, a `~/` program, a `NAME=value` prefix, a missing or wrong `cwd`, or the exit status. `internal/server` and `cmd/coatcheck` test the
 routing, `transport` in `status`, export as `http`, the CLI flags and the
-check on add. The doctor applies 73 mutations, each of which must fail the
+check on add. The doctor applies mutations, each of which must fail the
 test it names, one under `-race`. Needs no ports.
 
 ```sh
