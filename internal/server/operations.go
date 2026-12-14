@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
+
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
@@ -284,12 +287,16 @@ func (s *Server) export(in ExportInput) (ExportResult, error) {
 		}
 		ids = append(ids, p.ID)
 	}
-	out := ExportResult{MCPServers: map[string]ExportEntry{}}
+	out := ExportResult{MCPServers: map[string]ExportEntry{}, Order: []string{}}
 	for _, srv := range cfg.Servers {
 		if len(ids) == 0 || slices.ContainsFunc(cfg.ProfilesOf(srv), func(id string) bool { return slices.Contains(ids, id) }) {
 			out.MCPServers[srv.Name] = ExportEntry{"http", cfg.Endpoint(srv)}
+			out.Order = append(out.Order, srv.Name)
 		}
 	}
+	// Names sort as status sorts them, numbers by value: svc-2 before svc-10.
+	order := collate.New(language.Und, collate.Numeric)
+	slices.SortFunc(out.Order, order.CompareString)
 	return out, nil
 }
 

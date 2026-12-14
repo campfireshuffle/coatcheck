@@ -88,7 +88,7 @@ func TestExportPrints(t *testing.T) {
 	}
 }
 
-// The daemon's reply is unordered; with 40 servers a sorted print is never chance.
+// Map order is random; with 40 servers a sorted print is never chance.
 func TestExportSorts(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	var names []string

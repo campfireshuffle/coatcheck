@@ -16,7 +16,7 @@ _atexit.register(_shutil.rmtree, _cache, True)
 root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-export-mutants-", dir=os.environ.get("COATCHECK_EXPORT_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)
-cli, files = "cmd/coatcheck/export.go", "internal/files/files.go"
+cli, daemon, files = "cmd/coatcheck/export.go", "internal/server/operations.go", "internal/files/files.go"
 mutants = [
     ("symlink-replaced", cli, "target, err = filepath.EvalSymlinks(path)", "target, err = path, nil", "TestExportThroughSymlink"),
     ("foreign-dropped", cli, "case owned:", "case true:", "TestExportUpsert"),
@@ -33,7 +33,7 @@ mutants = [
     ("rename-by-key", cli, "\t\tcase owned && routed:\n", "\t\tcase false:\n", "TestExportFollowsRename"),
     ("alias-renamed", cli, "\t\t\tif ours {\n", "\t\t\tif true {\n", "TestExportKeepsAliases"),
     ("alias-not-standing", cli, "\t\t\tserved[name] = true\n", "", "TestExportKeepsAliases"),
-    ("byte-order", cli, "order.CompareString(a.name, b.name)", "strings.Compare(a.name, b.name) + 0*order.CompareString(\"\", \"\")", "TestExportNaturalOrder"),
+    ("byte-order", daemon, "slices.SortFunc(out.Order, order.CompareString)", "slices.SortFunc(out.Order, func(a, b string) int { return strings.Compare(a, b) + 0*order.CompareString(a, b) })", "TestExportNaturalOrder"),
     ("newlines-pile-up", cli, "json.Indent(&b, bytes.TrimSpace(raw), \"\", \"  \")", "json.Indent(&b, raw, \"\", \"  \")", "TestExportEndsInOneNewline"),
     ("temp-name-shown", files, "\t\terr = failed.Err\n", "\t\t_ = failed\n", "TestExportReportsOnlyWrittenChanges"),
     ("missing-folder-unexplained", cli, "\tcase errors.Is(err, fs.ErrNotExist):\n", "\tcase false:\n", "TestExportMissingFolder"),
@@ -42,7 +42,7 @@ mutants = [
     ("dry-run-writes", cli, "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n\t\treturn nil\n", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n", "TestExportDryRun"),
     ("invalid-overwritten", cli, '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),
     ("filter-ignored", cli, 'd.call("export", c.ExportInput, &out)', 'd.call("export", server.ExportInput{}, &out)', "TestExportPrints"),
-    ("unsorted", cli, "\tslices.SortFunc(servers, func(a, b member) int { return order.CompareString(a.name, b.name) })\n", "\t_ = order\n", "TestExportSorts"),
+    ("unsorted", daemon, "\tslices.SortFunc(out.Order, order.CompareString)\n", "\t_ = order\n", "TestExportSorts"),
     ("no-trailing-newline", cli, "\tb.WriteByte('\\n')\n", "", "TestExportPrints"),
 ]
 

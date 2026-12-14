@@ -16,8 +16,6 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
-	"golang.org/x/text/collate"
-	"golang.org/x/text/language"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/files"
@@ -45,16 +43,13 @@ func (c exportCmd) Run(d *admin) error {
 		return err
 	}
 	var servers []member
-	for name, entry := range out.MCPServers {
-		value, err := json.Marshal(entry)
+	for _, name := range out.Order {
+		value, err := json.Marshal(out.MCPServers[name])
 		if err != nil {
 			return err
 		}
 		servers = append(servers, member{name, value})
 	}
-	// Names sort as status sorts them, numbers by value: svc-2 before svc-10.
-	order := collate.New(language.Und, collate.Numeric)
-	slices.SortFunc(servers, func(a, b member) int { return order.CompareString(a.name, b.name) })
 	if c.Path == "" {
 		_, err := os.Stdout.Write(document([]byte(`{"mcpServers": ` + string(object(servers)) + `}`)))
 		return err

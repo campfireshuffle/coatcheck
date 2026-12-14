@@ -183,6 +183,9 @@ type ExportEntry struct {
 
 type ExportResult struct {
 	MCPServers map[string]ExportEntry `json:"mcpServers"`
+	// The keys of MCPServers in the order to list them, as status sorts
+	// names. A JSON object keeps no order of its own.
+	Order []string `json:"order"`
 }
 
 // Result is what a change did. Every changing tool's result has Warning
