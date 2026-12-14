@@ -185,7 +185,11 @@ export function Grid({
   const edges = useEdges()
   return (
     <Profiles value={profiles}>
-    <div ref={edges} className="overflow-hidden rounded-xl border [--row-height:3.5rem]">
+    {/* Scroll padding as wide as the sticky cells, so a control focused or scrolled into view never lands under them. */}
+    <div
+      ref={edges}
+      className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66"
+    >
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
       <Table className="min-w-200 table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
         <TableHeader>
