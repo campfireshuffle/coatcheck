@@ -29,7 +29,8 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
     profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits \
-    bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word; do
+    bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
+    reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -474,6 +475,35 @@ elif case == 'status-column':
     block, text = text[start:end], text[:start] + text[end:]
     at = text.index("    helper.display({\n      id: 'actions',")
     path.write_text(text[:at] + block + text[at:])
+elif case == 'reason-tooltip':
+    # The reason is a tooltip again, which closes on any scroll around its control.
+    mutate('shared.tsx', "import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'\n", '')
+    path = src / 'shared.tsx'
+    text = path.read_text()
+    start = text.index('function Reason(')
+    path.write_text(text[:start] + text[start:].replace('HoverCard', 'Tooltip'))
+elif case == 'reason-key':
+    # The dot is keyed by its reason, so a new reason remounts it and focus falls to the page.
+    mutate('shared.tsx', "key={String(more)}", "key={`${more}${reason}`}")
+elif case == 'reason-lifetime':
+    # A dot that loses its reason keeps the bubble it had open.
+    mutate('shared.tsx', "      key={String(more)}\n", "")
+elif case == 'reason-press':
+    # The focus a mouse press gives opens the reason that press closed.
+    mutate('shared.tsx', "if (!event.currentTarget.matches(':focus-visible')) event.preventDefault()",
+           "if (!event.currentTarget.matches(':focus-visible')) void event")
+elif case == 'reason-escape':
+    # Escape leaves the reason open.
+    mutate('shared.tsx', "<HoverCardContent data-reason", "<HoverCardContent onEscapeKeyDown={(event) => event.preventDefault()} data-reason")
+elif case == 'reason-outside':
+    # A press outside the reason leaves it open.
+    mutate('shared.tsx', "<HoverCardContent data-reason", "<HoverCardContent onPointerDownOutside={(event) => event.preventDefault()} data-reason")
+elif case == 'reason-blur':
+    # Focus leaving the control leaves its reason open.
+    mutate('shared.tsx', "        asChild\n        onFocus=", "        asChild\n        onBlur={(event) => event.preventDefault()}\n        onFocus=")
+elif case == 'signin-reason':
+    # A failed sign-in's reason is for screen readers only.
+    mutate('shared.tsx', "return why ? <Reason content={why}>{button}</Reason> : button", "return button")
 elif case == 'skipped-dot':
     # A folder that skipped skills looks ready.
     mutate('shared.tsx', "reason || skipped.length ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
@@ -671,6 +701,14 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != status-stops ]] || property=status-stops
     [[ $case_name != skipped-dot ]] || property=skipped-dot
     [[ $case_name != status-column ]] || property=status-column
+    [[ $case_name != reason-tooltip ]] || property='status-held 320'
+    [[ $case_name != reason-key ]] || property=status-reason-change
+    [[ $case_name != reason-lifetime ]] || property=status-ready
+    [[ $case_name != reason-press ]] || property=status-press
+    [[ $case_name != reason-escape ]] || property=status-escape
+    [[ $case_name != reason-outside ]] || property=status-outside
+    [[ $case_name != reason-blur ]] || property=status-blur
+    [[ $case_name != signin-reason ]] || property=signin-reason
     [[ $case_name != grid-fits ]] || property='grid-fits 1280'
     [[ $case_name != bar-cover ]] || property=bar-cover
     [[ $case_name != empty-view ]] || property='empty-view reduced'

@@ -433,6 +433,62 @@ for mode in normal reduced; do
       ab press Tab >/dev/null
       ab eval --stdin < "$checks/check-status.js" > "$scratch/status-$name.json"
     done
+    # The reason a real Tab opens on broken's dot stays until the user moves on: a new reason shows in it, focus kept;
+    # Escape, a press outside it and Tab away close it; a dot that loses its reason loses the bubble too. demo's
+    # Sign in, after a failed try, shows that reason the same way. A press on team's dot closes the reason hover opened.
+    tab() { ab eval "document.querySelector('[aria-label=\"Select $1\"]')?.focus()" >/dev/null; ab press Tab >/dev/null; }
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-reason.js" >/dev/null
+    tab broken
+    ab eval '__reason.read(true)' > "$scratch/reason-open.json"
+    ab eval "__reason.change('broken', {unavailable: 'keeps exiting: exit status 5: zap'},
+      row => row.querySelector('[data-status]')?.getAttribute('aria-description')?.includes('zap'))" >/dev/null
+    ab eval '__reason.read(true)' > "$scratch/reason-change.json"
+    ab press Escape >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-escape.json"
+    tab broken
+    ab eval '__reason.read(true)' >/dev/null
+    # A press beside the grid that keeps focus where it is: only the press closes the reason.
+    ab eval "document.addEventListener('mousedown', (event) => event.preventDefault(), {once: true, capture: true})" >/dev/null
+    ab mouse move 1050 820 >/dev/null
+    ab mouse down >/dev/null
+    ab mouse up >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-outside.json"
+    tab broken
+    ab eval '__reason.read(true)' >/dev/null
+    ab press Tab >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-blur.json"
+    tab broken
+    ab eval '__reason.read(true)' >/dev/null
+    ab eval "__reason.change('broken', {unavailable: '', available: true}, row => row.querySelector('[data-status]')?.dataset.status === 'available')" >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-ready.json"
+    ab eval "__reason.change('demo', {signInError: {cause: 'the browser closed', detail: 'no answer'}}, row => row.querySelector('[aria-description]'))" >/dev/null
+    tab demo
+    ab eval '__reason.read(true)' > "$scratch/reason-signin.json"
+    ab press Escape >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-signin-escape.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-reason.js" >/dev/null
+    ab hover 'tr:has([aria-label="Actions for team"]) [data-status]' >/dev/null
+    ab eval '__reason.read(true)' > "$scratch/reason-hover.json"
+    ab mouse down >/dev/null
+    ab mouse up >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-press.json"
+    # At 320 px the Tab to broken's dot scrolls the grid sideways, from its start and from its end: the reason stays.
+    ab set viewport 320 568 >/dev/null
+    for at in start end; do
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      ab mouse move 2 2 >/dev/null
+      ab eval --stdin < "$checks/check-reason.js" >/dev/null
+      ab eval "__reason.arm('broken', '$at' === 'end')" >/dev/null
+      ab press Tab >/dev/null
+      ab eval '__reason.held()' > "$scratch/status-held-$at.json"
+    done
+    ab set viewport 1100 850 >/dev/null
     # A slow save keeps every dialog's buttons where they are while it shows its spinner.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null

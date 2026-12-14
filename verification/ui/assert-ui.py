@@ -254,6 +254,27 @@ for name, focus, tooltip in (('broken', 'broken unavailable', ['Keeps exiting: e
 check(status["stops"] == {'memory': -1, 'broken': 0, 'slow': -1, 'team': 0}, f"status-stops: {status['stops']}")
 check(status["team"] == {'text': '2 skipped', 'amber': True} and status["memory"] == {'text': '', 'amber': False},
       f"skipped-dot: team {status['team']}, memory {status['memory']}")
+# The reason a real Tab opens stays until the user moves on. A new reason shows in it, focus kept; Escape (after that
+# change), a press outside it and Tab away close it; a dot that loses its reason loses the bubble with it. demo's Sign in
+# after a failed try shows that reason the same way; a press on the dot closes the reason hover opened, and keeps it closed.
+reason = {step: json.loads(json.loads((scratch / f"reason-{step}.json").read_text()))
+          for step in ('open', 'change', 'escape', 'outside', 'blur', 'ready', 'signin', 'signin-escape', 'hover', 'press')}
+broken = 'broken unavailable'
+check(reason['open'] == {'focus': broken, 'reason': ['Keeps exiting: exit status 1: Error: TOKEN is not set']} and
+      reason['change'] == {'focus': broken, 'reason': ['Keeps exiting: exit status 5: zap']}, f"status-reason-change: {reason['open']} then {reason['change']}")
+check(reason['escape'] == {'focus': broken, 'reason': []}, f"status-escape: after a new reason {reason['escape']}")
+check(reason['outside'] == {'focus': broken, 'reason': []}, f"status-outside: {reason['outside']}")
+check(reason['blur']['focus'] != broken and reason['blur']['reason'] == [], f"status-blur: {reason['blur']}")
+check(reason['ready']['focus'] != broken and reason['ready']['reason'] == [], f"status-ready: {reason['ready']}")
+check(reason['signin'] == {'focus': 'Sign in to demo', 'reason': ['the browser closed: no answer']} and
+      reason['signin-escape'] == {'focus': 'Sign in to demo', 'reason': []}, f"signin-reason: {reason['signin']} then {reason['signin-escape']}")
+check(reason['hover']['reason'] == ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'] and
+      reason['press'] == {'focus': 'team available', 'reason': []}, f"status-press: {reason['hover']} then {reason['press']}")
+# At 320 px that Tab scrolls the grid sideways, from its start and from its end: the reason stays open, never closing.
+for at in ('start', 'end'):
+    held = json.loads(json.loads((scratch / f"status-held-{at}.json").read_text()))
+    check(held["focus"] == broken and held["scrolls"] > 0 and 'closed' not in held["states"] and
+          held["reason"] == ['Keeps exiting: exit status 1: Error: TOKEN is not set'], f"status-held 320 {at}: {held}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.
 icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
