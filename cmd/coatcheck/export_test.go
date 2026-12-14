@@ -225,6 +225,20 @@ func TestExportDryRun(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("dry run left files: %v", entries)
 	}
+
+	// A dry run fails where the write would.
+	absent := filepath.Join(dir, "nodir")
+	if _, err := runExport(t, "--path", filepath.Join(absent, "x.json"), "--dry-run"); err == nil || err.Error() != "folder "+absent+" not found" {
+		t.Errorf("dry run into a missing folder = %v", err)
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	if out, err := runExport(t, "--path", filepath.Join(locked, "mcp.json"), "--dry-run"); err == nil || err.Error() != "write "+filepath.Join(locked, "mcp.json")+": permission denied" || out != "" {
+		t.Errorf("dry run into a read-only folder = %v %q", err, out)
+	}
 }
 
 func TestExportCreatesFile(t *testing.T) {
@@ -365,11 +379,19 @@ func TestExportRefusesForeignKey(t *testing.T) {
 	before := `{"mcpServers": {"\u006cinear": {"command": "mine"}}}`
 	writeJSON(t, file, before, 0o600)
 	out, err := runExport(t, "--path", file, "--profile", "work")
-	if err == nil || !strings.Contains(err.Error(), "linear in the file isn't CoatCheck's") {
-		t.Fatalf("export = %v %q, want a refusal", err, out)
+	if want := file + `: mcpServers has a "linear" that isn't CoatCheck's (it has no url); rename or remove it to export linear`; err == nil || err.Error() != want {
+		t.Fatalf("export = %v %q, want %s", err, out, want)
 	}
 	if raw, _ := os.ReadFile(file); string(raw) != before {
 		t.Errorf("file changed:\n%s", raw)
+	}
+
+	// An entry with a url says whose it is not.
+	other := "http://192.0.2.1:7777/v1/mcp/linear-0123456789ab"
+	writeJSON(t, file, `{"mcpServers": {"linear": {"url": "`+other+`"}}}`, 0o600)
+	_, err = runExport(t, "--path", file, "--profile", "work")
+	if want := "(its url " + other + " isn't on CoatCheck at " + config.DefaultListen + ")"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("export = %v, want %s", err, want)
 	}
 }
 

@@ -69,7 +69,8 @@ each profile its own file. A key in
 the file that isn't CoatCheck's but has a CoatCheck server's name is an error,
 and nothing is written. In its entries it sets only `type` and `url`, so other
 settings you add stay. It prints each change (`added linear`,
-`renamed one → uno`). `--dry-run` shows the changes without writing.
+`renamed one → uno`). `--dry-run` shows the changes without writing, and fails as the write would
+if the folder is missing or read-only.
 
 ## Profiles
 

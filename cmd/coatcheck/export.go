@@ -16,6 +16,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"golang.org/x/sys/unix"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/files"
@@ -88,7 +89,7 @@ func exportFile(path, address string, servers []member, dry bool) error {
 	}
 	merged, changes, err := merge(existing, servers, address)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	if raw, err = setRaw(raw, "mcpServers", object(merged)); err != nil {
 		return err
@@ -98,6 +99,10 @@ func exportFile(path, address string, servers []member, dry bool) error {
 		return nil
 	}
 	if dry {
+		// Fail as the write would, without writing.
+		if err := explain(target, unix.Access(filepath.Dir(target), unix.W_OK|unix.X_OK)); err != nil {
+			return err
+		}
 		for _, c := range changes {
 			fmt.Println("would", c)
 		}
@@ -156,7 +161,7 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 			}
 		case exported:
 			// Never take over an entry someone else wrote.
-			return nil, nil, fmt.Errorf("%s in the file isn't CoatCheck's; rename or remove it", m.name)
+			return nil, nil, foreign(m, address)
 		case routed && ours && (present[name] || served[name]):
 			changes = append(changes, change{"remove", m.name, ""})
 			continue
@@ -187,6 +192,19 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 		}
 	}
 	return out, changes, nil
+}
+
+// foreign says why export refuses to replace m, an entry with an exported
+// server's name.
+func foreign(m member, address string) error {
+	why := "it has no url"
+	var entry struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(m.value, &entry) == nil && entry.URL != "" {
+		why = fmt.Sprintf("its url %s isn't on CoatCheck at %s", entry.URL, address)
+	}
+	return fmt.Errorf("mcpServers has a %q that isn't CoatCheck's (%s); rename or remove it to export %[1]s", m.name, why)
 }
 
 // object writes members as one JSON object.
