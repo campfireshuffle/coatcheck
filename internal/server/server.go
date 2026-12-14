@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/icons"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
@@ -50,6 +52,7 @@ type Server struct {
 
 	auth  *auth.Manager
 	stdio *stdio.Host
+	icons *icons.Cache // nil until ShowIcons
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
@@ -107,6 +110,7 @@ func (s *Server) config() *config.Config {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /oauth/callback", s.auth.Callback)
+	mux.HandleFunc("GET /v1/icons/{host}", s.icon)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
 	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
 	mux.Handle("/v1/", http.NotFoundHandler())
@@ -175,21 +179,23 @@ func localHost(hostport string) bool {
 }
 
 type ServerStatus struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Transport   string            `json:"transport"` // http, stdio or skills
-	URL         string            `json:"url,omitempty"`
-	Dir         string            `json:"dir,omitempty"`
-	Command     string            `json:"command,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
-	Cwd         string            `json:"cwd,omitempty"`
-	Icon        string            `json:"icon"`
-	Profiles    []string          `json:"profiles"` // profile IDs
-	Endpoint    string            `json:"endpoint"`
-	SignedIn    bool              `json:"signedIn"`
-	Available   bool              `json:"available,omitempty"` // usable without sign-in
-	Unavailable string            `json:"unavailable,omitempty"`
-	Checking    bool              `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once; not available yet
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Transport string            `json:"transport"` // http, stdio or skills
+	URL       string            `json:"url,omitempty"`
+	Dir       string            `json:"dir,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Cwd       string            `json:"cwd,omitempty"`
+	Icon      string            `json:"icon"`
+	// The site icon an auto icon shows, as a URL on this daemon, when one was found.
+	Favicon     string   `json:"favicon,omitempty"`
+	Profiles    []string `json:"profiles"` // profile IDs
+	Endpoint    string   `json:"endpoint"`
+	SignedIn    bool     `json:"signedIn"`
+	Available   bool     `json:"available,omitempty"` // usable without sign-in
+	Unavailable string   `json:"unavailable,omitempty"`
+	Checking    bool     `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once; not available yet
 	// The last lines a stdio server's processes wrote to stderr.
 	Stderr []string `json:"stderr,omitempty"`
 	// Skills the folder holds but does not serve, each as "folder: reason".
@@ -237,6 +243,11 @@ func (s *Server) statusData() Status {
 	for _, srv := range cfg.Servers {
 		view := ServerStatus{ID: srv.ID, Name: srv.Name, Transport: srv.Transport(), URL: srv.URL, Dir: srv.Dir, Command: srv.Command, Env: srv.Env, Cwd: srv.Cwd,
 			Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv)}
+		if host := icons.Host(srv.URL); host != "" && s.icons != nil && (srv.Icon == "" || srv.Icon == "auto") {
+			if version := s.icons.Version(host); version != "" {
+				view.Favicon = "/v1/icons/" + host + "?v=" + version
+			}
+		}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = !checked && s.checking[srv.URL] != nil
@@ -464,4 +475,24 @@ func spa(ui fs.FS) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(index)
 	})
+}
+
+// icon serves the site icon of a configured HTTP server's host, and no other.
+func (s *Server) icon(w http.ResponseWriter, r *http.Request) {
+	host := r.PathValue("host")
+	if s.icons == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !slices.ContainsFunc(s.config().Servers, func(srv *config.Server) bool { return icons.Host(srv.URL) == host }) {
+		http.NotFound(w, r)
+		return
+	}
+	s.icons.Serve(w, r, host)
+}
+
+// ShowIcons fetches each HTTP server's site icon into the state folder, for
+// rows whose icon is auto. Tests leave it off, so they never reach the network.
+func (s *Server) ShowIcons() {
+	s.icons = icons.New(filepath.Join(config.StateDir(s.configPath), "icons"))
 }
