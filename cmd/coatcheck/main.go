@@ -254,6 +254,8 @@ type admin struct {
 	listen  string
 	session *mcp.ClientSession
 	checked bool // the daemon there serves this state
+	// What each tool of the session's daemon returns, as its output schema.
+	schemas map[string]any
 	// What the changes made left undone, to print after the command's own lines.
 	warnings []string
 }
@@ -323,16 +325,37 @@ func (d *admin) send(name string, in, out any) error {
 
 func (d *admin) run(ctx context.Context, name string, in, out any) error {
 	if d.session == nil {
-		var err error
 		client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck", Version: version}, nil)
 		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + d.listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
+		session, err := client.Connect(ctx, transport, nil)
 		// Whatever else answers there is not CoatCheck.
-		if d.session, err = client.Connect(ctx, transport, nil); err != nil && ctx.Err() == nil {
+		if err != nil && ctx.Err() == nil {
 			return errDaemonNotRunning
 		}
 		if err != nil {
 			return err
 		}
+		// Two releases of other versions are refused before any call. A
+		// development build says only dev: what it reads is checked instead.
+		if theirs := session.InitializeResult().ServerInfo; theirs != nil && released(theirs.Version) && released(version) && theirs.Version != version {
+			session.Close()
+			return otherVersion(d.listen)
+		}
+		d.schemas = map[string]any{}
+		for tool, err := range session.Tools(ctx, nil) {
+			if err != nil {
+				session.Close()
+				return err
+			}
+			d.schemas[tool.Name] = tool.OutputSchema
+		}
+		d.session = session
+	}
+	// A daemon of another version may answer in another shape, which this
+	// CLI would misread: it is refused before the call, from what the daemon
+	// says the tool returns.
+	if out != nil && !publishes(d.schemas[name], reflect.TypeOf(out).Elem()) {
+		return otherVersion(d.listen)
 	}
 	res, err := d.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
 	if err != nil {
@@ -366,6 +389,50 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// otherVersion refuses the answer of a daemon of another version, which
+// this CLI may misread.
+func otherVersion(address string) error {
+	return fmt.Errorf("the daemon at http://%s runs another version of coatcheck; next: brew services restart coatcheck", address)
+}
+
+func released(version string) bool { return version != "" && version != "dev" }
+
+// publishes reports whether schema, a tool's output schema, has the daemon
+// always send every field of t this CLI reads: those without omitempty, at
+// every depth. A daemon of another version publishes the fields it has.
+func publishes(schema any, t reflect.Type) bool {
+	if reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) {
+		return true
+	}
+	s, ok := schema.(map[string]any)
+	if !ok {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return publishes(schema, t.Elem())
+	case reflect.Slice:
+		return publishes(s["items"], t.Elem())
+	case reflect.Map:
+		return publishes(s["additionalProperties"], t.Elem())
+	case reflect.Struct:
+		properties, _ := s["properties"].(map[string]any)
+		required, _ := s["required"].([]any)
+		for _, f := range reflect.VisibleFields(t) {
+			name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "-" || f.Anonymous && name == "" {
+				continue
+			}
+			name = cmp.Or(name, f.Name)
+			property, found := properties[name]
+			if !strings.Contains(options, "omitempty") && !slices.Contains(required, any(name)) || found && !publishes(property, f.Type) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // listen is the running daemon's address, which it writes into its state,

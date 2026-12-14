@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -738,6 +740,169 @@ func TestDaemonOfAnotherState(t *testing.T) {
 	}
 	if after := must(os.ReadFile(otherPath)); string(after) != string(before) {
 		t.Errorf("other config changed:\n%s", after)
+	}
+}
+
+// otherVersionLine is the refusal of a daemon of another version at the default address.
+const otherVersionLine = "coatcheck: the daemon at http://127.0.0.1:7777 runs another version of coatcheck; next: brew services restart coatcheck"
+
+// without makes the daemon's tools/list say that tool's result has none of
+// fields, as a daemon of an older version does.
+func without(t *testing.T, tool string, fields ...string) {
+	t.Helper()
+	served := http.DefaultTransport
+	http.DefaultTransport = routeTransport(func(r *http.Request) (*http.Response, error) {
+		var call struct{ Method string }
+		if r.Body != nil {
+			body := must(io.ReadAll(r.Body))
+			json.Unmarshal(body, &call)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		res, err := served.RoundTrip(r)
+		if err != nil || call.Method != "tools/list" {
+			return res, err
+		}
+		var list struct {
+			ID     json.RawMessage `json:"id"`
+			Result struct {
+				Tools []map[string]any `json:"tools"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(must(io.ReadAll(res.Body)), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, each := range list.Result.Tools {
+			if each["name"] == tool {
+				drop(each["outputSchema"], fields)
+			}
+		}
+		body := must(json.Marshal(map[string]any{"jsonrpc": "2.0", "id": list.ID, "result": list.Result}))
+		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		res.Header.Del("Content-Length")
+		return res, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = served })
+}
+
+// drop takes each field out of a JSON schema's properties and required. A
+// field such as servers.state is state in the items of servers.
+func drop(schema any, fields []string) {
+	for _, field := range fields {
+		path := strings.Split(field, ".")
+		s := schema.(map[string]any)
+		for _, name := range path[:len(path)-1] {
+			s = s["properties"].(map[string]any)[name].(map[string]any)
+			if items, ok := s["items"].(map[string]any); ok {
+				s = items
+			}
+		}
+		name := path[len(path)-1]
+		s["required"] = slices.DeleteFunc(s["required"].([]any), func(each any) bool { return each == name })
+		delete(s["properties"].(map[string]any), name)
+	}
+}
+
+// everyCommand is a command line of each command but ui, on exportConfig's
+// servers and profiles, with an export into file. (ui is left out so that a
+// regression can't open a browser; it calls status first.)
+func everyCommand(file string) [][]string {
+	return [][]string{
+		{"status"}, {"status", "--json"}, {"settings"}, {"settings", "--listen", "127.0.0.1:7778"},
+		{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}, {"server", "edit", "--server", "solo", "--name", "lone"},
+		{"server", "duplicate", "--server", "solo"}, {"server", "remove", "--server", "solo"},
+		{"server", "link", "--server", "solo", "--profile", "home"}, {"server", "unlink", "--server", "linear", "--profile", "home"},
+		{"sign-in", "--server", "solo"}, {"sign-out", "--server", "solo"},
+		{"profile", "add", "--name", "play"}, {"profile", "edit", "--profile", "home", "--name", "house"}, {"profile", "remove", "--profile", "work"},
+		{"export"}, {"export", "--path", file},
+	}
+}
+
+// refusesBeforeActing runs every command and wants each refused as from
+// another version, with nothing printed, the config as it was and no
+// export file.
+func refusesBeforeActing(t *testing.T, label string) {
+	t.Helper()
+	path := must(config.Path())
+	before := must(os.ReadFile(path))
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	for _, args := range everyCommand(file) {
+		refused(t, label, args...)
+	}
+	if after := must(os.ReadFile(path)); string(after) != string(before) {
+		t.Errorf("%s: config changed:\n%s", label, after)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s: export wrote %s", label, file)
+	}
+}
+
+// refused runs a command line and wants it refused as from another
+// version, with nothing printed.
+func refused(t *testing.T, label string, args ...string) {
+	t.Helper()
+	if out, err := runCLI(t, args...); err == nil || errorLine(err) != otherVersionLine || out != "" {
+		t.Errorf("%s: %v = %v %q", label, args, err, out)
+	}
+}
+
+// Against a daemon whose tools don't return a field the CLI reads, as an
+// older version's don't, each command is refused before it changes anything,
+// whether the daemon has servers or none.
+func TestOlderDaemonRefused(t *testing.T) {
+	exportConfig(t)
+	without(t, "status", "servers.state") // the daemon's own state, its folder, stays
+	refusesBeforeActing(t, "status without servers.state")
+	for _, older := range []struct {
+		tool   string
+		fields []string
+		args   []string
+	}{
+		{"set_server", []string{"state"}, []string{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}},
+		{"set_server", []string{"changed"}, []string{"server", "edit", "--server", "solo", "--name", "lone"}},
+		{"duplicate_server", []string{"state"}, []string{"server", "duplicate", "--server", "solo"}},
+		{"set_profile", []string{"changed"}, []string{"profile", "add", "--name", "play"}},
+		{"set_profile", []string{"changed"}, []string{"profile", "edit", "--profile", "home", "--name", "house"}},
+		{"remove_server", []string{"id", "name"}, []string{"server", "remove", "--server", "linear"}},
+		{"remove_profile", []string{"id", "name"}, []string{"profile", "remove", "--profile", "work"}},
+		{"export", []string{"order"}, []string{"export"}},
+	} {
+		for _, servers := range []bool{true, false} {
+			if servers {
+				exportConfig(t)
+			} else {
+				daemon(t, &config.Config{Listen: config.DefaultListen})
+			}
+			before := must(os.ReadFile(must(config.Path())))
+			without(t, older.tool, older.fields...)
+			label := fmt.Sprintf("%s without %v, servers %v", older.tool, older.fields, servers)
+			refused(t, label, older.args...)
+			if after := must(os.ReadFile(must(config.Path()))); string(after) != string(before) {
+				t.Errorf("%s: config changed:\n%s", label, after)
+			}
+		}
+	}
+}
+
+// Released builds of two versions refuse each other before any call.
+func TestDaemonOfAnotherVersion(t *testing.T) {
+	cli, daemonVersion := version, server.Version
+	version, server.Version = "0.4.0", "0.3.0"
+	t.Cleanup(func() { version, server.Version = cli, daemonVersion })
+	exportConfig(t)
+	refusesBeforeActing(t, "0.4.0 against 0.3.0")
+}
+
+// Builds of one version work together. A development build, whose version
+// is dev, is not compared: what it reads is checked instead.
+func TestDaemonOfThisVersion(t *testing.T) {
+	for _, build := range []struct{ cli, daemon string }{{"0.4.0", "0.4.0"}, {"dev", "dev"}, {"dev", ""}, {"dev", "0.4.0"}, {"0.4.0", "dev"}} {
+		cli, daemonVersion := version, server.Version
+		version, server.Version = build.cli, build.daemon
+		t.Cleanup(func() { version, server.Version = cli, daemonVersion })
+		daemon(t, &config.Config{Listen: config.DefaultListen})
+		if out, err := runCLI(t, "profile", "add", "--name", "work"); err != nil || out != "added work\n" {
+			t.Errorf("%q against %q: profile add = %v %q", build.cli, build.daemon, err, out)
+		}
 	}
 }
 

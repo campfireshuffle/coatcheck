@@ -610,7 +610,7 @@ func TestExportNeedsTheOrder(t *testing.T) {
 		writeJSON(t, file, content, 0o600)
 		for _, args := range [][]string{nil, {"--path", file, "--dry-run"}, {"--path", file}} {
 			out, err := runExport(t, args...)
-			if err == nil || !strings.Contains(errorLine(err), "sent an export whose order doesn't list each server once, as an older version does; left everything unchanged; next: brew services restart coatcheck") || out != "" {
+			if err == nil || errorLine(err) != otherVersionLine || out != "" {
 				t.Errorf("order %s, %v = %v %q", order, args, err, out)
 			}
 		}
