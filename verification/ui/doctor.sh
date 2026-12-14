@@ -25,17 +25,14 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
-    warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
+    warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
+    server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
+    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD | tar -x -C "$scratch/$case_name"
-  if [[ $case_name == baseline ]]; then
-    for component in button input dialog; do
-      git -C "$root" show "6567ea5:web/src/components/ui/$component.tsx" > "$scratch/$case_name/web/src/components/ui/$component.tsx"
-    done
-  fi
   python3 - "$scratch/$case_name" "$case_name" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1]) / 'web/src/components/ui'
@@ -317,6 +314,12 @@ elif case == 'tool-error':
     # A refused change drops the daemon's reason.
     mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
 elif case == 'server-empty':
+    # An empty name goes to the daemon.
+    mutate('api.ts', "  if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }\n", '')
+elif case == 'address-empty':
+    # An empty address goes to the daemon.
+    mutate('api.ts', "  if (!form.address) return", "  if (!form.address && false) return")
+elif case == 'server-name':
     # A refused name shows under the address.
     mutate('ServerDialog.tsx', "{ name: 'name', icon:", "{ icon:")
 elif case == 'edit-focus':
@@ -380,7 +383,64 @@ elif case == 'source':
     mutate('api.ts', "(?:Users|home)", "(?:Nobody)")
 elif case == 'stdio-source':
     # A command server's subtitle is its empty URL.
-    mutate('api.ts', "  if (server.command) return server.command\n", '')
+    mutate('api.ts', "  if (server.command) return server.command.replace(home, '$1~')\n", '')
+elif case == 'stdio-home':
+    # A command keeps its home folders spelled out.
+    mutate('api.ts', "return server.command.replace(home, '$1~')", "return server.command")
+elif case == 'type-column':
+    # The Type column shows the type's long name.
+    mutate('Grid.tsx', "      {short}\n", "      {short === 'Skills' ? 'Skills folder' : short}\n")
+elif case == 'type-sort':
+    # The Type column does not sort.
+    mutate('Grid.tsx', "header: 'Type',\n      sortFn: 'alphanumeric',", "header: 'Type',\n      enableSorting: false,")
+elif case == 'favicon-shown':
+    # Site icons never show.
+    mutate('Grid.tsx', "server.favicon && !broken ? (", "server.favicon && broken ? (")
+elif case == 'favicon-fallback':
+    # A site icon that fails to load stays a broken image.
+    mutate('Grid.tsx', " onError={() => setBroken(true)}", "")
+elif case == 'profiles-none':
+    # No profile is only a dash, read as nothing.
+    mutate('Grid.tsx', '        <span className="sr-only">No profile</span>\n', '')
+elif case == 'profiles-scroll':
+    # Pills that do not fit spill out of their cell.
+    mutate('Grid.tsx', "gap-1 overflow-x-auto rounded-md", "gap-1 rounded-md")
+elif case == 'profiles-wrap':
+    # Pills that do not fit wrap onto more lines.
+    mutate('Grid.tsx', "gap-1 overflow-x-auto rounded-md", "flex-wrap gap-1 overflow-x-auto rounded-md")
+elif case == 'sticky-actions':
+    # Actions scroll away with the table.
+    mutate('Grid.tsx', "sm:w-24 right-0 ${sticky}", "sm:w-24")
+elif case == 'sticky-name':
+    # The name scrolls away with the table.
+    mutate('Grid.tsx', "lg:w-auto left-10 ${sticky}", "lg:w-auto")
+elif case == 'sticky-opaque':
+    # Sticky cells let the columns behind show through.
+    mutate('Grid.tsx', "const sticky = 'sticky z-[1] bg-(--row-bg)'", "const sticky = 'sticky z-[1]'")
+elif case == 'sticky-edges':
+    # No line marks the start edge.
+    mutate('Grid.tsx', "box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)", "box.toggleAttribute('data-scrolled-start', false)")
+elif case == 'sticky-focus':
+    # A control scrolled into view lands under the sticky cells.
+    mutate('Grid.tsx', ' *:data-[slot=table-container]:scroll-pr-14 *:data-[slot=table-container]:scroll-pl-46 sm:*:data-[slot=table-container]:scroll-pr-24 sm:*:data-[slot=table-container]:scroll-pl-66', '')
+elif case == 'status-keyboard':
+    # A status dot never takes focus, so its reason is for the pointer only.
+    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more && false ? 0 : undefined}")
+elif case == 'status-stops':
+    # Every status dot is a tab stop.
+    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more || true ? 0 : undefined}")
+elif case == 'status-column':
+    # Status goes back after Profiles, off a phone's first screen.
+    path = src / 'Grid.tsx'
+    text = path.read_text()
+    start = text.index("    helper.accessor((r) => statusRank[shownOf(r)], {")
+    end = text.index('    }),\n', start) + len('    }),\n')
+    block, text = text[start:end], text[:start] + text[end:]
+    at = text.index("    helper.display({\n      id: 'actions',")
+    path.write_text(text[:at] + block + text[at:])
+elif case == 'skipped-dot':
+    # A folder that skipped skills looks ready.
+    mutate('shared.tsx', "reason || skipped.length ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
 elif case == 'stdio-env':
     # Variables never reach the daemon.
     mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])),", "upstream = { command: form.address,")
@@ -391,7 +451,7 @@ elif case == 'stdio-edit':
     # Edit opens a command server as HTTP.
     mutate('ServerDialog.tsx', "useState<Kind>(editing?.command ? 'command' : ", "useState<Kind>(")
 elif case == 'stdio-type':
-    mutate('Grid.tsx', "{ Icon: SquareTerminalIcon, label: 'stdio' }", "{ Icon: SquareTerminalIcon, label: 'HTTP' }")
+    mutate('Grid.tsx', "{ Icon: SquareTerminalIcon, label: 'stdio', short: 'stdio' }", "{ Icon: SquareTerminalIcon, label: 'HTTP', short: 'stdio' }")
 elif case == 'stdio-focus':
     # A new variable row leaves focus on Add variable.
     mutate('ServerDialog.tsx', "setAdded(key)", "setAdded(-1)")
@@ -419,6 +479,14 @@ elif case == 'stdio-group':
 elif case == 'export-tool':
     # The page builds the entries from its status instead of asking the export tool.
     mutate('api.ts', "const exported = await call('export')", "const exported = { mcpServers: Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }])) }")
+if case == 'baseline':
+    # Stock controls, with neither the 40 px floor nor the 44 px one on touch.
+    for name in ('button.tsx', 'input.tsx'):
+        path = root / name
+        text = path.read_text()
+        old = 'min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 '
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, ''))
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -547,7 +615,22 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
     [[ $case_name != emoji-cold ]] || property=emoji-focus
-    [[ $case_name != stdio-source ]] || property=source
+    [[ $case_name != stdio-source && $case_name != stdio-home ]] || property=source
+    [[ $case_name != server-name ]] || property=server-error
+    [[ $case_name != address-empty ]] || property=server-empty
+    [[ $case_name != type-column ]] || property=type-column
+    [[ $case_name != type-sort ]] || property=type-sort
+    [[ $case_name != favicon-* ]] || property=favicon
+    [[ $case_name != profiles-none ]] || property=profiles-column
+    [[ $case_name != profiles-scroll ]] || property=profiles-scroll
+    [[ $case_name != profiles-wrap ]] || property=profiles-height
+    [[ $case_name != sticky-actions && $case_name != sticky-name && $case_name != sticky-opaque ]] || property='sticky [a-z]*:'
+    [[ $case_name != sticky-edges ]] || property=sticky-edges
+    [[ $case_name != sticky-focus ]] || property='hit-area reduced/page/'
+    [[ $case_name != status-keyboard ]] || property=status-keyboard
+    [[ $case_name != status-stops ]] || property=status-stops
+    [[ $case_name != skipped-dot ]] || property=skipped-dot
+    [[ $case_name != status-column ]] || property=status-column
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '

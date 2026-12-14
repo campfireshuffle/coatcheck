@@ -1,7 +1,7 @@
 // The server dialog: Edit relay from its row starts at the address; relay deleted elsewhere
 // while its dialog is open closes the dialog, which never offers Add; so does work's when it is
-// renamed elsewhere; the daemon's refusal of an empty name shows under the name, and its refusal of a
-// folder under the folder, whatever the words. A save the daemon says cost the sign-in says so. Then the first click on Status
+// renamed elsewhere; an empty name or folder says so under its field without a call, and the daemon's refusal
+// of a name shows under the name and of a folder under the folder, whatever the words. A save the daemon says cost the sign-in says so. Then the first click on Status
 // puts what needs action first, and research, with no servers, offers no Copy MCP JSON.
 (async () => {
   const until = (find, ms = 3000) => new Promise(resolve => {
@@ -74,18 +74,31 @@
   await until(() => document.querySelector('[aria-label="Actions for work"]'), 8000)
   await settle()
 
-  // 4. Add server: no name, then a folder the daemon refuses with words that mention a name.
+  // 4. Add server: no name, no folder, then a folder the daemon refuses with words that mention a name.
   document.querySelector('header [aria-label="Add server"]')?.click()
   await until(() => dialog()?.querySelector('#name'))
   await settle()
-  window.__mcp.fail = {text: 'a new server needs a name and a url, dir or command', field: 'name'}
+  // Empty fields say so under themselves and send nothing.
+  const sentBefore = window.__mcp.sent.length
   dialog()?.querySelector('button[type="submit"]')?.click()
-  await until(() => errorOf('name'))
+  await until(() => errorOf('name') || !dialog())
   const emptyName = errorOf('name')
   type(dialog()?.querySelector('#name'), 'q1')
   ;[...dialog().querySelectorAll('[role="radio"]')].find(el => el.textContent.trim() === 'Skills')?.click()
   await new Promise(requestAnimationFrame)
+  dialog()?.querySelector('button[type="submit"]')?.click()
+  await until(() => errorOf('address') || !dialog())
+  const emptyAddress = errorOf('address')
+  const emptySent = window.__mcp.sent.slice(sentBefore)
   type(dialog()?.querySelector('#address'), '~/hello')
+  window.__mcp.fail = {text: 'server names: use lowercase letters, digits and dashes', field: 'name'}
+  dialog()?.querySelector('button[type="submit"]')?.click()
+  await until(() => errorOf('name') || errorOf('address'))
+  const refusedName = {name: errorOf('name'), address: errorOf('address')}
+  // A change clears the reason; the name ends as it was.
+  type(dialog()?.querySelector('#name'), 'q2')
+  type(dialog()?.querySelector('#name'), 'q1')
+  await until(() => !errorOf('name'))
   window.__mcp.fail = {text: 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', field: 'dir'}
   dialog()?.querySelector('button[type="submit"]')?.click()
   await until(() => errorOf('address') || errorOf('name'))
@@ -120,5 +133,5 @@
   if (menu) press(menu, 'Escape')
   await until(() => !document.querySelector('[data-slot="dropdown-menu-content"]'))
 
-  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, refused, gone, signedOut, statusSort, emptyCopy})
+  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, emptyAddress, emptySent, refusedName, refused, gone, signedOut, statusSort, emptyCopy})
 })()

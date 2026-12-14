@@ -1,6 +1,6 @@
 // stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state,
 // and team's tooltip stacks its skipped skills;
-// Add server takes a command, variables and a folder, and shows the daemon's reason under the field it names;
+// Add server takes a command, variables and a folder; an empty command and the daemon's reasons show under their fields;
 // Edit memory starts from what it has; Duplicate names it alone. It ends with Add server open
 // on stdio with one variable, for the accessibility rules and the screenshots.
 (async () => {
@@ -84,9 +84,10 @@
   const types = [...dialog().querySelectorAll('[role="radio"]')].map(el => el.textContent.trim())
   const label = dialog().querySelector('label[for="address"]')?.textContent ?? null
   type(dialog()?.querySelector('#name'), 'time')
-  window.__mcp.fail = 'a new server needs a name and a url, dir or command'
+  // No command: the form says so itself and sends nothing.
   await submit()
   const noCommand = errors()
+  const noCommandSent = [...sent]
   type(dialog()?.querySelector('#address'), 'uvx mcp-server-time')
   button('Add variable')?.click()
   await until(() => envRows().length === 1)
@@ -176,5 +177,5 @@
   }))
   const overflow = dialog().scrollWidth - dialog().clientWidth
 
-  return JSON.stringify({rows, skipped, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
+  return JSON.stringify({rows, skipped, types, label, noCommand, noCommandSent, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
 })()
