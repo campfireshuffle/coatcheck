@@ -477,7 +477,7 @@ func (c *Config) validateLinks() error {
 		if err := IconError("profile "+p.Name, p.Icon); err != nil {
 			return err
 		}
-		if err := checkID(ids, "profile", p.Name, p.ID); err != nil {
+		if err := checkID(ids, "profile", "profile "+p.Name, p.ID); err != nil {
 			return err
 		}
 		if p.Servers == nil {
@@ -492,17 +492,18 @@ func (c *Config) validateLinks() error {
 	return nil
 }
 
-// checkID records id's suffix in ids, which is per kind of entity.
-func checkID(ids map[string]bool, kind, name, id string) error {
+// checkID records id's suffix in ids, which is per kind of entity. named is
+// a server's name, or "profile" and a profile's name.
+func checkID(ids map[string]bool, kind, named, id string) error {
 	if id == "" {
-		return fmt.Errorf("%s %s: id is missing", kind, name)
+		return fmt.Errorf("%s: id is missing", named)
 	}
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id || id[14] != '7' {
-		return fmt.Errorf("%s %s: id must be a lowercase UUIDv7", kind, name)
+		return fmt.Errorf("%s: id must be a lowercase UUIDv7", named)
 	}
 	if ids[kind+Suffix(id)] {
-		return fmt.Errorf("%s %s: id must end in a unique 12-hex suffix", kind, name)
+		return fmt.Errorf("%s: id must end in a unique 12-hex suffix", named)
 	}
 	ids[kind+Suffix(id)] = true
 	return nil

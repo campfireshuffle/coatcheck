@@ -64,7 +64,7 @@ func ordered(out server.ExportResult, address string) ([]member, error) {
 		}
 	}
 	if len(listed) != len(out.Order) || len(listed) != len(out.MCPServers) {
-		return nil, fmt.Errorf("the daemon at http://%s sent an export without the order of its servers, as an older version does; left everything unchanged; next: brew services restart coatcheck (or stop and rerun coatcheck serve)", address)
+		return nil, fmt.Errorf("the daemon at http://%s sent an export whose order doesn't list each server once, as an older version does; left everything unchanged; next: brew services restart coatcheck (or stop and rerun coatcheck serve)", address)
 	}
 	var servers []member
 	for _, name := range out.Order {
