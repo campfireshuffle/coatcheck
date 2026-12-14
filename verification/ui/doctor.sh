@@ -33,11 +33,6 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
   cases+=("$case_name")
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD | tar -x -C "$scratch/$case_name"
-  if [[ $case_name == baseline ]]; then
-    for component in button input dialog; do
-      git -C "$root" show "6567ea5:web/src/components/ui/$component.tsx" > "$scratch/$case_name/web/src/components/ui/$component.tsx"
-    done
-  fi
   python3 - "$scratch/$case_name" "$case_name" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1]) / 'web/src/components/ui'
@@ -484,6 +479,14 @@ elif case == 'stdio-group':
 elif case == 'export-tool':
     # The page builds the entries from its status instead of asking the export tool.
     mutate('api.ts', "const exported = await call('export')", "const exported = { mcpServers: Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }])) }")
+if case == 'baseline':
+    # Stock controls, with neither the 40 px floor nor the 44 px one on touch.
+    for name in ('button.tsx', 'input.tsx'):
+        path = root / name
+        text = path.read_text()
+        old = 'min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 '
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, ''))
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
