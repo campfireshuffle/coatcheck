@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -149,6 +150,33 @@ func TestStdioCheckingIsNotAvailable(t *testing.T) {
 		if srv.Name == "slow" && (!srv.Checking || srv.Available) {
 			t.Fatalf("status: %+v", srv)
 		}
+	}
+}
+
+// An add whose check is cut short by shutdown answers with the stopping
+// reason, not a Go-internal one.
+func TestStdioAddAtStop(t *testing.T) {
+	s, _ := stdioServer(t)
+	fifo := filepath.Join(t.TempDir(), "started")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answer := make(chan json.RawMessage, 1)
+	go func() {
+		out, err := callTool(s.Handler(), "set_server", `{"name":"slow","command":"sh -c 'echo > `+fifo+`; exec sleep 60'"}`)
+		if err != nil {
+			out, _ = json.Marshal(ServerStatus{Unavailable: "call failed: " + err.Error()})
+		}
+		answer <- out
+	}()
+	if _, err := os.ReadFile(fifo); err != nil { // the check's child runs
+		t.Fatal(err)
+	}
+	s.Stop()
+	var view ServerStatus
+	json.Unmarshal(<-answer, &view)
+	if view.Available || view.Checking || view.Unavailable != stdio.ErrStopping.Error() {
+		t.Fatalf("answer: %+v", view)
 	}
 }
 
