@@ -6,6 +6,7 @@ so the next status poll changes a row the way a finished sign-in does.
 """
 import json
 import pathlib
+import socketserver
 import sys
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -114,4 +115,11 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(200, {'jsonrpc': '2.0', 'id': message['id'], 'result': result})
 
 
-ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    # HTTPServer looks up the host's full name, which can take half a minute where reverse DNS is slow.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+Server(('127.0.0.1', port), Handler).serve_forever()
