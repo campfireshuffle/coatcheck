@@ -1,0 +1,180 @@
+# Error form
+
+**Promise.** Every error CoatCheck answers itself reads
+`coatcheck: [<server>: ]<problem>[; next: <command>]`: one `coatcheck: `
+prefix, a lowercase start, and a `next:` that names a coatcheck or brew command.
+
+**Harm.** When it breaks, the user gets a message that names the wrong thing
+(a Kong command, `server x:`), says nothing they can act on (a bare library
+error), or tells them to run something that isn't a command. Every harness
+and script that reads these lines gets a second shape to handle.
+
+Run: `verification/errorform/run.sh` (about 2 s; exit 1 on a violation).
+`--mutants` runs each broken copy below (about 15 s; exit 1 if one passes).
+`--untag` also fails on tagged violations. `--list` prints every message checked.
+
+The check is `TestErrorForm` in `cmd/coatcheck/errorform_test.go`, so
+`make test` and `go test ./...` run it too. It uses the package's own
+harness (`servedWith` in `cli_test.go`): the real CLI (`run`) against an
+in-process daemon (`server.New(...).Handler()`), with no network, no fixed
+port and nothing bound except loopback test servers on port 0.
+
+## Rules
+
+Each message the table produces is checked against all of these
+(`formViolations`):
+
+1. **One line.**
+2. **Prefix.** It starts with `coatcheck: `, and no `coatcheck: ` follows.
+   Admin MCP tool errors are checked as the CLI prints them, `coatcheck: ` +
+   the tool's text, so a tool error that carries its own prefix fails here.
+3. **Some problem.** Something follows the prefix, and the server name if it leads.
+4. **No command prefix.** The first segment (before `: `) is not one of
+   Kong's command paths (`server add`, `export`, `settings`, …), read from
+   the CLI's Kong model.
+5. **No `server <name>:` wording** in any `: `-separated segment.
+   `server names:` (the rule for names) is not a server.
+6. **Lowercase start**, both after the prefix and after a leading server name.
+7. **No bare library error.** The problem (after the prefix and a leading
+   server name) does not start with a dependency's error text: go-shellwords'
+   own error (read from the library at run time), `fs.ErrNotExist`,
+   `fs.ErrPermission`, `io.EOF`, `io.ErrUnexpectedEOF`, context errors,
+   encoding/json syntax errors, `toml: `, `open `, `dial tcp`, `Post "`,
+   `Get "`, `parse "`.
+8. **`next:`** comes after `; ` and is followed by a command that starts with
+   `coatcheck` or `brew` and runs to the end of the line, with at most one
+   `(or <coatcheck|brew command>)`.
+
+## Exceptions (from ARCHITECTURE.md, "Request path", the error-form paragraph)
+
+- The MCP SDK's own plain-text answers on MCP endpoints (`/v1/admin/mcp`,
+  skills and stdio servers under `/v1/mcp/`): not sampled.
+- Advice endings (`session not found; start a new one with initialize`,
+  `shutting down; try again once it restarts`): sampled; they pass, since the
+  rules ask nothing of a `; ` clause that isn't `next:`.
+- `/oauth/callback` (Q-B): outside `/v1/`, not sampled.
+
+## Mapping
+
+| Part of the check | Code it stands for |
+|---|---|
+| `errorLine(err)` of each refused command | `cmd/coatcheck/main.go:80` `errorLine`, what `main` prints |
+| Kong cases (unexpected argument, unknown flag, missing flags, missing value, bad bool, xor) | Kong's parse through `run` and `unprefixed` (`main.go:109`) |
+| `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go:874`), `Validate` (`main.go:591,797`) |
+| `server add/duplicate`, `profile add/edit` refusals | `ServerSpec.Validate`, `SetServerInput.Validate`, `SetProfileInput.Validate` (`internal/server/tools.go:42,103,148`) |
+| `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
+| `--url` cases, `--listen` cases | `config.ValidateURL` (`internal/config/config.go:614`), listen rule (`config.go:608`) |
+| Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
+| Not running, stopped daemon file, already running, another state, another version, no answer | `main.go:37,245,293,323,396` |
+| A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Read` (`config.go:173`) via the daemon |
+| A hand-edited config that breaks a rule (19 cases) | `validateServer`, `validateCommand`, `checkID`, `IconError`, profile rules (`config.go:440-545,655`) |
+| `status` with a config that doesn't load: the stderr line | `statusCmd.Run` (`main.go:486`) |
+| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder) | `cmd/coatcheck/export.go:32,101,107,229,311,339,354,364` |
+| Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
+| `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
+| Unknown icon host | `internal/icons/icons.go:105` |
+| A page's `tools/call` without `X-Coatcheck` | `internal/server/admin.go:108` |
+| Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `internal/proxy/proxy.go:45,58,116,124` |
+| Skills folder with no skill | `server.go:163` |
+| stdio: no session (POST, GET), stale session, missing command, body over 16 MB | `internal/stdio/stdio.go:230,246,250,258` |
+
+Parts that stand for nothing in the code: the `source` labels (each case is
+labelled by hand with the file that builds its message), and the test's
+config builder `formConfig`.
+
+## Reach (at the sync commit)
+
+144 samples, 110 distinct messages:
+
+| Source | Distinct messages |
+|---|---|
+| cmd/coatcheck/export.go | 10 |
+| cmd/coatcheck/main.go | 8 |
+| cmd/coatcheck/main.go (status stderr) | 2 |
+| internal/config/config.go (ValidateURL) | 6 |
+| internal/config/config.go (listen) | 1 |
+| internal/config/config.go (load) | 5 |
+| internal/config/config.go (validate) | 19 |
+| internal/icons/icons.go | 1 |
+| internal/proxy/proxy.go | 5 |
+| internal/server (admin tool error) | 13 |
+| internal/server/admin.go | 1 |
+| internal/server/operations.go | 6 |
+| internal/server/server.go | 5 |
+| internal/server/tools.go | 9 |
+| internal/stdio/stdio.go | 4 |
+| internal/stdio/stdio.go (Words) | 6 |
+| kong (via main.go `run`) | 9 |
+
+The table is enumerated, not sampled: every case runs every time. A case
+the code no longer refuses fails the run ("the table is out of date").
+
+## Scope and bounds
+
+The check covers the messages in its table, not every message the code can
+build. Left out:
+
+- Sign-in failures (`sign-in failed: …`, `auth.Error` lines, the OAuth
+  callback page): they need an OAuth flow.
+- stdio backoff (`keeps exiting: …`), a child that exits mid-session,
+  `no answer to initialize within 10s`, and `shutting down` (`ErrStopping`,
+  `errClosing`): they need timing or a stopping daemon.
+- `credential store unavailable`, `read keychain`, `save <path>`, write
+  failures in export (`write <path>: …`): they need a failing Keychain or disk.
+- A JSON-RPC error from the admin MCP (as opposed to a tool error): no input
+  in the table reached one; the SDK did not refuse a `pattern` violation
+  (`cwd: "relative"`), the tool's `Validate` did.
+- The SDK's own plain-text answers (the documented exception), and
+  `/` (the web UI), whose `web UI not built; next: make web` is outside `/v1/`.
+- Notes printed to stderr that are not errors: `listen <addr>: restart to apply`.
+- `; ` clauses other than `next:` (such as `; left it unchanged`) are not
+  checked; the form doesn't settle them.
+- The path that leads config refusals (`coatcheck: <path>: notes: …`) is
+  not checked (backlog r2 cli-admin LOW 2).
+- The bare-library rule knows only the texts listed in rule 7.
+
+Assumptions that make it kinder than the world: the daemon is in-process,
+with `routeTransport` in place of the network; the skills folder is loaded
+in the test the way `config.Load` does at `serve`.
+
+## Mutants
+
+`run.sh --mutants` copies the tree, applies one change, and expects the
+check to fail on the named rule.
+
+| Mutant | Code change it stands for | Rule it breaks |
+|---|---|---|
+| command-prefix | `run` returns Kong's error without `unprefixed` (G8 r1: `coatcheck: server add: …`) | 4 |
+| server-wording | proxy's not-signed-in line says `server <name>:` (G8 r1: config's `server <name>:`) | 5 |
+| bare-library-error | `stdio.Words` returns go-shellwords' error (R2-8: `invalid command line string`) | 7 |
+| capital-start | `errDaemonNotRunning` starts with `Not` | 6 |
+| next-prose | proxy's unknown-suffix line has prose after `next:` (G8 r1: `/v1/mcp/zzz`) | 8 |
+| double-prefix | operations' `no server` carries `coatcheck: ` (caught only on the admin MCP sample) | 2 |
+
+## Found
+
+- **F-errorform-1** (r3, new, untracked; tagged in `knownTags`): `coatcheck
+  status` with a config that doesn't load prints the reason to stderr with
+  no `coatcheck: ` prefix: `config.toml is missing; restore it first`,
+  `read <path>: toml: …`. Exit 0, the table follows. `cmd/coatcheck/main.go:484-487`
+  prints `st.ConfigError` as is. Whether a stderr line on a successful
+  command is an "error CoatCheck answers itself" is for the gatekeeper.
+  The tag hides only those two lines; `--untag` fails on them.
+
+The trigger's defects are each re-found by a mutant: Kong prefixes
+(command-prefix), `server <name>:` (server-wording; the 19 config cases also
+catch it in `config.go`), prose after `next:` (next-prose), the bare
+shellwords error (bare-library-error). A `/v1` route falling through to Go's
+`404 page not found` fails rule 2 on the `/v1/nope`, `/v1/mcp/a/b` and
+`DELETE /v1/icons` samples.
+
+## Covers
+
+`cmd/coatcheck/main.go`, `cmd/coatcheck/export.go`,
+`internal/server/tools.go`, `internal/server/operations.go`,
+`internal/server/server.go`, `internal/server/admin.go`,
+`internal/config/config.go`, `internal/stdio/stdio.go`,
+`internal/proxy/proxy.go`, `internal/icons/icons.go`, and ARCHITECTURE.md's
+error-form paragraph.
+
+**Sync commit:** 9f199c0.
