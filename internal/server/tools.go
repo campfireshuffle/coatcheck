@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -84,7 +86,8 @@ func (in *ServerSpec) Canonical() error {
 // absolute refuses a relative Dir or Cwd, which the daemon cannot resolve.
 func (in ServerSpec) absolute() error {
 	for _, path := range [][2]string{{"dir", in.Dir}, {"cwd", in.Cwd}} {
-		if field, dir := path[0], path[1]; dir != "" && dir != "~" && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "/") {
+		field, dir := path[0], path[1]
+		if expanded, err := files.ExpandHome(dir); dir != "" && (err != nil || !filepath.IsAbs(expanded)) {
 			return refuse(field, fmt.Errorf("%s must be absolute or under ~/", field))
 		}
 	}

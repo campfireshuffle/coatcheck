@@ -19,6 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 )
@@ -131,8 +132,8 @@ func CanonicalDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		dir = filepath.Join(home, dir[1:])
+	if dir, err = files.ExpandHome(dir); err != nil {
+		return "", err
 	}
 	dir, err = filepath.Abs(dir)
 	if err != nil {

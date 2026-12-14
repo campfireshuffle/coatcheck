@@ -12,6 +12,7 @@ package stdio
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -22,7 +23,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,6 +32,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
+
+	"github.com/campfireshuffle/coatcheck/internal/files"
 )
 
 // Spec is what a stdio server runs.
@@ -358,12 +360,8 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if words[0], err = files.ExpandHome(words[0]); err != nil {
 		return nil, err
-	}
-	if rest, ok := strings.CutPrefix(words[0], "~/"); ok {
-		words[0] = filepath.Join(home, rest)
 	}
 	env := merge(h.env(), spec.Env)
 	path := ""
@@ -376,13 +374,9 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := home
-	switch {
-	case spec.Cwd == "~":
-	case strings.HasPrefix(spec.Cwd, "~/"):
-		dir = home + spec.Cwd[1:]
-	case spec.Cwd != "":
-		dir = spec.Cwd
+	dir, err := files.ExpandHome(cmp.Or(spec.Cwd, "~"))
+	if err != nil {
+		return nil, err
 	}
 	switch info, err := os.Stat(dir); {
 	case err != nil:
