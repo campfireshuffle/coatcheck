@@ -642,7 +642,8 @@ A server whose `url` is `https://` on a domain name (not an IP, `localhost`,
 a `.localhost` name or a single label) and whose icon is `auto` shows its
 site's icon. The daemon fetches it itself with besticon, so no host name goes
 to a third-party favicon service. Reading `status` starts a fetch in the
-background for each such host with no icon kept or an expired one; a later
+background for each such host with no icon kept or an expired one, unless
+its site gave no answer in the last hour; a later
 `status` gives the server a `favicon`, a URL on the daemon whose `?v=`
 changes when the icon does.
 
@@ -654,8 +655,12 @@ changes when the icon does.
 - **What it keeps.** The best icon between 16 and 256 pixels, as PNG, ICO, GIF
   or JPEG, in the state's `icons/`. SVG, which can carry script, and anything
   over 256 KB are never kept.
-- **How long.** A found icon is fetched again after a month. No icon, or any
-  failure, is kept as `<host>.none` and tried again after a day.
+- **How long.** A found icon is fetched again after a month. A site that
+  answers with no usable icon is kept as `<host>.none` and tried again after
+  a day. A check no request got an answer to (offline, DNS, a refused or
+  timed-out connection, a 5xx) changes nothing kept: an old icon is still
+  served, and the daemon asks again after an hour. besticon reports such a
+  site as one with no icons, so the fetch watches its requests to tell.
 - **Who gets it.** `GET /v1/icons/<host>` answers only for a host of a
   configured server, else 404 `coatcheck: no site icon`. It answers only the
   daemon's own UI. A request with a foreign `Origin` is refused first by the
