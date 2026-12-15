@@ -427,7 +427,8 @@ function TypeCell({ server }: { server: Server }) {
 /**
  * The server's profiles as pills, in the sidebar's order, on one line. More than fit scroll
  * sideways, so a row keeps its height however many profiles it is in. The list is never wider than the
- * room between the sticky cells, so focused it shows whole.
+ * room between the sticky cells, so focused it shows whole. An edge with pills hidden past it fades out; the
+ * focus ring sits on a wrapper, outside the fade.
  */
 function ProfilesCell({ server }: { server: Server }) {
   const tagged = use(Profiles).filter((p) => server.profiles.includes(p.id))
@@ -439,20 +440,54 @@ function ProfilesCell({ server }: { server: Server }) {
       </span>
     )
   return (
-    <ul
-      data-profiles
-      aria-label={`Profiles of ${server.name}`}
-      tabIndex={0}
-      className="flex max-w-(--room) [scrollbar-width:thin] gap-1 overflow-x-auto rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-    >
-      {tagged.map((p) => (
-        <li key={p.id} className="bg-muted text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap">
-          <span aria-hidden className="max-w-5 overflow-hidden whitespace-pre">{p.icon}</span>
-          <span className="max-w-32 truncate">{p.name}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="max-w-(--room) rounded-md has-focus-visible:ring-2 has-focus-visible:ring-ring/50">
+      <ul
+        ref={markMore}
+        data-profiles
+        aria-label={`Profiles of ${server.name}`}
+        tabIndex={0}
+        className={`flex [scrollbar-width:thin] gap-1 overflow-x-auto rounded-md py-1 outline-none ${fade}`}
+      >
+        {tagged.map((p) => (
+          <li key={p.id} className="bg-muted text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap">
+            <span aria-hidden className="max-w-5 overflow-hidden whitespace-pre">{p.icon}</span>
+            <span className="max-w-32 truncate">{p.name}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
+}
+
+/** Fades the edge of a list with more pills past it: the end, the start, or both. */
+const fade =
+  'data-more-end:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),#0000)] data-more-start:[mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),#0000)] data-more-start:data-more-end:[mask-image:linear-gradient(to_right,#0000,#000_1.5rem,#000_calc(100%-1.5rem),#0000)]'
+
+/**
+ * Marks a scrolling list with which edges have more past them, from when it mounts until it unmounts: as it
+ * scrolls, as it or a pill resizes, and as pills come and go.
+ */
+function markMore(list: HTMLElement | null) {
+  if (!list) return
+  const mark = () => {
+    list.toggleAttribute('data-more-start', list.scrollLeft > 0)
+    list.toggleAttribute('data-more-end', list.scrollLeft + list.clientWidth < list.scrollWidth - 1)
+  }
+  const resized = new ResizeObserver(mark)
+  const observe = () => {
+    for (const item of list.children) resized.observe(item)
+    mark()
+  }
+  const changed = new MutationObserver(observe)
+  resized.observe(list)
+  changed.observe(list, { childList: true })
+  observe()
+  list.addEventListener('scroll', mark, { passive: true })
+  return () => {
+    list.removeEventListener('scroll', mark)
+    changed.disconnect()
+    resized.disconnect()
+  }
 }
 
 /** The server's icon, else its site's icon, else its type's glyph, then its name over where it points. */
