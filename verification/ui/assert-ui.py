@@ -232,6 +232,13 @@ for size in ("normal", "reduced", "320"):
     check(focus["stops"] >= 4 and (size == "normal" or focus["overflow"] > 0) and not focus["covered"],
           f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}, "
           f"outside a cell {focus['outside']}")
+# The same once the grid has resized in place, never remounted: from 1100 to 1050 px, the sidebar hidden at 800 px,
+# and from a phone to 320 px.
+for step in ("1050", "sidebar", "320"):
+    focus = json.loads(json.loads((scratch / f"resize-focus-{step}.json").read_text()))
+    check(focus["kept"] and focus["stops"] >= 4 and focus["overflow"] > 0 and not focus["covered"],
+          f"focus-resize {step}: {focus['stops']} controls at {focus['width']} px, same grid {focus['kept']}, table scrolls {focus['overflow']}, "
+          f"covered {focus['covered']}, outside a cell {focus['outside']}")
 # At 320 px every status shows its whole word, the two longest among them.
 words = json.loads(json.loads((scratch / "320-words.json").read_text()))
 check({'Folder unavailable', 'Unavailable'} <= {text for text, _ in words} and not any(cut for _, cut in words), f"status-word 320: {words}")
