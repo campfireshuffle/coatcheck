@@ -83,6 +83,9 @@ var (
 	serverWord = regexp.MustCompile(`^server [a-z0-9][a-z0-9-]*$`)
 	// brewCommands are the brew commands a next: may name.
 	brewCommands = []string{"brew services start coatcheck", "brew services restart coatcheck", "brew upgrade coatcheck"}
+	// byHand is the one "(or …)" that is not a command: restarting the
+	// daemon by hand, for one run in a terminal rather than by brew.
+	byHand = map[string]string{"brew services restart coatcheck": "stop and rerun coatcheck serve"}
 )
 
 // cliParser is the CLI's own Kong model, built as run builds it, that
@@ -124,7 +127,8 @@ func commandError(command string) string {
 }
 
 // nextError says what is wrong with the text after "next: ": one command,
-// or one command and "(or <command>)".
+// or one command and "(or <command>)", or brew's restart and "(or stop and
+// rerun coatcheck serve)" (byHand).
 func nextError(next string) string {
 	commands := []string{next}
 	if first, alt, found := strings.Cut(next, " (or "); found {
@@ -133,6 +137,9 @@ func nextError(next string) string {
 			return fmt.Sprintf("%q has an unclosed (or", next)
 		}
 		commands = []string{first, alt}
+		if hand, ok := byHand[first]; ok && alt == hand {
+			commands = []string{first}
+		}
 	}
 	for _, c := range commands {
 		if e := commandError(c); e != "" {

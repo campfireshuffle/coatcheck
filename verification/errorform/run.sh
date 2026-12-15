@@ -58,6 +58,9 @@ capital-start|cmd/coatcheck/main.go|errors.New("not running; next:|errors.New("N
 next-prose|internal/proxy/proxy.go|"coatcheck: no such server; next: coatcheck status"|"coatcheck: no such server; next: see the endpoints in coatcheck status"|next: not followed by a coatcheck or brew command
 next-trailing-prose|internal/proxy/proxy.go|"coatcheck: no such server; next: coatcheck status"|"coatcheck: no such server; next: coatcheck status to find the endpoint"|next: not followed by a coatcheck or brew command
 next-not-a-command|internal/server/server.go|"coatcheck: no such endpoint; next: coatcheck status"|"coatcheck: no such endpoint; next: coatcheck endpoints"|next: not followed by a coatcheck or brew command
+or-trailing-prose|cmd/coatcheck/main.go|(or stop and rerun coatcheck serve)"|(or stop and rerun coatcheck serve) to load this build"|next: not followed by a coatcheck or brew command
+or-other-advice|cmd/coatcheck/main.go|(or stop and rerun coatcheck serve)"|(or restart it however you run it)"|next: not followed by a coatcheck or brew command
+by-hand-after-upgrade|cmd/coatcheck/main.go|"upgrade this CLI", "brew upgrade coatcheck"|"upgrade this CLI", "brew upgrade coatcheck (or stop and rerun coatcheck serve)"|next: not followed by a coatcheck or brew command
 double-prefix|internal/server/operations.go|fmt.Errorf("no server %q"|fmt.Errorf("coatcheck: no server %q"|more than one coatcheck: prefix
 MUTANTS
 	exit $failed

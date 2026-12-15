@@ -423,7 +423,9 @@ line, one `coatcheck: ` prefix, no Kong command path or `server <name>:`,
 a lowercase start, no bare library error, and a `next:` (with at most one
 `(or <command>)` after it) whose every command parses as a `coatcheck`
 command with the CLI's own Kong model or is exactly `brew services start
-coatcheck`, `brew services restart coatcheck` or `brew upgrade coatcheck`. It is `TestErrorForm` in `cmd/coatcheck`, so `make
+coatcheck`, `brew services restart coatcheck` or `brew upgrade coatcheck`;
+the one alternative that is not a command is `(or stop and rerun coatcheck
+serve)`, and only after `brew services restart coatcheck`. It is `TestErrorForm` in `cmd/coatcheck`, so `make
 test` runs it too; a case the code no longer refuses fails the run.
 `--untag` also fails on known, tagged violations and `--list` prints every
 message checked. `--mutants` runs the check against copies of the tree,

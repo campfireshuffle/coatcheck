@@ -46,9 +46,13 @@ Each message the table produces is checked against all of these
    parse with the CLI's own Kong model (`cliParser`, built as `run` builds
    it, parsed but never run): a known command path and its flags, nothing
    after them. A `brew …` command must be `brew services start coatcheck`,
-   `brew services restart coatcheck` or `brew upgrade coatcheck`. So `next: coatcheck endpoints` (no
-   such command) and `next: coatcheck status to find the endpoint` (prose
-   after the command) both fail.
+   `brew services restart coatcheck` or `brew upgrade coatcheck`. One
+   alternative is allowed that is not a command, and only after brew's
+   restart (`byHand`): `brew services restart coatcheck (or stop and rerun
+   coatcheck serve)`, the version refusal's advice for a daemon run in a
+   terminal. So `next: coatcheck endpoints` (no such command), `next:
+   coatcheck status to find the endpoint` (prose after the command), and
+   prose after or instead of that `(or …)` all fail.
 
 ## Exceptions (from ARCHITECTURE.md, "Request path", the error-form paragraph)
 
@@ -70,7 +74,7 @@ Each message the table produces is checked against all of these
 | `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
 | `--url` cases, `--listen` cases | `config.ValidateURL` (`internal/config/config.go:614`), listen rule (`config.go:608`) |
 | Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
-| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `main.go:38,246,296,326`, `otherVersion` (`main.go:406`) |
+| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `main.go:38,246,296,326`, `otherVersion` (`main.go:407`) |
 | A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Read` (`config.go:173`) via the daemon |
 | A hand-edited config that breaks a rule (19 cases) | `validateServer`, `validateCommand`, `checkID`, `IconError`, profile rules (`config.go:440-545,655`) |
 | `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
@@ -156,6 +160,9 @@ check to fail on the named rule.
 | next-prose | proxy's unknown-suffix line has prose after `next:` (G8 r1: `/v1/mcp/zzz`) | 8 |
 | next-trailing-prose | proxy's unknown-suffix line reads `next: coatcheck status to find the endpoint` (review r3) | 8 |
 | next-not-a-command | server's `/v1` 404 reads `next: coatcheck endpoints`, a command the CLI doesn't have (review r3) | 8 |
+| or-trailing-prose | the version refusal reads `(or stop and rerun coatcheck serve) to load this build` | 8 |
+| or-other-advice | the version refusal's alternative is other prose, `(or restart it however you run it)` | 8 |
+| by-hand-after-upgrade | the older CLI's `brew upgrade coatcheck` carries the by-hand alternative | 8 |
 | double-prefix | operations' `no server` carries `coatcheck: ` (caught only on the admin MCP sample) | 2 |
 
 ## Found
@@ -167,7 +174,7 @@ check to fail on the named rule.
 
 The trigger's defects are each re-found by a mutant: Kong prefixes
 (command-prefix), `server <name>:` (server-wording; the 19 config cases also
-catch it in `config.go`), prose after `next:` (next-prose, next-trailing-prose), a `next:` naming no command (next-not-a-command), the bare
+catch it in `config.go`), prose after `next:` (next-prose, next-trailing-prose), a `next:` naming no command (next-not-a-command), prose in or after the one by-hand `(or …)` (or-trailing-prose, or-other-advice, by-hand-after-upgrade), the bare
 shellwords error (bare-library-error). A `/v1` route falling through to Go's
 `404 page not found` fails rule 2 on the `/v1/nope`, `/v1/mcp/a/b` and
 `DELETE /v1/icons` samples.

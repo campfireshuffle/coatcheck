@@ -401,10 +401,11 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 // otherVersion refuses the answer of a daemon of another version, which
 // this CLI may misread. It names both versions and updates the older side:
 // a newer daemon's CLI is upgraded, else the daemon is restarted, which runs
-// it on the version brew installed, this CLI's. done says what the command
-// did not do, before the advice.
+// it on the version brew installed, this CLI's: by brew, or by hand when it
+// runs in a terminal. done says what the command did not do, before the
+// advice.
 func (d *admin) otherVersion(done string) error {
-	side, next := "restart the daemon", "brew services restart coatcheck"
+	side, next := "restart the daemon", "brew services restart coatcheck (or stop and rerun coatcheck serve)"
 	if newer(d.daemonVersion, version) {
 		side, next = "upgrade this CLI", "brew upgrade coatcheck"
 	}
