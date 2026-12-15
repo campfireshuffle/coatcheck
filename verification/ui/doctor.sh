@@ -30,6 +30,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
     profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus focus-resize status-keyboard status-stops skipped-dot status-column grid-fits \
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
+    profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
     reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
@@ -441,7 +442,22 @@ elif case == 'focus-reveal':
     mutate('Grid.tsx', "box.addEventListener('focusin', reveal)", "box.addEventListener('focusin', () => {})")
 elif case == 'focus-room':
     # A Profiles list is as wide as its cell, wider than the room the sticky cells leave.
-    mutate('Grid.tsx', "flex max-w-(--room) ", "flex ")
+    mutate('Grid.tsx', '<div className="max-w-(--room) rounded-md', '<div className="rounded-md')
+elif case == 'profiles-more':
+    # A list with pills hidden past an edge looks the same as one that shows them all.
+    path = src / 'Grid.tsx'
+    text = path.read_text()
+    assert text.count('[mask-image:') == 3
+    path.write_text(text.replace('[mask-image:', '[--no-mask:'))
+elif case == 'profiles-more-scroll':
+    # The fade stays where it was as the pills scroll, at the end even once nothing is past it.
+    mutate('Grid.tsx', "  list.addEventListener('scroll', mark, { passive: true })\n", '')
+elif case == 'profiles-more-items':
+    # A pill added past the end of a full list leaves no fade there.
+    mutate('Grid.tsx', "  changed.observe(list, { childList: true })\n", '')
+elif case == 'profiles-more-resize':
+    # A list that narrows until it hides pills leaves no fade.
+    mutate('Grid.tsx', "  resized.observe(list)\n", '')
 elif case == 'focus-narrow':
     # At 400 % zoom the Name column keeps its phone width.
     mutate('Grid.tsx', "w-36 max-[24rem]:w-28 ", "w-36 ")
@@ -718,6 +734,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != focus-reveal && $case_name != focus-room ]] || property='focus-cover reduced'
     [[ $case_name != focus-narrow ]] || property='focus-cover 320'
     [[ $case_name != focus-resize ]] || property=focus-resize
+    [[ $case_name != profiles-more* ]] || property=profiles-more
     [[ $case_name != actions-narrow && $case_name != status-word ]] || property='status-word 320'
     [[ $case_name != status-room ]] || property='focus-cover 320'
     [[ $case_name != actions-inside ]] || property='sticky-inside'
