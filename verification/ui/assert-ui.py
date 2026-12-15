@@ -239,8 +239,9 @@ for size in ("normal", "reduced", "320"):
 # and from a phone to 320 px.
 for step in ("1050", "sidebar", "320"):
     focus = json.loads(json.loads((scratch / f"resize-focus-{step}.json").read_text()))
-    check(focus["kept"] and focus["stops"] >= 4 and focus["overflow"] > 0 and not focus["covered"],
-          f"focus-resize {step}: {focus['stops']} controls at {focus['width']} px, same grid {focus['kept']}, table scrolls {focus['overflow']}, "
+    resized = json.loads((scratch / f"resized-{step}.json").read_text())
+    check(resized and focus["kept"] and focus["stops"] >= 4 and focus["overflow"] > 0 and not focus["covered"],
+          f"focus-resize {step}: grid resized {resized}, {focus['stops']} controls at {focus['width']} px, same grid {focus['kept']}, table scrolls {focus['overflow']}, "
           f"covered {focus['covered']}, outside a cell {focus['outside']}")
 # At 320 px every status shows its whole word, the two longest among them.
 words = json.loads(json.loads((scratch / "320-words.json").read_text()))
