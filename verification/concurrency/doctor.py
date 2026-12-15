@@ -35,6 +35,7 @@ mutants = [
     ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "\t_ = rewrite\n")]),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
+assert any(line.startswith("|") and "verification/concurrency/doctor.py" in line and line.split("|")[2].strip().strip("`").split()[0] == run[0] for line in (root / "CONTRIBUTING.md").read_text().splitlines()), "CONTRIBUTING.md's row doesn't run " + run[0]
 reference = subprocess.run(run, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 (scratch / "reference.log").write_text(reference.stdout)
 if reference.returncode != 0:
