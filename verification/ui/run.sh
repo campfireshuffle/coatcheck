@@ -180,9 +180,10 @@ for mode in normal reduced; do
   settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
     for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
   # Marks the grid's scroller so check-focus.js tells a grid resized in place from a new one; window.__resized
-  # resolves on the scroller's first resize after this. A step whose resize never reaches the grid stops the check.
-  keep='(() => { const box = document.querySelector("[data-slot=table-container]"); box.__kept = true
-    window.__resized = new Promise(resolve => { let seen = 0; new ResizeObserver(() => { if (seen++) resolve() }).observe(box) }) })()'
+  # resolves on the scroller's first resize after this. keep returns only once the observer has seen the old size,
+  # so the resize that follows is always a later observation. A step whose resize never reaches the grid stops the check.
+  keep='(async () => { const box = document.querySelector("[data-slot=table-container]"); box.__kept = true
+    await new Promise(observed => { window.__resized = new Promise(resolve => { let seen = 0; new ResizeObserver(() => { if (seen++) resolve(); else observed() }).observe(box) }) }) })()'
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab click 'header [aria-label="Add server"]' >/dev/null
