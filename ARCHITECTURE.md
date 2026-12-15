@@ -243,7 +243,9 @@ in; next: coatcheck sign-in --server linear", not 401, which would make the
 harness start its own OAuth flow. Errors CoatCheck answers itself, in the
 CLI and as plain-text HTTP answers under `/v1/`, read
 `coatcheck: [<server>: ]<problem>[; next: <command>]`: lowercase, with one
-prefix. An admin MCP tool error is the same line without `coatcheck: `,
+prefix. A `next:` may add one `(or <command>)`; the one alternative that is
+not a command is the version refusal's `brew services restart coatcheck (or
+stop and rerun coatcheck serve)`, for a daemon run in a terminal. An admin MCP tool error is the same line without `coatcheck: `,
 which the CLI adds when it prints it. The `/oauth/callback` page is for a
 person and is outside this form. Two kinds of answer don't fit it. The MCP
 SDK's own plain-text HTTP answers on the MCP endpoints (`/v1/admin/mcp`, and
@@ -547,8 +549,8 @@ program answering there, it says how to start the daemon.
 A released CLI refuses a released daemon of another version before any call,
 and any CLI refuses a tool whose output schema lacks a field it reads; the
 refusal names both versions and the side to update (`brew services restart
-coatcheck` for an older daemon, as after `brew upgrade`, or `brew upgrade
-coatcheck` for an older CLI).
+coatcheck (or stop and rerun coatcheck serve)` for an older daemon, as after
+`brew upgrade`, or `brew upgrade coatcheck` for an older CLI).
 `status` prints the config's problem (`configError`, in the error form) and
 the `restart` note to stderr and the table to stdout. `export --path` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at its host, or at any loopback host for a
