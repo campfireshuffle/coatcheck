@@ -39,8 +39,9 @@ another check using the same ports.
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
-| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, mutations |
+| Export | `verification/export/run.sh` | `python3 verification/export/doctor.py`, mutations |
 | Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, mutations |
+| Error form | `verification/errorform/run.sh` | `verification/errorform/run.sh --mutants`, mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
@@ -366,12 +367,20 @@ the daemon's natural order, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. It refuses a
-daemon's answer whose order doesn't list each server once, as an older
-daemon's does, and then prints and writes nothing. The tests are in
-`cmd/coatcheck`; the doctor applies source mutations to `export.go`, the
-daemon's `export` and the shared file replace, each of which must fail its test.
+daemon's answer whose order doesn't list each server once, and then prints
+and writes nothing. A daemon that doesn't return the order at all, as an
+older version's doesn't, is refused before the call, like every command
+against a daemon whose tools don't return what the CLI reads or a released
+daemon of another version. The tests are in `cmd/coatcheck`. The doctor
+applies source mutations to the export command (`cmd/coatcheck/export.go`),
+the daemon's `export` (`internal/server/operations.go`), the shared file
+replace (`internal/files/files.go`) and the CLI's schema and version checks
+(`cmd/coatcheck/main.go`). It runs each through the check as the table
+names it (`verification/export/run.sh`), and each must fail its own test
+there.
 
 ```sh
+verification/export/run.sh
 python3 verification/export/doctor.py
 ```
 
@@ -401,6 +410,27 @@ test it names, one under `-race`. Needs no ports.
 
 ```sh
 python3 verification/stdio/doctor.py
+```
+
+### Error form
+
+Proves that every error CoatCheck answers itself, in a table of refused
+commands, daemon and config refusals, admin MCP tool errors and `/v1`
+answers, reads `coatcheck: [<server>: ]<problem>[; next: <command>]`: one
+line, one `coatcheck: ` prefix, no Kong command path or `server <name>:`,
+a lowercase start, no bare library error, and a `next:` (with at most one
+`(or <command>)` after it) whose every command parses as a `coatcheck`
+command with the CLI's own Kong model or is exactly `brew services start
+coatcheck`, `brew services restart coatcheck` or `brew upgrade coatcheck`. It is `TestErrorForm` in `cmd/coatcheck`, so `make
+test` runs it too; a case the code no longer refuses fails the run.
+`--untag` also fails on known, tagged violations and `--list` prints every
+message checked. `--mutants` runs the check against copies of the tree,
+each with one message broken, and each must fail on the rule it breaks.
+The rules, exceptions, scope and mutants are in
+`verification/errorform/README.md`. Needs no ports.
+
+```sh
+verification/errorform/run.sh
 ```
 
 ## Credits
