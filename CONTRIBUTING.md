@@ -39,7 +39,7 @@ another check using the same ports.
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
-| Export | `go test ./cmd/coatcheck -run 'Export\|OlderDaemon\|DaemonOf'` | `python3 verification/export/doctor.py`, mutations |
+| Export | `verification/export/run.sh` | `python3 verification/export/doctor.py`, mutations |
 | Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, mutations |
 | Error form | `verification/errorform/run.sh` | `verification/errorform/run.sh --mutants`, mutations |
 
@@ -376,9 +376,11 @@ applies source mutations to the export command (`cmd/coatcheck/export.go`),
 the daemon's `export` (`internal/server/operations.go`), the shared file
 replace (`internal/files/files.go`) and the CLI's schema and version checks
 (`cmd/coatcheck/main.go`). It runs each through the check as the table
-names it, and each must fail its own test there.
+names it (`verification/export/run.sh`), and each must fail its own test
+there.
 
 ```sh
+verification/export/run.sh
 python3 verification/export/doctor.py
 ```
 

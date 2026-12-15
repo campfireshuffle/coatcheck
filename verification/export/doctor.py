@@ -58,10 +58,11 @@ mutants = [
 ]
 
 # The check is the Run cell of the row whose Doctor cell runs this file; the
-# section is the prose under "### Export". "\|" escapes a pipe in a cell.
+# section is the prose under "### Export". The cell is run as a reader would
+# copy it from the raw file, so it must not hold a table-escaped pipe.
 contributing = (root / "CONTRIBUTING.md").read_text()
 [row] = [line for line in contributing.splitlines() if line.startswith("|") and "verification/export/doctor.py" in line]
-check = shlex.split(re.split(r"(?<!\\)\|", row)[2].strip().strip("`").replace("\\|", "|"))
+check = shlex.split(re.split(r"(?<!\\)\|", row)[2].strip().strip("`"))
 section = contributing.split("\n### Export\n", 1)[1].split("\n#", 1)[0]
 unnamed = sorted({source for _, source, *_ in mutants if "`" + source + "`" not in section})
 assert not unnamed, ("CONTRIBUTING.md's Export section doesn't name", unnamed)
