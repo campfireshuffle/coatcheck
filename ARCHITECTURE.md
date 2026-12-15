@@ -544,6 +544,11 @@ does not load, reads, export, sign-in and sign-out still work, and changes
 get the daemon's refusal (`config.toml is missing; restore it first`, or the
 parse error). With no `daemon` file, an unlocked one, or nothing but another
 program answering there, it says how to start the daemon.
+A released CLI refuses a released daemon of another version before any call,
+and any CLI refuses a tool whose output schema lacks a field it reads; the
+refusal names both versions and the side to update (`brew services restart
+coatcheck` for an older daemon, as after `brew upgrade`, or `brew upgrade
+coatcheck` for an older CLI).
 `status` prints the config's problem (`configError`, in the error form) and
 the `restart` note to stderr and the table to stdout. `export --path` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at its host, or at any loopback host for a
