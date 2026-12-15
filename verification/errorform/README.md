@@ -160,15 +160,10 @@ check to fail on the named rule.
 
 ## Found
 
-- **F-errorform-1** (r3, new, untracked; tagged in `knownTags`): `coatcheck
-  status` with a config that doesn't load prints the reason to stderr with
-  no `coatcheck: ` prefix: `config.toml is missing; restore it first`,
-  `read <path>: toml: …`. Exit 0, the table follows. `cmd/coatcheck/main.go:484-487`
-  prints `st.ConfigError` as is. Whether a stderr line on a successful
-  command is an "error CoatCheck answers itself" is for the gatekeeper.
-  The tag hides only those two lines; `--untag` fails on them. The samples
-  are what `coatcheck status` prints to stderr, so the one-line fix (print
-  `"coatcheck: "+problem` at `main.go:486`) makes `--untag` pass.
+- **F-errorform-1** (r3, G3-4, fixed): `coatcheck status` with a config that
+  doesn't load printed the reason to stderr with no `coatcheck: ` prefix.
+  It now prints `coatcheck: config.toml is missing; restore it first` and
+  `coatcheck: read <path>: toml: …`, sampled untagged; `knownTags` is empty.
 
 The trigger's defects are each re-found by a mutant: Kong prefixes
 (command-prefix), `server <name>:` (server-wording; the 19 config cases also

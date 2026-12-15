@@ -66,12 +66,7 @@ func (r *formRun) cli(t *testing.T, source string, args ...string) {
 
 // knownTags are today's violations, each tagged with its finding. A tagged
 // line still prints on every run; ERRORFORM_UNTAG=1 fails on them too.
-var knownTags = map[string]func(line string) bool{
-	// status prints the config's problem to stderr without coatcheck:.
-	"F-errorform-1 (r3, untracked)": func(line string) bool {
-		return line == "config.toml is missing; restore it first" || strings.HasPrefix(line, "read ") && strings.HasSuffix(line, "unexpected EOF; expected value")
-	},
-}
+var knownTags = map[string]func(line string) bool{}
 
 // tagOf is the tag that excuses line, or "".
 func tagOf(line string) string {
