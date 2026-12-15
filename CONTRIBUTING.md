@@ -39,7 +39,7 @@ another check using the same ports.
 | Skills | `verification/skills/run.sh` | 1 broken digest, in the run |
 | Skill validation differential | `verification/skills/differential/run.sh` | 2 removed rules, in the run |
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
-| Export | `go test ./cmd/coatcheck -run Export` | `python3 verification/export/doctor.py`, mutations |
+| Export | `go test ./cmd/coatcheck -run 'Export\|OlderDaemon\|DaemonOf'` | `python3 verification/export/doctor.py`, mutations |
 | Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
@@ -366,10 +366,16 @@ the daemon's natural order, treats every name as a literal key (dots,
 wildcards, digits, a leading colon), writes through symlinks in one rename,
 keeps the mode, and names the file, never its temporary copy, when a write
 fails, and finds its own entries under any loopback name. It refuses a
-daemon's answer whose order doesn't list each server once, as an older
-daemon's does, and then prints and writes nothing. The tests are in
-`cmd/coatcheck`; the doctor applies source mutations to `export.go`, the
-daemon's `export` and the shared file replace, each of which must fail its test.
+daemon's answer whose order doesn't list each server once, and then prints
+and writes nothing. A daemon that doesn't return the order at all, as an
+older version's doesn't, is refused before the call, like every command
+against a daemon whose tools don't return what the CLI reads or a released
+daemon of another version. The tests are in `cmd/coatcheck`. The doctor
+applies source mutations to the export command (`cmd/coatcheck/export.go`),
+the daemon's `export` (`internal/server/operations.go`), the shared file
+replace (`internal/files/files.go`) and the CLI's schema and version checks
+(`cmd/coatcheck/main.go`). It runs each through the check as the table
+names it, and each must fail its own test there.
 
 ```sh
 python3 verification/export/doctor.py

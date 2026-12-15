@@ -1,7 +1,11 @@
-"""Mutation doctor for coatcheck export: each mutant must fail its test."""
+"""Mutation doctor for coatcheck export: each mutant must fail its test in
+the Export check, run as CONTRIBUTING.md's Checks table names it, and the
+Export section must name each file the doctor mutates."""
 import json
 import os
 import pathlib
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -53,7 +57,17 @@ mutants = [
     ("dev-compared", admin, "theirs != nil && released(theirs.Version) && released(version) && theirs.Version != version {", "theirs != nil && theirs.Version != version {", "TestDaemonOfThisVersion"),
 ]
 
-reference = subprocess.run(["go", "test", "./cmd/coatcheck", "-count=1", "-race"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+# The check is the Run cell of the row whose Doctor cell runs this file; the
+# section is the prose under "### Export". "\|" escapes a pipe in a cell.
+contributing = (root / "CONTRIBUTING.md").read_text()
+[row] = [line for line in contributing.splitlines() if line.startswith("|") and "verification/export/doctor.py" in line]
+check = shlex.split(re.split(r"(?<!\\)\|", row)[2].strip().strip("`").replace("\\|", "|"))
+section = contributing.split("\n### Export\n", 1)[1].split("\n#", 1)[0]
+unnamed = sorted({source for _, source, *_ in mutants if "`" + source + "`" not in section})
+assert not unnamed, ("CONTRIBUTING.md's Export section doesn't name", unnamed)
+print("Check:", shlex.join(check), flush=True)
+
+reference = subprocess.run(check + ["-count=1", "-race"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 (scratch / "reference.log").write_text(reference.stdout)
 if reference.returncode != 0:
     sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
@@ -68,10 +82,10 @@ for name, source, old, new, test in mutants:
     mutated.write_text(original.replace(old, new))
     overlay = folder / "overlay.json"
     overlay.write_text(json.dumps({"Replace": {str(root / source): str(mutated)}}))
-    command = ["go", "test", "./cmd/coatcheck", "-overlay", str(overlay), "-run", "^" + test + "$", "-count=1", "-v"]
+    command = check + ["-overlay", str(overlay), "-count=1", "-v"]
     result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
     (folder / "test.log").write_text(result.stdout)
-    killed = result.returncode != 0 and "--- FAIL: " + test in result.stdout and "[build failed]" not in result.stdout
+    killed = result.returncode != 0 and "--- FAIL: " + test + " (" in result.stdout and "[build failed]" not in result.stdout
     print(name, "KILLED" if killed else "SURVIVED/SETUP", flush=True)
     if not killed:
         failed.append(name)
