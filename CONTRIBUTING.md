@@ -41,6 +41,7 @@ another check using the same ports.
 | Admin MCP | `go test ./verification/admin -count=1 -v` | |
 | Export | `go test ./cmd/coatcheck -run 'Export\|OlderDaemon\|DaemonOf'` | `python3 verification/export/doctor.py`, mutations |
 | Stdio servers | `go test -race ./internal/stdio -count=1` | `python3 verification/stdio/doctor.py`, mutations |
+| Error form | `verification/errorform/run.sh` | `verification/errorform/run.sh --mutants`, mutations |
 
 `make test` runs `go vet`, every Go package's tests, and the auth and
 concurrency checks.
@@ -407,6 +408,26 @@ test it names, one under `-race`. Needs no ports.
 
 ```sh
 python3 verification/stdio/doctor.py
+```
+
+### Error form
+
+Proves that every error CoatCheck answers itself, in a table of refused
+commands, daemon and config refusals, admin MCP tool errors and `/v1`
+answers, reads `coatcheck: [<server>: ]<problem>[; next: <command>]`: one
+line, one `coatcheck: ` prefix, no Kong command path or `server <name>:`,
+a lowercase start, no bare library error, and a `next:` that parses as a
+`coatcheck` command with the CLI's own Kong model or is a `brew services`
+command for coatcheck. It is `TestErrorForm` in `cmd/coatcheck`, so `make
+test` runs it too; a case the code no longer refuses fails the run.
+`--untag` also fails on known, tagged violations and `--list` prints every
+message checked. `--mutants` runs the check against copies of the tree,
+each with one message broken, and each must fail on the rule it breaks.
+The rules, exceptions, scope and mutants are in
+`verification/errorform/README.md`. Needs no ports.
+
+```sh
+verification/errorform/run.sh
 ```
 
 ## Credits
