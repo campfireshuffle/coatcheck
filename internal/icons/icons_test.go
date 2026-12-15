@@ -1,14 +1,20 @@
 package icons
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -206,26 +212,81 @@ func TestHalfAnsweredCheckKeepsTheCache(t *testing.T) {
 	}
 }
 
-// The site answered when any request got a response below 500; a refused
-// connection or a 5xx is no answer.
-func TestAnsweredCountsOnlyRealAnswers(t *testing.T) {
-	status := 404
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
-	defer site.Close()
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
-	for _, tc := range []struct {
-		url    string
-		status int
-		want   bool
-	}{{site.URL, 404, true}, {site.URL, 200, true}, {site.URL, 503, false}, {closed.URL, 0, false}} {
-		status = tc.status
-		rec := &answers{inner: http.DefaultTransport}
-		if resp, err := (&http.Client{Transport: rec}).Get(tc.url); err == nil {
-			resp.Body.Close()
+// fakeNet is a fake network for fetchWith: each host's replies by path, "*"
+// for any path. A host not in it is down; a path not in it is 404.
+type fakeNet map[string]map[string]reply
+
+type reply struct {
+	status int
+	body   string // or, for a redirect, where to
+	broken bool   // the body breaks off after the headers
+}
+
+func (n fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
+	paths, ok := n[r.URL.Hostname()]
+	if !ok {
+		return nil, errors.New("connection refused")
+	}
+	path := r.URL.Path
+	if path == "" {
+		path = "/"
+	}
+	rep, ok := paths[path]
+	if !ok {
+		if rep, ok = paths["*"]; !ok {
+			rep = reply{status: 404}
 		}
-		if rec.answered.Load() != tc.want {
-			t.Errorf("%s with %d: answered = %v", tc.url, tc.status, !tc.want)
+	}
+	resp := &http.Response{StatusCode: rep.status, Header: http.Header{}, Request: r, Body: io.NopCloser(strings.NewReader(rep.body))}
+	if rep.status >= 300 && rep.status < 400 {
+		resp.Header.Set("Location", rep.body)
+	}
+	if rep.broken {
+		resp.Body = io.NopCloser(iotest.ErrReader(errors.New("connection reset")))
+	}
+	return resp, nil
+}
+
+// A check writes "missing" only when every request was answered without an
+// icon; a page that answers while its icon, or where it redirects to, can't
+// be reached is no answer.
+func TestFetchTellsMissingFromUnanswered(t *testing.T) {
+	var buf bytes.Buffer
+	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 32, 32)))
+	icon := buf.String()
+	// 1.1.1.1 is the site, 8.8.8.8 its icon host: public IP literals, so
+	// besticon's address check needs no DNS.
+	page := reply{status: 200, body: `<html><head><link rel="icon" href="https://8.8.8.8/fav.png"></head></html>`}
+	for _, tc := range []struct {
+		name    string
+		net     fakeNet
+		icon    bool
+		missing bool
+	}{
+		{"all down", fakeNet{}, false, false},
+		{"no request made", nil, false, false}, // besticon refuses 10.0.0.1 before asking
+
+		{"all 500", fakeNet{"1.1.1.1": {"*": {status: 500}}}, false, false},
+		{"page OK, icon host down", fakeNet{"1.1.1.1": {"/": page}}, false, false},
+		{"page OK, icon host 503", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {"*": {status: 503}}}, false, false},
+		{"page OK, icon breaks off", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {"/fav.png": {status: 200, broken: true}}}, false, false},
+		{"redirect to a down host", fakeNet{"1.1.1.1": {"*": {status: 301, body: "https://8.8.4.4/"}}}, false, false},
+		{"page OK, icons 404", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {}}, false, true},
+		{"no page, icons 404", fakeNet{"1.1.1.1": {}}, false, true},
+		{"page OK, icon found", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {"/fav.png": {status: 200, body: icon}}}, true, false},
+	} {
+		host := "1.1.1.1"
+		if tc.net == nil {
+			host = "10.0.0.1"
+		}
+		data, format, err := fetchWith(host, tc.net)
+		switch {
+		case tc.icon && (string(data) != icon || format != "png" || err != nil):
+			t.Errorf("%s: got %d bytes of %q, err %v; want the icon", tc.name, len(data), format, err)
+		case tc.missing && (len(data) > 0 || err != nil):
+			t.Errorf("%s: got %d bytes, err %v; want missing", tc.name, len(data), err)
+		case !tc.icon && !tc.missing && (len(data) > 0 || !errors.Is(err, errUnanswered)):
+			t.Errorf("%s: got %d bytes, err %v; want unanswered (keep the old icon)", tc.name, len(data), err)
 		}
 	}
 }

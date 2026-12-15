@@ -6,6 +6,7 @@ package icons
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -47,8 +48,9 @@ type Cache struct {
 	done  func()               // runs after each fetch; tests wait on it
 }
 
-// errUnanswered is a fetch the site never answered: offline, DNS, a refused
-// or timed-out connection, or a 5xx.
+// errUnanswered is a fetch with a request that got no answer: offline, DNS,
+// a refused or timed-out connection, or a 5xx, for the page, a redirect or
+// an icon.
 var errUnanswered = errors.New("site did not answer")
 
 // New keeps icons in dir, fetching each from its site.
@@ -240,41 +242,69 @@ func parentDomain(host string) (string, bool) {
 }
 
 // fetch asks besticon for host's best icon between 16 and 256 pixels, or
-// errUnanswered when no request got an answer. besticon reports a site it
-// couldn't reach as one with no icons, so fetch watches its requests.
+// errUnanswered unless every request got an answer. besticon reports a site
+// or icon it couldn't reach as no icon, so fetch watches its requests.
 func fetch(host string) ([]byte, string, error) {
+	return fetchWith(host, besticon.NewDefaultHTTPClient().Transport)
+}
+
+// fetchWith is fetch whose requests go through transport.
+func fetchWith(host string, transport http.RoundTripper) ([]byte, string, error) {
 	client := besticon.NewDefaultHTTPClient()
-	rec := &answers{inner: client.Transport}
+	rec := &answers{inner: transport}
 	client.Transport = rec
-	finder := besticon.New(besticon.WithLogger(quiet{}), besticon.WithDefaultFormats("png", "ico", "gif", "jpg"), besticon.WithHTTPClient(client))
+	finder := besticon.New(besticon.WithLogger(rec), besticon.WithDefaultFormats("png", "ico", "gif", "jpg"), besticon.WithHTTPClient(client))
 	f := finder.NewIconFinder()
 	_, err := f.FetchIcons("https://" + host)
 	icon := f.IconInSizeRange(besticon.SizeRange{Min: 16, Perfect: 64, Max: 256})
 	switch {
 	case icon != nil && len(icon.ImageData) > 0:
 		return icon.ImageData, icon.Format, nil
-	case !rec.answered.Load():
+	case rec.failed.Load() || !rec.answered.Load():
 		return nil, "", errors.Join(errUnanswered, err)
 	}
 	return nil, "", nil
 }
 
-// answers notes whether any request got an answer: a response below 500.
+// answers watches besticon's requests: whether any got an answer, a
+// response below 500, and whether any failed: no response, a 5xx, or a body
+// that broke off. It is besticon's logger, which sees each request's end
+// after its redirects and logs nothing, and the transport under it, which
+// sees its body.
 type answers struct {
 	inner    http.RoundTripper
 	answered atomic.Bool
+	failed   atomic.Bool
 }
+
+func (a *answers) LogResponse(_ *http.Request, resp *http.Response, _ time.Duration, err error) {
+	if err != nil || resp.StatusCode >= 500 {
+		a.failed.Store(true)
+	} else {
+		a.answered.Store(true)
+	}
+}
+
+func (a *answers) LogError(error) {}
 
 func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := a.inner.RoundTrip(r)
-	if err == nil && resp.StatusCode < 500 {
-		a.answered.Store(true)
+	if err == nil {
+		resp.Body = watched{resp.Body, a}
 	}
 	return resp, err
 }
 
-// quiet keeps besticon's request log out of the daemon's.
-type quiet struct{}
+// watched is a response body that notes when reading it fails.
+type watched struct {
+	io.ReadCloser
+	a *answers
+}
 
-func (quiet) LogError(error)                                                  {}
-func (quiet) LogResponse(*http.Request, *http.Response, time.Duration, error) {}
+func (w watched) Read(p []byte) (int, error) {
+	n, err := w.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		w.a.failed.Store(true)
+	}
+	return n, err
+}
