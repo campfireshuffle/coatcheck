@@ -3,6 +3,7 @@ package icons
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -31,22 +32,24 @@ func TestHost(t *testing.T) {
 	}
 }
 
-// stub is a Cache whose sites are a map, with a way to wait for fetches.
+// stub is a Cache whose sites are a map, with a way to wait for fetches. A
+// host mapped to nil answers with no icon; a host not in the map is
+// unreachable, like every host while offline.
 func stub(t *testing.T, sites map[string][]byte) (*Cache, *[]string, func()) {
 	t.Helper()
 	var mu sync.Mutex
 	var asked []string
 	fetched := make(chan struct{}, 16)
-	c := &Cache{dir: t.TempDir(), now: time.Now, going: map[string]bool{}, done: func() { fetched <- struct{}{} }}
-	c.find = func(_ context.Context, host string) ([]byte, string, error) {
+	c := With(t.TempDir(), func(_ context.Context, host string) ([]byte, string, error) {
 		mu.Lock()
 		asked = append(asked, host)
 		mu.Unlock()
 		if data, ok := sites[host]; ok {
 			return data, "png", nil
 		}
-		return nil, "", errors.New("no site")
-	}
+		return nil, "", errors.New("unreachable")
+	})
+	c.done = func() { fetched <- struct{}{} }
 	wait := func() {
 		select {
 		case <-fetched:
@@ -85,7 +88,7 @@ func TestParentDomainIsTheFallback(t *testing.T) {
 
 // A site with no icon is not asked again until a day has passed.
 func TestMissingIconIsRememberedForADay(t *testing.T) {
-	c, asked, wait := stub(t, nil)
+	c, asked, wait := stub(t, map[string][]byte{"example.com": nil})
 	c.Version("example.com")
 	wait()
 	if v := c.Version("example.com"); v != "" {
@@ -130,6 +133,99 @@ func TestServeRefusesOddHosts(t *testing.T) {
 		c.Serve(w, httptest.NewRequest("GET", "/", nil), host)
 		if w.Code != 404 {
 			t.Errorf("Serve(%q) = %d", host, w.Code)
+		}
+	}
+}
+
+// A kept icon past its month, re-checked while its site can't be reached,
+// stays and is served; the check is tried again after an hour, not a month.
+func TestExpiredIconIsKeptWhileTheSiteIsUnreachable(t *testing.T) {
+	c, asked, wait := stub(t, nil)
+	png := filepath.Join(c.dir, "mcp.example.com.png")
+	os.WriteFile(png, []byte("\x89PNG old"), 0o600)
+	old := time.Now().Add(-31 * 24 * time.Hour)
+	os.Chtimes(png, old, old)
+	before := c.Version("mcp.example.com")
+	wait()
+	if v := c.Version("mcp.example.com"); v == "" || v != before {
+		t.Fatalf("version %q after a failed re-check, was %q", v, before)
+	}
+	if _, err := os.Stat(png); err != nil {
+		t.Fatalf("a failed re-check deleted the icon: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.dir, "mcp.example.com.none")); err == nil {
+		t.Fatal("a failed re-check marked the icon missing")
+	}
+	w := httptest.NewRecorder()
+	c.Serve(w, httptest.NewRequest("GET", "/", nil), "mcp.example.com")
+	if w.Code != 200 || w.Body.String() != "\x89PNG old" {
+		t.Fatalf("served %d %q", w.Code, w.Body)
+	}
+	if len(*asked) != 2 {
+		t.Fatalf("asked again at once: %q", *asked)
+	}
+	c.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
+	c.Version("mcp.example.com")
+	wait()
+	if len(*asked) != 4 {
+		t.Fatalf("not asked again after an hour: %q", *asked)
+	}
+}
+
+// A host never seen whose site can't be reached is not marked missing: it
+// is tried again after an hour, not a day.
+func TestUnreachableSiteIsTriedAgainSooner(t *testing.T) {
+	c, asked, wait := stub(t, nil)
+	c.Version("example.com")
+	wait()
+	if _, err := os.Stat(filepath.Join(c.dir, "example.com.none")); err == nil {
+		t.Fatal("an unreachable site was marked as having no icon")
+	}
+	c.Version("example.com")
+	if len(*asked) != 1 {
+		t.Fatalf("asked again at once: %q", *asked)
+	}
+	c.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
+	c.Version("example.com")
+	wait()
+	if len(*asked) != 2 {
+		t.Fatalf("not asked again after an hour: %q", *asked)
+	}
+}
+
+// One unreachable site of the two asked leaves the cache as it was: the
+// other might have had the icon.
+func TestHalfAnsweredCheckKeepsTheCache(t *testing.T) {
+	for _, answered := range []string{"mcp.example.com", "example.com"} {
+		c, _, wait := stub(t, map[string][]byte{answered: nil})
+		c.Version("mcp.example.com")
+		wait()
+		if _, err := os.Stat(filepath.Join(c.dir, "mcp.example.com.none")); err == nil {
+			t.Errorf("marked missing when only %s answered", answered)
+		}
+	}
+}
+
+// The site answered when any request got a response below 500; a refused
+// connection or a 5xx is no answer.
+func TestAnsweredCountsOnlyRealAnswers(t *testing.T) {
+	status := 404
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer site.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, tc := range []struct {
+		url    string
+		status int
+		want   bool
+	}{{site.URL, 404, true}, {site.URL, 200, true}, {site.URL, 503, false}, {closed.URL, 0, false}} {
+		status = tc.status
+		rec := &answers{inner: http.DefaultTransport}
+		if resp, err := (&http.Client{Transport: rec}).Get(tc.url); err == nil {
+			resp.Body.Close()
+		}
+		if rec.answered.Load() != tc.want {
+			t.Errorf("%s with %d: answered = %v", tc.url, tc.status, !tc.want)
 		}
 	}
 }

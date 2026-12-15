@@ -5,6 +5,7 @@ package icons
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mat/besticon/v3/besticon"
@@ -24,6 +26,8 @@ const (
 	// A found icon is fetched again after a month, a missing one after a day.
 	keepFound   = 30 * 24 * time.Hour
 	keepMissing = 24 * time.Hour
+	// A check the site didn't answer is tried again after an hour.
+	retryUnanswered = time.Hour
 	// The largest icon kept; besticon's own limit is 10 MB.
 	maxBytes = 256 << 10
 )
@@ -38,19 +42,25 @@ type Cache struct {
 	find  func(ctx context.Context, host string) (data []byte, format string, err error)
 	now   func() time.Time
 	mu    sync.Mutex
-	going map[string]bool // hosts being fetched
-	done  func()          // runs after each fetch; tests wait on it
+	going map[string]bool      // hosts being fetched
+	retry map[string]time.Time // hosts whose site didn't answer, and when to ask again; for the daemon's life
+	done  func()               // runs after each fetch; tests wait on it
 }
+
+// errUnanswered is a fetch the site never answered: offline, DNS, a refused
+// or timed-out connection, or a 5xx.
+var errUnanswered = errors.New("site did not answer")
 
 // New keeps icons in dir, fetching each from its site.
 func New(dir string) *Cache {
-	finder := besticon.New(besticon.WithLogger(quiet{}), besticon.WithDefaultFormats("png", "ico", "gif", "jpg"))
-	return With(dir, func(_ context.Context, host string) ([]byte, string, error) { return fetch(finder, host) })
+	return With(dir, func(_ context.Context, host string) ([]byte, string, error) { return fetch(host) })
 }
 
-// With keeps icons in dir, asking find for each: its image and format (png, ico, gif or jpg).
+// With keeps icons in dir, asking find for each: its image and format (png,
+// ico, gif or jpg), nothing when the site has no icon, or an error when the
+// site didn't answer.
 func With(dir string, find func(ctx context.Context, host string) ([]byte, string, error)) *Cache {
-	return &Cache{dir: dir, find: find, now: time.Now, going: map[string]bool{}}
+	return &Cache{dir: dir, find: find, now: time.Now, going: map[string]bool{}, retry: map[string]time.Time{}}
 }
 
 // Host is the host of rawURL whose icon a row can show, or "" for an
@@ -92,7 +102,7 @@ func (c *Cache) Version(host string) string {
 	}
 	path, info := c.stored(host)
 	if info == nil || c.now().Sub(info.ModTime()) > keep(path) {
-		c.start(host)
+		c.start(host, c.now())
 	}
 	if info == nil || strings.HasSuffix(path, ".none") {
 		return ""
@@ -153,10 +163,11 @@ func keep(path string) time.Duration {
 	return keepFound
 }
 
-// start fetches host's icon in the background, unless that is running.
-func (c *Cache) start(host string) {
+// start fetches host's icon in the background, unless that is running or
+// its site didn't answer less than an hour before now.
+func (c *Cache) start(host string, now time.Time) {
 	c.mu.Lock()
-	if c.going[host] {
+	if c.going[host] || now.Before(c.retry[host]) {
 		c.mu.Unlock()
 		return
 	}
@@ -176,15 +187,24 @@ func (c *Cache) start(host string) {
 		defer cancel()
 		data, format, err := c.find(ctx, host)
 		// An MCP host often has no site; its parent domain usually does.
-		if err != nil || len(data) == 0 {
-			if parent, ok := parentDomain(host); ok {
-				data, format, err = c.find(ctx, parent)
+		if parent, ok := parentDomain(host); ok && len(data) == 0 {
+			var perr error
+			if data, format, perr = c.find(ctx, parent); len(data) > 0 {
+				err = nil
+			} else {
+				err = errors.Join(err, perr)
 			}
 		}
-		// Any failure counts as no icon, looked for again a day later.
-		if err != nil {
-			data = nil
+		// No icon and a site that didn't answer: keep what is kept, ask again later.
+		if len(data) == 0 && err != nil {
+			c.mu.Lock()
+			c.retry[host] = now.Add(retryUnanswered)
+			c.mu.Unlock()
+			return
 		}
+		c.mu.Lock()
+		delete(c.retry, host)
+		c.mu.Unlock()
 		c.save(host, data, format)
 	}()
 }
@@ -219,17 +239,38 @@ func parentDomain(host string) (string, bool) {
 	return parent, ok && strings.Contains(parent, ".")
 }
 
-// fetch asks besticon for host's best icon between 16 and 256 pixels.
-func fetch(finder *besticon.Besticon, host string) ([]byte, string, error) {
+// fetch asks besticon for host's best icon between 16 and 256 pixels, or
+// errUnanswered when no request got an answer. besticon reports a site it
+// couldn't reach as one with no icons, so fetch watches its requests.
+func fetch(host string) ([]byte, string, error) {
+	client := besticon.NewDefaultHTTPClient()
+	rec := &answers{inner: client.Transport}
+	client.Transport = rec
+	finder := besticon.New(besticon.WithLogger(quiet{}), besticon.WithDefaultFormats("png", "ico", "gif", "jpg"), besticon.WithHTTPClient(client))
 	f := finder.NewIconFinder()
-	if _, err := f.FetchIcons("https://" + host); err != nil && len(f.Icons()) == 0 {
-		return nil, "", err
-	}
+	_, err := f.FetchIcons("https://" + host)
 	icon := f.IconInSizeRange(besticon.SizeRange{Min: 16, Perfect: 64, Max: 256})
-	if icon == nil || len(icon.ImageData) == 0 {
-		return nil, "", nil
+	switch {
+	case icon != nil && len(icon.ImageData) > 0:
+		return icon.ImageData, icon.Format, nil
+	case !rec.answered.Load():
+		return nil, "", errors.Join(errUnanswered, err)
 	}
-	return icon.ImageData, icon.Format, nil
+	return nil, "", nil
+}
+
+// answers notes whether any request got an answer: a response below 500.
+type answers struct {
+	inner    http.RoundTripper
+	answered atomic.Bool
+}
+
+func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := a.inner.RoundTrip(r)
+	if err == nil && resp.StatusCode < 500 {
+		a.answered.Store(true)
+	}
+	return resp, err
 }
 
 // quiet keeps besticon's request log out of the daemon's.
