@@ -660,9 +660,11 @@ changes when the icon does.
   gets 403 `coatcheck: forbidden cross-origin request`. So a page elsewhere
   can't tell configured hosts from others by whether an image loads. The image goes out with `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: default-src 'none'; sandbox`.
-- **Tests.** Only `serve` turns icons on (`ShowIcons`). The Go tests never
-  call it, and the icon tests give the cache a fake fetch, so no test reaches
-  the network.
+- **Tests.** Only `serve` turns icons on (`ShowIcons`), and `ShowIcons` does
+  nothing in a test binary (`testing.Testing()`), so a Go test that runs
+  `serve` fetches no icon. `icons.New`, the one real fetch, is called only
+  from `ShowIcons`; the icon tests give the cache a fake fetch. No test
+  reaches the network.
 
 ## Libraries
 
