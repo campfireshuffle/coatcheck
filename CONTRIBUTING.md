@@ -242,7 +242,9 @@ the daemon's words, a slow save in Add server, New profile and Settings that sho
 their server or profile changes elsewhere, the emoji picker's code loading
 with the profile dialog, real keys pressed straight after the icon tile landing
 in the emoji search on a fresh page, the first Status sort, a dimmed dragged row, axe on the page and on
-Settings, skipped skills listed one per line in the tooltip, a config file that does not load (its reason in a banner, every change to the
+Settings, skipped skills listed one per line in the status's reason, a status reason opened by Tab that stays open
+through the grid's sideways scroll at 320 px and a new reason, and closes on Escape, a press outside, Tab away or the
+reason going (Sign in's last failure too), a press on a dot closing the reason hover opened, a config file that does not load (its reason in a banner, every change to the
 config off while Copy and sign-in stay), stdio servers (their command as the
 subtitle, the checking, ready and trouble states, the form's errors for the command,
 a variable name, a repeated one and the folder, refusals without their field's name,
