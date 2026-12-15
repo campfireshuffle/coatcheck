@@ -662,7 +662,11 @@ changes when the icon does.
   timed-out connection, a 5xx, a body cut off) changes nothing kept: an old
   icon is still served, and the daemon asks again after an hour. besticon
   reports what it couldn't reach as no icon, so the fetch watches its
-  requests to tell.
+  requests to tell. It can't see a request besticon drops before asking:
+  besticon looks up an icon URL's host first and silently skips the URL if
+  the name doesn't resolve or is private, so an icon on a host that fails
+  DNS counts as no icon, and a check that finds no other writes
+  `<host>.none`.
 - **Who gets it.** `GET /v1/icons/<host>` answers only for a host of a
   configured server, else 404 `coatcheck: no site icon`. It answers only the
   daemon's own UI. A request with a foreign `Origin` is refused first by the
