@@ -82,7 +82,7 @@ func tagOf(line string) string {
 var (
 	serverWord = regexp.MustCompile(`^server [a-z0-9][a-z0-9-]*$`)
 	// brewCommands are the brew commands a next: may name.
-	brewCommands = []string{"brew services start coatcheck", "brew services restart coatcheck"}
+	brewCommands = []string{"brew services start coatcheck", "brew services restart coatcheck", "brew upgrade coatcheck"}
 )
 
 // cliParser is the CLI's own Kong model, built as run builds it, that
@@ -402,6 +402,9 @@ func formDaemon(t *testing.T, r *formRun) {
 	t.Cleanup(func() { version, server.Version = cliVersion, daemonVersion })
 	daemon(t, formConfig(t))
 	r.cli(t, "cmd/coatcheck/main.go", "status")
+	version, server.Version = "0.3.0", "0.4.0"
+	daemon(t, formConfig(t))
+	r.cli(t, "cmd/coatcheck/main.go", "status")
 	version, server.Version = cliVersion, daemonVersion
 
 	// A daemon that takes the connection and never answers.
@@ -552,6 +555,9 @@ func formExport(t *testing.T, r *formRun) {
 	folder := filepath.Join(dir, "folder.json")
 	os.Mkdir(folder, 0o700)
 	r.cli(t, "cmd/coatcheck/export.go", "export", "--path", folder)
+	// A daemon whose export carries no order.
+	olderDaemon(t, "")
+	r.cli(t, "cmd/coatcheck/export.go", "export", "--path", filepath.Join(dir, "mcp.json"))
 }
 
 // formAdmin calls the admin tools directly, as a harness does: a tool error
