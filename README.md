@@ -236,7 +236,7 @@ with no third-party service:
 it asks the server's host and, if that has none, its parent domain with one
 label dropped (`mcp.example.com`, then `example.com`). It keeps a found icon
 for a month and a missing one for a day, and never keeps SVG or anything over
-256 KB. When a site can't be reached, it keeps the icon it has and tries again
+256 KB. When a site or its icon can't be reached, it keeps the icon it has and tries again
 an hour later. It serves them at `/v1/icons/<host>`, only for hosts in your config
 and only to its own UI: requests from other web pages get 403. Tests never
 fetch icons.
