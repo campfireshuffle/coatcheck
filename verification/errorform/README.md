@@ -45,8 +45,8 @@ Each message the table produces is checked against all of these
    with at most one `(or <command>)` after it. A `coatcheck …` command must
    parse with the CLI's own Kong model (`cliParser`, built as `run` builds
    it, parsed but never run): a known command path and its flags, nothing
-   after them. A `brew …` command must be `brew services start coatcheck` or
-   `brew services restart coatcheck`. So `next: coatcheck endpoints` (no
+   after them. A `brew …` command must be `brew services start coatcheck`,
+   `brew services restart coatcheck` or `brew upgrade coatcheck`. So `next: coatcheck endpoints` (no
    such command) and `next: coatcheck status to find the endpoint` (prose
    after the command) both fail.
 
@@ -70,11 +70,11 @@ Each message the table produces is checked against all of these
 | `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
 | `--url` cases, `--listen` cases | `config.ValidateURL` (`internal/config/config.go:614`), listen rule (`config.go:608`) |
 | Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
-| Not running, stopped daemon file, already running, another state, another version, no answer | `main.go:37,245,293,323,396` |
+| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `main.go:38,246,296,326`, `otherVersion` (`main.go:406`) |
 | A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Read` (`config.go:173`) via the daemon |
 | A hand-edited config that breaks a rule (19 cases) | `validateServer`, `validateCommand`, `checkID`, `IconError`, profile rules (`config.go:440-545,655`) |
-| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:484-487`) |
-| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder) | `cmd/coatcheck/export.go:32,101,107,229,311,339,354,364` |
+| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
+| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
 | `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
 | Unknown icon host | `internal/icons/icons.go:105` |
@@ -89,12 +89,12 @@ config builder `formConfig`.
 
 ## Reach (at the sync commit)
 
-144 samples, 110 distinct messages:
+146 samples, 112 distinct messages:
 
 | Source | Distinct messages |
 |---|---|
-| cmd/coatcheck/export.go | 10 |
-| cmd/coatcheck/main.go | 8 |
+| cmd/coatcheck/export.go | 11 |
+| cmd/coatcheck/main.go | 9 |
 | cmd/coatcheck/main.go (status stderr) | 2 |
 | internal/config/config.go (ValidateURL) | 6 |
 | internal/config/config.go (listen) | 1 |
@@ -160,15 +160,10 @@ check to fail on the named rule.
 
 ## Found
 
-- **F-errorform-1** (r3, new, untracked; tagged in `knownTags`): `coatcheck
-  status` with a config that doesn't load prints the reason to stderr with
-  no `coatcheck: ` prefix: `config.toml is missing; restore it first`,
-  `read <path>: toml: …`. Exit 0, the table follows. `cmd/coatcheck/main.go:484-487`
-  prints `st.ConfigError` as is. Whether a stderr line on a successful
-  command is an "error CoatCheck answers itself" is for the gatekeeper.
-  The tag hides only those two lines; `--untag` fails on them. The samples
-  are what `coatcheck status` prints to stderr, so the one-line fix (print
-  `"coatcheck: "+problem` at `main.go:486`) makes `--untag` pass.
+- **F-errorform-1** (r3, G3-4, fixed): `coatcheck status` with a config that
+  doesn't load printed the reason to stderr with no `coatcheck: ` prefix.
+  It now prints `coatcheck: config.toml is missing; restore it first` and
+  `coatcheck: read <path>: toml: …`, sampled untagged; `knownTags` is empty.
 
 The trigger's defects are each re-found by a mutant: Kong prefixes
 (command-prefix), `server <name>:` (server-wording; the 19 config cases also

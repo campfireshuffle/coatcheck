@@ -501,7 +501,7 @@ func TestStatusProblemsToStderr(t *testing.T) {
 	if got, want := string(must(io.ReadAll(out))), "no servers\n"; err != nil || got != want {
 		t.Errorf("status = %v, stdout %q", err, got)
 	}
-	if got := string(must(io.ReadAll(problems))); !strings.HasPrefix(got, "config.toml is missing") {
+	if got := string(must(io.ReadAll(problems))); got != "coatcheck: config.toml is missing; restore it first\n" {
 		t.Errorf("stderr %q", got)
 	}
 }
@@ -743,8 +743,10 @@ func TestDaemonOfAnotherState(t *testing.T) {
 	}
 }
 
-// otherVersionLine is the refusal of a daemon of another version at the default address.
-const otherVersionLine = "coatcheck: the daemon at http://127.0.0.1:7777 runs another version of coatcheck; next: brew services restart coatcheck"
+// otherVersionLine is the refusal of a development daemon whose answers a
+// development CLI can't read, at the default address: the daemon is restarted
+// on this CLI's build.
+const otherVersionLine = "coatcheck: the daemon at http://127.0.0.1:7777 runs coatcheck dev and this CLI dev; restart the daemon; next: brew services restart coatcheck"
 
 // without makes the daemon's tools/list say that tool's result has none of
 // fields, as a daemon of an older version does.
@@ -820,13 +822,13 @@ func everyCommand(file string) [][]string {
 // refusesBeforeActing runs every command and wants each refused as from
 // another version, with nothing printed, the config as it was and no
 // export file.
-func refusesBeforeActing(t *testing.T, label string) {
+func refusesBeforeActing(t *testing.T, label, want string) {
 	t.Helper()
 	path := must(config.Path())
 	before := must(os.ReadFile(path))
 	file := filepath.Join(t.TempDir(), "mcp.json")
 	for _, args := range everyCommand(file) {
-		refused(t, label, args...)
+		refused(t, label, want, args...)
 	}
 	if after := must(os.ReadFile(path)); string(after) != string(before) {
 		t.Errorf("%s: config changed:\n%s", label, after)
@@ -838,10 +840,10 @@ func refusesBeforeActing(t *testing.T, label string) {
 
 // refused runs a command line and wants it refused as from another
 // version, with nothing printed.
-func refused(t *testing.T, label string, args ...string) {
+func refused(t *testing.T, label, want string, args ...string) {
 	t.Helper()
-	if out, err := runCLI(t, args...); err == nil || errorLine(err) != otherVersionLine || out != "" {
-		t.Errorf("%s: %v = %v %q", label, args, err, out)
+	if out, err := runCLI(t, args...); err == nil || errorLine(err) != want || out != "" {
+		t.Errorf("%s: %v = %v %q, want %q", label, args, err, out, want)
 	}
 }
 
@@ -851,7 +853,7 @@ func refused(t *testing.T, label string, args ...string) {
 func TestOlderDaemonRefused(t *testing.T) {
 	exportConfig(t)
 	without(t, "status", "servers.state") // the daemon's own state, its folder, stays
-	refusesBeforeActing(t, "status without servers.state")
+	refusesBeforeActing(t, "status without servers.state", otherVersionLine)
 	for _, older := range []struct {
 		tool   string
 		fields []string
@@ -875,7 +877,7 @@ func TestOlderDaemonRefused(t *testing.T) {
 			before := must(os.ReadFile(must(config.Path())))
 			without(t, older.tool, older.fields...)
 			label := fmt.Sprintf("%s without %v, servers %v", older.tool, older.fields, servers)
-			refused(t, label, older.args...)
+			refused(t, label, otherVersionLine, older.args...)
 			if after := must(os.ReadFile(must(config.Path()))); string(after) != string(before) {
 				t.Errorf("%s: config changed:\n%s", label, after)
 			}
@@ -883,13 +885,23 @@ func TestOlderDaemonRefused(t *testing.T) {
 	}
 }
 
-// Released builds of two versions refuse each other before any call.
+// Released builds of two versions refuse each other before any call. The
+// refusal names both versions and updates the older side: an older daemon is
+// restarted on this CLI's version, an older CLI is upgraded.
 func TestDaemonOfAnotherVersion(t *testing.T) {
-	cli, daemonVersion := version, server.Version
-	version, server.Version = "0.4.0", "0.3.0"
-	t.Cleanup(func() { version, server.Version = cli, daemonVersion })
-	exportConfig(t)
-	refusesBeforeActing(t, "0.4.0 against 0.3.0")
+	const at = "coatcheck: the daemon at http://127.0.0.1:7777 runs coatcheck "
+	for _, build := range []struct{ cli, daemon, want string }{
+		{"0.4.0", "0.3.0", at + "0.3.0 and this CLI 0.4.0; restart the daemon; next: brew services restart coatcheck"},
+		{"0.3.0", "0.4.0", at + "0.4.0 and this CLI 0.3.0; upgrade this CLI; next: brew upgrade coatcheck"},
+		{"0.9.0", "0.10.0", at + "0.10.0 and this CLI 0.9.0; upgrade this CLI; next: brew upgrade coatcheck"},
+		{"0.10.0", "0.9.0", at + "0.9.0 and this CLI 0.10.0; restart the daemon; next: brew services restart coatcheck"},
+	} {
+		cli, daemonVersion := version, server.Version
+		version, server.Version = build.cli, build.daemon
+		t.Cleanup(func() { version, server.Version = cli, daemonVersion })
+		exportConfig(t)
+		refusesBeforeActing(t, build.cli+" against "+build.daemon, build.want)
+	}
 }
 
 // Builds of one version work together. A development build, whose version

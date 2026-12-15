@@ -43,7 +43,7 @@ func (c exportCmd) Run(d *admin) error {
 	if err := d.call("export", c.ExportInput, &out); err != nil {
 		return err
 	}
-	servers, err := ordered(out, d.listen)
+	servers, err := ordered(out, d)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func (c exportCmd) Run(d *admin) error {
 // ordered is the exported servers in out's order, which must list each once:
 // the file's CoatCheck entries left out of it would be removed. A daemon of
 // another version may send another order, or none.
-func ordered(out server.ExportResult, address string) ([]member, error) {
+func ordered(out server.ExportResult, d *admin) ([]member, error) {
 	listed := map[string]bool{}
 	for _, name := range out.Order {
 		if _, found := out.MCPServers[name]; found {
@@ -65,7 +65,7 @@ func ordered(out server.ExportResult, address string) ([]member, error) {
 		}
 	}
 	if len(listed) != len(out.Order) || len(listed) != len(out.MCPServers) {
-		return nil, otherVersion(address)
+		return nil, d.otherVersion("left everything unchanged; ")
 	}
 	var servers []member
 	for _, name := range out.Order {

@@ -544,8 +544,13 @@ does not load, reads, export, sign-in and sign-out still work, and changes
 get the daemon's refusal (`config.toml is missing; restore it first`, or the
 parse error). With no `daemon` file, an unlocked one, or nothing but another
 program answering there, it says how to start the daemon.
-`status` prints problems (`configError`, `restart`) to stderr and the table to
-stdout. `export --path` counts an entry as CoatCheck's when its URL is an
+A released CLI refuses a released daemon of another version before any call,
+and any CLI refuses a tool whose output schema lacks a field it reads; the
+refusal names both versions and the side to update (`brew services restart
+coatcheck` for an older daemon, as after `brew upgrade`, or `brew upgrade
+coatcheck` for an older CLI).
+`status` prints the config's problem (`configError`, in the error form) and
+the `restart` note to stderr and the table to stdout. `export --path` counts an entry as CoatCheck's when its URL is an
 endpoint on the daemon's port at its host, or at any loopback host for a
 loopback daemon, or, for a server being exported, an endpoint at that host
 with its suffix on any port (written before `listen` changed), so
@@ -660,9 +665,11 @@ changes when the icon does.
   gets 403 `coatcheck: forbidden cross-origin request`. So a page elsewhere
   can't tell configured hosts from others by whether an image loads. The image goes out with `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: default-src 'none'; sandbox`.
-- **Tests.** Only `serve` turns icons on (`ShowIcons`). The Go tests never
-  call it, and the icon tests give the cache a fake fetch, so no test reaches
-  the network.
+- **Tests.** Only `serve` turns icons on (`ShowIcons`), and `ShowIcons` does
+  nothing in a test binary (`testing.Testing()`), so a Go test that runs
+  `serve` fetches no icon. `icons.New`, the one real fetch, is called only
+  from `ShowIcons`; the icon tests give the cache a fake fetch. No test
+  reaches the network.
 
 ## Libraries
 

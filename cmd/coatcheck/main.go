@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -256,6 +257,8 @@ type admin struct {
 	checked bool // the daemon there serves this state
 	// What each tool of the session's daemon returns, as its output schema.
 	schemas map[string]any
+	// The version the session's daemon says it runs.
+	daemonVersion string
 	// What the changes made left undone, to print after the command's own lines.
 	warnings []string
 }
@@ -337,9 +340,13 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 		}
 		// Two releases of other versions are refused before any call. A
 		// development build says only dev: what it reads is checked instead.
-		if theirs := session.InitializeResult().ServerInfo; theirs != nil && released(theirs.Version) && released(version) && theirs.Version != version {
+		theirs := session.InitializeResult().ServerInfo
+		if theirs != nil {
+			d.daemonVersion = theirs.Version
+		}
+		if theirs != nil && released(theirs.Version) && released(version) && theirs.Version != version {
 			session.Close()
-			return otherVersion(d.listen)
+			return d.otherVersion("")
 		}
 		d.schemas = map[string]any{}
 		for tool, err := range session.Tools(ctx, nil) {
@@ -355,7 +362,7 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 	// CLI would misread: it is refused before the call, from what the daemon
 	// says the tool returns.
 	if out != nil && !publishes(d.schemas[name], reflect.TypeOf(out).Elem()) {
-		return otherVersion(d.listen)
+		return d.otherVersion("")
 	}
 	res, err := d.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
 	if err != nil {
@@ -392,9 +399,35 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 }
 
 // otherVersion refuses the answer of a daemon of another version, which
-// this CLI may misread.
-func otherVersion(address string) error {
-	return fmt.Errorf("the daemon at http://%s runs another version of coatcheck; next: brew services restart coatcheck", address)
+// this CLI may misread. It names both versions and updates the older side:
+// a newer daemon's CLI is upgraded, else the daemon is restarted, which runs
+// it on the version brew installed, this CLI's. done says what the command
+// did not do, before the advice.
+func (d *admin) otherVersion(done string) error {
+	side, next := "restart the daemon", "brew services restart coatcheck"
+	if newer(d.daemonVersion, version) {
+		side, next = "upgrade this CLI", "brew upgrade coatcheck"
+	}
+	return fmt.Errorf("the daemon at http://%s runs coatcheck %s and this CLI %s; %s%s; next: %s",
+		d.listen, cmp.Or(d.daemonVersion, "(unknown version)"), version, done, side, next)
+}
+
+// newer reports whether release a is newer than release b, read as dotted
+// numbers; never for a development build.
+func newer(a, b string) bool {
+	numbers := func(v string) []int {
+		var n []int
+		for field := range strings.SplitSeq(v, ".") {
+			i, err := strconv.Atoi(field)
+			if err != nil {
+				return nil
+			}
+			n = append(n, i)
+		}
+		return n
+	}
+	ours, theirs := numbers(a), numbers(b)
+	return ours != nil && theirs != nil && slices.Compare(ours, theirs) > 0
 }
 
 func released(version string) bool { return version != "" && version != "dev" }
@@ -481,10 +514,11 @@ func (c statusCmd) Run(d *admin) error {
 	if c.JSON {
 		return printJSON(os.Stdout, st)
 	}
-	for _, problem := range []string{st.ConfigError, restartNote(st)} {
-		if problem != "" {
-			fmt.Fprintln(os.Stderr, problem)
-		}
+	if st.ConfigError != "" {
+		fmt.Fprintln(os.Stderr, "coatcheck: "+st.ConfigError)
+	}
+	if note := restartNote(st); note != "" {
+		fmt.Fprintln(os.Stderr, note)
 	}
 	if len(st.Servers) == 0 {
 		fmt.Println("no servers")
