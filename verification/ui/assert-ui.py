@@ -221,6 +221,9 @@ check(len(several["pills"]) == 9 and several["pills"] == several["order"] and se
       and several["table"] and several["cell"] and several["inside"] and several["focusable"] and several["label"] == 'Profiles of demo',
       f"profiles-scroll: {several}")
 check(grid["after"] == grid["before"] and len(set(grid["after"].values())) == 1, f"profiles-height: rows {grid['before']}, then {grid['after']}")
+# A list fades at an edge only while pills are hidden past it: as it scrolls, as pills come and go, as it narrows.
+check(grid["fit"] == {'relay': [], 'demo': [], 'squeezed': ['right']} and grid["edges"] == {'start': ['right'], 'middle': ['left', 'right'],
+      'end': ['left'], 'added': ['left', 'right'], 'gone': []}, f"profiles-more: fitting {grid['fit']}, overflowing {grid['edges']}")
 # At 1280 px and wider the grid fits beside the sidebar; only narrower windows scroll it sideways.
 for width in (1280, 1500):
     fits = json.loads(json.loads((scratch / f"fits-{width}.json").read_text()))
