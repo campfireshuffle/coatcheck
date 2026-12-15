@@ -745,8 +745,8 @@ func TestDaemonOfAnotherState(t *testing.T) {
 
 // otherVersionLine is the refusal of a development daemon whose answers a
 // development CLI can't read, at the default address: the daemon is restarted
-// on this CLI's build.
-const otherVersionLine = "coatcheck: the daemon at http://127.0.0.1:7777 runs coatcheck dev and this CLI dev; restart the daemon; next: brew services restart coatcheck"
+// on this CLI's build, by brew or, run in a terminal, by hand.
+const otherVersionLine = "coatcheck: the daemon at http://127.0.0.1:7777 runs coatcheck dev and this CLI dev; restart the daemon; next: brew services restart coatcheck (or stop and rerun coatcheck serve)"
 
 // without makes the daemon's tools/list say that tool's result has none of
 // fields, as a daemon of an older version does.
@@ -887,14 +887,15 @@ func TestOlderDaemonRefused(t *testing.T) {
 
 // Released builds of two versions refuse each other before any call. The
 // refusal names both versions and updates the older side: an older daemon is
-// restarted on this CLI's version, an older CLI is upgraded.
+// restarted on this CLI's version (by brew, or by hand in a terminal), an
+// older CLI is upgraded.
 func TestDaemonOfAnotherVersion(t *testing.T) {
 	const at = "coatcheck: the daemon at http://127.0.0.1:7777 runs coatcheck "
 	for _, build := range []struct{ cli, daemon, want string }{
-		{"0.4.0", "0.3.0", at + "0.3.0 and this CLI 0.4.0; restart the daemon; next: brew services restart coatcheck"},
+		{"0.4.0", "0.3.0", at + "0.3.0 and this CLI 0.4.0; restart the daemon; next: brew services restart coatcheck (or stop and rerun coatcheck serve)"},
 		{"0.3.0", "0.4.0", at + "0.4.0 and this CLI 0.3.0; upgrade this CLI; next: brew upgrade coatcheck"},
 		{"0.9.0", "0.10.0", at + "0.10.0 and this CLI 0.9.0; upgrade this CLI; next: brew upgrade coatcheck"},
-		{"0.10.0", "0.9.0", at + "0.9.0 and this CLI 0.10.0; restart the daemon; next: brew services restart coatcheck"},
+		{"0.10.0", "0.9.0", at + "0.9.0 and this CLI 0.10.0; restart the daemon; next: brew services restart coatcheck (or stop and rerun coatcheck serve)"},
 	} {
 		cli, daemonVersion := version, server.Version
 		version, server.Version = build.cli, build.daemon
