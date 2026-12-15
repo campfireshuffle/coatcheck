@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
@@ -559,7 +560,11 @@ func (s *Server) icon(w http.ResponseWriter, r *http.Request) {
 }
 
 // ShowIcons fetches each HTTP server's site icon into the state folder, for
-// rows whose icon is auto. Tests leave it off, so they never reach the network.
+// rows whose icon is auto. In a test binary it does nothing, so no test that
+// runs serve reaches a site; the icon tests give the cache a fake fetch.
 func (s *Server) ShowIcons() {
+	if testing.Testing() {
+		return
+	}
 	s.icons = icons.New(filepath.Join(config.StateDir(s.configPath), "icons"))
 }

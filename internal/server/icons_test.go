@@ -22,6 +22,11 @@ func TestFavicon(t *testing.T) {
 	if fav := s.statusData().Servers[0].Favicon; fav != "" {
 		t.Fatalf("favicon without ShowIcons: %q", fav)
 	}
+	// In a test binary ShowIcons, which serve calls, leaves icons off: no
+	// test reaches a site.
+	if s.ShowIcons(); s.icons != nil {
+		t.Fatal("ShowIcons in a test turned on the fetch")
+	}
 	s.icons = icons.With(t.TempDir(), func(context.Context, string) ([]byte, string, error) { return []byte("png"), "png", nil })
 	var fav string
 	for deadline := time.Now().Add(5 * time.Second); fav == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
