@@ -181,9 +181,17 @@ for mode in normal reduced; do
     for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
   # Marks the grid's scroller so check-focus.js tells a grid resized in place from a new one; window.__resized
   # resolves on the scroller's first resize after this. keep returns only once the observer has seen the old size,
-  # so the resize that follows is always a later observation. A step whose resize never reaches the grid stops the check.
+  # so the resize that follows is always a later observation, and keeps that size.
   keep='(async () => { const box = document.querySelector("[data-slot=table-container]"); box.__kept = true
-    await new Promise(observed => { window.__resized = new Promise(resolve => { let seen = 0; new ResizeObserver(() => { if (seen++) resolve(); else observed() }).observe(box) }) }) })()'
+    await new Promise(observed => { window.__resized = new Promise(resolve => { let seen = 0; new ResizeObserver(([entry]) => {
+      if (seen++) resolve(); else { box.__size = `${entry.contentRect.width}x${entry.contentRect.height}`; observed() } }).observe(box) }) }) })()'
+  # After the step, a new observer's first observation reports the scroller's size now. Only when it differs from the
+  # kept size is a resize on its way to window.__resized; else the step left the grid as it was (a sidebar toggle that
+  # does nothing) and this says so rather than waiting for a resize that never comes.
+  resized='(async () => { const box = document.querySelector("[data-slot=table-container]")
+    const size = await new Promise(seen => { const now = new ResizeObserver(([entry]) => { now.disconnect(); seen(`${entry.contentRect.width}x${entry.contentRect.height}`) }); now.observe(box) })
+    if (size === box.__size) return false
+    await window.__resized'
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab click 'header [aria-label="Add server"]' >/dev/null
@@ -221,7 +229,7 @@ for mode in normal reduced; do
       320) ab set viewport 320 700 >/dev/null ;;
       *) ab set viewport "$resize" 850 >/dev/null ;;
     esac
-    ab eval "(async () => { await window.__resized; $settle })()" >/dev/null
+    ab eval "$resized; $settle; return true })()" > "$scratch/resized-$resize.json"
     ab eval --stdin < "$checks/check-focus.js" > "$scratch/resize-focus-$resize.json"
   done
   if [[ $mode == reduced ]]; then ab set device 'iPhone 14' >/dev/null; else ab set viewport 1100 850 >/dev/null; fi
