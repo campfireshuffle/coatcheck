@@ -501,7 +501,7 @@ func TestStatusProblemsToStderr(t *testing.T) {
 	if got, want := string(must(io.ReadAll(out))), "no servers\n"; err != nil || got != want {
 		t.Errorf("status = %v, stdout %q", err, got)
 	}
-	if got := string(must(io.ReadAll(problems))); !strings.HasPrefix(got, "config.toml is missing") {
+	if got := string(must(io.ReadAll(problems))); got != "coatcheck: config.toml is missing; restore it first\n" {
 		t.Errorf("stderr %q", got)
 	}
 }

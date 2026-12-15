@@ -481,10 +481,11 @@ func (c statusCmd) Run(d *admin) error {
 	if c.JSON {
 		return printJSON(os.Stdout, st)
 	}
-	for _, problem := range []string{st.ConfigError, restartNote(st)} {
-		if problem != "" {
-			fmt.Fprintln(os.Stderr, problem)
-		}
+	if st.ConfigError != "" {
+		fmt.Fprintln(os.Stderr, "coatcheck: "+st.ConfigError)
+	}
+	if note := restartNote(st); note != "" {
+		fmt.Fprintln(os.Stderr, note)
 	}
 	if len(st.Servers) == 0 {
 		fmt.Println("no servers")
