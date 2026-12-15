@@ -42,7 +42,7 @@ mutants=[
 ('cli-other-state','cmd/coatcheck/main.go','if !sameDir(st.State, config.StateDir(path)) {','if false {','./cmd/coatcheck','TestDaemonOfAnotherState'),
 ('cli-not-coatcheck','cmd/coatcheck/main.go','err != nil && ctx.Err() == nil {','false {','./cmd/coatcheck','TestNotCoatCheck'),
 ('serve-keeps-address','cmd/coatcheck/main.go','\tdefer daemon.Truncate(0)\n','','./cmd/coatcheck','TestServeEmptiesTheDaemonFile'),
-('cli-problems-to-stdout','cmd/coatcheck/main.go','fmt.Fprintln(os.Stderr, problem)','fmt.Println(problem)','./cmd/coatcheck','TestStatusProblemsToStderr'),
+('cli-problems-to-stdout','cmd/coatcheck/main.go','fmt.Fprintln(os.Stderr, "coatcheck: "+st.ConfigError)','fmt.Println("coatcheck: "+st.ConfigError)','./cmd/coatcheck','TestStatusProblemsToStderr'),
 ('cli-no-timeout','cmd/coatcheck/main.go','ctx, cancel := context.WithTimeout(context.Background(), wait)','ctx, cancel := context.WithCancel(context.Background())','./cmd/coatcheck','TestCallTimesOut'),
 ('dir-as-typed','internal/server/operations.go','dir, err := config.CanonicalDir(in.Dir)','dir, err := in.Dir, error(nil)','./internal/server','TestDirWrittenUnderHome'),
 ('cli-dir-relative','internal/server/tools.go','*dir, err = config.CanonicalDir(*dir)','_, err = config.CanonicalDir(*dir)','./cmd/coatcheck','TestDirAsWritten'),
