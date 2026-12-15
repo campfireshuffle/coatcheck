@@ -77,7 +77,7 @@ Each message the table produces is checked against all of these
 | Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
 | `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
-| Unknown icon host | `internal/icons/icons.go:115` |
+| Unknown icon host | `internal/icons/icons.go:117` |
 | A page's `tools/call` without `X-Coatcheck` | `internal/server/admin.go:108` |
 | Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `internal/proxy/proxy.go:45,58,116,124` |
 | Skills folder with no skill | `server.go:163` |
