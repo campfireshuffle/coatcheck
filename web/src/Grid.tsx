@@ -465,7 +465,9 @@ const fade =
 
 /**
  * Marks a scrolling list with which edges have more past them, from when it mounts until it unmounts: as it
- * scrolls, as it or a pill resizes, and as pills come and go.
+ * scrolls, as it or a pill resizes, and as pills come and go. Marks are read after layout, in the resize
+ * observer's callback (it reports every target once when first observed, and a pill again when it leaves) or on
+ * scroll, never while React commits, which would force a layout per list as a long view mounts.
  */
 function markMore(list: HTMLElement | null) {
   if (!list) return
@@ -476,7 +478,6 @@ function markMore(list: HTMLElement | null) {
   const resized = new ResizeObserver(mark)
   const observe = () => {
     for (const item of list.children) resized.observe(item)
-    mark()
   }
   const changed = new MutationObserver(observe)
   resized.observe(list)
