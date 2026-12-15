@@ -644,7 +644,8 @@ A server whose `url` is `https://` on a domain name (not an IP, `localhost`,
 a `.localhost` name or a single label) and whose icon is `auto` shows its
 site's icon. The daemon fetches it itself with besticon, so no host name goes
 to a third-party favicon service. Reading `status` starts a fetch in the
-background for each such host with no icon kept or an expired one; a later
+background for each such host with no icon kept or an expired one, unless
+a check of it went unanswered in the last hour; a later
 `status` gives the server a `favicon`, a URL on the daemon whose `?v=`
 changes when the icon does.
 
@@ -656,8 +657,18 @@ changes when the icon does.
 - **What it keeps.** The best icon between 16 and 256 pixels, as PNG, ICO, GIF
   or JPEG, in the state's `icons/`. SVG, which can carry script, and anything
   over 256 KB are never kept.
-- **How long.** A found icon is fetched again after a month. No icon, or any
-  failure, is kept as `<host>.none` and tried again after a day.
+- **How long.** A found icon is fetched again after a month. A site that
+  answers every request with no usable icon is kept as `<host>.none` and
+  tried again after a day. A check that finds no icon while any request (the
+  page, a redirect, an icon) got no answer (offline, DNS, a refused or
+  timed-out connection, a 5xx, a body cut off) changes nothing kept: an old
+  icon is still served, and the daemon asks again after an hour. besticon
+  reports what it couldn't reach as no icon, so the fetch watches its
+  requests to tell. It can't see a request besticon drops before asking:
+  besticon looks up an icon URL's host first and silently skips the URL if
+  the name doesn't resolve or is private, so an icon on a host that fails
+  DNS counts as no icon, and a check that finds no other writes
+  `<host>.none`.
 - **Who gets it.** `GET /v1/icons/<host>` answers only for a host of a
   configured server, else 404 `coatcheck: no site icon`. It answers only the
   daemon's own UI. A request with a foreign `Origin` is refused first by the
