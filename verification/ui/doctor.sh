@@ -28,7 +28,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
     server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
-    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus status-keyboard status-stops skipped-dot status-column grid-fits \
+    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus focus-resize status-keyboard status-stops skipped-dot status-column grid-fits \
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
@@ -445,6 +445,9 @@ elif case == 'focus-room':
 elif case == 'focus-narrow':
     # At 400 % zoom the Name column keeps its phone width.
     mutate('Grid.tsx', "w-36 max-[24rem]:w-28 ", "w-36 ")
+elif case == 'focus-resize':
+    # The grid measures its sticky cells only when it mounts, so a resize in place leaves stale room for focus.
+    mutate('Grid.tsx', "    const resized = new ResizeObserver(() => {\n      mark()\n      measure()\n    })", "    const resized = new ResizeObserver(() => {\n      mark()\n    })")
 elif case == 'actions-narrow':
     # On a phone the actions cell keeps its old width, so the room between the sticky cells is narrower than a status.
     mutate('Grid.tsx', "actions: `w-12 text-right", "actions: `w-14 text-right")
@@ -714,6 +717,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != empty-view ]] || property='empty-view reduced'
     [[ $case_name != focus-reveal && $case_name != focus-room ]] || property='focus-cover reduced'
     [[ $case_name != focus-narrow ]] || property='focus-cover 320'
+    [[ $case_name != focus-resize ]] || property=focus-resize
     [[ $case_name != actions-narrow && $case_name != status-word ]] || property='status-word 320'
     [[ $case_name != status-room ]] || property='focus-cover 320'
     [[ $case_name != actions-inside ]] || property='sticky-inside'

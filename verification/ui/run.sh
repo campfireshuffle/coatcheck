@@ -179,6 +179,11 @@ for mode in normal reduced; do
   # Each reading waits for the menu's and dialog's animations, then for a closed one to unmount.
   settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
     for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
+  # Marks the grid's scroller so check-focus.js tells a grid resized in place from a new one; window.__resized
+  # resolves on the scroller's first resize after this. keep returns only once the observer has seen the old size,
+  # so the resize that follows is always a later observation. A step whose resize never reaches the grid stops the check.
+  keep='(async () => { const box = document.querySelector("[data-slot=table-container]"); box.__kept = true
+    await new Promise(observed => { window.__resized = new Promise(resolve => { let seen = 0; new ResizeObserver(() => { if (seen++) resolve(); else observed() }).observe(box) }) }) })()'
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab click 'header [aria-label="Add server"]' >/dev/null
@@ -203,6 +208,23 @@ for mode in normal reduced; do
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab eval --stdin < "$checks/check-focus.js" > "$scratch/$mode-focus.json"
+  # Focus again once the grid has resized in place: on the laptop a narrower window within one breakpoint, then
+  # the sidebar hidden where the table still scrolls; on the phone, 320 px wide.
+  if [[ $mode == normal ]]; then resizes='1050 sidebar'; else resizes=320; fi
+  for resize in $resizes; do
+    [[ $resize != sidebar ]] || ab set viewport 800 850 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval "$keep" >/dev/null
+    case $resize in
+      sidebar) ab click 'header [data-sidebar="trigger"]' >/dev/null ;;
+      320) ab set viewport 320 700 >/dev/null ;;
+      *) ab set viewport "$resize" 850 >/dev/null ;;
+    esac
+    ab eval "(async () => { await window.__resized; $settle })()" >/dev/null
+    ab eval --stdin < "$checks/check-focus.js" > "$scratch/resize-focus-$resize.json"
+  done
+  if [[ $mode == reduced ]]; then ab set device 'iPhone 14' >/dev/null; else ab set viewport 1100 850 >/dev/null; fi
   # On the phone, the table scrolled sideways: what names a row and its actions stay put.
   if [[ $mode == reduced ]]; then
     ab open "$url" >/dev/null
