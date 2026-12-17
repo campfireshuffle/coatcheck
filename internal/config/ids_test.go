@@ -18,10 +18,10 @@ func TestNamesCannotShadowIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SetServer("one", "first", "https://example.com/mcp"); err != nil {
+	if err := setServer(c, "one", "first", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SetServer("two", "first", "https://example.com/mcp"); err != nil {
+	if err := setServer(c, "two", "first", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
 	one, two := c.Server("one"), c.Server("two")
@@ -51,7 +51,7 @@ func TestNamesCannotShadowIDs(t *testing.T) {
 
 func TestLoadRejectsIDShapedNames(t *testing.T) {
 	c := &Config{}
-	if err := c.SetServer("one", "", "https://example.com/mcp"); err != nil {
+	if err := setServer(c, "one", "", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")

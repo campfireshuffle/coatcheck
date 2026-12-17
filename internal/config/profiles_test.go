@@ -49,7 +49,7 @@ func TestAdminKeyNamesTheFix(t *testing.T) {
 func TestEndpointIsTheServers(t *testing.T) {
 	cfg := &Config{}
 	for _, name := range []string{"api", "oauth", "assets", "skills", "v1"} {
-		if err := cfg.SetServer(name, name, "https://example.com/mcp"); err != nil {
+		if err := setServer(cfg, name, name, "https://example.com/mcp"); err != nil {
 			t.Fatalf("valid name %q: %v", name, err)
 		}
 		s := cfg.Server(name)
@@ -106,7 +106,9 @@ func TestLinkValidation(t *testing.T) {
 		fixture("[[profiles]]\nid = '01900000-0000-4000-8000-00000000c000'\nname = 'x'\n"):    "UUIDv7",
 		fixture("[[profiles]]\nname = 'x'\n"):                                                 "profile x: id is missing",
 		fixture(linear + linear):                                                              "server names: linear is already used",
-		fixture(linear + strings.Replace(linear, "'linear'", "'other'", 1)):                   "unique 12-hex suffix",
+		fixture(linear + strings.Replace(linear, "'linear'", "'other'", 1)):                   ": other: id must end in a unique 12-hex suffix",
+		fixture("[[servers]]\nname = 'linear'\nurl = 'https://example.com/mcp'\n"):            ": linear: id is missing",
+		fixture(strings.Replace(linear, serverID, "01900000-0000-4000-8000-00000000b000", 1)): ": linear: id must be a lowercase UUIDv7",
 	} {
 		if _, _, err := load(t, body); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%q: Load = %v, want one line containing %q", body, err, want)
@@ -137,7 +139,7 @@ func TestNewIDsRerollSuffixClashes(t *testing.T) {
 	if _, err := cfg.SetProfile("work", Profile{}); err != nil || cfg.Profile("work").ID != taken.String() {
 		t.Fatalf("first id: %v %+v", err, cfg.Profiles)
 	}
-	if err := cfg.SetServer("linear", "work", "https://example.com/mcp"); err != nil {
+	if err := setServer(cfg, "linear", "work", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
 	if id := cfg.Server("linear").ID; id != fresh.String() || calls != 4 {
@@ -154,10 +156,10 @@ func TestNewIDsRerollSuffixClashes(t *testing.T) {
 // one never touches a server, and deleting a server takes it out of all.
 func TestProfilesAreTags(t *testing.T) {
 	cfg := &Config{}
-	if err := cfg.SetServer("linear", "work", "https://example.com/mcp"); err != nil {
+	if err := setServer(cfg, "linear", "work", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.SetServer("beta", "home", "https://example.org/mcp"); err != nil {
+	if err := setServer(cfg, "beta", "home", "https://example.org/mcp"); err != nil {
 		t.Fatal(err)
 	}
 	work, home := cfg.Profile("work"), cfg.Profile("home")
@@ -197,7 +199,7 @@ func TestLinksRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	cfg := &Config{}
 	for _, name := range []string{"alpha", "beta"} {
-		if err := cfg.SetServer(name, "work", "https://example.com/"+name); err != nil {
+		if err := setServer(cfg, name, "work", "https://example.com/"+name); err != nil {
 			t.Fatal(err)
 		}
 	}

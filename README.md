@@ -15,6 +15,9 @@ brew services start coatcheck
 The service runs `coatcheck serve`, the daemon, on `127.0.0.1:7777`. Its log
 is `$(brew --prefix)/var/log/coatcheck.log`; `coatcheck serve` in a terminal
 logs to the terminal.
+After `brew upgrade coatcheck`, run `brew services restart coatcheck`, or stop
+and rerun `coatcheck serve` if it runs in a terminal: the CLI refuses a daemon
+of another version, naming both versions.
 Homebrew is the supported install. The release binaries are not notarised.
 
 ## Add a server and sign in
@@ -69,7 +72,8 @@ each profile its own file. A key in
 the file that isn't CoatCheck's but has a CoatCheck server's name is an error,
 and nothing is written. In its entries it sets only `type` and `url`, so other
 settings you add stay. It prints each change (`added linear`,
-`renamed one → uno`). `--dry-run` shows the changes without writing.
+`renamed one → uno`). `--dry-run` shows the changes without writing, and fails as the write would
+if the folder is missing or read-only.
 
 ## Profiles
 
@@ -139,8 +143,9 @@ one to launchd, and CoatCheck can't trace it back.
 - The process gets your login shell's environment, read when the daemon
   starts, plus `--env`. That covers `.zprofile`, not `.zshrc`, so set PATH
   in `.zprofile`. Repeat `--env` for more; on `server edit` it replaces
-  the server's env.
-- It runs in your home folder unless `--cwd` says otherwise.
+  the server's env, and `--env=""` clears it.
+- It runs in your home folder unless `--cwd` says otherwise; `--cwd=""`
+  goes back to home.
 - Its stderr goes to the daemon log, prefixed with the server's name.
 
 In `coatcheck ui`, choose stdio under Type: Command takes the line, Environment
@@ -164,7 +169,7 @@ it, as `op run --` does above.
 | | Path | Holds | Sync it? |
 |---|---|---|---|
 | Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
-| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server | Never |
+| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server; site icons in `icons/` | Never |
 
 The config holds only what you declare. CoatCheck rewrites it only when you
 change something, without comments or default values. Edit it by hand or
@@ -174,7 +179,7 @@ the UI, not by hand. If the file goes
 missing or doesn't load, the daemon keeps the last good config, shows why,
 and refuses changes until you fix it. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
-by hand. `coatcheck settings` prints the address in use, then a saved one with
+by hand; `--listen=""` goes back to 127.0.0.1:7777. `coatcheck settings` prints the address in use, then a saved one with
 `restart to apply`. The command and the dialog need a running daemon, so to
 start on another port, such as when 7777 is taken, put
 `listen = "127.0.0.1:7778"` in the config first.
@@ -224,6 +229,19 @@ devices use your Mac's address instead.
 Use `0.0.0.0`, not one address such as `192.168.1.5`. Sign-in sends the
 browser back to the listen address over plain http, and sign-in servers
 accept that only for a loopback address.
+
+A server's row shows the icon you picked; with `auto`, the default, its
+site's icon if it has one; else its type's glyph. To find site icons, the
+daemon contacts the site of each HTTPS server whose icon is `auto` itself,
+with no third-party service:
+it asks the server's host and, if that has none, its parent domain with one
+label dropped (`mcp.example.com`, then `example.com`). It keeps a found icon
+for a month and a missing one for a day, and never keeps SVG or anything over
+256 KB. When a site or its icon can't be reached, it keeps the icon it has and tries again
+an hour later, unless the icon's host name doesn't resolve: that counts as
+no icon. It serves them at `/v1/icons/<host>`, only for hosts in your config
+and only to its own UI: requests from other web pages get 403. Tests never
+fetch icons.
 
 ## Credits
 

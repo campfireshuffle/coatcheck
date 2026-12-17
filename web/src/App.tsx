@@ -207,8 +207,9 @@ function Workspace({ status }: { status: Status }) {
           </GridBoundary>
           <AnimatePresence>
             {chosen.length > 0 && (
+              // Above the grid's sticky cells; only the bar itself takes the pointer, not the strip beside it.
               <motion.div
-                className="sticky bottom-4 mt-4 flex justify-center"
+                className="pointer-events-none sticky bottom-4 z-10 mt-4 flex justify-center *:pointer-events-auto"
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}

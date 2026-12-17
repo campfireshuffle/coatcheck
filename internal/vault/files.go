@@ -15,6 +15,8 @@ import (
 	"sync"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/campfireshuffle/coatcheck/internal/files"
 )
 
 // keyAccount names the one Keychain item that holds the files' key.
@@ -76,7 +78,7 @@ func (s *Store) Load(id string) (*Session, error) {
 	return &session, nil
 }
 
-// Save writes a temporary file and renames it over id's: the rename is the commit.
+// Save writes a new file and renames it over id's: the rename is the commit.
 func (s *Store) Save(id string, session *Session) error {
 	path, err := s.path(id)
 	if err != nil {
@@ -96,23 +98,7 @@ func (s *Store) Save(id string, session *Session) error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, ".write-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(sealed); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return files.Replace(path, 0o600, sealed)
 }
 
 // Delete removes id's session. None is no error.

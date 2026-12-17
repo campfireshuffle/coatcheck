@@ -52,7 +52,7 @@ func TestConfigWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ := Read(path)
-	if err := cfg.SetServer("beta", "home", "https://example.com/beta"); err != nil {
+	if err := setServer(cfg, "beta", "home", "https://example.com/beta"); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Save(path); err != nil {
@@ -60,7 +60,7 @@ func TestConfigWrites(t *testing.T) {
 	}
 	first, _ := os.ReadFile(target)
 	cfg, _ = Read(path)
-	if err := cfg.SetServer("gamma", "", "https://example.com/gamma"); err != nil {
+	if err := setServer(cfg, "gamma", "", "https://example.com/gamma"); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Save(path); err != nil {
@@ -93,7 +93,7 @@ func TestSaveKeepsADanglingSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &Config{Listen: DefaultListen}
-	if err := cfg.SetServer("beta", "", "https://example.com/beta"); err != nil {
+	if err := setServer(cfg, "beta", "", "https://example.com/beta"); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Save(path); err == nil {
@@ -154,7 +154,7 @@ func TestSaveErrorNamesTheFile(t *testing.T) {
 	os.Chmod(dir, 0o555)
 	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 	cfg := &Config{}
-	cfg.SetServer("up", "", "https://example.com/mcp")
+	setServer(cfg, "up", "", "https://example.com/mcp")
 	err := cfg.Save(path)
 	if err == nil || !strings.Contains(err.Error(), path+":") || strings.Contains(err.Error(), ".config.toml-") {
 		t.Fatalf("Save = %v", err)

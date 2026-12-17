@@ -25,7 +25,7 @@ func TestRawQueryPassthrough(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- r.URL.RawQuery; w.WriteHeader(200) }))
 			defer upstream.Close()
 			cfg := &config.Config{Listen: config.DefaultListen}
-			if err := cfg.SetServer("work", "x", upstream.URL+"/mcp"); err != nil {
+			if _, err := cfg.ReplaceServer("work", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 				t.Fatal(err)
 			}
 			r := httptest.NewRequest("POST", cfg.Endpoint(cfg.Server("work"))+"?"+tc.query, nil)

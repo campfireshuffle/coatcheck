@@ -6,6 +6,7 @@ so the next status poll changes a row the way a finished sign-in does.
 """
 import json
 import pathlib
+import socketserver
 import sys
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -30,9 +31,19 @@ servers.append({'id': uid(0xc003), 'name': 'loose', 'url': 'https://loose.exampl
 profiles = [{'id': pid, 'name': name, 'icon': icon} for pid, name, icon in PROFILES]
 
 
+def state(server):
+    '''What the server's row shows, derived as the daemon does (ServerStatus.state in internal/server/server.go).'''
+    for key, value in (('available', 'available'), ('unavailable', 'unavailable'), ('signedIn', 'signedIn'), ('checking', 'checking')):
+        if server.get(key):
+            return value
+    return 'signedOut'
+
+
 def status():
     out_servers = [{'id': s['id'], 'name': s['name'], 'url': s['url'], 'icon': 'auto', 'profiles': s['profiles'],
                     'endpoint': f'http://127.0.0.1:{port}/v1/mcp/{s["name"]}-{s["id"][-12:]}', 'signedIn': s['signedIn']} for s in servers]
+    for out in out_servers:
+        out['state'] = state(out)
     out_profiles = [{**p, 'servers': [s['id'] for s in servers if p['id'] in s['profiles']]} for p in profiles]
     return {'listen': f'127.0.0.1:{port}', 'config': '', 'state': '', 'profiles': out_profiles, 'servers': out_servers}
 
@@ -114,4 +125,11 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(200, {'jsonrpc': '2.0', 'id': message['id'], 'result': result})
 
 
-ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    # HTTPServer looks up the host's full name, which can take half a minute where reverse DNS is slow.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+Server(('127.0.0.1', port), Handler).serve_forever()

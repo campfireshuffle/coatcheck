@@ -414,27 +414,43 @@ func TestStopsKillTheGroup(t *testing.T) {
 	}
 }
 
-// A call in flight when CoatCheck stops its session gets an error.
+// A call in flight when CoatCheck stops its session gets an error, which
+// says when the whole host is stopping; a new session then gets it too.
 func TestStopFailsCalls(t *testing.T) {
-	spec, fifo := fifoSpec(t)
-	c := newHarness(t, spec)
-	session := c.initialize()
-	answered := make(chan map[string]any)
-	go func() { answered <- c.call(session, tool(2, "hang", "{}")) }()
-	f, err := os.Open(fifo) // the call has reached the child
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	c.host.Configure(nil)
-	select {
-	case got := <-answered:
-		failure, _ := got["error"].(map[string]any)
-		if msg, _ := failure["message"].(string); msg != "child stopped" {
-			t.Fatalf("hang answered %v", got)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the call hangs after its session stopped")
+	for name, tc := range map[string]struct {
+		stop func(*Host)
+		want string
+	}{
+		"server removed": {func(h *Host) { h.Configure(nil) }, "coatcheck: child: stopped"},
+		"host stopping":  {(*Host).Stop, "coatcheck: shutting down; try again once it restarts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec, fifo := fifoSpec(t)
+			c := newHarness(t, spec)
+			session := c.initialize()
+			answered := make(chan map[string]any)
+			go func() { answered <- c.call(session, tool(2, "hang", "{}")) }()
+			f, err := os.Open(fifo) // the call has reached the child
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+			tc.stop(c.host)
+			select {
+			case got := <-answered:
+				failure, _ := got["error"].(map[string]any)
+				if msg, _ := failure["message"].(string); msg != tc.want {
+					t.Fatalf("hang answered %v", got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the call hangs after its session stopped")
+			}
+			if name == "host stopping" {
+				if r := c.send("POST", "", initializeBody); r.status != 503 || r.body != tc.want+"\n" {
+					t.Fatalf("new session: %d %s", r.status, r.body)
+				}
+			}
+		})
 	}
 }
 
@@ -493,7 +509,7 @@ func TestCrashEndsTheSession(t *testing.T) {
 	session := c.initialize()
 	before := structured(t, c.call(session, tool(2, "count", "{}")))["pid"]
 	failure, _ := c.call(session, tool(3, "crash", "{}"))["error"].(map[string]any)
-	if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+	if msg, _ := failure["message"].(string); !strings.Contains(msg, "coatcheck: child: exited: exit status 3: dying") {
 		t.Fatalf("crash answered %v", failure)
 	}
 	if r := c.send("POST", session, tool(4, "count", "{}")); r.status != 404 {
@@ -534,7 +550,7 @@ func TestExitWithHeldOutput(t *testing.T) {
 			select {
 			case got := <-answered:
 				failure, _ := got["error"].(map[string]any)
-				if msg, _ := failure["message"].(string); !strings.Contains(msg, "child exited: exit status 3: dying") {
+				if msg, _ := failure["message"].(string); !strings.Contains(msg, "coatcheck: child: exited: exit status 3: dying") {
 					t.Fatalf("crash answered %v", got)
 				}
 			case <-time.After(10 * time.Second):
@@ -773,6 +789,20 @@ func TestStopsChecks(t *testing.T) {
 	}
 }
 
+// A check cut short by shutdown says so, not how Go cancelled it.
+func TestStopEndsCheckAsStopping(t *testing.T) {
+	spec, pid, _ := stubborn(t, "exec sleep 60")
+	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	done := h.Checked(serverID)
+	pid() // the check's child runs
+	h.Stop()
+	<-done
+	if got := h.State(serverID).Trouble; got != ErrStopping.Error() {
+		t.Fatalf("trouble %q, want %q", got, ErrStopping)
+	}
+}
+
 // A check ends its child as a session does: stdin first, so what the child
 // writes as it exits still has a reader.
 func TestCheckLetsTheChildFinish(t *testing.T) {
@@ -865,7 +895,7 @@ func TestCrashLoopBacksOff(t *testing.T) {
 		}
 	}
 	r := c.send("POST", "", initializeBody)
-	if r.status != 503 || !strings.Contains(r.body, "child keeps exiting: exit status 1: boom") {
+	if r.status != 503 || r.body != "coatcheck: child: keeps exiting: exit status 1: boom\n" {
 		t.Fatalf("after %d failures: %d %s", maxFailures, r.status, r.body)
 	}
 	if got := c.host.State(serverID); got.Trouble != "keeps exiting: exit status 1: boom" || len(got.Stderr) != stderrLines || got.Stderr[stderrLines-1] != "boom" {
@@ -886,11 +916,13 @@ func TestCrashLoopBacksOff(t *testing.T) {
 // A command that can't start says so, not that it keeps exiting.
 func TestCantStart(t *testing.T) {
 	c := newHarness(t, Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/nonexistent/zz"})
-	for range maxFailures {
-		c.send("POST", "", initializeBody)
-	}
 	want := "can't start: cwd /nonexistent/zz: no such file or directory"
-	if r := c.send("POST", "", initializeBody); r.status != 503 || !strings.Contains(r.body, "x "+want) {
+	for range maxFailures {
+		if r := c.send("POST", "", initializeBody); r.status != 503 || r.body != "coatcheck: x: "+want+"\n" {
+			t.Fatalf("failed start: %d %s", r.status, r.body)
+		}
+	}
+	if r := c.send("POST", "", initializeBody); r.status != 503 || r.body != "coatcheck: x: "+want+"\n" {
 		t.Fatalf("after %d failures: %d %s", maxFailures, r.status, r.body)
 	}
 	if got := c.host.State(serverID).Trouble; got != want {
@@ -992,7 +1024,7 @@ func TestCheck(t *testing.T) {
 		"ready":    {childSpec("serve", nil), ""},
 		"missing":  {Spec{Name: "x", Command: "definitely-not-a-command --flag"}, "command not found: definitely-not-a-command"},
 		"exits":    {childSpec("exit", nil), "exit status 1: boom"},
-		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, "invalid command line string"},
+		"unquoted": {Spec{Name: "x", Command: `sh -c 'echo`}, `command has an unclosed quote, an unquoted ( or ), or a trailing \`},
 		"variable": {Spec{Name: "x", Command: "TOKEN=1 npx pkg"}, "set TOKEN in env, not in the command"},
 		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
 		"clean":    {Spec{Name: "x", Command: "sh -c 'echo hi >&2'"}, "exited before answering initialize: hi"},
@@ -1106,6 +1138,12 @@ func TestWords(t *testing.T) {
 			t.Errorf("%q: %v, want %q", command, err, want)
 		}
 	}
+	for _, command := range []string{`sh -c 'echo`, `npx "pkg`, `npx pkg\`, "echo `date", "npx (pkg)", "npx $(pkg"} {
+		want := `command has an unclosed quote, an unquoted ( or ), or a trailing \`
+		if _, err := Words(command); err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %q", command, err, want)
+		}
+	}
 }
 
 // abandon starts script as a server's command, sends initialize and gives
@@ -1133,7 +1171,7 @@ func endpoint(t *testing.T, spec Spec) (*Host, string, <-chan struct{}) {
 	t.Cleanup(func() { h.Close(context.Background()) })
 	checked := h.Checked(serverID)
 	h.mu.Lock()
-	h.programs[serverID].stopCheck()
+	h.programs[serverID].stopCheck(nil)
 	h.mu.Unlock()
 	<-checked
 	returned := make(chan struct{})

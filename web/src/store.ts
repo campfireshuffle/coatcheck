@@ -160,7 +160,7 @@ const effects: Record<Pending['kind'], (status: Status, targets: string[]) => St
     profiles: status.profiles.filter((p) => !gone.includes(p.id)),
     servers: status.servers.map((s) => ({ ...s, profiles: s.profiles.filter((id) => !gone.includes(id)) })),
   }),
-  signOut: (status, out) => ({ ...status, servers: status.servers.map((s) => (out.includes(s.id) ? { ...s, signedIn: false } : s)) }),
+  signOut: (status, out) => ({ ...status, servers: status.servers.map((s) => (out.includes(s.id) ? { ...s, signedIn: false, state: s.state === 'signedIn' ? 'signedOut' : s.state } : s)) }),
 }
 
 function commit(p: Pending) {
