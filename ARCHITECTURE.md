@@ -395,7 +395,8 @@ flowchart LR
   and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
   (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
-- **Stop.** DELETE, 8 hours with no request, any change to `command`, `env`
+- **Stop.** DELETE, 15 minutes with no request open (an open GET stream
+  keeps the session), any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, shutdown, and an
   `initialize` that ends without a 2xx answer reaching the harness each end
   the session. Its calls in flight get a JSON-RPC error, except at shutdown,

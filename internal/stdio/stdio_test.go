@@ -486,6 +486,48 @@ func TestRequestsResetIdle(t *testing.T) {
 	}
 }
 
+// A harness's open GET stream keeps its session past the idle timeout, so a
+// short timeout never ends a session in use; once the stream closes, as when
+// the harness quits without a DELETE, the session idles out.
+func TestOpenStreamKeepsSession(t *testing.T) {
+	spec, fifo := fifoSpec(t)
+	c := newHarness(t, spec, func(h *Host) { h.idle = 500 * time.Millisecond })
+	session := c.initialize()
+	_, gone := group(t, c, session, fifo)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", c.url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", session)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET stream: %d", resp.StatusCode)
+	}
+	go io.Copy(io.Discard, resp.Body)
+
+	select {
+	case <-gone:
+		t.Fatal("a session with an open stream idled out")
+	case <-time.After(4 * c.host.idle):
+	}
+	if r := c.send("POST", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
+		t.Fatalf("a session with an open stream ended: %d %s", r.status, r.body)
+	}
+	cancel()
+	resp.Body.Close()
+	waitGone(t, gone)
+	if r := c.send("POST", session, tool(9, "count", "{}")); r.status != 404 {
+		t.Fatalf("after the stream closed: %d %s", r.status, r.body)
+	}
+}
+
 // A child that dies mid-call fails the call, then its session is gone, and a
 // new initialize starts a new child.
 func TestCrashEndsTheSession(t *testing.T) {

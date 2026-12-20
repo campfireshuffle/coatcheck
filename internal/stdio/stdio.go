@@ -79,12 +79,16 @@ const (
 	// A child stopped gets this long to exit after its stdin closes, and
 	// again after SIGTERM; then everything it started is killed.
 	grace = time.Second
+	// A session with no request open for this long ends. A harness that
+	// holds its GET stream open keeps its session for as long as it lives;
+	// one that quits without a DELETE loses its child this long after.
+	idleTimeout = 15 * time.Minute
 )
 
 // Host runs the children of every stdio server.
 type Host struct {
 	env   func() []string
-	idle  time.Duration // a session with no requests for this long ends
+	idle  time.Duration // a session with no request open for this long ends
 	quick time.Duration // a child that exits sooner after starting failed
 
 	mu       sync.Mutex
@@ -113,7 +117,7 @@ type program struct {
 // New is a host for specs, by server ID, whose children get env plus
 // their own variables. Each server is checked, as when it is added.
 func New(env func() []string, specs map[string]Spec) *Host {
-	h := &Host{env: env, idle: 8 * time.Hour, quick: quickExit, programs: map[string]*program{}}
+	h := &Host{env: env, idle: idleTimeout, quick: quickExit, programs: map[string]*program{}}
 	h.Configure(specs)
 	return h
 }
@@ -221,7 +225,8 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 			h.end(s, nil)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet || r.Method == http.MethodPost:
-			s.idle.Reset(h.idle)
+			h.busy(s)
+			defer h.free(s)
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 			s.http.ServeHTTP(w, r)
 		default:
@@ -307,6 +312,7 @@ type session struct {
 	mu       sync.Mutex
 	calls    map[jsonrpc.ID]bool // the harness's, still unanswered
 	answered bool                // the child answered initialize
+	open     int                 // the harness's requests in progress
 }
 
 // start runs a child for a new session of the server with this ID.
@@ -687,6 +693,24 @@ func (h *Host) fromChild(s *session) {
 				s.child.conn.Write(ctx, &jsonrpc.Response{ID: req.ID, Error: refusal})
 			}
 		}
+	}
+}
+
+// busy holds s's idle timer while a request of the harness is open, such as
+// its GET stream, so only a harness that has gone quiet or away idles out.
+func (h *Host) busy(s *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open++
+	s.idle.Stop()
+}
+
+// free starts s's idle timer again once its last open request ends.
+func (h *Host) free(s *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open--; s.open == 0 {
+		s.idle.Reset(h.idle)
 	}
 }
 
