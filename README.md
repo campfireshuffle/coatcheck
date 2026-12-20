@@ -128,7 +128,9 @@ Harnesses reach it at its endpoint like any other server, and `export` lists
 it as `type: http`. Each harness session gets its own process, started by the
 session's first request and stopped when the session ends, when that first
 request gives up before the process answers, 15 minutes after its last
-request ends (a harness that keeps its event stream open keeps its process), when you change the command, env or cwd, or when the daemon stops.
+request ends (a harness that keeps its event stream open keeps its process), when the
+server already has 16 sessions and a new one needs room (the least recently
+used idle one goes), when you change the command, env or cwd, or when the daemon stops.
 Stopping a process stops everything it started, except a process that
 left its process group and whose parent had already exited: macOS hands that
 one to launchd, and CoatCheck can't trace it back.

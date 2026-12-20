@@ -93,6 +93,9 @@ mutants = [
     ("check-not-awaited", "internal/server/operations.go", "done = s.stdio.Checked(id)", "done = nil", "TestStdioCheckReportsBadCommand"),
     ("two-sources", "internal/config/config.go", "})); set != 1 {", "})); set == 0 {", "TestCommandServers"),
     ("env-without-command", "internal/config/config.go", 'if s.Command == "" && (s.Env != nil || s.Cwd != "") {', "if false {", "TestCommandServers"),
+    ("no-eviction", host, "\t\th.evictLocked(p, s)\n", "", "TestSessionCap"),
+    ("evicts-newest", host, "used.Before(oldestUsed)", "oldestUsed.Before(used)", "TestSessionCap"),
+    ("evicts-busy", host, "s != keep && idle && (", "s != keep && (idle || true) && (", "TestCapSparesBusySessions"),
 ]
 
 packages = ["./internal/stdio", "./internal/server", "./internal/config"]

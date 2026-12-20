@@ -83,6 +83,10 @@ const (
 	// holds its GET stream open keeps its session for as long as it lives;
 	// one that quits without a DELETE loses its child this long after.
 	idleTimeout = 15 * time.Minute
+	// A server keeps at most this many sessions. A new one ends the least
+	// recently used of those with no request open, so a harness that opens
+	// sessions faster than they idle out can't pile up children.
+	maxSessions = 16
 )
 
 // Host runs the children of every stdio server.
@@ -90,6 +94,7 @@ type Host struct {
 	env   func() []string
 	idle  time.Duration // a session with no request open for this long ends
 	quick time.Duration // a child that exits sooner after starting failed
+	most  int           // sessions a server keeps; past it the least recently used idle one ends
 
 	mu       sync.Mutex
 	programs map[string]*program // by server ID
@@ -117,7 +122,7 @@ type program struct {
 // New is a host for specs, by server ID, whose children get env plus
 // their own variables. Each server is checked, as when it is added.
 func New(env func() []string, specs map[string]Spec) *Host {
-	h := &Host{env: env, idle: idleTimeout, quick: quickExit, programs: map[string]*program{}}
+	h := &Host{env: env, idle: idleTimeout, quick: quickExit, most: maxSessions, programs: map[string]*program{}}
 	h.Configure(specs)
 	return h
 }
@@ -313,6 +318,7 @@ type session struct {
 	calls    map[jsonrpc.ID]bool // the harness's, still unanswered
 	answered bool                // the child answered initialize
 	open     int                 // the harness's requests in progress
+	used     time.Time           // when its last request ended, or it started
 }
 
 // start runs a child for a new session of the server with this ID.
@@ -331,6 +337,7 @@ func (h *Host) start(id string) (*session, error) {
 	h.mu.Unlock()
 
 	s := &session{id: rand.Text(), program: p, started: time.Now(), calls: map[jsonrpc.ID]bool{}}
+	s.used = s.started
 	var err error
 	s.child, err = h.spawn(p, spec)
 	if err != nil {
@@ -346,6 +353,7 @@ func (h *Host) start(id string) (*session, error) {
 	running := h.programs[id] == p && !h.closed
 	if running {
 		p.sessions[s.id] = s
+		h.evictLocked(p, s)
 	}
 	h.mu.Unlock()
 	if !running {
@@ -709,8 +717,32 @@ func (h *Host) busy(s *session) {
 func (h *Host) free(s *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.used = time.Now()
 	if s.open--; s.open == 0 {
 		s.idle.Reset(h.idle)
+	}
+}
+
+// evictLocked ends, while p has more than h.most sessions, the least
+// recently used of those with no request open, other than keep. A session
+// in use is never ended, even if p stays over the cap. The caller holds h.mu.
+func (h *Host) evictLocked(p *program, keep *session) {
+	for len(p.sessions) > h.most {
+		var oldest *session
+		var oldestUsed time.Time
+		for _, s := range p.sessions {
+			s.mu.Lock()
+			idle, used := s.open == 0, s.used
+			s.mu.Unlock()
+			if s != keep && idle && (oldest == nil || used.Before(oldestUsed)) {
+				oldest, oldestUsed = s, used
+			}
+		}
+		if oldest == nil {
+			return
+		}
+		delete(p.sessions, oldest.id) // end finds it gone and stops the child
+		h.stopping.Go(func() { h.end(oldest, nil) })
 	}
 }
 
