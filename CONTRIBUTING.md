@@ -1,5 +1,8 @@
 # Contributing
 
+How CoatCheck works, and the rules every change keeps, are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). User guides are in [docs/](docs/).
+
 ## Build, run, test
 
 You need Go (the version in `go.mod`) and pnpm.
@@ -16,7 +19,7 @@ Set `COATCHECK_CONFIG` to use a scratch config instead of
 beside it. Tests use `keyring.MockInit()` and never
 touch the real Keychain or open a browser.
 
-Releases use GoReleaser (`.goreleaser.yaml`).
+Releases use GoReleaser (`.goreleaser.yaml`); see [Releasing](#releasing).
 
 ## Checks
 
@@ -398,7 +401,7 @@ timeout, a change of env, removal and shutdown each stop the process group,
 grandchild included, and fail the calls in flight; that a child that exits
 while a grandchild holds its stdout, or writes to it or to stderr from its own group, ends its session at once and stops that writer; that every answer a child wrote before it exited
 reaches the harness, even when the harness reads late and a writer outside the group still writes; that a stop closes stdin, then sends SIGTERM, then SIGKILL,
-each only if the child still runs, and sends what its group started in a session of its own SIGTERM too; that a child that exits or crashes takes those processes with it; that a check in progress stops with its server and at shutdown; that requests keep a session past the idle timeout, and shutdown waits for one that idles out as it starts;
+each only if the child still runs, and sends what its group started in a session of its own SIGTERM too; that a child that exits or crashes takes those processes with it; that a check in progress stops with its server and at shutdown; that requests, and an open GET stream, keep a session past the idle timeout and it ends once they stop, and shutdown waits for one that idles out as it starts; that past the cap a new session ends the least recently used idle one, never one with a request open;
 that a crash mid-call answers with an error and then 404, and a new `initialize` starts a new process; that three quick exits give
 503 with the last stderr line and a doubling backoff, even when each child
 answered `initialize`, and a child still alive after 10 s resets the count
@@ -437,6 +440,29 @@ The rules, exceptions, scope and mutants are in
 ```sh
 verification/errorform/run.sh
 ```
+
+## Releasing
+
+On macOS, from a clean checkout of `main` with `make test` passing:
+
+```sh
+git tag -a v0.4.1 -m v0.4.1 && git push origin v0.4.1
+GITHUB_TOKEN=$(gh auth token) goreleaser release --clean
+```
+
+GoReleaser builds both Mac architectures, publishes the GitHub release and
+opens a pull request on
+[campfireshuffle/homebrew-tap](https://github.com/campfireshuffle/homebrew-tap).
+The tap's `main` takes squash merges only. Once it's merged, upgrade a Mac:
+
+```sh
+git -C "$(brew --repo campfireshuffle/tap)" pull
+brew upgrade campfireshuffle/tap/coatcheck
+brew services restart coatcheck
+```
+
+Restarting ends every stdio session; harnesses start new ones on their next
+request. The repository doesn't use changesets, so ignore changeset-bot.
 
 ## Credits
 

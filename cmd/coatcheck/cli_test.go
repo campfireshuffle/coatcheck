@@ -102,16 +102,19 @@ func runCLI(t *testing.T, args ...string) (string, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Read while the command runs: a macOS pipe holds only 16 KB, and a
+	// command that writes more would block on it forever.
+	output := make(chan []byte, 1)
+	go func() {
+		out, _ := io.ReadAll(r)
+		output <- out
+	}()
 	stdout, stderr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = w, w
 	runErr := run(args, kong.Exit(func(int) {}))
 	os.Stdout, os.Stderr = stdout, stderr
 	w.Close()
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out), runErr
+	return string(<-output), runErr
 }
 
 func mustCLI(t *testing.T, args ...string) string {
@@ -651,7 +654,7 @@ func TestDirAsWritten(t *testing.T) {
 		}
 	}
 
-	// The README's way to read a folder again, on a file that writes it
+	// The documented way (docs/profiles-and-skills.md) to read a folder again, on a file that writes it
 	// absolute and on one that writes it under ~/.
 	raw, _ := os.ReadFile(path)
 	os.WriteFile(path, []byte(strings.Replace(string(raw), "dir = \"~/skills\"", "dir = \""+skillsDir+"\"", 1)), 0o600)
@@ -1133,7 +1136,7 @@ func TestStatusShowsChecking(t *testing.T) {
 	}
 }
 
-// The export help says what the README says: only a foreign key with a
+// The export help says what docs/harnesses.md says: only a foreign key with a
 // CoatCheck server's name is an error.
 func TestExportHelp(t *testing.T) {
 	out, _ := runCLI(t, "export", "--help")

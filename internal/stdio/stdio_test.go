@@ -502,6 +502,95 @@ func TestRequestsResetIdle(t *testing.T) {
 	}
 }
 
+// A harness's open GET stream keeps its session past the idle timeout, so a
+// short timeout never ends a session in use; once the stream closes, as when
+// the harness quits without a DELETE, the session idles out.
+func TestOpenStreamKeepsSession(t *testing.T) {
+	spec, fifo := fifoSpec(t)
+	c := newHarness(t, spec, func(h *Host) { h.idle = 500 * time.Millisecond })
+	session := c.initialize()
+	_, gone := group(t, c, session, fifo)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", c.url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", session)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET stream: %d", resp.StatusCode)
+	}
+	go io.Copy(io.Discard, resp.Body)
+
+	select {
+	case <-gone:
+		t.Fatal("a session with an open stream idled out")
+	case <-time.After(4 * c.host.idle):
+	}
+	if r := c.send("POST", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
+		t.Fatalf("a session with an open stream ended: %d %s", r.status, r.body)
+	}
+	cancel()
+	resp.Body.Close()
+	waitGone(t, gone)
+	if r := c.send("POST", session, tool(9, "count", "{}")); r.status != 404 {
+		t.Fatalf("after the stream closed: %d %s", r.status, r.body)
+	}
+}
+
+// Past the cap, a new session ends the least recently used idle one and
+// leaves the rest.
+func TestSessionCap(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil), func(h *Host) { h.most = 2 })
+	first, second := c.initialize(), c.initialize()
+	c.call(first, tool(2, "count", "{}")) // second is now the least recently used
+	third := c.initialize()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if r := c.send("POST", second, tool(3, "count", "{}")); r.status == 404 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the least recently used session outlived the cap")
+		}
+	}
+	for _, s := range []string{first, third} {
+		structured(t, c.call(s, tool(4, "count", "{}")))
+	}
+	c.host.mu.Lock()
+	n := len(c.host.programs[serverID].sessions)
+	c.host.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("%d sessions, want 2", n)
+	}
+}
+
+// A session with a request in flight is never evicted, even past the cap.
+func TestCapSparesBusySessions(t *testing.T) {
+	c := newHarness(t, childSpec("serve", nil), func(h *Host) { h.most = 1 })
+	first := c.initialize()
+	ctx, drop := context.WithCancel(context.Background())
+	defer drop()
+	req, _ := http.NewRequestWithContext(ctx, "GET", c.url, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", first)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	second := c.initialize()
+	time.Sleep(200 * time.Millisecond)
+	for _, s := range []string{first, second} {
+		structured(t, c.call(s, tool(2, "count", "{}")))
+	}
+}
+
 // A child that dies mid-call fails the call, then its session is gone, and a
 // new initialize starts a new child.
 func TestCrashEndsTheSession(t *testing.T) {
@@ -641,7 +730,9 @@ func TestExitKeepsAnswers(t *testing.T) {
 // exits still gets every message the child wrote, and then the end, though
 // a writer outside the group still writes.
 func TestExitKeepsOutputForSlowReader(t *testing.T) {
-	const lines = 300
+	// 100 lines, about 5 KB, fit in a pipe that nobody reads until the child
+	// exits; a macOS pipe holds 16 KB, and a child that fills it never exits.
+	const lines = 100
 	spec := childSpec("lines", nil)
 	h := &Host{env: func() []string { return baseEnv }}
 	c, err := h.spawn(&program{spec: spec}, spec)

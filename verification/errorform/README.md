@@ -54,7 +54,7 @@ Each message the table produces is checked against all of these
    coatcheck status to find the endpoint` (prose after the command), and
    prose after or instead of that `(or …)` all fail.
 
-## Exceptions (from ARCHITECTURE.md, "Request path", the error-form paragraph)
+## Exceptions (from docs/ARCHITECTURE.md, "Request path", the error-form paragraph)
 
 - The MCP SDK's own plain-text answers on MCP endpoints (`/v1/admin/mcp`,
   skills and stdio servers under `/v1/mcp/`): not sampled.
@@ -185,7 +185,7 @@ shellwords error (bare-library-error). A `/v1` route falling through to Go's
 `internal/server/tools.go`, `internal/server/operations.go`,
 `internal/server/server.go`, `internal/server/admin.go`,
 `internal/config/config.go`, `internal/stdio/stdio.go`,
-`internal/proxy/proxy.go`, `internal/icons/icons.go`, and ARCHITECTURE.md's
+`internal/proxy/proxy.go`, `internal/icons/icons.go`, and docs/ARCHITECTURE.md's
 error-form paragraph.
 
 **Sync commit:** 9f199c0.
