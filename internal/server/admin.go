@@ -117,6 +117,9 @@ func callsTool(body []byte) bool {
 func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks map[string]func(json.RawMessage) error, t *mcp.Tool, run func(context.Context, In) (Out, error)) {
 	t.InputSchema = inputSchema[In]()
 	checks[t.Name] = func(raw json.RawMessage) error {
+		if err := secretsAreStrings(raw); err != nil {
+			return err
+		}
 		var in In
 		if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
 			return nil // the schema says what is wrong
@@ -139,6 +142,23 @@ func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks 
 		}
 		return nil, out, nil
 	})
+}
+
+// secretsAreStrings refuses a client_secret or api_key_value that is not a
+// string or null, before the schema's check: go-sdk's validation error
+// quotes the value it refuses, which would echo the secret.
+// https://github.com/campfireshuffle/coatcheck/issues/44
+func secretsAreStrings(raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil // the schema says what is wrong
+	}
+	for _, field := range []string{"client_secret", "api_key_value"} {
+		if value := bytes.TrimSpace(fields[field]); len(value) > 0 && value[0] != '"' && string(value) != "null" {
+			return refuse(field, errors.New(field+" must be a string"))
+		}
+	}
+	return nil
 }
 
 // refusal is the result of a call that failed with err.
