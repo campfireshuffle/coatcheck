@@ -39,7 +39,8 @@ Flags for `server add` and `server edit`:
 | `--profile` | Profiles to put the server in, in place of the ones it has. Repeat for more |
 
 Sign-in flags, for URL servers whose sign-in needs more than discovery. An
-empty value, such as `--client-id ''`, clears a field:
+empty value, such as `--client-id ''`, clears a field. See
+[Sign-in methods](sign-in.md) for when each one helps, with examples:
 
 | Flag | `set_server` field | Meaning |
 |---|---|---|
@@ -72,7 +73,10 @@ sign-in's state, and the next sign-in says what it needs.
 | CLI | Admin MCP tool | Does |
 |---|---|---|
 | `coatcheck sign-in --server NAME` | `sign_in` | Signs in through your browser. An API-key server needs none |
-| `coatcheck sign-out --server NAME` | `sign_out` | Forgets the sign-in |
+| `coatcheck sign-out --server NAME` | `sign_out` | Forgets the sign-in. The client secret and API key stay |
+
+How CoatCheck picks a sign-in method, and what each state needs, is in
+[Sign-in methods](sign-in.md).
 
 ## Profiles
 

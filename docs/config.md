@@ -3,7 +3,7 @@
 | | Path | Holds | Sync it? |
 |---|---|---|---|
 | Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
-| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server | Never |
+| State | `~/.local/state/coatcheck/` | Sign-ins, client secrets and API keys, encrypted, per server | Never |
 
 ## The config file
 
@@ -23,6 +23,10 @@
 Tokens are encrypted, with the key in the Keychain, and refreshed for you. A
 sign-in ends only when the server's sign-in service refuses a refresh;
 `status` then shows why, such as `sign-in failed: sign-in expired`.
+
+Client secrets and API keys are kept the same way, never in the config. See
+[Sign-in methods](sign-in.md#secrets) for how to set them and when they're
+deleted.
 
 ## The listen address
 
