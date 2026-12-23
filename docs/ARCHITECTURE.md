@@ -283,20 +283,27 @@ requires, except what the spec itself allows.
 probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadata
   └► discover: protected resource metadata (challenge URL, path-aware, root)
         ├─ found ─────────────► its first authorization server
-        ├─ none + authorization_server in config ─► that one
-        └─ none, none ────────► refuse: "publishes no sign-in metadata"
+        ├─ a read failed, not 404 ─► refuse with that cause
+        ├─ all 404 + authorization_server in config ─► that one
+        └─ all 404, none ─────► refuse: "publishes no sign-in metadata"
      ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
        or appended), else refuse
-  └► SDK flow, reading the same documents (a per-sign-in snapshot)
+  └► SDK flow, reading only those documents (a sealed per-sign-in snapshot)
   └► code exchange succeeded ─► bind the client secret to that issuer ─► save
 ```
 
 - **Discovery**: CoatCheck reads the metadata once, before the SDK, and
   the SDK's own reads of it get the same answers (a snapshot kept for the
-  sign-in only), so what CoatCheck chose is what the SDK signs in to. A server
-  that publishes no protected resource metadata uses the config's
-  `authorization_server` (the spec's "pre-configured values"); without one,
-  the sign-in fails before a browser opens with "publishes no sign-in
+  sign-in only), so what CoatCheck chose is what the SDK signs in to. Once
+  discovery is done the snapshot is sealed: a read it does not hold is
+  refused, and every request after it, so the sign-in fails with "sign-in
+  fallback refused" rather than reach a document CoatCheck did not choose.
+  A server whose protected resource metadata URLs all answer 404 Not Found
+  publishes none, and uses the config's `authorization_server` (the spec's
+  "pre-configured values"); any other failure to read them (a 5xx, the
+  network, a document that is not this server's metadata) ends the sign-in
+  with that cause, and nothing is sent or bound. Without an
+  `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in
   metadata" and the next step, `coatcheck server edit --server <name>
   --authorization-server URL`. An authorization server without metadata is
   refused too. The 2025-03-26 fallbacks, the server's origin as its
@@ -387,9 +394,10 @@ to 45 seconds, for the code exchange and the saved session, then says
   same key and bound to `secrets/<id>`, and to the origin and `client_id`
   they were set for. Nothing returns a secret; status can say only whether
   one is set. A secret is used only for that origin and client. It lasts
-  until it is cleared, the server is removed or stops being a URL through
-  CoatCheck, or a config edit, through CoatCheck or by hand, moves the
-  server to another origin or changes or removes its `client_id`; a
+  until it is cleared, the server is removed through CoatCheck, or a
+  config edit, through CoatCheck or by hand, makes it a folder or command
+  server, moves it to another origin or changes or removes its
+  `client_id`; a
   sign-out keeps it. As with sign-ins, a server removed by hand from
   `config.toml` keeps its file, never read, until it comes back.
 - A client secret is bound to the authorization server it was sent to, and
