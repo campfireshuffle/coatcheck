@@ -419,6 +419,16 @@ func (m *Manager) HasSecret(id, serverURL, clientID string, kind vault.Secret) (
 	return value != "", nil
 }
 
+// APIKey returns the server's API key for serverURL's origin, or "" if it
+// has none. Only the proxy reads it, to send it upstream.
+func (m *Manager) APIKey(id, serverURL string) (string, error) {
+	key, err := m.store.Secret(id, owner(serverURL, ""), vault.APIKey)
+	if err != nil {
+		return "", storeUnavailable(err)
+	}
+	return key, nil
+}
+
 // KeepSecrets deletes the server's secrets unless they were set for it as
 // it is now: at serverURL's origin, with clientID. Config edits, by hand
 // or not, call it; until then, a secret for another owner is never read.
