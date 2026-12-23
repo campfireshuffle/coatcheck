@@ -353,7 +353,7 @@ mutants=[
 ('cli-secret-as-next-word','cmd/coatcheck/main.go','if ctx.Scan.Peek().IsValue() {','if ctx.Scan.Peek().Type == kong.FlagValueToken {','./cmd/coatcheck','TestSecretFlagsTakeNoValue'),
 ('cli-key-keeps-no-header','cmd/coatcheck/main.go','\t\tif spec.APIKey == nil && header == "" {\n','\t\tif spec.APIKey == nil {\n','./cmd/coatcheck','TestSecretFlags'),
 ('cli-next-without-problem','cmd/coatcheck/main.go','lines = append(lines, s.SignInState+"; next: "+s.Next)','lines = append(lines, "next: "+s.Next)','./cmd/coatcheck','TestStatusNotes'),
-('cli-next-unparsed','internal/server/operations.go','--client-id ID --client-secret", srv.Name','--client-id ID --client-secret=SECRET", srv.Name','./cmd/coatcheck','TestNextStepsAreCommands'),
+('cli-next-unparsed','internal/server/operations.go','"--client-id ID --client-secret"}','"--client-id ID --client-secret=SECRET"}','./cmd/coatcheck','TestNextStepsAreCommands'),
 ('cli-next-names-old-name','internal/server/server.go','srv.Name == failed.name && ','','./cmd/coatcheck','TestNextStepsAreCommands'),
 ]
 for name, command in [

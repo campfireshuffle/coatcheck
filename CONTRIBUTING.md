@@ -34,7 +34,7 @@ another check using the same ports.
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
 | Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 333 mutations |
-| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 19 mutations |
+| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 18 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
@@ -205,15 +205,15 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` applies 19 mutations. It keeps the file on sign-out, lets a refresh
+verification/concurrency/doctor.py` applies 18 mutations. It keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
 profile, lets an upstream 401 end a sign-in, never recovers from one,
 renews on every 401, lets a call that works reset the wait or holds it only
 after a rejected renewal, rewrites an unchanged config, drops the client
-secret from a duplicate or copies its API key, keeps the API key when
-`api_key` is cleared or the secrets of a removed server, and says nothing
+secret from a duplicate or copies its API key, keeps the secrets of a
+removed server, and says nothing
 when a secret could not be saved; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
@@ -431,7 +431,7 @@ child's request with no stream open gets an error at once; that the child
 gets the login environment, read from a shell that starts clean (from the user database when `SHELL` is unset), plus its own; and that the check runs at start and names a missing
 command, a `~/` program, a `NAME=value` prefix, a missing or wrong `cwd`, or the exit status. `internal/server` and `cmd/coatcheck` test the
 routing, `transport` in `status`, export as `http`, the CLI flags and the
-check on add. The doctor applies 74 mutations, each of which must fail the
+check on add. The doctor applies 77 mutations, each of which must fail the
 test it names, one under `-race`. Needs no ports.
 
 ```sh
