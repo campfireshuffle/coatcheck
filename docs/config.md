@@ -35,7 +35,7 @@ The command and the dialog need a running daemon. To start on another port,
 such as when 7777 is taken, put `listen = "127.0.0.1:7778"` in the config
 first.
 
-To reach CoatCheck from other devices, see [Security](security.md).
+To reach CoatCheck from other devices, see [Security](ARCHITECTURE.md#security).
 
 ## Site icons
 
