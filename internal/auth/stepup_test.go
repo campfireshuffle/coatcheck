@@ -212,3 +212,31 @@ func TestStepUpKeepsRecordedScopesOnAForbiddenProbe(t *testing.T) {
 		t.Fatalf("Login = %v, asked for %q, want b c", err, scopeSet(p.authorize))
 	}
 }
+
+// Status says what a step-up needs, scopes included, and yields to states
+// that say more: a renewal backing off, or a sign-in that could not be
+// saved.
+func TestStepUpYieldsToOtherStates(t *testing.T) {
+	p := newProvider(t, &provider{dcr: true, challengeScope: "a"})
+	m, err := p.signIn(t, Client{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny(m, p.URL+"/mcp", insufficient("b c"))
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != NeedsMoreAccess+": sign in again for scope b c" {
+		t.Fatalf("State = %v %#v, want %q", signedIn, why, NeedsMoreAccess+": sign in again for scope b c")
+	}
+	a := m.accounts[serverID]
+	m.mu.Lock()
+	a.health = health{phase: backingOff}
+	m.mu.Unlock()
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "renewing" {
+		t.Fatalf("backing off: State = %v %#v, want renewing", signedIn, why)
+	}
+	m.mu.Lock()
+	a.health, a.unsaved = health{}, true
+	m.mu.Unlock()
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "could not save the sign-in" {
+		t.Fatalf("unsaved: State = %v %#v, want could not save the sign-in", signedIn, why)
+	}
+}
