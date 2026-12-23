@@ -144,7 +144,8 @@ func TestLoginFailure(t *testing.T) {
 			return upstream.URL
 		}, nil, "server returned 404", ""},
 		{"keychain", func() string { return "http://127.0.0.1:1" }, errors.New("locked"), "credential store unavailable", ""},
-		{"no resource metadata", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "publishes no sign-in metadata", "--authorization-server URL"},
+		// The challenge's resource_metadata URL is the only one read.
+		{"challenged metadata not found", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "sign-in metadata unavailable", "/.well-known/oauth-protected-resource: HTTP 404"},
 		// The step that failed is named, not the discovery before it.
 		{"registration refused", func() string {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -228,8 +229,9 @@ func TestRegistrationMetadata(t *testing.T) {
 	}
 }
 
-// published answers r if it asks for the metadata of a server that is its
-// own authorization server and registers clients.
+// published answers r if it asks for metadata: that of a server that is
+// its own authorization server and registers clients, published at the
+// root, and 404 Not Found at any other well-known URL.
 func published(w http.ResponseWriter, r *http.Request) bool {
 	base := "http://" + r.Host
 	var document map[string]any
@@ -240,7 +242,11 @@ func published(w http.ResponseWriter, r *http.Request) bool {
 		document = map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
 			"registration_endpoint": base + "/register", "response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}}
 	default:
-		return false
+		if !strings.HasPrefix(r.URL.Path, "/.well-known/") {
+			return false
+		}
+		http.NotFound(w, r)
+		return true
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(document)

@@ -101,6 +101,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			resp.Header.Del("X-Content-Type-Options")
+			// The harness signs in only through CoatCheck: an upstream's
+			// challenge would lead it to sign in around CoatCheck.
+			resp.Header.Del("WWW-Authenticate")
 			status = resp.StatusCode
 			return nil
 		},
@@ -190,7 +193,7 @@ func credential(p *Proxy, srv *config.Server, upstream *url.URL) http.RoundTripp
 // keyTransport sends each request with the server's stored API key as the
 // only value of its header. A 401 is the upstream's answer to that key:
 // there is nothing to renew, so it goes to the harness as it is, without
-// its challenge.
+// its challenge, as every answer goes.
 type keyTransport struct {
 	proxy  *Proxy
 	server *config.Server
@@ -206,11 +209,7 @@ func (t *keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set(t.server.APIKey, t.server.KeyValue(key))
-	resp, err := t.proxy.send(req)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
-		return unauthorized(resp), nil
-	}
-	return resp, err
+	return t.proxy.send(req)
 }
 
 type tokenTransport struct {
@@ -245,14 +244,13 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusUnauthorized {
-		src.Accept(tok)
-		return resp, nil
+		return t.accepted(src, tok, resp), nil
 	}
 	// The server rejected a token before it expired, as when it was revoked.
 	// Refresh it and send the request once more.
 	renewed, err := src.Renew(tok)
 	if errors.Is(err, auth.ErrRenewLater) {
-		return unauthorized(resp), nil
+		return resp, nil
 	}
 	resp.Body.Close()
 	if err != nil {
@@ -270,16 +268,18 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		src.Reject(renewed)
-		return unauthorized(resp), nil
+		return resp, nil
 	}
-	src.Accept(renewed)
-	return resp, nil
+	return t.accepted(src, renewed, resp), nil
 }
 
-// unauthorized is the server's 401 to a call CoatCheck signed in, without
-// its challenge: the harness signs in through CoatCheck, never to the server.
-func unauthorized(resp *http.Response) *http.Response {
-	resp.Header.Del("WWW-Authenticate")
+// accepted is resp, the server's answer to a call it took tok for. A 403
+// may ask CoatCheck's sign-in for a step-up.
+func (t *tokenTransport) accepted(src auth.Source, tok *oauth2.Token, resp *http.Response) *http.Response {
+	src.Accept(tok)
+	if resp.StatusCode == http.StatusForbidden {
+		t.proxy.Auth.StepUp(t.server, src, resp.Header.Values("WWW-Authenticate"))
+	}
 	return resp
 }
 
