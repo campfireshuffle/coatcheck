@@ -401,7 +401,7 @@ func (m *Manager) Moved(id, rawURL string) error {
 // value is "". Nothing gives a secret back: HasSecret says whether one is
 // set. A secret lasts until it is cleared, the server is removed or stops
 // being a URL (ForgetSecrets), or the server moves to another origin or
-// client ID (KeepSecrets). A sign-out keeps it.
+// client ID or adds or removes its api_key (KeepSecrets). A sign-out keeps it.
 func (m *Manager) SetSecret(id, serverURL, clientID string, kind vault.Secret, value string) error {
 	if err := m.store.SetSecret(id, owner(serverURL, clientID), kind, value); err != nil {
 		return storeUnavailable(err)
@@ -419,11 +419,27 @@ func (m *Manager) HasSecret(id, serverURL, clientID string, kind vault.Secret) (
 	return value != "", nil
 }
 
+// APIKey returns the server's API key for serverURL's origin, or "" if it
+// has none. Only the proxy reads it, to send it upstream.
+func (m *Manager) APIKey(id, serverURL string) (string, error) {
+	key, err := m.store.Secret(id, owner(serverURL, ""), vault.APIKey)
+	if err != nil {
+		return "", storeUnavailable(err)
+	}
+	return key, nil
+}
+
 // KeepSecrets deletes the server's secrets unless they were set for it as
-// it is now: at serverURL's origin, with clientID. Config edits, by hand
-// or not, call it; until then, a secret for another owner is never read.
-func (m *Manager) KeepSecrets(id, serverURL, clientID string) error {
-	if err := m.store.KeepSecrets(id, owner(serverURL, clientID)); err != nil {
+// it is now: at serverURL's origin, with in's client_id, and of the kind it
+// takes, its API key with an api_key and its client secret otherwise. Config
+// edits, by hand or not, call it; until then, a secret for another owner is
+// never read.
+func (m *Manager) KeepSecrets(id, serverURL string, in config.SignIn) error {
+	kind := vault.ClientSecret
+	if in.APIKey != "" {
+		kind = vault.APIKey
+	}
+	if err := m.store.KeepSecrets(id, owner(serverURL, in.ClientID), kind); err != nil {
 		return storeUnavailable(err)
 	}
 	return nil

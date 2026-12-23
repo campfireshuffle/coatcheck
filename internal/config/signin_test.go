@@ -98,6 +98,19 @@ func TestSignInFieldsValidation(t *testing.T) {
 			}
 		})
 	}
+	// Every proxied request carries the api_key header, so it can't be one
+	// the transport sets itself or drops at the next hop (RFC 9110 §7.6.1,
+	// RFC 9112 §6, §9.6).
+	for _, header := range []string{"Host", "content-length", "Transfer-Encoding", "Trailer", "Connection", "TE", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "proxy-authenticate"} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + url + "api_key = '" + header + "'\n")
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(path); err == nil || !strings.Contains(err.Error(), "server work: api_key") {
+			t.Errorf("api_key = %q: Read = %v, want a refusal naming api_key", header, err)
+		}
+	}
 	for _, server := range []string{"https://as.example.com", "https://as.example.com/tenant/", "http://127.0.0.1:8080", "http://localhost:8080/as"} {
 		path := filepath.Join(t.TempDir(), "config.toml")
 		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + url + "authorization_server = '" + server + "'\n")

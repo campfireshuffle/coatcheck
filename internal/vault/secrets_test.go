@@ -86,21 +86,57 @@ func TestSecretsAreBoundToTheirOrigin(t *testing.T) {
 	if got, _, _ := s.ClientSecret(serverID, Owner{Origin: "https://other.example:443"}); got != "" {
 		t.Fatalf("another origin was sent %q", got)
 	}
-	if err := s.KeepSecrets(serverID, mine); err != nil {
+	if err := s.KeepSecrets(serverID, mine, APIKey); err != nil {
 		t.Fatal(err)
 	}
-	if got := secret(t, s, serverID, mine, ClientSecret); got != "first" {
+	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
 		t.Fatalf("a move to the same origin lost the secret: %q", got)
 	}
 	s.SetSecret(serverID, Owner{Origin: "https://other.example:443"}, ClientSecret, "second")
 	if got := secret(t, s, serverID, Owner{Origin: "https://other.example:443"}, APIKey); got != "" {
 		t.Fatalf("a secret followed the server to another origin: %q", got)
 	}
-	if err := s.KeepSecrets(serverID, mine); err != nil {
+	if err := s.KeepSecrets(serverID, mine, ClientSecret); err != nil {
 		t.Fatal(err)
 	}
 	if got := secret(t, s, serverID, Owner{Origin: "https://other.example:443"}, ClientSecret); got != "" {
 		t.Fatalf("a move kept the other origin's secret: %q", got)
+	}
+}
+
+// KeepSecrets keeps only the kind of secret the server takes now: removing
+// api_key deletes the API key, so adding it back needs a new one, and
+// adding api_key deletes the client secret and its issuer.
+func TestKeepSecretsKeepsTheKindInUse(t *testing.T) {
+	s, sessions := newStore(t)
+	path := filepath.Join(filepath.Dir(sessions), "secrets", serverID)
+	s.SetSecret(serverID, mine, APIKey, "key")
+	if err := s.KeepSecrets(serverID, mine, APIKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
+		t.Fatalf("keeping api_key lost the key: %q", got)
+	}
+	if err := s.KeepSecrets(serverID, mine, ClientSecret); err != nil {
+		t.Fatal(err)
+	}
+	if got := secret(t, s, serverID, mine, APIKey); got != "" {
+		t.Fatalf("removing api_key kept the key: %q", got)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("a file with no secrets is kept")
+	}
+	s.SetSecret(serverID, mine, ClientSecret, "client-secret")
+	s.BindIssuer(serverID, mine, "client-secret", "https://as.example")
+	s.SetSecret(serverID, mine, APIKey, "key")
+	if err := s.KeepSecrets(serverID, mine, APIKey); err != nil {
+		t.Fatal(err)
+	}
+	if got, issuer, _ := s.ClientSecret(serverID, mine); got != "" || issuer != "" {
+		t.Fatalf("adding api_key kept the client secret %q bound to %q", got, issuer)
+	}
+	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
+		t.Fatalf("adding api_key lost the key: %q", got)
 	}
 }
 
@@ -144,7 +180,7 @@ func TestSecretsAreBoundToTheirClient(t *testing.T) {
 			t.Fatalf("client %q was sent %q", owner.ClientID, got)
 		}
 	}
-	if err := s.KeepSecrets(serverID, old); err != nil {
+	if err := s.KeepSecrets(serverID, old, ClientSecret); err != nil {
 		t.Fatal(err)
 	}
 	if got := secret(t, s, serverID, old, ClientSecret); got != "old-secret" {
@@ -156,7 +192,7 @@ func TestSecretsAreBoundToTheirClient(t *testing.T) {
 	}
 	s.SetSecret(serverID, old, ClientSecret, "old-secret")
 	for _, owner := range []Owner{other, mine} {
-		if err := s.KeepSecrets(serverID, owner); err != nil {
+		if err := s.KeepSecrets(serverID, owner, ClientSecret); err != nil {
 			t.Fatal(err)
 		}
 		if got := secret(t, s, serverID, old, ClientSecret); got != "" {
@@ -178,7 +214,7 @@ func TestKeepSecretsClearsADamagedFile(t *testing.T) {
 	if _, err := s.Secret(serverID, mine, ClientSecret); !errors.Is(err, ErrDamaged) {
 		t.Fatalf("damaged file read: %v", err)
 	}
-	if err := s.KeepSecrets(serverID, mine); err != nil {
+	if err := s.KeepSecrets(serverID, mine, ClientSecret); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

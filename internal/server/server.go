@@ -88,7 +88,7 @@ func (s *Server) configureAuth(cfg *config.Config) {
 		if srv.URL != "" {
 			targets[srv.ID] = srv.URL
 		}
-		if err := s.auth.KeepSecrets(srv.ID, srv.URL, srv.ClientID); err != nil {
+		if err := s.auth.KeepSecrets(srv.ID, srv.URL, srv.SignIn); err != nil {
 			slog.Warn("could not delete a server's old secrets", "server", srv.Name)
 		}
 	}
