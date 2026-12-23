@@ -72,13 +72,40 @@ type Server struct {
 	Env     map[string]string `toml:"env,omitempty"`
 	Cwd     string            `toml:"cwd,omitempty"`
 	Icon    string            `toml:"icon,omitempty"`
+	// SignIn is how a URL server signs in, when discovery is not enough.
+	SignIn
 
 	// Skills is the folder snapshot taken by Load; edits show after a restart or a save of the folder.
 	Skills      *skills.Set `toml:"-"`
 	SkillsError string      `toml:"-"`
 }
 
-const shapeError = "use [[servers]] (id, name, url, dir or command with env and cwd, icon) and [[profiles]] (id, name, icon, servers = server ids)"
+// SignIn is how a URL server signs in, flat in its table (decision 004 A′).
+// Secrets, the client secret and the API key, are state, never config.
+type SignIn struct {
+	// ClientID is a pre-registered OAuth client, signed in as instead of
+	// registering one (MCP 2025-11-25, "Client Registration Approaches").
+	ClientID string `toml:"client_id,omitempty"`
+	// Scopes, when set, are what a sign-in asks for instead of the discovered ones.
+	Scopes []string `toml:"scopes,omitempty"`
+	// AuthorizationServer is the issuer to sign in at when the server
+	// publishes no protected resource metadata, the spec's "pre-configured
+	// values"; with metadata, it is not used.
+	AuthorizationServer string `toml:"authorization_server,omitempty"`
+	// APIKey is the header that carries the server's API key, instead of an OAuth sign-in.
+	APIKey string `toml:"api_key,omitempty"`
+}
+
+// KeyValue is the APIKey header's value for key: "Bearer <key>" in
+// Authorization, and key as it is in any other header.
+func (s SignIn) KeyValue(key string) string {
+	if strings.EqualFold(s.APIKey, "Authorization") {
+		return "Bearer " + key
+	}
+	return key
+}
+
+const shapeError = "use [[servers]] (id, name, url, dir or command with env and cwd, icon, client_id, scopes, authorization_server, api_key) and [[profiles]] (id, name, icon, servers = server ids)"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -381,18 +408,18 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	}
 	s.URL, s.Dir, s.Icon = definition.URL, definition.Dir, definition.Icon
 	s.Command, s.Env, s.Cwd = definition.Command, definition.Env, definition.Cwd
-	s.Skills, s.SkillsError = definition.Skills, definition.SkillsError
+	s.Skills, s.SkillsError, s.SignIn = definition.Skills, definition.SkillsError, definition.SignIn
 	return s, c.validate()
 }
 
 // SetServer points name at rawURL, creating the server if needed, and adds it
 // to profile, creating that too. An empty profile adds it to none.
 func (c *Config) SetServer(name, profile, rawURL string) error {
-	icon := ""
+	definition := &Server{URL: rawURL}
 	if old := c.Server(name); old != nil {
-		icon = old.Icon
+		definition.Icon, definition.SignIn = old.Icon, old.SignIn
 	}
-	s, err := c.ReplaceServer(name, &Server{URL: rawURL, Icon: icon}, nil)
+	s, err := c.ReplaceServer(name, definition, nil)
 	if err != nil || profile == "" {
 		return err
 	}
@@ -535,6 +562,9 @@ func (c *Config) validateServer(s *Server) error {
 	if s.Command == "" && (s.Env != nil || s.Cwd != "") {
 		return fmt.Errorf("server %s: env and cwd need a command", s.Name)
 	}
+	if err := s.SignIn.validate(s.URL != ""); err != nil {
+		return fmt.Errorf("server %s: %w", s.Name, err)
+	}
 	switch {
 	case s.Dir != "":
 		return nil
@@ -545,6 +575,55 @@ func (c *Config) validateServer(s *Server) error {
 		return fmt.Errorf("server %s: %w", s.Name, err)
 	}
 	return nil
+}
+
+// scopeToken is a scope as RFC 6749 §3.3 defines it; clientID is a
+// client_id's characters (RFC 6749 Appendix A.1); headerName is an HTTP
+// field name (RFC 9110 §5.1).
+var (
+	scopeToken = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]+$`)
+	clientID   = regexp.MustCompile(`^[\x20-\x7E]+$`)
+	headerName = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+)
+
+// validate checks s for a server that has a URL, or not.
+func (s SignIn) validate(hasURL bool) error {
+	var oauth []string // the OAuth fields set
+	for _, field := range []struct {
+		name string
+		set  bool
+	}{{"client_id", s.ClientID != ""}, {"scopes", s.Scopes != nil}, {"authorization_server", s.AuthorizationServer != ""}} {
+		if field.set {
+			oauth = append(oauth, field.name)
+		}
+	}
+	switch {
+	case !hasURL && (oauth != nil || s.APIKey != ""):
+		return errors.New("client_id, scopes, authorization_server and api_key need a url")
+	case s.APIKey != "" && oauth != nil:
+		return fmt.Errorf("api_key cannot be combined with %s", oauth[0])
+	case s.APIKey != "" && !headerName.MatchString(s.APIKey):
+		return errors.New("api_key must be an HTTP header name")
+	case s.ClientID != "" && !clientID.MatchString(s.ClientID):
+		return errors.New("client_id must be printable ASCII")
+	case s.Scopes != nil && (len(s.Scopes) == 0 || slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) })):
+		return errors.New("scopes must list one or more scopes, each without spaces, quotes or backslashes")
+	case s.AuthorizationServer != "" && !issuer(s.AuthorizationServer):
+		return errors.New("authorization_server must be an https URL without a query or fragment")
+	}
+	return nil
+}
+
+// issuer reports whether raw is an authorization server's issuer: an https
+// URL with no query or fragment (RFC 8414 §2), or http on loopback, as the
+// SDK takes for testing.
+func issuer(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
+		return false
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || ip.IsLoopback())
 }
 
 func validateCommand(s *Server) error {
