@@ -1,5 +1,8 @@
 # Contributing
 
+How CoatCheck works, and the rules every change keeps, are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). User guides are in [docs/](docs/).
+
 ## Build, run, test
 
 You need Go (the version in `go.mod`) and pnpm.
@@ -16,7 +19,7 @@ Set `COATCHECK_CONFIG` to use a scratch config instead of
 beside it. Tests use `keyring.MockInit()` and never
 touch the real Keychain or open a browser.
 
-Releases use GoReleaser (`.goreleaser.yaml`).
+Releases use GoReleaser (`.goreleaser.yaml`); see [Releasing](#releasing).
 
 ## Checks
 
@@ -395,6 +398,29 @@ test it names, one under `-race`. Needs no ports.
 ```sh
 python3 verification/stdio/doctor.py
 ```
+
+## Releasing
+
+On macOS, from a clean checkout of `main` with `make test` passing:
+
+```sh
+git tag -a v0.4.1 -m v0.4.1 && git push origin v0.4.1
+GITHUB_TOKEN=$(gh auth token) goreleaser release --clean
+```
+
+GoReleaser builds both Mac architectures, publishes the GitHub release and
+opens a pull request on
+[campfireshuffle/homebrew-tap](https://github.com/campfireshuffle/homebrew-tap).
+The tap's `main` takes squash merges only. Once it's merged, upgrade a Mac:
+
+```sh
+git -C "$(brew --repo campfireshuffle/tap)" pull
+brew upgrade campfireshuffle/tap/coatcheck
+brew services restart coatcheck
+```
+
+Restarting ends every stdio session; harnesses start new ones on their next
+request. The repository doesn't use changesets, so ignore changeset-bot.
 
 ## Credits
 

@@ -2,230 +2,117 @@
 
 # CoatCheck
 
-Sign in to your MCP servers once on your Mac, then use them from any agent
+Sign in to your MCP servers once on your Mac, then use them from every agent
 harness through a local URL.
 
-## Install and start
+```
+Claude Code ─┐                     ┌─► Linear    (signed in once)
+Codex ───────┼─► CoatCheck on ─────┼─► Sentry
+Cursor ──────┘   127.0.0.1:7777    └─► a local stdio server, a skills folder…
+```
+
+- **One sign-in per server.** CoatCheck keeps the tokens, encrypted with a
+  key in your Keychain, and refreshes them. Harnesses get a plain URL with no
+  credentials.
+- **Any kind of server.** Remote MCP servers, local commands that speak stdio,
+  and folders of Agent Skills all get the same kind of URL.
+- **Profiles.** Group servers as work, personal and so on, and give each
+  harness the set it needs.
+
+## Install
 
 ```sh
 brew install campfireshuffle/tap/coatcheck
 brew services start coatcheck
 ```
 
-The service runs `coatcheck serve`, the daemon, on `127.0.0.1:7777`. Its log
-is `$(brew --prefix)/var/log/coatcheck.log`; `coatcheck serve` in a terminal
-logs to the terminal.
-Homebrew is the supported install. The release binaries are not notarised.
+This runs CoatCheck in the background on `127.0.0.1:7777`, and starts it
+again when you log in. Homebrew is the supported install; the release
+binaries are not notarised.
 
-## Add a server and sign in
+## Quick start
 
-Run `coatcheck ui` and press **+ Server**, or use the CLI:
+**1. Add a server and sign in.** Open the UI with `coatcheck ui` and press
+**+ Server**, or use the CLI:
 
 ```sh
 coatcheck server add --name linear --url https://mcp.linear.app/mcp
-coatcheck sign-in --server linear
+coatcheck sign-in --server linear   # opens your browser
+```
+
+**2. Check it.**
+
+```sh
 coatcheck status
 ```
 
-`server add` prints the server's endpoint. `sign-in` opens your browser.
-CoatCheck keeps the tokens encrypted, with the key in the Keychain, and
-refreshes them. A sign-in ends only when the server's sign-in service refuses
-a refresh; `status` then shows why, such as `sign-in failed: sign-in expired`.
-
-`status` prints one line per server: name, transport, profiles, state,
-endpoint and, if you set one, its icon. Before `sign-in`:
-
 ```
-linear  http  -  not signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+linear  http  -  signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
 
-After it, the state is `signed in`. A server that needs no sign-in shows
-`ready`: a folder, a stdio server, or an HTTP server that asks for none. One
-that can't be used shows why.
+The last column is the server's endpoint. A server that needs no sign-in
+shows `ready`. One that can't be used says why.
 
-Problems, such as a config that doesn't load, come first, on stderr.
-
-## Use it in a harness
-
-Add the endpoint as a Streamable HTTP server, with no credentials:
+**3. Add the endpoint to your harness**, as a Streamable HTTP server with no
+credentials:
 
 ```sh
 claude mcp add --transport http linear http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 codex mcp add linear --url http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
 ```
 
-For a harness that reads an `mcpServers` JSON file, export them all:
+For a harness that reads an `mcpServers` JSON file, such as Cursor, write
+them all at once:
 
 ```sh
-coatcheck export                                    # print the JSON
-coatcheck export --path ~/.cursor/mcp.json --profile work  # merge into a file
+coatcheck export --path ~/.cursor/mcp.json
 ```
 
-`--path` adds, updates and removes CoatCheck's own entries and keeps the rest
-of the file, though it re-indents it. The file must be plain JSON: one with
-comments, as some `mcp.json` files have, is refused and left unchanged. With
-`--profile`, CoatCheck's entries for servers in other profiles go, so give
-each profile its own file. A key in
-the file that isn't CoatCheck's but has a CoatCheck server's name is an error,
-and nothing is written. In its entries it sets only `type` and `url`, so other
-settings you add stay. It prints each change (`added linear`,
-`renamed one → uno`). `--dry-run` shows the changes without writing.
+## Everyday use
 
-## Profiles
+| To… | Run |
+|---|---|
+| See every server and its state | `coatcheck status` |
+| Manage servers in a browser | `coatcheck ui` |
+| Run a local stdio server | `coatcheck server add --name github --command "npx -y @modelcontextprotocol/server-github"` |
+| Serve a folder of skills | `coatcheck server add --name skills --dir ~/skills` |
+| Put a server in a profile | `coatcheck profile add --name work` then `coatcheck server link --server linear --profile work` |
+| Use a second account | `coatcheck server duplicate --server linear`, then sign in to the copy |
+| Sign out | `coatcheck sign-out --server linear` |
+| See every command | `coatcheck --help` |
 
-A profile is a tag. A server can be in any number of profiles, or none. It
-keeps one endpoint and one sign-in whatever its profiles. Renaming changes the
-name in its endpoint, but the old URL keeps working: only the id at the end
-routes.
+## Guides
 
-```sh
-coatcheck profile add --name work --icon 💼
-coatcheck server add --name sentry --url https://mcp.sentry.dev/mcp --profile work
-coatcheck server link --server linear --profile work
-coatcheck server unlink --server linear --profile work
-```
+- [Connect a harness](docs/harnesses.md): endpoints, `export` and its rules,
+  and managing CoatCheck from an agent.
+- [Stdio servers](docs/stdio-servers.md): commands, environment and secrets,
+  and when processes start and stop.
+- [Profiles, second accounts and skills folders](docs/profiles-and-skills.md)
+- [Config, state and settings](docs/config.md): where things live, editing
+  the config by hand, the listen address and logs.
+- [Security](docs/security.md): who can reach CoatCheck, and using it from
+  other devices.
 
-In the UI, pick a profile in the sidebar to see its servers, and drag a row
-onto a profile to add it there. Tick rows to change
-several at once from the bar below the list. Deleting a profile keeps its
-servers. Deletes and sign-outs can be undone until their toast closes.
+## Security in one paragraph
 
-To use two accounts on one MCP server, duplicate it and sign in to the copy:
-Duplicate in the UI, or `coatcheck server duplicate --server linear`.
+CoatCheck doesn't authenticate clients: anything that can reach its address
+can use your signed-in servers. By default it listens only on `127.0.0.1`, so
+that means processes on your Mac. Read [Security](docs/security.md) before
+opening it to other devices.
 
-## Skills folders
+## Troubleshooting
 
-A server can serve a folder of [Agent Skills](https://agentskills.io/specification)
-instead of a URL:
+- **`status` shows a problem first, on stderr**, such as a config that doesn't
+  load. Fix that first.
+- **Logs** are in `$(brew --prefix)/var/log/coatcheck.log`.
+- **A stdio server shows `keeps exiting`**: check its last stderr line in
+  `status`, and see [Stdio servers](docs/stdio-servers.md#when-a-command-fails).
+- **Port 7777 is taken**: see [the listen address](docs/config.md#the-listen-address).
 
-```sh
-coatcheck server add --name skills --dir ~/skills
-```
+## Contributing
 
-Each subfolder with a valid `SKILL.md` is served over the MCP Skills
-extension. Folder servers, like stdio servers, need no sign-in. CoatCheck reads the folder at
-start and when you save the server with its folder again
-(`coatcheck server edit --server skills --dir ~/skills`). Skills it leaves out,
-such as invalid or symlinked ones, appear in `status` and the UI with the
-reason:
-
-```
-skills skipped linked: is a link, not a folder
-```
-
-## Stdio servers
-
-A server can run a command that speaks MCP over stdio, the way harness
-configs do:
-
-```sh
-coatcheck server add --name github \
-  --command "op run -- npx -y @modelcontextprotocol/server-github" \
-  --env GITHUB_PERSONAL_ACCESS_TOKEN=op://Private/GitHub/token --cwd ~/code
-```
-
-Harnesses reach it at its endpoint like any other server, and `export` lists
-it as `type: http`. Each harness session gets its own process, started by the
-session's first request and stopped when the session ends, when that first
-request gives up before the process answers, 15 minutes after its last
-request ends (a harness that keeps its event stream open keeps its process), when the
-server already has 16 sessions and a new one needs room (the least recently
-used idle one goes), when you change the command, env or cwd, or when the daemon stops.
-Stopping a process stops everything it started, except a process that
-left its process group and whose parent had already exited: macOS hands that
-one to launchd, and CoatCheck can't trace it back.
-
-- `--command` is split like a shell line, then run without a shell. An
-  unquoted `|`, `;`, `&`, `<` or `>` is an error, and `$VARS` stay as
-  written. For either, write `sh -c '…'`.
-- The process gets your login shell's environment, read when the daemon
-  starts, plus `--env`. That covers `.zprofile`, not `.zshrc`, so set PATH
-  in `.zprofile`. Repeat `--env` for more; on `server edit` it replaces
-  the server's env.
-- It runs in your home folder unless `--cwd` says otherwise.
-- Its stderr goes to the daemon log, prefixed with the server's name.
-
-In `coatcheck ui`, choose stdio under Type: Command takes the line, Environment
-takes one `NAME = value` row per variable, each name once, and Working folder
-is optional.
-
-Adding or changing the command, or starting the daemon, starts it once to
-check that it answers. If it doesn't, `status` shows why, with its exit
-status and last stderr line, until a process answers. A command that exits
-within 10 seconds of starting three times in a row shows as `keeps exiting`
-until one stays up for 10 seconds. New sessions then get 503 with
-`Retry-After` at once, without starting it, until a wait has passed: 1 second
-at first, doubling with each further failure up to 5 minutes.
-
-Values in `env` are stored in the config as written. Keep secrets out of it:
-store a reference there and run the server through a wrapper that resolves
-it, as `op run --` does above.
-
-## Config and state
-
-| | Path | Holds | Sync it? |
-|---|---|---|---|
-| Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
-| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server | Never |
-
-The config holds only what you declare. CoatCheck rewrites it only when you
-change something, without comments or default values. Edit it by hand or
-`git pull` it, and the running daemon applies it at once. Each server and
-profile has an `id` that CoatCheck assigns, so add new ones with the CLI or
-the UI, not by hand. If the file goes
-missing or doesn't load, the daemon keeps the last good config, shows why,
-and refuses changes until you fix it. A new `listen` applies at the next
-restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog or
-by hand. `coatcheck settings` prints the address in use, then a saved one with
-`restart to apply`. The command and the dialog need a running daemon, so to
-start on another port, such as when 7777 is taken, put
-`listen = "127.0.0.1:7778"` in the config first.
-
-Removing a server from the file by hand doesn't delete its sign-in, so
-undoing the edit brings it back. Only signing out, removing the server or
-moving it to another origin deletes one.
-
-Both paths follow the XDG variables, and `COATCHECK_CONFIG` and
-`COATCHECK_STATE` override them. A config outside the default path keeps its
-state in a `state` folder beside it. The CLI talks to the daemon running on
-its state, so give both the same variables.
-
-## Admin MCP
-
-`http://127.0.0.1:7777/v1/admin/mcp` is how everything manages CoatCheck. The
-CLI and the UI call its tools, and an agent can too: `status`, `set_server`,
-`duplicate_server`, `remove_server`, `link`, `sign_in`, `sign_out`,
-`set_profile`, `remove_profile`, `set_settings` and `export`. Run `coatcheck --help` for the
-commands.
-
-## Security
-
-CoatCheck doesn't authenticate clients. Anything that can reach its address
-can use your signed-in servers. That is tracked in
-[issue #2](https://github.com/campfireshuffle/coatcheck/issues/2).
-
-By default it listens on `127.0.0.1:7777`, so only processes on your Mac can
-reach it. There it answers only requests addressed to this machine or a local
-network name, which stops DNS rebinding. The admin MCP refuses browser
-requests from other sites in every mode, so the UI works only on your Mac, at
-`127.0.0.1` or `localhost`.
-
-To use it from other devices, such as over a tailnet, listen on every
-network and restart:
-
-```sh
-coatcheck settings --listen 0.0.0.0:7777
-```
-
-Then any device that can reach your Mac on port 7777 can use your sign-ins,
-with no check of who it is. Only do this on a network you trust, and block
-the port elsewhere with a firewall or tailnet ACLs. Sign in from a browser on
-the Mac itself. Exports and printed endpoints still use `127.0.0.1`; other
-devices use your Mac's address instead.
-
-Use `0.0.0.0`, not one address such as `192.168.1.5`. Sign-in sends the
-browser back to the listen address over plain http, and sign-in servers
-accept that only for a loopback address.
+Build, test and release steps are in [CONTRIBUTING.md](CONTRIBUTING.md). How
+CoatCheck works inside is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Credits
 

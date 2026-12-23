@@ -622,7 +622,7 @@ func TestDirAsWritten(t *testing.T) {
 		}
 	}
 
-	// The README's way to read a folder again, on a file that writes it
+	// The documented way (docs/profiles-and-skills.md) to read a folder again, on a file that writes it
 	// absolute and on one that writes it under ~/.
 	raw, _ := os.ReadFile(path)
 	os.WriteFile(path, []byte(strings.Replace(string(raw), "dir = \"~/skills\"", "dir = \""+skillsDir+"\"", 1)), 0o600)
@@ -898,7 +898,7 @@ func TestStatusShowsChecking(t *testing.T) {
 	}
 }
 
-// The export help says what the README says: only a foreign key with a
+// The export help says what docs/harnesses.md says: only a foreign key with a
 // CoatCheck server's name is an error.
 func TestExportHelp(t *testing.T) {
 	out, _ := runCLI(t, "export", "--help")
