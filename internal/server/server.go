@@ -471,8 +471,11 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // is signed out once the save succeeds, and loses its secrets; stranded says
 // a sign-in could not be deleted, and is then never read again.
 func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
-	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) }, nil)
+	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) }, noSecrets)
 }
+
+// noSecrets is the step of a change that writes no secrets.
+func noSecrets() {}
 
 // mutateThen is mutate with saved, the change's secrets, run once the file
 // is saved and in the same commit: no other change lands between the
@@ -518,9 +521,7 @@ func (s *Server) mutateFile(change func(c *config.Config, listen *string) error,
 			stranded = s.auth.Moved(id, now) != nil || stranded
 		}
 	}
-	if saved != nil {
-		saved()
-	}
+	saved()
 	s.apply(cfg)
 	return stranded, nil
 }

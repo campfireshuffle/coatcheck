@@ -46,10 +46,10 @@ mutants = [
     # A change's secrets are written in its commit, after its save. The
     # window is forced with the afterCommit hook, which only an in-package
     # test can set, so these name their test.
-    ("secrets-after-commit", [(server, "\tdefer afterCommit()\n", "\tdefer func() {\n\t\tif err == nil && saved != nil {\n\t\t\tsaved()\n\t\t}\n\t}()\n\tdefer afterCommit()\n"),
-        (server, "\tif saved != nil {\n\t\tsaved()\n\t}\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
-    ("secrets-before-save", [(server, "\tcfg.Listen = listen // the file", "\tif saved != nil {\n\t\tsaved()\n\t}\n\tcfg.Listen = listen // the file"),
-        (server, "\tif saved != nil {\n\t\tsaved()\n\t}\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    ("secrets-after-commit", [(server, "\tdefer afterCommit()\n", "\tdefer func() {\n\t\tif err == nil {\n\t\t\tsaved()\n\t\t}\n\t}()\n\tdefer afterCommit()\n"),
+        (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    ("secrets-before-save", [(server, "\tcfg.Listen = listen // the file", "\tsaved()\n\tcfg.Listen = listen // the file"),
+        (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
     ("copy-warning-dropped", [(operations, "\t\t\tout.Warning = \"the client secret could not be copied\"", "\t\t\t_ = out")], committed),
     # Arguments that are not an object never reach go-sdk's quoting (#44).
     ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),

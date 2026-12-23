@@ -121,17 +121,7 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 			!slices.Equal(c.ProfilesOf(srv), beforeProfiles) || !reflect.DeepEqual(srv.SignIn, before.SignIn) ||
 			in.ClientSecret != nil || in.APIKeyValue != nil
 		return nil
-	}, func() {
-		// The config is saved, so the secrets are for the server as it is now.
-		for _, secret := range []struct {
-			kind  vault.Secret
-			value *string
-		}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, in.APIKeyValue}} {
-			if secret.value != nil && s.auth.SetSecret(id, rawURL, signIn.ClientID, secret.kind, *secret.value) != nil {
-				unsaved = append(unsaved, strings.ReplaceAll(string(secret.kind), "_", " "))
-			}
-		}
-	})
+	}, func() { unsaved = s.setSecrets(id, rawURL, signIn.ClientID, in.SignInSpec) })
 	if err != nil {
 		return ServerChange{}, err
 	}
@@ -157,6 +147,20 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		out.Warning = "the " + strings.Join(unsaved, " and ") + " could not be saved"
 	}
 	return out, nil
+}
+
+// setSecrets keeps the secrets in typed for the server with this ID, as
+// the saved config has it, and names those it could not save.
+func (s *Server) setSecrets(id, rawURL, clientID string, in SignInSpec) (unsaved []string) {
+	for _, secret := range []struct {
+		kind  vault.Secret
+		value *string
+	}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, in.APIKeyValue}} {
+		if secret.value != nil && s.auth.SetSecret(id, rawURL, clientID, secret.kind, *secret.value) != nil {
+			unsaved = append(unsaved, strings.ReplaceAll(string(secret.kind), "_", " "))
+		}
+	}
+	return unsaved
 }
 
 // needsField refuses a secret for srv that no field of its config uses:
@@ -328,7 +332,7 @@ func (s *Server) setSettings(in SettingsInput) (Result, error) {
 	_, err := s.mutateFile(func(_ *config.Config, listen *string) error {
 		*listen = cmp.Or(in.Listen, *listen)
 		return nil
-	}, nil)
+	}, noSecrets)
 	return Result{Result: "saved"}, err
 }
 
