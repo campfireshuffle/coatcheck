@@ -5,6 +5,8 @@
 Sign in to your MCP servers once on your Mac, then use them from every agent
 harness through a local URL.
 
+<p align="center"><img src="docs/images/coatcheck-ui.webp" width="800" alt="The CoatCheck web UI listing MCP servers with their status, type and profiles"></p>
+
 ```mermaid
 flowchart LR
   subgraph harnesses [Your harnesses]
