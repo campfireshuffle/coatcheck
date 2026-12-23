@@ -29,7 +29,9 @@ Every change keeps these rules. Each one has a check in [CONTRIBUTING.md](../CON
 2. **The saved file is the truth.** A change reads `config.toml`, applies
    itself, saves, and only then runs its side effects (sign-outs, checks,
    reloads), worked out from the file as read and as saved. The running
-   config is never the source.
+   config is never the source. A change's secrets (a typed client secret or
+   API key, a copy's client secret) are written in the same commit, after
+   the save and before the next change can start.
 3. **Nothing is dropped silently.** Every skip or refusal carries its reason
    in the data, and `status`, the UI and the CLI show it: skipped skills,
    a config that doesn't load, a refused change, an ended sign-in.
@@ -420,7 +422,11 @@ to 45 seconds, for the code exchange and the saved session, then says
   or adds `api_key` (the client secret) or removes it (the API key, so
   adding `api_key` back needs a new one); a sign-out keeps it. A `duplicate_server` copy gets the client
   secret, bound as the original's is, since it is the app's, but not the
-  API key, which is an account's. As with sign-ins, a server removed by hand from
+  API key, which is an account's. A change writes, copies and deletes its
+  secrets in its own commit, once `config.toml` is saved and before any
+  other change starts, so no change can leave a secret for a server that is
+  gone or under an owner it no longer has; a secret that could not be
+  written is the change's `warning`. As with sign-ins, a server removed by hand from
   `config.toml` keeps its file, never read, until it comes back.
 - A client secret is bound to the authorization server it was sent to, and
   only once a code exchange with it succeeded: a sign-in that failed or was
@@ -591,7 +597,10 @@ and its checks: `Validate` runs in the CLI before the call and in the daemon
 again, before the SDK checks the schema. A refusal about one field, from
 `Validate` or from the config (a `url` that is CoatCheck itself, a missing
 server or profile, a `name` already used), names it as structured content:
-`{"field": "url"}`. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
+`{"field": "url"}`. The SDK's schema errors quote the value they refuse
+([#44](https://github.com/campfireshuffle/coatcheck/issues/44)), so arguments
+that are not a JSON object, and a `client_secret` or `api_key_value` that is
+not a string or null, are refused first, with a message that quotes nothing. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
 a saved change left undone.
 
 | Tool | Does | CLI |
