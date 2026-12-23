@@ -304,14 +304,14 @@ requires, except what the spec itself allows.
 probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadata
   └► discover: protected resource metadata
         challenge names resource_metadata ─► that URL only
-           ├─ found ──────────► its first authorization server
-           └─ any failure, 404 too ─► refuse with that cause
         otherwise ─► path-aware well-known URL, then the root
+     ► each URL read
            ├─ found ──────────► its first authorization server
-           ├─ 404 ────────────► next URL
-           ├─ any other failure ─► refuse with that cause
-           ├─ both 404 + authorization_server in config ─► that one
-           └─ both 404, none ─► refuse: "publishes no sign-in metadata"
+           ├─ 404 ────────────► next URL, if any
+           └─ any other failure ─► refuse with that cause
+     ► every URL read answered 404 (not found)
+           ├─ authorization_server in config ─► that one
+           └─ none ─► refuse: "publishes no sign-in metadata"
      ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
        or appended), else refuse
   └► SDK flow, reading only those documents (a sealed per-sign-in snapshot)
@@ -325,12 +325,11 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   refused, and every request after it, so the sign-in fails with "sign-in
   fallback refused" rather than reach a document CoatCheck did not choose.
   A challenge's `resource_metadata` URL is the only one read (the spec:
-  that URL "when present; otherwise" the well-known URLs), and any failure
-  there, a 404 included, ends the sign-in with its cause. Without one, the
+  that URL "when present; otherwise" the well-known URLs). Without one, the
   path-aware well-known URL is read, then the root only if it answered 404
-  Not Found. A server whose two well-known URLs both answer 404 publishes
-  none, and uses the config's `authorization_server` (the spec's
-  "pre-configured values"); any other failure to read them (a 5xx, the
+  Not Found. A server whose challenged URL, or both well-known URLs, answer
+  404 publishes none, and uses the config's `authorization_server` (the
+  spec's "Abort or use pre-configured values"); any other failure to read them (a 5xx, the
   network, a document that is not this server's metadata) ends the sign-in
   with that cause, and nothing is sent or bound. Without an
   `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in

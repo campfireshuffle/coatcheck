@@ -102,10 +102,10 @@ coatcheck server edit --server example --authorization-server https://auth.examp
 authorization_server = "https://auth.example.com"
 ```
 
-It's used only when the server's challenge names no metadata URL and both
-well-known metadata URLs answer 404 Not Found. A metadata URL the challenge
-names is the only one read: if it fails, even with a 404, the sign-in stops
-with why. When a
+It's used only when the server publishes no metadata: the metadata URL its
+challenge names answers 404 Not Found, or, when it names none, both
+well-known metadata URLs do. Any other failure to read them stops the
+sign-in with why. When a
 sign-in finds that the server publishes its own, status notes
 `authorization_server is not used: the server publishes its own sign-in metadata`.
 

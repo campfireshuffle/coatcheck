@@ -165,7 +165,8 @@ how the CLI finds its daemon, skills folders and the registration metadata,
 and the sign-in methods: registration order, scope selection,
 `offline_access` and `prompt=consent`, servers without a challenge,
 discovery without the origin or default-endpoint fallbacks (a challenged
-metadata URL is the only one read, and only a well-known 404 moves on),
+metadata URL is the only one read, and only a 404 moves on or lets the
+configured `authorization_server` stand in),
 step-up on a 403 `insufficient_scope` with its challenge kept from the
 harness, the configured
 `authorization_server`, the metadata the SDK reads, where secrets live, the
