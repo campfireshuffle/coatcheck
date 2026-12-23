@@ -206,7 +206,8 @@ flowchart LR
 
 For a URL server the proxy:
 
-1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers.
+1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers, and
+   any request trailers: the body goes up whole, with its length.
 2. Rewrites scheme, host and path to the upstream URL. The harness's query
    string passes through byte for byte. Upstream URLs with a query are refused.
 3. Adds the server's access token, refreshing it first if needed. If the
@@ -235,17 +236,17 @@ step 3, on every request and redirect hop:
 
 - The header carries only the key: `Authorization` gets `Bearer <key>`, any
   other header the key as it is. The harness's own value for that header is
-  dropped, as its `Authorization` always is.
+  dropped, as its `Authorization` always is, trailers included.
 - No token, sign-in or renewal applies, even if an old sign-in is stored.
 - An upstream 401 is the answer to that key. It reaches the harness as it
   is, once, without its `WWW-Authenticate` challenge.
-- With no key stored, nothing goes upstream. The harness gets 401
+- With no key stored, nothing goes upstream. The harness gets 503
   "coatcheck: <name>: needs an API key; next: coatcheck server edit --server
-  <name> --api-key", with no challenge.
+  <name> --api-key", not 401, as for a missing sign-in.
 - The key never appears in logs, errors or `status`.
 
 A missing or ended sign-in returns 503 with `coatcheck sign-in --server <server>`,
-not 401, which would make the harness start its own OAuth flow.
+not 401, which would make the harness start its own OAuth flow against CoatCheck.
 Only these end a sign-in until the next one:
 
 | What happened | `signInError` |
@@ -358,7 +359,11 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   that RFC 9207 §2.4 allows).
 - `api_key = "<header>"` is a server that takes an API key instead of a
   sign-in: `Authorization` gets `Bearer <key>`, any other header the key as
-  it is. It excludes `client_id`, `scopes` and `authorization_server`.
+  it is. It excludes `client_id`, `scopes` and `authorization_server`, and
+  can't name a header HTTP sets itself or drops at the next hop (`Host`,
+  `Content-Length`, `Transfer-Encoding`, `Trailer`, `Connection`, `TE`,
+  `Upgrade`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`,
+  `Proxy-Authenticate`): every proxied request carries that header.
 
 The browser redirect comes back to `/oauth/callback`. It sits outside `/v1`
 because OAuth defines its contract, so it never needs a version. That page waits, up
@@ -411,9 +416,9 @@ to 45 seconds, for the code exchange and the saved session, then says
   one is set. A secret is used only for that origin and client. It lasts
   until it is cleared, the server is removed through CoatCheck, or a
   config edit, through CoatCheck or by hand, makes it a folder or command
-  server, moves it to another origin or changes or removes its
-  `client_id`; a
-  sign-out keeps it. As with sign-ins, a server removed by hand from
+  server, moves it to another origin, changes or removes its `client_id`,
+  or adds `api_key` (the client secret) or removes it (the API key, so
+  adding `api_key` back needs a new one); a sign-out keeps it. As with sign-ins, a server removed by hand from
   `config.toml` keeps its file, never read, until it comes back.
 - A client secret is bound to the authorization server it was sent to, and
   only once a code exchange with it succeeded: a sign-in that failed or was
