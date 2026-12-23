@@ -85,6 +85,11 @@ type account struct {
 	// health is the source's, or ended if the file is damaged. An ended
 	// sign-in's file is kept, but no token is handed out until a sign-in.
 	health health
+	// published says the last sign-in's discovery found protected resource
+	// metadata. Set by each sign-in whose discovery succeeds; it lives as
+	// long as the account, which a removal or a move to another origin
+	// drops, and is not kept across a restart.
+	published bool
 }
 
 // Source hands out a sign-in's access token, refreshing it when it expires.
@@ -350,6 +355,30 @@ func (m *Manager) NoRefreshToken(id string) bool {
 	return ok && !s.renewable
 }
 
+// ClientID is the client the server is signed in as, or "" if it is signed out.
+func (m *Manager) ClientID(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.accounts[id]
+	if a == nil {
+		return ""
+	}
+	if s, ok := a.source.(*savingSource); ok {
+		return s.cfg.ClientID
+	}
+	return ""
+}
+
+// Published reports whether the server's last sign-in since the daemon
+// started found its protected resource metadata, so a configured
+// authorization server was not used.
+func (m *Manager) Published(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.accounts[id]
+	return a != nil && a.published
+}
+
 // SignOut deletes the server's file, whatever kind the server is. A refresh
 // already running finishes but never writes it back.
 func (m *Manager) SignOut(id string) error {
@@ -429,6 +458,25 @@ func (m *Manager) KeepSecrets(id, serverURL, clientID string) error {
 	return nil
 }
 
+// CopyClientSecret gives server to the client secret of server from, and
+// the authorization server it is bound to, for a copy of from at
+// serverURL with clientID: the secret is the app's, not the account's.
+// Without one, it does nothing.
+func (m *Manager) CopyClientSecret(from, to, serverURL, clientID string) error {
+	o := owner(serverURL, clientID)
+	secret, issuer, err := m.store.ClientSecret(from, o)
+	if err == nil && secret != "" {
+		err = m.store.SetSecret(to, o, vault.ClientSecret, secret)
+	}
+	if err == nil && issuer != "" {
+		err = m.store.BindIssuer(to, o, secret, issuer)
+	}
+	if err != nil {
+		return storeUnavailable(err)
+	}
+	return nil
+}
+
 // ForgetSecrets deletes the server's secrets, as when it is removed.
 func (m *Manager) ForgetSecrets(id string) error {
 	if err := m.store.DeleteSecrets(id); err != nil {
@@ -479,6 +527,9 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 	if err != nil {
 		return failure(err, trail.failed())
 	}
+	m.mu.Lock()
+	a.published = found.published
+	m.mu.Unlock()
 	read.seal()
 	if client.ID == "" && !found.registers(m.documented()) {
 		return needsClientID(client.Server)

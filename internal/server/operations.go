@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
 // signInError says why a sign-in failed; the sign_in tool sends it as structured content.
@@ -22,14 +24,17 @@ type signInError struct{ why *auth.Error }
 
 func (e signInError) Error() string { return "sign-in failed: " + e.why.Cause }
 
-// failedSignIn is why a server's last sign-in to url failed.
+// failedSignIn is why a server's last sign-in to url, with these sign-in
+// fields, failed.
 type failedSignIn struct {
-	url string
-	err *auth.Error
+	url    string
+	signIn config.SignIn
+	err    *auth.Error
 }
 
 func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 	var id, rawURL string
+	var signIn config.SignIn
 	var changed, wasSignedIn bool
 	stranded, err := s.mutate(func(c *config.Config) error {
 		ref, definition := in.Server, &config.Server{Name: in.Name}
@@ -59,6 +64,7 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		if in.Command != "" || in.Dir != "" {
 			definition.SignIn = config.SignIn{} // only a URL signs in
 		}
+		definition.SignIn = in.signIn(definition.SignIn)
 		if in.Command != "" {
 			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", "", nil, ""
 			definition.Command = in.Command
@@ -103,14 +109,33 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		if err != nil {
 			return err
 		}
-		id, rawURL = srv.ID, srv.URL
+		if err := needsField(srv, in.SignInSpec); err != nil {
+			return err
+		}
+		id, rawURL, signIn = srv.ID, srv.URL, srv.SignIn
 		changed = previous == nil || in.Dir != "" || srv.Name != before.Name || srv.URL != before.URL || srv.Dir != before.Dir ||
 			srv.Command != before.Command || !maps.Equal(srv.Env, before.Env) || srv.Cwd != before.Cwd || srv.Icon != before.Icon ||
-			!slices.Equal(c.ProfilesOf(srv), beforeProfiles)
+			!slices.Equal(c.ProfilesOf(srv), beforeProfiles) || !reflect.DeepEqual(srv.SignIn, before.SignIn) ||
+			in.ClientSecret != nil || in.APIKeyValue != nil
 		return nil
 	})
 	if err != nil {
 		return ServerChange{}, err
+	}
+	// The config is saved, so the secrets are for the server as it is now.
+	// Dropping api_key drops its key.
+	apiKey := in.APIKeyValue
+	if in.APIKey != nil && *in.APIKey == "" {
+		apiKey = new("")
+	}
+	var unsaved []string
+	for _, secret := range []struct {
+		kind  vault.Secret
+		value *string
+	}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, apiKey}} {
+		if secret.value != nil && s.auth.SetSecret(id, rawURL, signIn.ClientID, secret.kind, *secret.value) != nil {
+			unsaved = append(unsaved, strings.ReplaceAll(string(secret.kind), "_", " "))
+		}
 	}
 	// Status right after an add, a new URL or a new command says whether the
 	// server needs a sign-in or starts, unless the server is slow to say; the
@@ -130,7 +155,23 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 	if stranded {
 		out.Warning = oldSignIn
 	}
+	if unsaved != nil {
+		out.Warning = "the " + strings.Join(unsaved, " and ") + " could not be saved"
+	}
 	return out, nil
+}
+
+// needsField refuses a secret for srv that no field of its config uses:
+// a client secret needs a client_id, and an API key needs api_key, the
+// header that carries it.
+func needsField(srv *config.Server, in SignInSpec) error {
+	switch {
+	case in.ClientSecret != nil && *in.ClientSecret != "" && srv.ClientID == "":
+		return refuse("client_secret", fmt.Errorf("%s: a client secret needs a client ID; next: coatcheck server edit --server %s --client-id ID --client-secret", srv.Name, srv.Name))
+	case in.APIKeyValue != nil && *in.APIKeyValue != "" && srv.APIKey == "":
+		return refuse("api_key_value", fmt.Errorf("%s: an API key needs the header that carries it; next: coatcheck server edit --server %s --api-key", srv.Name, srv.Name))
+	}
+	return nil
 }
 
 // oldSignIn is why a change that signed a server out left its file. The
@@ -157,18 +198,21 @@ var checkWait = 3 * time.Second
 // duplicateServer copies a server, signed out, into the same profiles.
 func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) {
 	var id string
+	var from config.Server
 	_, err := s.mutate(func(c *config.Config) error {
-		from := c.Server(in.Server)
-		if from == nil {
+		original := c.Server(in.Server)
+		if original == nil {
 			return refuse("server", fmt.Errorf("no server %q", in.Server))
 		}
+		from = *original
 		name := cmp.Or(in.Name, freeName(c, from.Name))
 		if c.Server(name) != nil {
 			return refuse("name", fmt.Errorf("server names: %s is already used", name))
 		}
 		copied := &config.Server{URL: from.URL, Dir: from.Dir, Command: from.Command, Env: maps.Clone(from.Env), Cwd: from.Cwd, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError,
 			SignIn: from.SignIn}
-		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(from))
+		copied.Scopes = slices.Clone(from.Scopes)
+		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(original))
 		if err == nil {
 			id = srv.ID
 		}
@@ -177,9 +221,16 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) 
 	if err != nil {
 		return ServerChange{}, err
 	}
+	// The copy signs in as the same app, so it gets the client secret; an
+	// API key is an account's, and a copy is for a second account.
+	out := ServerChange{Changed: true}
+	if from.ClientID != "" && s.auth.CopyClientSecret(from.ID, id, from.URL, from.ClientID) != nil {
+		out.Warning = "the client secret could not be copied"
+	}
 	// A copy of a command starts its own check; a URL's is already done.
 	awaitCheck(s.stdio.Checked(id))
-	return ServerChange{ServerStatus: s.view(id), Changed: true}, nil
+	out.ServerStatus = s.view(id)
+	return out, nil
 }
 
 // freeName is name-2, name-3 and so on: the first name no server has.
@@ -305,10 +356,16 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	if srv.URL == "" {
 		return Result{Result: "no sign-in needed"}, nil
 	}
+	if srv.APIKey != "" {
+		if set, err := s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.APIKey); err != nil || !set {
+			return Result{}, cmp.Or(err, fmt.Errorf("%s: needs an API key; next: coatcheck server edit --server %s --api-key", srv.Name, srv.Name))
+		}
+		return Result{Result: "uses an API key"}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	defer s.signingIn(srv.ID, cancel)()
-	s.fail(srv.ID, srv.URL, nil)
+	s.fail(srv, nil)
 	err := s.auth.Login(ctx, srv.ID, srv.URL, auth.Client{Server: srv.Name, ID: srv.ClientID, Scopes: srv.Scopes, AuthorizationServer: srv.AuthorizationServer})
 	if errors.Is(err, auth.ErrNoAuthNeeded) {
 		s.mu.Lock()
@@ -323,22 +380,22 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 		errors.As(err, &failed)
 		slog.Warn("sign-in failed", "server", srv.Name, "cause", failed.Cause, "detail", failed.Detail)
 		if ctx.Err() == nil {
-			s.fail(srv.ID, srv.URL, failed) // a canceled sign-in is no failure to show
+			s.fail(srv, failed) // a canceled sign-in is no failure to show
 		}
 		return Result{}, signInError{failed}
 	}
 	return Result{Result: "signed in"}, nil
 }
 
-// fail records why key's sign-in to rawURL failed, or clears it when err is nil.
-func (s *Server) fail(key, rawURL string, err *auth.Error) {
+// fail records why srv's sign-in failed, or clears it when err is nil.
+func (s *Server) fail(srv *config.Server, err *auth.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
-		delete(s.failed, key)
+		delete(s.failed, srv.ID)
 		return
 	}
-	s.failed[key] = failedSignIn{rawURL, err}
+	s.failed[srv.ID] = failedSignIn{srv.URL, srv.SignIn, err}
 }
 
 // signingIn records a sign-in in progress until the returned function runs, so
@@ -369,7 +426,7 @@ func (s *Server) signOut(in ServerInput) (Result, error) {
 		// A server hand-edited to a folder or command may still have a sign-in file.
 		return Result{Result: "no sign-in needed"}, s.auth.SignOut(srv.ID)
 	}
-	s.fail(srv.ID, srv.URL, nil)
+	s.fail(srv, nil)
 	s.signInsMu.Lock()
 	if cancel := s.signIns[srv.ID]; cancel != nil {
 		(*cancel)()

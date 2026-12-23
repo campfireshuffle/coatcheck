@@ -29,6 +29,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 var version = "dev"
@@ -311,10 +312,7 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 	if res.IsError {
 		var failed auth.Error // a failed sign-in says why
 		if json.Unmarshal(raw, &failed) == nil && failed.Cause != "" {
-			if failed.Detail != "" {
-				return fmt.Errorf("sign-in failed: %s (%s)", failed.Cause, failed.Detail)
-			}
-			return errors.New("sign-in failed: " + failed.Cause)
+			return signInFailed{failed}
 		}
 		var text []string
 		for _, c := range res.Content {
@@ -332,6 +330,16 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// signInFailed is why a sign-in failed.
+type signInFailed struct{ why auth.Error }
+
+func (e signInFailed) Error() string {
+	if e.why.Detail != "" {
+		return fmt.Sprintf("sign-in failed: %s (%s)", e.why.Cause, e.why.Detail)
+	}
+	return "sign-in failed: " + e.why.Cause
 }
 
 // listen is the running daemon's address, which it writes into its state,
@@ -400,10 +408,13 @@ func (c statusCmd) Run(d *admin) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	// Skipped skills follow the table so its columns stay aligned.
+	// Skipped skills and notes follow the table so its columns stay aligned.
 	for _, s := range st.Servers {
 		for _, skip := range s.Skipped {
 			fmt.Printf("%s skipped %s\n", s.Name, skip)
+		}
+		for _, note := range notes(s) {
+			fmt.Printf("%s: %s\n", s.Name, note)
 		}
 	}
 	return nil
@@ -439,13 +450,39 @@ func state(s server.ServerStatus) string {
 	case s.SignedIn && s.SignInError != nil:
 		return s.SignInError.Line()
 	case s.SignedIn:
-		return "signed in"
+		return withMethod(server.StateSignedIn, s.SignInMethod)
 	case s.Checking:
 		return "checking"
+	case s.SignInState != "" && s.SignInState != server.StateSignedOut:
+		return s.SignInState
 	case s.SignInError != nil:
 		return "sign-in failed: " + s.SignInError.Cause
 	}
-	return "not signed in"
+	return withMethod(server.StateSignedOut, s.SignInMethod)
+}
+
+// withMethod is a sign-in state and, once known, the method it uses.
+func withMethod(state, method string) string {
+	if method == "" {
+		return state
+	}
+	return state + " (" + method + ")"
+}
+
+// notes are what status says about a server under the table: what it
+// needs next, and how its sign-in works where that is not what it seems.
+func notes(s server.ServerStatus) []string {
+	var lines []string
+	if s.Next != "" {
+		lines = append(lines, "next: "+s.Next)
+	}
+	if s.SignedIn && s.NoRefreshToken {
+		lines = append(lines, "the sign-in lasts until its access token expires")
+	}
+	if s.Note != "" {
+		lines = append(lines, s.Note)
+	}
+	return lines
 }
 
 // printServer shows where a new server is and what it needs next.
@@ -456,21 +493,119 @@ func printServer(verb string, s server.ServerStatus) {
 		fmt.Printf("    %s\n", s.Unavailable)
 	case s.Checking:
 		fmt.Printf("    checking the server; see coatcheck status\n")
+	case s.Next != "":
+		fmt.Printf("    next: %s\n", s.Next)
+	case s.SignInMethod == server.MethodAPIKey:
 	case !s.Available && !s.SignedIn:
 		fmt.Printf("    next: coatcheck sign-in --server %s\n", s.Name)
 	}
 }
 
+// secretFlags ask for a server's secrets, which are never flag values: each
+// is typed at a prompt that does not echo it, or piped in.
+type secretFlags struct {
+	ClientSecret bool       `help:"Type the client secret of the server's client ID at a prompt, or pipe it in. Nothing: a public client. --client-id asks for it on a terminal too."`
+	APIKey       apiKeyFlag `name:"api-key" help:"Sign in with an API key instead of OAuth, typed at a prompt or piped in. --api-key=HEADER sends it in HEADER as it is; the default, Authorization, sends Bearer and the key. --api-key= clears it."`
+}
+
+// apiKeyFlag is --api-key[=HEADER]: set, with the header named or none.
+type apiKeyFlag struct {
+	set    bool
+	header *string
+}
+
+func (f *apiKeyFlag) Decode(ctx *kong.DecodeContext) error {
+	f.set = true
+	if ctx.Scan.Peek().Type == kong.FlagValueToken {
+		var header string
+		if err := ctx.Scan.PopValueInto("header", &header); err != nil {
+			return err
+		}
+		f.header = &header
+	}
+	return nil
+}
+
+func (*apiKeyFlag) IsBool() bool { return true }
+
+func (f secretFlags) check(clientID *string) error {
+	switch {
+	case f.ClientSecret && f.APIKey.set:
+		return errors.New("--client-secret and --api-key cannot be combined")
+	case f.APIKey.set && (f.APIKey.header == nil || *f.APIKey.header != "") && clientID != nil && *clientID != "":
+		return errors.New("--api-key and --client-id cannot be combined")
+	}
+	return nil
+}
+
+// read reads the secrets the flags ask for into spec. header is the
+// server's api_key now, kept by an --api-key that names none.
+func (f secretFlags) read(spec *server.SignInSpec, header string) error {
+	if f.APIKey.set {
+		spec.APIKey = f.APIKey.header
+		if spec.APIKey == nil && header == "" {
+			spec.APIKey = new("Authorization")
+		}
+		if spec.APIKey == nil || *spec.APIKey != "" {
+			key, err := readSecret("API key: ")
+			if err != nil {
+				return err
+			}
+			if key == "" {
+				return errors.New("no API key: type it at the prompt or pipe it in")
+			}
+			spec.APIKeyValue = &key
+		}
+	}
+	if f.ClientSecret || spec.ClientID != nil && *spec.ClientID != "" && term.IsTerminal(int(os.Stdin.Fd())) {
+		secret, err := readSecret("Client secret (Enter for a public client): ")
+		if err != nil {
+			return err
+		}
+		spec.ClientSecret = &secret
+	}
+	return nil
+}
+
+// maxSecret bounds a piped secret.
+const maxSecret = 64 << 10
+
+// readSecret reads one secret: from a terminal, at prompt and without
+// echo, or else all of stdin, less its final line break.
+func readSecret(prompt string) (string, error) {
+	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
+		fmt.Fprint(os.Stderr, prompt)
+		raw, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		return string(raw), err
+	}
+	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxSecret+1))
+	if len(raw) > maxSecret {
+		return "", errors.New("the secret piped in is over 64 KB")
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r"), err
+}
+
 type serverAddCmd struct {
 	server.ServerSpec `embed:""`
+	secretFlags       `embed:""`
 }
 
 func (c serverAddCmd) Validate() error {
+	if c.ClientSecret && (c.ServerSpec.ClientID == nil || *c.ServerSpec.ClientID == "") {
+		return errors.New("--client-secret needs --client-id")
+	}
+	if err := c.secretFlags.check(c.ServerSpec.ClientID); err != nil {
+		return err
+	}
 	return server.SetServerInput{ServerSpec: c.ServerSpec}.Validate()
 }
 
 func (c serverAddCmd) Run(d *admin) error {
 	if err := c.ServerSpec.Canonical(); err != nil {
+		return err
+	}
+	if err := c.secretFlags.read(&c.SignInSpec, ""); err != nil {
 		return err
 	}
 	var s server.ServerStatus
@@ -483,17 +618,35 @@ func (c serverAddCmd) Run(d *admin) error {
 
 type serverEditCmd struct {
 	server.SetServerInput `embed:""`
+	secretFlags           `embed:""`
 }
 
 func (c serverEditCmd) Validate() error {
 	if c.Server == "" {
 		return errors.New("missing flags: --server=STRING")
 	}
+	if err := c.secretFlags.check(c.ServerSpec.ClientID); err != nil {
+		return err
+	}
 	return c.SetServerInput.Validate()
 }
 
 func (c serverEditCmd) Run(d *admin) error {
 	if err := c.ServerSpec.Canonical(); err != nil {
+		return err
+	}
+	header := ""
+	if c.APIKey.set && c.APIKey.header == nil {
+		// --api-key alone keeps the header the server has.
+		var st server.Status
+		if err := d.call("status", server.StatusInput{}, &st); err != nil {
+			return err
+		}
+		if s := find(st, c.Server); s != nil {
+			header = s.APIKeyHeader
+		}
+	}
+	if err := c.secretFlags.read(&c.SignInSpec, header); err != nil {
 		return err
 	}
 	var s server.ServerChange
@@ -623,12 +776,17 @@ func (c signInCmd) Run(d *admin) error {
 	name := c.Server
 	if s := find(st, c.Server); s != nil {
 		name = s.Name
-		if s.URL != "" && !s.Available {
+		if s.URL != "" && !s.Available && s.SignInMethod != server.MethodAPIKey {
 			fmt.Printf("Signing in to %s…\n", s.Name)
 		}
 	}
 	var out server.Result
-	if err := d.call("sign_in", c.ServerInput, &out); err != nil {
+	err := d.call("sign_in", c.ServerInput, &out)
+	// One that needs the server's config first names the change.
+	if failed := (signInFailed{}); errors.As(err, &failed) && strings.HasPrefix(failed.why.Detail, "next: ") {
+		return fmt.Errorf("%s: %s; %s", name, failed.why.Cause, failed.why.Detail)
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Printf("%s: %s\n", name, out.Result)

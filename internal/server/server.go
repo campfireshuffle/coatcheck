@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -203,6 +204,91 @@ type ServerStatus struct {
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	// Signed in with no refresh token: a sign-in is needed once the token expires.
 	NoRefreshToken bool `json:"noRefreshToken,omitempty"`
+	SignInView
+}
+
+// SignInView is how a URL server signs in: its sign-in fields, whether
+// each secret is set, never the secret, and the method and state.
+type SignInView struct {
+	ClientID            string   `json:"clientId,omitempty"`
+	Scopes              []string `json:"scopes,omitempty"`
+	AuthorizationServer string   `json:"authorizationServer,omitempty"`
+	APIKeyHeader        string   `json:"apiKeyHeader,omitempty"` // the config's api_key
+	ClientSecretSet     bool     `json:"clientSecretSet,omitempty"`
+	APIKeySet           bool     `json:"apiKeySet,omitempty"`
+	// The method in use or needed, once known: one of the Method constants.
+	SignInMethod string `json:"signInMethod,omitempty"`
+	// One of the state constants; none for a server that needs no sign-in.
+	SignInState string `json:"signInState,omitempty"`
+	// The command that gives the server what its state says it needs.
+	Next string `json:"next,omitempty"`
+	// A sign-in field that is set but not used.
+	Note string `json:"note,omitempty"`
+}
+
+// How a server signs in (MCP 2025-11-25, "Client Registration Approaches"),
+// or none for a server that needs no sign-in.
+const (
+	MethodPreregistered = "pre-registered"
+	MethodDocument      = "client ID document"
+	MethodRegistered    = "registered"
+	MethodAPIKey        = "API key"
+	MethodNone          = "none"
+)
+
+// The sign-in states of decision 004.
+const (
+	StateSignedIn      = "signed in"
+	StateSignedOut     = "not signed in"
+	StateNeedsClientID = "needs client ID"
+	StateNeedsMetadata = "needs sign-in metadata"
+	StateNeedsAPIKey   = "needs an API key"
+	StateKeySet        = "key set"
+	unusedIssuerNote   = "authorization_server is not used: the server publishes its own sign-in metadata"
+)
+
+// signInView is how srv, a URL server with status view so far, signs in.
+func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
+	out := SignInView{ClientID: srv.ClientID, Scopes: srv.Scopes, AuthorizationServer: srv.AuthorizationServer, APIKeyHeader: srv.APIKey}
+	if srv.ClientID != "" {
+		out.ClientSecretSet, _ = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.ClientSecret)
+		out.SignInMethod = MethodPreregistered
+	}
+	if srv.APIKey != "" {
+		out.APIKeySet, _ = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.APIKey)
+		out.SignInMethod, out.SignInState = MethodAPIKey, StateKeySet
+		if !out.APIKeySet {
+			out.SignInState, out.Next = StateNeedsAPIKey, "coatcheck server edit --server "+srv.Name+" --api-key"
+		}
+		return out
+	}
+	if srv.AuthorizationServer != "" && s.auth.Published(srv.ID) {
+		out.Note = unusedIssuerNote
+	}
+	switch why := view.SignInError; {
+	case view.SignedIn:
+		out.SignInState = StateSignedIn
+		switch client := s.auth.ClientID(srv.ID); {
+		case srv.ClientID != "" && client == srv.ClientID:
+			out.SignInMethod = MethodPreregistered
+		case client == auth.ClientMetadataURL:
+			out.SignInMethod = MethodDocument
+		case client != "":
+			out.SignInMethod = MethodRegistered
+		}
+	case view.Available:
+		out.SignInMethod = MethodNone
+	case view.Unavailable != "" || view.Checking:
+	case why != nil && why.Cause == auth.NeedsClientID:
+		out.SignInState = StateNeedsClientID
+		out.Next, _ = strings.CutPrefix(why.Detail, "next: ")
+	case why != nil && why.Cause == auth.NoSignInMetadata:
+		out.SignInState = StateNeedsMetadata
+		out.Next, _ = strings.CutPrefix(why.Detail, "next: ")
+	default:
+		out.SignInState = StateSignedOut
+	}
+	return out
 }
 
 // ServerChange is a server after set_server or duplicate_server, and what
@@ -255,6 +341,9 @@ func (s *Server) statusData() Status {
 		if view.SignInError == nil {
 			view.SignInError = refused
 		}
+		if srv.APIKey != "" {
+			view.SignInError = nil // an API key server has no OAuth sign-in
+		}
 		switch {
 		case srv.Command != "":
 			run := s.stdio.State(srv.ID)
@@ -270,6 +359,8 @@ func (s *Server) statusData() Status {
 			}
 		case cfg.Self(srv.URL):
 			view.Unavailable = config.ErrSelf.Error()
+		case srv.APIKey != "":
+			// Its key, not an OAuth check, says what it needs: signInView.
 		case err != nil:
 			view.Unavailable = "credential store unavailable"
 		case signedIn:
@@ -280,6 +371,9 @@ func (s *Server) statusData() Status {
 		case checked && !errors.Is(upstream, auth.ErrSignedOut):
 			view.Unavailable = upstream.Error()
 			recheck = append(recheck, srv.URL)
+		}
+		if srv.URL != "" && !cfg.Self(srv.URL) {
+			view.SignInView = s.signInView(srv, view)
 		}
 		out.Servers = append(out.Servers, view)
 	}
@@ -297,10 +391,16 @@ func (s *Server) CheckUpstreams() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, srv := range s.cfg.Servers {
-		if srv.URL != "" {
+		if oauthChecked(srv) {
 			s.check(srv.URL)
 		}
 	}
+}
+
+// oauthChecked reports whether srv is a URL server whose upstream is asked
+// whether it needs an OAuth sign-in: not one that sends an API key.
+func oauthChecked(srv *config.Server) bool {
+	return srv.URL != "" && srv.APIKey == ""
 }
 
 // swap switches to cfg and checks the upstreams it adds.
@@ -315,21 +415,23 @@ func (s *Server) swap(cfg *config.Config) {
 		}
 	}
 	for _, srv := range cfg.Servers {
-		if srv.URL != "" && !proxied(previous, srv.URL) {
+		// A new URL, or one whose server just stopped sending an API key.
+		if was := previous.Server(srv.ID); oauthChecked(srv) && (!proxied(previous, srv.URL) || was != nil && !oauthChecked(was)) {
 			s.check(srv.URL)
 		}
 	}
 	for key, failed := range s.failed {
-		if !signsIn(cfg, key, failed.url) {
+		if !signsIn(cfg, key, failed) {
 			delete(s.failed, key)
 		}
 	}
 }
 
-// signsIn reports whether cfg still has the server with this ID on rawURL.
-func signsIn(cfg *config.Config, id, rawURL string) bool {
+// signsIn reports whether cfg still has the server with this ID as it was
+// when its sign-in failed: on that URL, with those sign-in fields.
+func signsIn(cfg *config.Config, id string, failed failedSignIn) bool {
 	srv := cfg.Server(id)
-	return srv != nil && srv.URL != "" && srv.URL == rawURL
+	return srv != nil && srv.URL != "" && srv.URL == failed.url && reflect.DeepEqual(srv.SignIn, failed.signIn)
 }
 
 // check asks rawURL to initialize without credentials, unless that is
