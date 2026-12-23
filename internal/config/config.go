@@ -586,6 +586,12 @@ var (
 	headerName = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
 )
 
+// notForKeys are the headers an api_key cannot name: the ones HTTP sets
+// from the message itself (Host, RFC 9110 §7.2; Content-Length, §8.6;
+// Trailer, §6.6.2), the connection-specific ones (RFC 9110 §7.6.1), and
+// the ones a proxy consumes (§11.7).
+var notForKeys = []string{"Host", "Content-Length", "Transfer-Encoding", "Trailer", "Connection", "Te", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Proxy-Authenticate"}
+
 // validate checks s for a server that has a URL, or not.
 func (s SignIn) validate(hasURL bool) error {
 	var oauth []string // the OAuth fields set
@@ -604,6 +610,8 @@ func (s SignIn) validate(hasURL bool) error {
 		return fmt.Errorf("api_key cannot be combined with %s", oauth[0])
 	case s.APIKey != "" && !headerName.MatchString(s.APIKey):
 		return errors.New("api_key must be an HTTP header name")
+	case slices.ContainsFunc(notForKeys, func(name string) bool { return strings.EqualFold(name, s.APIKey) }):
+		return fmt.Errorf("api_key cannot be %s, a header HTTP sets itself or drops at the next hop", s.APIKey)
 	case s.ClientID != "" && !clientID.MatchString(s.ClientID):
 		return errors.New("client_id must be printable ASCII")
 	case s.Scopes != nil && (len(s.Scopes) == 0 || slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) })):
