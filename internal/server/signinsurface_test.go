@@ -478,4 +478,8 @@ func TestSecretsOfTheWrongTypeAreNotQuoted(t *testing.T) {
 		}
 	}
 	r.leaks(path, "SECRET-IN-ARRAY", "SECRET-IN-OBJECT", "42424242")
+	// null is not a wrong type: it leaves the secret as it is.
+	for _, field := range []string{"client_secret", "api_key_value"} {
+		r.must("set_server", `{"server":"work","`+field+`":null}`)
+	}
 }

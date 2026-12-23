@@ -439,25 +439,35 @@ func TestNextStepsAreCommands(t *testing.T) {
 	}
 }
 
-// A piped secret over 64 KB is refused, and the refusal quotes none of it.
+// A piped secret of 64 KB is taken; one byte more is refused, and the
+// refusal quotes none of it.
 func TestLongPipedSecretIsRefused(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	if err := cfg.SetServer("keyed", "", "https://example.com/keyed"); err != nil {
 		t.Fatal(err)
 	}
 	daemon(t, cfg)
-	secret := strings.Repeat("LONGSECRET", 64<<10/10+1)
+	keyed := func() *server.ServerStatus {
+		var st server.Status
+		out, _ := runCLI(t, "status", "--json")
+		json.Unmarshal([]byte(out), &st)
+		return find(st, "keyed")
+	}
+	secret := strings.Repeat("L", 64<<10+1)
 	out, err := runPiped(t, secret, "server", "edit", "--server", "keyed", "--api-key")
 	if err == nil || err.Error() != "the secret piped in is over 64 KB" {
 		t.Fatalf("refusal: %v", err)
 	}
-	if strings.Contains(out, "LONGSECRET") || strings.Contains(err.Error(), "LONGSECRET") {
+	if strings.Contains(out, "LLLLLLLL") || strings.Contains(err.Error(), "LLLLLLLL") {
 		t.Fatalf("the secret shows: %q %v", out, err)
 	}
-	var st server.Status
-	out, _ = runCLI(t, "status", "--json")
-	json.Unmarshal([]byte(out), &st)
-	if row := find(st, "keyed"); row == nil || row.APIKeySet || row.APIKeyHeader != "" {
+	if row := keyed(); row == nil || row.APIKeySet || row.APIKeyHeader != "" {
 		t.Fatalf("the long key changed the server: %+v", row)
+	}
+	if out, err := runPiped(t, secret[1:], "server", "edit", "--server", "keyed", "--api-key"); err != nil {
+		t.Fatalf("a 64 KB key: %v\n%s", err, out)
+	}
+	if row := keyed(); row == nil || !row.APIKeySet {
+		t.Fatalf("the 64 KB key was not set: %+v", row)
 	}
 }
