@@ -82,6 +82,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Origin")
+			// The body goes up whole with its length, so no trailers: one could
+			// carry the harness's credential past the headers deleted above.
+			pr.Out.Trailer = nil
 			pr.Out.GetBody = func() (io.ReadCloser, error) {
 				if len(body) == 0 {
 					return http.NoBody, nil // sent with Content-Length: 0, not chunked
@@ -102,13 +105,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// Not 401: that would make the harness start its own OAuth flow.
 			if errors.Is(err, errNoKey) {
-				status = http.StatusUnauthorized
-				http.Error(w, fmt.Sprintf("coatcheck: %s: needs an API key; next: coatcheck server edit --server %s --api-key", srv.Name, srv.Name), http.StatusUnauthorized)
+				status = http.StatusServiceUnavailable
+				http.Error(w, fmt.Sprintf("coatcheck: %s: needs an API key; next: coatcheck server edit --server %s --api-key", srv.Name, srv.Name), http.StatusServiceUnavailable)
 				return
 			}
 			if errors.Is(err, errSignIn) {
-				// Not 401: that would make the harness start its own OAuth flow.
 				status = http.StatusServiceUnavailable
 				advice := "sign in first"
 				if ended := (*auth.Ended)(nil); errors.As(err, &ended) {
