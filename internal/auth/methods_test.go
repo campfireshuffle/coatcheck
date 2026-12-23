@@ -103,7 +103,11 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case resourceMetadata:
 		p.reads++
-		if p.noMetadata || p.reads <= p.failures {
+		switch {
+		case p.noMetadata:
+			http.NotFound(w, r)
+			return
+		case p.reads <= p.failures:
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -618,5 +622,141 @@ func TestBearerChallengeMetadata(t *testing.T) {
 	}
 	if got := resourceMetadata(challenges[:1]); got != "https://example.com/dpop" {
 		t.Fatalf("resourceMetadata without Bearer = %q", got)
+	}
+}
+
+// The SDK reads only the documents discovery chose. A server URL with a
+// query, whose protected resource metadata is only at the root, makes the
+// SDK look where discovery did not (it keeps the query) and then fall back
+// to the 2025-03-26 defaults: the server's origin as the authorization
+// server, and default endpoints. The sign-in is refused, naming why, and
+// nothing reaches either, challenged or not.
+func TestSDKFallbackIsRefused(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		t.Run(map[bool]string{false: "challenged", true: "unchallenged"}[open], func(t *testing.T) {
+			var mu sync.Mutex
+			var sent []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				base := "http://" + r.Host
+				mu.Lock()
+				if r.Method != http.MethodGet && r.URL.Path != "/mcp" {
+					sent = append(sent, r.Method+" "+r.URL.String())
+				}
+				mu.Unlock()
+				reply := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
+				switch r.URL.Path {
+				case "/mcp":
+					if open {
+						reply(map[string]any{"jsonrpc": "2.0", "id": 0, "result": map[string]any{}})
+						return
+					}
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.WriteHeader(401)
+				case "/.well-known/oauth-protected-resource":
+					if r.URL.RawQuery != "" {
+						http.NotFound(w, r)
+						return
+					}
+					reply(map[string]any{"resource": base, "authorization_servers": []string{base + "/as"}})
+				case "/.well-known/oauth-authorization-server/as":
+					reply(map[string]any{"issuer": base + "/as", "authorization_endpoint": base + "/as/authorize", "token_endpoint": base + "/as/token",
+						"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
+						"token_endpoint_auth_methods_supported": []string{"client_secret_basic"}})
+				case "/as/token", "/token", "/":
+					reply(map[string]any{"access_token": "a", "token_type": "Bearer", "refresh_token": "r", "expires_in": 3600})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			serverURL := srv.URL + "/mcp?tenant=1"
+			m, store := newManager(t, defaultRedirect, serverURL)
+			if err := m.SetSecret(serverID, serverURL, "mine", "client_secret", "the-secret"); err != nil {
+				t.Fatal(err)
+			}
+			opened := false
+			m.open = func(ctx context.Context, link string) error {
+				opened = true
+				u, _ := url.Parse(link)
+				q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
+				m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+				return nil
+			}
+			err := m.Login(context.Background(), serverID, serverURL, Client{Server: "work", ID: "mine"})
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in fallback refused" || strings.Contains(got.Detail, "tenant") {
+				t.Fatalf("Login = %#v", err)
+			}
+			_, bound, _ := store.ClientSecret(serverID, owner(serverURL, "mine"))
+			if opened || len(sent) != 0 || bound != "" {
+				t.Fatalf("browser opened %v, sent %q, secret bound to %q", opened, sent, bound)
+			}
+		})
+	}
+}
+
+// A configured authorization_server stands in only for metadata that is
+// not found (404). Metadata that failed to read (here a 503) ends the
+// sign-in with that cause: nothing reaches the configured server, nothing
+// is bound, and the next sign-in works at the one the metadata names.
+func TestConfiguredAuthorizationServerOnlyWhenNotFound(t *testing.T) {
+	as := newProvider(t, &provider{})
+	p := newProvider(t, &provider{failures: 1})
+	m, store := newManager(t, defaultRedirect, p.URL+"/mcp")
+	mine := Client{ID: "mine", AuthorizationServer: as.URL}
+	m.SetSecret(serverID, p.URL, mine.ID, "client_secret", "typed")
+	err := p.login(t, m, mine)
+	if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || !strings.HasSuffix(got.Detail, ": HTTP 503") {
+		t.Fatalf("Login = %#v", err)
+	}
+	if _, bound, _ := store.ClientSecret(serverID, owner(p.URL, mine.ID)); p.authorize != nil || as.token != nil || p.token != nil || bound != "" {
+		t.Fatalf("authorized %v, configured server's token %v, bound to %q", p.authorize, as.token, bound)
+	}
+	if err := p.login(t, m, mine); err != nil || p.basic != "typed" || as.token != nil {
+		t.Fatalf("Login = %v, secret %q, configured server's token %v", err, p.basic, as.token)
+	}
+	if _, bound, _ := store.ClientSecret(serverID, owner(p.URL, mine.ID)); bound != p.URL {
+		t.Fatalf("bound to %q, want %s", bound, p.URL)
+	}
+}
+
+// The SDK reads the authorization server's metadata from discovery's
+// snapshot too: a second read that names another token endpoint is not
+// used, and the client secret goes to the first.
+func TestAuthorizationServerMetadataReadOnce(t *testing.T) {
+	var mu sync.Mutex
+	reads, tokenAt := 0, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host
+		mu.Lock()
+		defer mu.Unlock()
+		reply := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
+		switch r.URL.Path {
+		case "/mcp":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
+			w.WriteHeader(401)
+		case "/.well-known/oauth-protected-resource/mcp":
+			reply(map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base}})
+		case "/.well-known/oauth-authorization-server":
+			reads++
+			token := base + "/token"
+			if reads > 1 {
+				token = base + "/elsewhere"
+			}
+			reply(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": token,
+				"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
+				"token_endpoint_auth_methods_supported": []string{"client_secret_basic"}})
+		case "/token", "/elsewhere":
+			tokenAt = r.URL.Path
+			reply(map[string]any{"access_token": "a", "token_type": "Bearer", "refresh_token": "r", "expires_in": 3600})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	p := &provider{Server: srv}
+	m, _ := newManager(t, defaultRedirect, srv.URL+"/mcp")
+	m.SetSecret(serverID, srv.URL, "mine", "client_secret", "s")
+	if err := p.login(t, m, Client{ID: "mine"}); err != nil || tokenAt != "/token" || reads != 1 {
+		t.Fatalf("Login = %v, token sent to %q after %d metadata reads", err, tokenAt, reads)
 	}
 }

@@ -95,8 +95,9 @@ func TestSecretsGoWithTheServer(t *testing.T) {
 }
 
 // A client secret is for the client_id it was set for: an edit of the
-// file that changes or removes client_id, or moves the server to another
-// origin, deletes it; one that changes neither keeps it.
+// file that changes or removes client_id, moves the server to another
+// origin, or makes it a command or folder server, deletes it; one that
+// changes none of these keeps it.
 func TestHandEditsDeleteStaleSecrets(t *testing.T) {
 	for _, tc := range []struct {
 		name, edit string
@@ -106,6 +107,8 @@ func TestHandEditsDeleteStaleSecrets(t *testing.T) {
 		{"other client", "url = 'https://example.com/mcp'\nclient_id = 'other'\n", false},
 		{"no client", "url = 'https://example.com/mcp'\n", false},
 		{"other origin", "url = 'https://other.example/mcp'\nclient_id = 'mine'\n", false},
+		{"command", "command = 'true'\n", false},
+		{"folder", "dir = 'FOLDER'\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
@@ -128,7 +131,7 @@ func TestHandEditsDeleteStaleSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := New(path, cfg, nil)
-			edit(tc.edit)
+			edit(strings.ReplaceAll(tc.edit, "FOLDER", t.TempDir()))
 			s.reload()
 			if got, err := store(path).Secret(workSrvID, mine, vault.ClientSecret); err != nil || (got == "typed") != tc.kept {
 				t.Fatalf("secret %q %v, want kept=%v", got, err, tc.kept)
