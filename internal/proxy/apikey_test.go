@@ -2,9 +2,12 @@ package proxy_test
 
 import (
 	"bytes"
+	"cmp"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,6 +151,7 @@ func TestAPIKeyIsSent(t *testing.T) {
 		{"Authorization", "Bearer " + testKey},
 		{"authorization", "Bearer " + testKey},
 		{"X-Api-Key", testKey},
+		{"x-api-key", testKey},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			up := upstreamAnswering(t, 200)
@@ -219,20 +223,76 @@ func TestAPIKeyRejectedPassesThrough(t *testing.T) {
 	k.noLeak(t, w)
 }
 
-// With no key stored, the proxy answers 401 with what to do next, and
-// sends nothing upstream.
+// With no key stored, the proxy answers 503 with what to do next, and
+// sends nothing upstream. Not 401: that can make a harness start its own
+// OAuth against CoatCheck, as with a missing sign-in.
 func TestAPIKeyMissing(t *testing.T) {
 	up := upstreamAnswering(t, 200)
 	k := keyedServer(t, up.URL, "X-Api-Key", "")
 	w := k.callWith("X-Api-Key", `{}`)
 	want := "coatcheck: work: needs an API key; next: coatcheck server edit --server work --api-key\n"
-	if w.Code != http.StatusUnauthorized || w.Body.String() != want {
-		t.Fatalf("call = %d %q, want 401 %q", w.Code, w.Body, want)
+	if w.Code != http.StatusServiceUnavailable || w.Body.String() != want {
+		t.Fatalf("call = %d %q, want 503 %q", w.Code, w.Body, want)
 	}
 	if got := w.Header().Values("WWW-Authenticate"); len(got) != 0 {
 		t.Fatalf("challenge %q", got)
 	}
 	if headers, _ := up.requests(); len(headers) != 0 {
 		t.Fatalf("%d requests upstream, want none", len(headers))
+	}
+}
+
+// The harness's credentials never reach the upstream as request trailers
+// either: not its value for the api_key header, nor its Authorization,
+// Cookie or Origin, for an API-key server or an OAuth one.
+func TestHarnessTrailersNeverReachUpstream(t *testing.T) {
+	for _, header := range []string{"X-Api-Key", "Authorization", ""} {
+		t.Run(cmp.Or(header, "oauth"), func(t *testing.T) {
+			var mu sync.Mutex
+			var trailers []http.Header
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				mu.Lock()
+				trailers = append(trailers, r.Trailer.Clone())
+				mu.Unlock()
+				w.Write([]byte(`{"ok":true}`))
+			}))
+			t.Cleanup(up.Close)
+			k := keyedServer(t, up.URL, header, testKey)
+			coatcheck := httptest.NewServer(k.handler)
+			t.Cleanup(coatcheck.Close)
+			sent := []string{"Authorization", "Cookie", "Origin"}
+			if header != "" {
+				sent = append(sent, header)
+			}
+			// No length, so the body goes chunked, with its trailers after it.
+			req, err := http.NewRequest("POST", coatcheck.URL+k.endpoint, io.MultiReader(strings.NewReader(`{"id":1}`)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Trailer = http.Header{}
+			for _, name := range sent {
+				req.Trailer.Set(name, harnessValue)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Fatalf("call = %d %s", resp.StatusCode, body)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(trailers) != 1 {
+				t.Fatalf("%d requests upstream, want 1", len(trailers))
+			}
+			for name, values := range trailers[0] {
+				if slices.ContainsFunc(values, func(v string) bool { return strings.Contains(v, harnessValue) }) {
+					t.Errorf("upstream got the harness's %s as a trailer: %q", name, values)
+				}
+			}
+		})
 	}
 }

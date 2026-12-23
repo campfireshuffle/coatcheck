@@ -145,6 +145,7 @@ func TestAPIKeyServerLive(t *testing.T) {
 	for _, tc := range []struct{ header, want string }{
 		{"Authorization", "Bearer " + liveKey},
 		{"X-Api-Key", liveKey},
+		{"x-api-key", liveKey},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			u := &keyUpstream{header: tc.header, want: tc.want}
@@ -194,15 +195,16 @@ func TestAPIKeyRejectedLive(t *testing.T) {
 	d.noLeak(t, body)
 }
 
-// With no key stored, the harness gets 401 and what to do, and nothing goes up.
+// With no key stored, the harness gets 503 (not 401, which can start its
+// own OAuth against CoatCheck) and what to do, and nothing goes up.
 func TestAPIKeyMissingLive(t *testing.T) {
 	u := &keyUpstream{header: "X-Api-Key", want: liveKey}
 	d := startKeyDaemon(t, u, "")
 	before := len(u.requests())
 	resp, body := d.call(t, "X-Api-Key")
 	want := "coatcheck: keyed: needs an API key; next: coatcheck server edit --server keyed --api-key\n"
-	if resp.StatusCode != http.StatusUnauthorized || body != want {
-		t.Fatalf("call = %d %q, want 401 %q", resp.StatusCode, body, want)
+	if resp.StatusCode != http.StatusServiceUnavailable || body != want {
+		t.Fatalf("call = %d %q, want 503 %q", resp.StatusCode, body, want)
 	}
 	if got := resp.Header.Values("WWW-Authenticate"); len(got) != 0 {
 		t.Fatalf("challenge %q", got)
