@@ -305,7 +305,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	defer cancel()
 	defer s.signingIn(srv.ID, cancel)()
 	s.fail(srv.ID, srv.URL, nil)
-	err := s.auth.Login(ctx, srv.ID, srv.URL)
+	err := s.auth.Login(ctx, srv.ID, srv.URL, auth.Client{Server: srv.Name, ID: srv.ClientID, Scopes: srv.Scopes, AuthorizationServer: srv.AuthorizationServer})
 	if errors.Is(err, auth.ErrNoAuthNeeded) {
 		s.mu.Lock()
 		if proxied(s.cfg, srv.URL) {

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -336,6 +337,19 @@ func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
 	return signedIn, why, a.err
 }
 
+// NoRefreshToken reports whether the server is signed in with no refresh
+// token: the sign-in ends when its access token expires.
+func (m *Manager) NoRefreshToken(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.accounts[id]
+	if a == nil {
+		return false
+	}
+	s, ok := a.source.(*savingSource)
+	return ok && !s.renewable
+}
+
 // SignOut deletes the server's file, whatever kind the server is. A refresh
 // already running finishes but never writes it back.
 func (m *Manager) SignOut(id string) error {
@@ -382,19 +396,65 @@ func (m *Manager) Moved(id, rawURL string) error {
 	return m.SignOut(id)
 }
 
-// Login runs the browser sign-in flow for server id against serverURL. The
-// sign-in counts once its file is saved, and only while id still signs in to
-// serverURL's origin and ctx is live.
-func (m *Manager) Login(ctx context.Context, id, serverURL string) error {
+// SetSecret keeps value as the server's secret of this kind, for
+// serverURL's origin and the configured clientID only, or clears it when
+// value is "". Nothing gives a secret back: HasSecret says whether one is
+// set. A secret lasts until it is cleared, the server is removed or stops
+// being a URL (ForgetSecrets), or the server moves to another origin or
+// client ID (KeepSecrets). A sign-out keeps it.
+func (m *Manager) SetSecret(id, serverURL, clientID string, kind vault.Secret, value string) error {
+	if err := m.store.SetSecret(id, owner(serverURL, clientID), kind, value); err != nil {
+		return storeUnavailable(err)
+	}
+	return nil
+}
+
+// HasSecret reports whether the server has a secret of this kind for
+// serverURL's origin and clientID.
+func (m *Manager) HasSecret(id, serverURL, clientID string, kind vault.Secret) (bool, error) {
+	value, err := m.store.Secret(id, owner(serverURL, clientID), kind)
+	if err != nil {
+		return false, storeUnavailable(err)
+	}
+	return value != "", nil
+}
+
+// KeepSecrets deletes the server's secrets unless they were set for it as
+// it is now: at serverURL's origin, with clientID. Config edits, by hand
+// or not, call it; until then, a secret for another owner is never read.
+func (m *Manager) KeepSecrets(id, serverURL, clientID string) error {
+	if err := m.store.KeepSecrets(id, owner(serverURL, clientID)); err != nil {
+		return storeUnavailable(err)
+	}
+	return nil
+}
+
+// ForgetSecrets deletes the server's secrets, as when it is removed.
+func (m *Manager) ForgetSecrets(id string) error {
+	if err := m.store.DeleteSecrets(id); err != nil {
+		return storeUnavailable(err)
+	}
+	return nil
+}
+
+// owner is who a server's secrets are for.
+func owner(serverURL, clientID string) vault.Owner {
+	return vault.Owner{Origin: vault.Origin(serverURL), ClientID: clientID}
+}
+
+// Login runs the browser sign-in flow for server id against serverURL, as
+// client says. The sign-in counts once its file is saved, and only while id
+// still signs in to serverURL's origin and ctx is live.
+func (m *Manager) Login(ctx context.Context, id, serverURL string, client Client) error {
 	done := make(chan error, 1) // read by the callback page, if the flow reached it
-	err := m.login(ctx, id, serverURL, done)
+	err := m.login(ctx, id, serverURL, client, done)
 	done <- err
 	return err
 }
 
 var errServerChanged = errors.New("server changed during sign-in")
 
-func (m *Manager) login(ctx context.Context, id, serverURL string, done chan error) error {
+func (m *Manager) login(ctx context.Context, id, serverURL string, client Client, done chan error) error {
 	m.mu.Lock()
 	a := m.accounts[id]
 	m.mu.Unlock()
@@ -405,30 +465,33 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 	if err := m.store.Ready(); err != nil {
 		return storeUnavailable(err)
 	}
-	trail := &trail{base: Guard{Listen: m.listen}}
-	client := &http.Client{Timeout: m.client.Timeout, Transport: trail}
+	read := newSnapshot(Guard{Listen: m.listen})
+	defer read.forget()
+	trail := &trail{base: read}
+	web := &http.Client{Timeout: m.client.Timeout, Transport: trail}
+	req, resp, err := start(ctx, web, serverURL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	challenges, _ := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+	found, err := discover(ctx, web, read, serverURL, resourceMetadata(challenges), client)
+	if err != nil {
+		return failure(err, trail.failed())
+	}
+	if client.ID == "" && !found.registers(m.documented()) {
+		return needsClientID(client.Server)
+	}
 	// A refresh must name the resource the authorization request named.
 	var resource string
 	var issued *grant
 	coded := -1 // requests sent before the code came back
-	h, err := mcpauth.NewAuthorizationCodeHandler(&mcpauth.AuthorizationCodeHandlerConfig{
-		DynamicClientRegistrationConfig: &mcpauth.DynamicClientRegistrationConfig{
-			Metadata: &oauthex.ClientRegistrationMetadata{
-				ClientName:              "CoatCheck",
-				ClientURI:               "https://github.com/campfireshuffle/coatcheck",
-				LogoURI:                 "https://raw.githubusercontent.com/campfireshuffle/coatcheck/main/web/public/apple-touch-icon.png",
-				SoftwareID:              "coatcheck",
-				SoftwareVersion:         Version,
-				RedirectURIs:            []string{m.redirectURL},
-				GrantTypes:              []string{"authorization_code", "refresh_token"},
-				ResponseTypes:           []string{"code"},
-				TokenEndpointAuthMethod: "none",
-			},
-		},
+	config := &mcpauth.AuthorizationCodeHandlerConfig{
 		RedirectURL: m.redirectURL,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *mcpauth.AuthorizationArgs) (*mcpauth.AuthorizationResult, error) {
 			if u, err := url.Parse(args.URL); err == nil {
 				resource = u.Query().Get("resource")
+				args = &mcpauth.AuthorizationArgs{URL: consent(u, found).String()}
 			}
 			res, err := m.fetchCode(ctx, args, done)
 			if err == nil {
@@ -436,10 +499,13 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 			}
 			return res, err
 		},
-		// Some servers send iss without advertising it. The SDK still requires an exact match.
+		ScopeFilter: func(discovered []string) []string {
+			return scopes(client.Scopes, discovered, found, resp.StatusCode == http.StatusForbidden)
+		},
+		// Some servers send iss without advertising it. The SDK still
+		// requires an exact match: local policy, as RFC 9207 §2.4 allows.
 		AcceptUnadvertisedIss: true,
-		RequestRefreshToken:   true,
-		Client:                client,
+		Client:                web,
 		// The session is saved once the whole flow succeeds. Until then the
 		// SDK reads the issued token as it is, and never refreshes it.
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
@@ -447,15 +513,13 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 			issued = &grant{cfg, tok, refresher}
 			return oauth2.StaticTokenSource(tok), nil
 		},
-	})
+	}
+	secret, err := m.register(config, id, serverURL, client, found.server.Issuer)
 	if err != nil {
 		return err
 	}
-	req, resp, err := probe(ctx, client, serverURL)
-	if err == nil {
-		return ErrNoAuthNeeded
-	}
-	if !errors.Is(err, ErrSignedOut) {
+	h, err := mcpauth.NewAuthorizationCodeHandler(config)
+	if err != nil {
 		return err
 	}
 	err = h.Authorize(ctx, req, resp)
@@ -468,7 +532,99 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, done chan err
 	case issued == nil:
 		return &Error{Cause: "authorization failed", Detail: "no token issued"}
 	}
+	// The code exchange sent the secret to this authorization server, and
+	// succeeded: from now on the secret goes to it only.
+	if err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, found.server.Issuer); err != nil {
+		return storeUnavailable(err)
+	}
 	return m.signIn(ctx, id, a, resource, issued)
+}
+
+// start is the challenge a sign-in to serverURL starts from: its answer to
+// an initialize without credentials, or, when it answers without asking for
+// a token but publishes protected resource metadata (RFC 9728), a bare 401,
+// from which discovery and the SDK find that metadata at its well-known URL.
+func start(ctx context.Context, web *http.Client, serverURL string) (*http.Request, *http.Response, error) {
+	req, resp, err := probe(ctx, web, serverURL)
+	switch {
+	case err == nil:
+		metadataURL := unchallenged(ctx, web, serverURL)
+		if metadataURL == "" {
+			return nil, nil, ErrNoAuthNeeded
+		}
+		return req, &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody}, nil
+	case errors.Is(err, ErrSignedOut):
+		return req, resp, nil
+	}
+	return nil, nil, err
+}
+
+// register sets how config's sign-in gets a client, in the spec's order:
+// the user's own client, with its client secret if one is set, then a
+// client metadata document that lists this daemon's redirect URL, then
+// registration. The SDK tries a metadata document before a pre-registered
+// client, so it gets one or the other. It returns the client secret it
+// sends, which goes only to issuer: a secret bound to another
+// authorization server is refused.
+func (m *Manager) register(config *mcpauth.AuthorizationCodeHandlerConfig, id, serverURL string, client Client, issuer string) (string, error) {
+	if client.ID != "" {
+		secret, bound, err := m.store.ClientSecret(id, owner(serverURL, client.ID))
+		switch {
+		case err != nil:
+			return "", storeUnavailable(err)
+		case secret != "" && bound != "" && strings.TrimSuffix(bound, "/") != strings.TrimSuffix(issuer, "/"):
+			return "", &Error{Cause: "authorization server changed", Detail: "the client secret is for " + bound + "; set it again to use " + issuer}
+		}
+		config.PreregisteredClient = &oauthex.ClientCredentials{ClientID: client.ID}
+		if secret != "" {
+			config.PreregisteredClient.ClientSecretAuth = &oauthex.ClientSecretAuth{ClientSecret: secret}
+		}
+		return secret, nil
+	}
+	if m.documented() {
+		config.ClientIDMetadataDocumentConfig = &mcpauth.ClientIDMetadataDocumentConfig{URL: ClientMetadataURL}
+	}
+	registration := clientMetadata.ClientRegistrationMetadata
+	registration.SoftwareID, registration.SoftwareVersion = "coatcheck", Version
+	registration.RedirectURIs = []string{m.redirectURL}
+	config.DynamicClientRegistrationConfig = &mcpauth.DynamicClientRegistrationConfig{Metadata: &registration}
+	return "", nil
+}
+
+// documented reports whether CoatCheck's client metadata document lists
+// this daemon's redirect URL, so an authorization server can take it.
+func (m *Manager) documented() bool {
+	return slices.Contains(clientMetadata.RedirectURIs, m.redirectURL)
+}
+
+// resourceMetadata is the challenges' resource_metadata URL, a Bearer
+// challenge's first, as the SDK picks it.
+func resourceMetadata(challenges []oauthex.Challenge) string {
+	fallback := ""
+	for _, c := range challenges {
+		switch u := c.Params["resource_metadata"]; {
+		case u == "":
+		case strings.EqualFold(c.Scheme, "bearer"):
+			return u
+		case fallback == "":
+			fallback = u
+		}
+	}
+	return fallback
+}
+
+// consent adds prompt=consent to an OpenID provider's authorization URL
+// that asks for offline_access, which OpenID Connect Core 1.0 §11 needs to
+// issue a refresh token.
+func consent(u *url.URL, found metadata) *url.URL {
+	q := u.Query()
+	if !found.openID || !slices.Contains(strings.Fields(q.Get("scope")), offlineAccess) {
+		return u
+	}
+	q.Set("prompt", "consent")
+	with := *u
+	with.RawQuery = q.Encode()
+	return &with
 }
 
 // grant is what a code exchange issued, and the client that refreshes it.
@@ -479,12 +635,16 @@ type grant struct {
 }
 
 // Check asks serverURL to initialize without credentials. It returns nil if
-// the server answers as MCP, ErrSignedOut if it asks for an OAuth sign-in,
+// the server answers as MCP, ErrSignedOut if it asks for an OAuth sign-in or
+// answers but publishes protected resource metadata (RFC 9728),
 // and an *Error saying why it is unavailable otherwise.
 func (m *Manager) Check(ctx context.Context, serverURL string) error {
 	_, resp, err := probe(ctx, m.client, serverURL)
 	if resp != nil {
 		resp.Body.Close()
+	}
+	if err == nil && unchallenged(ctx, m.client, serverURL) != "" {
+		return ErrSignedOut // answering initialize is no sign it serves calls
 	}
 	return err
 }
@@ -613,7 +773,7 @@ func (m *Manager) fetchCode(ctx context.Context, args *mcpauth.AuthorizationArgs
 
 // probe sends an unauthenticated initialize. A server that asks for an OAuth
 // sign-in yields ErrSignedOut with the request and its challenge, which
-// starts discovery; one that answers as MCP yields nil.
+// starts discovery; one that answers as MCP yields the request and nil.
 func probe(ctx context.Context, client *http.Client, serverURL string) (*http.Request, *http.Response, error) {
 	body := []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"coatcheck","version":"0"}}}`)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, bytes.NewReader(body))
@@ -636,7 +796,7 @@ func probe(ctx context.Context, client *http.Client, serverURL string) (*http.Re
 	if !initialized(resp) {
 		return nil, nil, &Error{Cause: "not an MCP server", Detail: resp.Header.Get("Content-Type")}
 	}
-	return nil, nil, nil
+	return req, nil, nil
 }
 
 func challenged(resp *http.Response) bool {

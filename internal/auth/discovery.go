@@ -1,0 +1,314 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+
+	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+)
+
+// Client is how a server's config says to sign in to it.
+type Client struct {
+	// Server is the server's name, which a refusal's next step names.
+	Server string
+	// ID is a pre-registered OAuth client. "" lets the authorization server
+	// take CoatCheck's client metadata document, or register a client.
+	ID string
+	// Scopes, when set, are asked for instead of the ones discovered.
+	Scopes []string
+	// AuthorizationServer is the issuer to sign in at when the server
+	// publishes no protected resource metadata, and only then.
+	AuthorizationServer string
+}
+
+// ClientMetadataURL is CoatCheck's OAuth client ID metadata document, its
+// client_id at an authorization server that takes one.
+const ClientMetadataURL = "https://campfireshuffle.github.io/coatcheck/client-metadata.json"
+
+// clientMetadata is the document published at ClientMetadataURL, from
+// docs/client-metadata.json; a test keeps the two the same. An
+// authorization server redirects only to its redirect_uris, so a daemon
+// whose redirect URL it lacks registers instead.
+var clientMetadata = struct {
+	ClientID string `json:"client_id"`
+	oauthex.ClientRegistrationMetadata
+}{
+	ClientID: ClientMetadataURL,
+	ClientRegistrationMetadata: oauthex.ClientRegistrationMetadata{
+		ClientName:              "CoatCheck",
+		ClientURI:               "https://github.com/campfireshuffle/coatcheck",
+		LogoURI:                 "https://raw.githubusercontent.com/campfireshuffle/coatcheck/main/web/public/apple-touch-icon.png",
+		RedirectURIs:            []string{"http://127.0.0.1:7777/oauth/callback", "http://localhost:7777/oauth/callback"},
+		GrantTypes:              []string{"authorization_code", "refresh_token"},
+		ResponseTypes:           []string{"code"},
+		TokenEndpointAuthMethod: "none",
+	},
+}
+
+// needsClientID is a sign-in that no registration method the spec names can
+// start: no client_id in the config, and an authorization server that takes
+// neither a client metadata document nor a registration.
+func needsClientID(server string) *Error {
+	return &Error{Cause: "server needs a client ID", Detail: "next: coatcheck server edit --server " + server + " --client-id ID"}
+}
+
+// noSignInMetadata is a server that publishes no protected resource
+// metadata, with no authorization_server configured: the spec's other
+// choice is to abort.
+func noSignInMetadata(server string) *Error {
+	return &Error{Cause: "publishes no sign-in metadata", Detail: "next: coatcheck server edit --server " + server + " --authorization-server URL"}
+}
+
+var (
+	noAuthorizationServer = &Error{Cause: "names no authorization server", Detail: "its protected resource metadata lists none"}
+	noServerMetadata      = &Error{Cause: "authorization server publishes no metadata"}
+)
+
+// metadata is what discovery found before a sign-in, which the SDK's flow
+// then reads: one per sign-in, never kept.
+type metadata struct {
+	// server is the authorization server's metadata.
+	server *oauthex.AuthServerMeta
+	// openID says the authorization server publishes OpenID Connect discovery metadata.
+	openID bool
+}
+
+// discover reads what a sign-in to serverURL starts from (MCP 2025-11-25,
+// "Authorization Server Discovery"): the protected resource metadata, from
+// the challenge's resource_metadata URL, then the path-aware and root
+// well-known URLs (RFC 9728); its first authorization server, or, when the
+// server publishes none, the configured one; and that server's metadata,
+// in the spec's order of RFC 8414 and OpenID Connect URLs. Without the
+// metadata and a configured server, or without the authorization server's
+// metadata, it refuses: nothing stands in for either.
+func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, challenged string, client Client) (metadata, error) {
+	var found metadata
+	_, resource := protectedResource(ctx, web, serverURL, challenged)
+	issuer := client.AuthorizationServer
+	switch {
+	case resource != nil && len(resource.AuthorizationServers) == 0:
+		return found, noAuthorizationServer
+	case resource != nil:
+		issuer = resource.AuthorizationServers[0]
+	case issuer == "":
+		return found, noSignInMetadata(client.Server)
+	default:
+		// The spec's "pre-configured values": the SDK, which reads the
+		// path-aware well-known URL next, finds them there.
+		read.set(resourceMetadataURLs(serverURL, "")[0].metadata, oauthex.ProtectedResourceMetadata{Resource: serverURL, AuthorizationServers: []string{issuer}})
+	}
+	server, err := mcpauth.GetAuthServerMetadata(ctx, issuer, web)
+	switch {
+	case err != nil:
+		return found, err
+	case server == nil:
+		return found, noServerMetadata
+	}
+	found.server = server
+	for _, u := range openIDURLs(issuer) {
+		if meta, err := oauthex.GetAuthServerMeta(ctx, u, issuer, web); err == nil && meta != nil {
+			found.openID = true
+			break
+		}
+	}
+	return found, nil
+}
+
+// candidate is a URL that may hold the protected resource metadata, and
+// the resource the metadata found there must name.
+type candidate struct{ metadata, resource string }
+
+// resourceMetadataURLs are where serverURL's protected resource metadata
+// may be, in the order the spec and the SDK read them: the challenge's
+// resource_metadata URL, then the path-aware and root well-known URLs (MCP
+// 2025-11-25, "Protected Resource Metadata Discovery Requirements").
+func resourceMetadataURLs(serverURL, challenged string) []candidate {
+	var candidates []candidate
+	if challenged != "" {
+		candidates = append(candidates, candidate{challenged, serverURL})
+	}
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		return candidates
+	}
+	path, root := *u, url.URL{Scheme: u.Scheme, Host: u.Host}
+	path.Path, path.RawPath = "/.well-known/oauth-protected-resource/"+strings.TrimLeft(u.Path, "/"), ""
+	rootMetadata := root
+	rootMetadata.Path = "/.well-known/oauth-protected-resource"
+	return append(candidates, candidate{path.String(), serverURL}, candidate{rootMetadata.String(), root.String()})
+}
+
+// protectedResource reads serverURL's protected resource metadata from the
+// first of its URLs that has it, and returns that URL.
+func protectedResource(ctx context.Context, client *http.Client, serverURL, challenged string) (string, *oauthex.ProtectedResourceMetadata) {
+	for _, c := range resourceMetadataURLs(serverURL, challenged) {
+		if found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, client); err == nil && found != nil {
+			return c.metadata, found
+		}
+	}
+	return "", nil
+}
+
+// unchallenged is the URL of the protected resource metadata that
+// serverURL, which answered without a challenge, publishes at its
+// well-known URLs, or "" if it publishes none that names an authorization
+// server. Such a server may answer initialize and refuse every call.
+func unchallenged(ctx context.Context, client *http.Client, serverURL string) string {
+	metadataURL, found := protectedResource(ctx, client, serverURL, "")
+	if found == nil || len(found.AuthorizationServers) == 0 {
+		return ""
+	}
+	return metadataURL
+}
+
+// openIDURLs are where an issuer publishes OpenID Connect discovery
+// metadata: appended to its path (OpenID Connect Discovery 1.0 §4), or
+// inserted before it (RFC 8414 §5).
+func openIDURLs(issuer string) []string {
+	u, err := url.Parse(issuer)
+	if err != nil {
+		return nil
+	}
+	path := strings.Trim(u.Path, "/")
+	u.RawPath = ""
+	if path == "" {
+		u.Path = "/.well-known/openid-configuration"
+		return []string{u.String()}
+	}
+	inserted, appended := *u, *u
+	inserted.Path = "/.well-known/openid-configuration/" + path
+	appended.Path = "/" + path + "/.well-known/openid-configuration"
+	return []string{appended.String(), inserted.String()}
+}
+
+// registers reports whether a sign-in without a client ID can start: the
+// authorization server takes CoatCheck's client metadata document, when
+// documented says it lists the daemon's redirect URL, or a registration.
+func (found metadata) registers(documented bool) bool {
+	return documented && found.server.ClientIDMetadataDocumentSupported || found.server.RegistrationEndpoint != ""
+}
+
+// refreshes reports whether to ask for offline_access: the authorization
+// server advertises it, or is an OpenID provider, which issues refresh
+// tokens for it with prompt=consent (OpenID Connect Core 1.0 §11).
+func (found metadata) refreshes() bool {
+	return found.openID || slices.Contains(found.server.ScopesSupported, offlineAccess)
+}
+
+const offlineAccess = "offline_access"
+
+// scopes picks the scopes a sign-in asks for (MCP 2025-11-25, "Scope
+// Selection Strategy"): the configured ones, else discovered (the
+// challenge's, else the protected resource's scopes_supported), else none:
+// the scope parameter is left out. A step-up adds the challenge's to the
+// configured ones. offline_access is added when the authorization server
+// issues refresh tokens for it, and never asked for alone.
+func scopes(configured, discovered []string, found metadata, stepUp bool) []string {
+	if stepUp && configured != nil {
+		configured = slices.Clone(configured)
+		for _, scope := range discovered {
+			if !slices.Contains(configured, scope) {
+				configured = append(configured, scope)
+			}
+		}
+	}
+	for _, source := range [][]string{configured, discovered} {
+		asked := slices.DeleteFunc(slices.Clone(source), func(scope string) bool { return scope == offlineAccess })
+		if len(asked) == 0 {
+			continue
+		}
+		if found.refreshes() || len(asked) < len(source) {
+			asked = append(asked, offlineAccess)
+		}
+		return asked
+	}
+	return nil
+}
+
+// snapshot answers each metadata GET of one sign-in the way it was first
+// answered, so the SDK's flow reads the documents discovery read, and no
+// later answer (another authorization server, or none) changes what it
+// signs in to. Every other request goes to base.
+//
+// Lifetime: answers is set by the sign-in's first read of each URL, or by
+// set; nothing invalidates it during the sign-in; forget deletes it when
+// the sign-in ends, after which the refreshes that share its client pass
+// straight through.
+type snapshot struct {
+	base    http.RoundTripper
+	mu      sync.Mutex
+	answers map[string]*answer
+}
+
+// answer is a GET's response, or the error it failed with.
+type answer struct {
+	status int
+	header http.Header
+	body   []byte
+	err    error
+}
+
+func newSnapshot(base http.RoundTripper) *snapshot {
+	return &snapshot{base: base, answers: map[string]*answer{}}
+}
+
+func (s *snapshot) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet {
+		return s.base.RoundTrip(req)
+	}
+	key := req.URL.String()
+	s.mu.Lock()
+	known, open := s.answers[key], s.answers != nil
+	s.mu.Unlock()
+	if known != nil {
+		return known.response(req)
+	}
+	resp, err := s.base.RoundTrip(req)
+	if !open {
+		return resp, err
+	}
+	got := &answer{err: err}
+	if err == nil {
+		got.status, got.header = resp.StatusCode, resp.Header.Clone()
+		// The SDK reads at most 1 MiB of a metadata document.
+		got.body, got.err = io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+		resp.Body.Close()
+	}
+	s.mu.Lock()
+	if s.answers != nil {
+		s.answers[key] = got
+	}
+	s.mu.Unlock()
+	return got.response(req)
+}
+
+// set makes document the answer at metadataURL.
+func (s *snapshot) set(metadataURL string, document any) {
+	body, _ := json.Marshal(document)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answers[metadataURL] = &answer{status: http.StatusOK, header: http.Header{"Content-Type": {"application/json"}}, body: body}
+}
+
+// forget ends the snapshot: every request then goes to base.
+func (s *snapshot) forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answers = nil
+}
+
+func (a *answer) response(req *http.Request) (*http.Response, error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	return &http.Response{StatusCode: a.status, Status: http.StatusText(a.status), Header: a.header.Clone(), Body: io.NopCloser(bytes.NewReader(a.body)),
+		ContentLength: int64(len(a.body)), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Request: req}, nil
+}

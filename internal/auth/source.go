@@ -20,7 +20,7 @@ func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx 
 	cfg := session.Config()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
 	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
-	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, ctx: ctx, src: cfg.TokenSource(ctx, session.Token), tok: session.Token, last: string(last), health: a.health}
+	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, ctx: ctx, src: cfg.TokenSource(ctx, session.Token), tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
 	s.working.Store(a.health.phase == working)
 	return s
 }
@@ -39,8 +39,12 @@ type savingSource struct {
 	last     string
 	health   health
 	working  atomic.Bool // health.phase is working
-	retryAt  time.Time   // when a 401 may renew again
-	wait     time.Duration
+	// renewable says the sign-in has a refresh token, for status, which
+	// must not wait on mu. A refresh never adds or drops one: an answer
+	// without one keeps the old (RFC 6749 §6), so it is set once.
+	renewable bool
+	retryAt   time.Time // when a 401 may renew again
+	wait      time.Duration
 }
 
 func (s *savingSource) Token() (*oauth2.Token, error) {
