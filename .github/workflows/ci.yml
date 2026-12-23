@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # The skills differential test runs the reference validator through uv.
+      - uses: astral-sh/setup-uv@v10
       - run: go vet ./...
       - name: go test
         run: |
