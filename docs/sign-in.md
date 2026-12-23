@@ -13,7 +13,7 @@ Registration Approaches". The first one that fits wins:
 | Order | Method | Used when | Status says |
 |---|---|---|---|
 | 1 | Pre-registered client | The server has a `client_id` | `pre-registered` |
-| 2 | Client ID metadata document | The sign-in service takes one, and the daemon listens on port 7777 | `client ID document` |
+| 2 | Client ID metadata document | The sign-in service takes one, and the daemon's redirect URL is one the document lists | `client ID document` |
 | 3 | Dynamic registration | The sign-in service has a registration endpoint | `registered` |
 | 4 | None | Neither | `needs client ID` |
 
@@ -22,7 +22,7 @@ flowchart TD
   start([Sign in]) --> id{client_id set?}
   id -->|yes| pre[Sign in as your client]
   id -->|no| doc{Service takes a client ID document?}
-  doc -->|yes, and port 7777| cimd[Sign in as CoatCheck's document]
+  doc -->|yes, and a listed redirect URL| cimd[Sign in as CoatCheck's document]
   doc -->|no| reg{Service registers clients?}
   reg -->|yes| dcr[Register, then sign in]
   reg -->|no| need[needs client ID]
@@ -31,8 +31,11 @@ flowchart TD
 The client ID metadata document is
 `https://campfireshuffle.github.io/coatcheck/client-metadata.json`. It lists
 the redirect URLs `http://127.0.0.1:7777/oauth/callback` and
-`http://localhost:7777/oauth/callback`, so a daemon at another listen
-address registers instead.
+`http://localhost:7777/oauth/callback`, so it fits a daemon listening at
+`127.0.0.1:7777` (the default), `localhost:7777`, or `0.0.0.0:7777`, whose
+redirect URL uses `127.0.0.1`. A daemon at any other address, such as
+`127.0.0.1:7778` or `[::1]:7777`, skips the document: it registers if the
+sign-in service takes registrations, else it stops at `needs client ID`.
 
 A server with an `api_key` skips all of this: it sends the key, and never
 signs in.
@@ -109,7 +112,8 @@ api_key = "X-API-Key"
 `--api-key` alone uses the header the server has, or `Authorization`.
 `api_key` can't be combined with `client_id`, `scopes` or
 `authorization_server`; the error names both fields. It can't name a
-header HTTP sets itself, such as `Host` or `Content-Length`.
+header HTTP sets itself, such as `Host` or `Content-Length`, or one it
+drops at the next hop, such as `Connection` or `Proxy-Authorization`.
 
 ## Secrets
 
@@ -136,10 +140,20 @@ error, and nothing is saved.
   [Config, state and settings](config.md).
 - **What you see**: status says only whether each one is set:
   `clientSecretSet` and `apiKeySet` in `status --json`.
-- **When it's deleted**: when you clear it, remove the server, or change
-  the server so the secret no longer fits: another origin, another or no
-  `client_id`, a folder or command instead of a URL, or `api_key` added
-  (the client secret) or removed (the API key). Signing out keeps it.
+- **When it's deleted**: when you clear it or remove the server. Signing
+  out keeps it. A change that the secret no longer fits deletes it too:
+  - a URL on another origin;
+  - a folder or command instead of a URL;
+  - another `client_id`, or none (the client secret);
+  - `api_key` added (the client secret) or removed (the API key).
+- **How to clear it**:
+  - The client secret: pipe in nothing, as in
+    `printf '' | coatcheck server edit --server NAME --client-secret`, or
+    press Enter at its prompt. The admin MCP's `client_secret: ""` does the
+    same.
+  - The API key: `coatcheck server edit --server NAME --api-key-header ''`
+    clears `api_key` and the key with it. The admin MCP's `api_key: ""`
+    does the same, and `api_key_value: ""` clears only the key.
 - **Duplicates**: `server duplicate` copies the client secret, which
   belongs to the app, but not the API key, which belongs to an account.
 
@@ -150,10 +164,13 @@ lists it, or is an OpenID provider, so the sign-in gets a refresh token.
 An OpenID provider also gets `prompt=consent`, which OpenID Connect needs
 before it issues one. CoatCheck never asks for `offline_access` alone: with
 no other scope, the request names none. `offline_access` in your own
-`scopes` is kept beside the others. A sign-in without a refresh token shows
-`the sign-in lasts until its access token expires` under the status table:
-sign in again once it ends, or set `scopes` so there is one to add
-`offline_access` to.
+`scopes` is kept beside the others.
+
+A sign-in without a refresh token shows
+`the sign-in lasts until its access token expires` under the status table.
+Sign in again once it ends. When the request named no scope, setting
+`scopes` lets CoatCheck add `offline_access` beside them, but only if the
+sign-in service lists it or is an OpenID provider.
 
 ## Status words
 
@@ -177,8 +194,9 @@ change prints the command under the table.
 
 Google's Workspace MCP servers, such as Gmail at
 `https://gmailmcp.googleapis.com/mcp/v1`, sign in at Google, which
-registers no clients. Without a client ID, sign-in stops at
-`needs client ID`.
+registers no clients. Without a client ID, `coatcheck sign-in` stops
+with `NAME: server needs a client ID; next: coatcheck server edit --server NAME --client-id ID`,
+and status shows `needs client ID`.
 
 1. Create an OAuth client by following Google's guide,
    [Configure the Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers).
@@ -210,7 +228,9 @@ and secret.
 ### A server with no sign-in metadata
 
 A server that asks for a token but publishes no protected resource metadata
-stops at `needs sign-in metadata`. Find its sign-in service in the
+stops `coatcheck sign-in` with
+`NAME: publishes no sign-in metadata; next: coatcheck server edit --server NAME --authorization-server URL`,
+and status shows `needs sign-in metadata`. Find its sign-in service in the
 server's docs, then:
 
 ```sh

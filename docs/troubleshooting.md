@@ -41,7 +41,7 @@ Stdio servers write their stderr there too, prefixed with the server's name.
 
 ## FAQ
 
-**Sign-in stops at `needs client ID`.**
+**Sign-in stops with `server needs a client ID`, and status shows `needs client ID`.**
 The server's sign-in service registers no clients, so you register one
 yourself and give CoatCheck its ID and secret. See
 [Sign-in methods](sign-in.md#a-server-that-needs-your-own-oauth-client-google-workspace).
