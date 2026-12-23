@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -79,12 +80,16 @@ func commands(cfg *config.Config) map[string]stdio.Spec {
 	return specs
 }
 
-// configureAuth keeps the sign-ins of cfg's URL servers, at their origins.
+// configureAuth keeps the sign-ins of cfg's URL servers, at their origins,
+// and only the secrets set for each server as it is now, whoever edited it.
 func (s *Server) configureAuth(cfg *config.Config) {
 	targets := map[string]string{}
 	for _, srv := range cfg.Servers {
 		if srv.URL != "" {
 			targets[srv.ID] = srv.URL
+		}
+		if err := s.auth.KeepSecrets(srv.ID, srv.URL, srv.ClientID); err != nil {
+			slog.Warn("could not delete a server's old secrets", "server", srv.Name)
 		}
 	}
 	s.auth.Configure(targets)
@@ -196,6 +201,8 @@ type ServerStatus struct {
 	Skipped []string `json:"skipped,omitempty"`
 	// Why the last sign-in failed, or why the authorization server ended it.
 	SignInError *auth.Error `json:"signInError,omitempty"`
+	// Signed in with no refresh token: a sign-in is needed once the token expires.
+	NoRefreshToken bool `json:"noRefreshToken,omitempty"`
 }
 
 // ServerChange is a server after set_server or duplicate_server, and what
@@ -267,6 +274,7 @@ func (s *Server) statusData() Status {
 			view.Unavailable = "credential store unavailable"
 		case signedIn:
 			view.SignedIn = true
+			view.NoRefreshToken = s.auth.NoRefreshToken(srv.ID)
 		case checked && upstream == nil:
 			view.Available = true
 		case checked && !errors.Is(upstream, auth.ErrSignedOut):
@@ -358,7 +366,7 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // config file that is
 // missing or does not load refuses every change. A server the change removes,
 // or moves to an origin its sign-in is not for, is signed out once the save
-// succeeds; stranded says a sign-in could not be deleted, and is then never
+// succeeds, and loses its secrets; stranded says a sign-in could not be deleted, and is then never
 // read again.
 func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
 	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) })
@@ -395,6 +403,7 @@ func (s *Server) mutateFile(change func(c *config.Config, listen *string) error)
 		switch now, ok := after[id]; {
 		case !ok || was != "" && now == "":
 			stranded = s.auth.SignOut(id) != nil || stranded
+			stranded = s.auth.ForgetSecrets(id) != nil || stranded
 		case was != "" && vault.Origin(now) != vault.Origin(was):
 			stranded = s.auth.Moved(id, now) != nil || stranded
 		}

@@ -50,11 +50,14 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		} else {
 			definition.URL, definition.Dir, definition.Icon = previous.URL, previous.Dir, previous.Icon
 			definition.Command, definition.Env, definition.Cwd = previous.Command, previous.Env, previous.Cwd
-			definition.Skills, definition.SkillsError = previous.Skills, previous.SkillsError
+			definition.Skills, definition.SkillsError, definition.SignIn = previous.Skills, previous.SkillsError, previous.SignIn
 		}
 		definition.Icon = cmp.Or(in.Icon, definition.Icon)
 		if in.URL != "" || in.Dir != "" {
 			definition.Command, definition.Env, definition.Cwd = "", nil, ""
+		}
+		if in.Command != "" || in.Dir != "" {
+			definition.SignIn = config.SignIn{} // only a URL signs in
 		}
 		if in.Command != "" {
 			definition.URL, definition.Dir, definition.Skills, definition.SkillsError = "", "", nil, ""
@@ -163,7 +166,8 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) 
 		if c.Server(name) != nil {
 			return refuse("name", fmt.Errorf("server names: %s is already used", name))
 		}
-		copied := &config.Server{URL: from.URL, Dir: from.Dir, Command: from.Command, Env: maps.Clone(from.Env), Cwd: from.Cwd, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError}
+		copied := &config.Server{URL: from.URL, Dir: from.Dir, Command: from.Command, Env: maps.Clone(from.Env), Cwd: from.Cwd, Icon: from.Icon, Skills: from.Skills, SkillsError: from.SkillsError,
+			SignIn: from.SignIn}
 		srv, err := c.ReplaceServer(name, copied, c.ProfilesOf(from))
 		if err == nil {
 			id = srv.ID
