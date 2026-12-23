@@ -200,8 +200,8 @@ flowchart LR
   R -->|dir server| S[Skills snapshot]
   R -->|command server| C[Stdio host: one process per session]
   R -->|url server| P[Reverse proxy]
-  P -->|"token for the server's id"| K[(sessions/ + Keychain key)]
-  P -->|"Authorization: Bearer …"| U[Upstream MCP server]
+  P -->|"token or API key for the server's id"| K[(sessions/, secrets/ + Keychain key)]
+  P -->|"Authorization: Bearer …, or the api_key header"| U[Upstream MCP server]
 ```
 
 For a URL server the proxy:
@@ -217,7 +217,8 @@ For a URL server the proxy:
    reset only when the upstream takes a renewed token. Meanwhile the harness
    gets the 401 without its `WWW-Authenticate` challenge, and `status` shows
    "renewing: server rejected a renewed token" until a token works. A 401
-   never ends the sign-in (see the states below).
+   never ends the sign-in (see the states below). An `api_key` server gets
+   its API key instead (below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -228,6 +229,20 @@ For a URL server the proxy:
    A request with no body goes up with `Content-Length: 0`.
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
+
+A server with `api_key = "<header>"` takes its stored API key in place of
+step 3, on every request and redirect hop:
+
+- The header carries only the key: `Authorization` gets `Bearer <key>`, any
+  other header the key as it is. The harness's own value for that header is
+  dropped, as its `Authorization` always is.
+- No token, sign-in or renewal applies, even if an old sign-in is stored.
+- An upstream 401 is the answer to that key. It reaches the harness as it
+  is, once, without its `WWW-Authenticate` challenge.
+- With no key stored, nothing goes upstream. The harness gets 401
+  "coatcheck: <name>: needs an API key; next: coatcheck server edit --server
+  <name> --api-key", with no challenge.
+- The key never appears in logs, errors or `status`.
 
 A missing or ended sign-in returns 503 with `coatcheck sign-in --server <server>`,
 not 401, which would make the harness start its own OAuth flow.
