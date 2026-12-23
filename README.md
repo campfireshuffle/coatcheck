@@ -5,19 +5,26 @@
 Sign in to your MCP servers once on your Mac, then use them from every agent
 harness through a local URL.
 
-```
-Claude Code ─┐                     ┌─► Linear    (signed in once)
-Codex ───────┼─► CoatCheck on ─────┼─► Sentry
-Cursor ──────┘   127.0.0.1:7777    └─► a local stdio server, a skills folder…
+```mermaid
+flowchart LR
+  subgraph harnesses [Your harnesses]
+    direction TB
+    cc[Claude Code]
+    cx[Codex]
+    cu[Cursor]
+  end
+  cc & cx & cu --> coat(("CoatCheck"))
+  subgraph servers [Your MCP servers]
+    direction TB
+    remote[Remote servers, signed in once]
+    stdio[Local stdio commands]
+    skills[Skills folders]
+  end
+  coat --> remote & stdio & skills
 ```
 
-- **One sign-in per server.** CoatCheck keeps the tokens, encrypted with a
-  key in your Keychain, and refreshes them. Harnesses get a plain URL with no
-  credentials.
-- **Any kind of server.** Remote MCP servers, local commands that speak stdio,
-  and folders of Agent Skills all get the same kind of URL.
-- **Profiles.** Group servers as work, personal and so on, and give each
-  harness the set it needs.
+CoatCheck keeps your sign-ins, encrypted with a key in your Keychain, and
+refreshes them. Each harness gets a plain local URL with no credentials.
 
 ## Install
 
@@ -26,47 +33,31 @@ brew install campfireshuffle/tap/coatcheck
 brew services start coatcheck
 ```
 
-This runs CoatCheck in the background on `127.0.0.1:7777`, and starts it
-again when you log in. Homebrew is the supported install; the release
-binaries are not notarised.
+To upgrade, run `brew upgrade coatcheck`, then `brew services restart coatcheck`.
 
 ## Quick start
 
-**1. Add a server and sign in.** Open the UI with `coatcheck ui` and press
-**+ Server**, or use the CLI:
+1. **Add a server and sign in.** Run `coatcheck ui` and press **+ Server**, or:
 
-```sh
-coatcheck server add --name linear --url https://mcp.linear.app/mcp
-coatcheck sign-in --server linear   # opens your browser
-```
+   ```sh
+   coatcheck server add --name linear --url https://mcp.linear.app/mcp
+   coatcheck sign-in --server linear
+   ```
 
-**2. Check it.**
+2. **Copy its endpoint** from `coatcheck status`:
 
-```sh
-coatcheck status
-```
+   ```
+   linear  http  -  signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+   ```
 
-```
-linear  http  -  signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
-```
+3. **Add it to your harness** as a Streamable HTTP server:
 
-The last column is the server's endpoint. A server that needs no sign-in
-shows `ready`. One that can't be used says why.
+   ```sh
+   claude mcp add --transport http linear http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
+   ```
 
-**3. Add the endpoint to your harness**, as a Streamable HTTP server with no
-credentials:
-
-```sh
-claude mcp add --transport http linear http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
-codex mcp add linear --url http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
-```
-
-For a harness that reads an `mcpServers` JSON file, such as Cursor, write
-them all at once:
-
-```sh
-coatcheck export --path ~/.cursor/mcp.json
-```
+   For Cursor and other harnesses with an `mcpServers` file, run
+   `coatcheck export --path ~/.cursor/mcp.json`.
 
 ## Everyday use
 
@@ -76,45 +67,16 @@ coatcheck export --path ~/.cursor/mcp.json
 | Manage servers in a browser | `coatcheck ui` |
 | Run a local stdio server | `coatcheck server add --name github --command "npx -y @modelcontextprotocol/server-github"` |
 | Serve a folder of skills | `coatcheck server add --name skills --dir ~/skills` |
-| Put a server in a profile | `coatcheck profile add --name work` then `coatcheck server link --server linear --profile work` |
-| Use a second account | `coatcheck server duplicate --server linear`, then sign in to the copy |
-| Sign out | `coatcheck sign-out --server linear` |
+| Group servers into a profile | `coatcheck server link --server linear --profile work` |
+| Use a second account | `coatcheck server duplicate --server linear` |
 | See every command | `coatcheck --help` |
 
-## Guides
+## Learn more
 
-- [Connect a harness](docs/harnesses.md): endpoints, `export` and its rules,
-  and managing CoatCheck from an agent.
-- [Stdio servers](docs/stdio-servers.md): commands, environment and secrets,
-  and when processes start and stop.
+- [Connect a harness](docs/harnesses.md)
+- [Stdio servers](docs/stdio-servers.md)
 - [Profiles, second accounts and skills folders](docs/profiles-and-skills.md)
-- [Config, state and settings](docs/config.md): where things live, editing
-  the config by hand, the listen address and logs.
-- [Security](docs/security.md): who can reach CoatCheck, and using it from
-  other devices.
-
-## Security in one paragraph
-
-CoatCheck doesn't authenticate clients: anything that can reach its address
-can use your signed-in servers. By default it listens only on `127.0.0.1`, so
-that means processes on your Mac. Read [Security](docs/security.md) before
-opening it to other devices.
-
-## Troubleshooting
-
-- **`status` shows a problem first, on stderr**, such as a config that doesn't
-  load. Fix that first.
-- **Logs** are in `$(brew --prefix)/var/log/coatcheck.log`.
-- **A stdio server shows `keeps exiting`**: check its last stderr line in
-  `status`, and see [Stdio servers](docs/stdio-servers.md#when-a-command-fails).
-- **Port 7777 is taken**: see [the listen address](docs/config.md#the-listen-address).
-
-## Contributing
-
-Build, test and release steps are in [CONTRIBUTING.md](CONTRIBUTING.md). How
-CoatCheck works inside is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Credits
-
-The UI is set in [Allo](https://allo.joshpuckett.me) by Josh Puckett (SIL Open Font License 1.1).
-The emoji picker is [Frimousse](https://frimousse.liveblocks.io) (MIT) with [Emojibase](https://emojibase.dev) data (MIT).
+- [Config, state and settings](docs/config.md)
+- [Troubleshooting and FAQ](docs/troubleshooting.md)
+- [Architecture and security](docs/ARCHITECTURE.md)
+- [Contributing](CONTRIBUTING.md)
