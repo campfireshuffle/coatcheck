@@ -79,9 +79,14 @@ func main() {
 	}
 }
 
-func run(args []string, options ...kong.Option) error {
-	parser, err := kong.New(&cli{}, append([]kong.Option{kong.Name("coatcheck"), kong.Description(description),
+// newParser is the parser of coatcheck's command line.
+func newParser(options ...kong.Option) (*kong.Kong, error) {
+	return kong.New(&cli{}, append([]kong.Option{kong.Name("coatcheck"), kong.Description(description),
 		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}), kong.NoDefaultHelp()}, options...)...)
+}
+
+func run(args []string, options ...kong.Option) error {
+	parser, err := newParser(options...)
 	if err != nil {
 		return err
 	}
@@ -474,7 +479,7 @@ func withMethod(state, method string) string {
 func notes(s server.ServerStatus) []string {
 	var lines []string
 	if s.Next != "" {
-		lines = append(lines, "next: "+s.Next)
+		lines = append(lines, s.SignInState+"; next: "+s.Next)
 	}
 	if s.SignedIn && s.NoRefreshToken {
 		lines = append(lines, "the sign-in lasts until its access token expires")
@@ -504,60 +509,63 @@ func printServer(verb string, s server.ServerStatus) {
 // secretFlags ask for a server's secrets, which are never flag values: each
 // is typed at a prompt that does not echo it, or piped in.
 type secretFlags struct {
-	ClientSecret bool       `help:"Type the client secret of the server's client ID at a prompt, or pipe it in. Nothing: a public client. --client-id asks for it on a terminal too."`
-	APIKey       apiKeyFlag `name:"api-key" help:"Sign in with an API key instead of OAuth, typed at a prompt or piped in. --api-key=HEADER sends it in HEADER as it is; the default, Authorization, sends Bearer and the key. --api-key= clears it."`
+	ClientSecret secretFlag `help:"Type the client secret of the server's client ID at a prompt, or pipe it in. Nothing: a public client. --client-id asks for it on a terminal too."`
+	APIKey       secretFlag `name:"api-key" help:"Sign in with an API key instead of OAuth, typed at a prompt or piped in. It goes in --api-key-header, or the header the server has, or Authorization."`
+	APIKeyHeader *string    `name:"api-key-header" placeholder:"HEADER" help:"The header that carries the API key: Authorization sends Bearer and the key; any other header, the key as it is. Empty clears it, and the key."`
 }
 
-// apiKeyFlag is --api-key[=HEADER]: set, with the header named or none.
-type apiKeyFlag struct {
-	set    bool
-	header *string
-}
+// secretFlag asks for a secret. It takes no value, so a secret typed after
+// it is refused, and not quoted, instead of being kept as a value or
+// echoed back as an unexpected argument. No command takes a positional
+// argument, so a word right after it can only be such a secret.
+type secretFlag bool
 
-func (f *apiKeyFlag) Decode(ctx *kong.DecodeContext) error {
-	f.set = true
-	if ctx.Scan.Peek().Type == kong.FlagValueToken {
-		var header string
-		if err := ctx.Scan.PopValueInto("header", &header); err != nil {
-			return err
-		}
-		f.header = &header
+func (f *secretFlag) Decode(ctx *kong.DecodeContext) error {
+	if ctx.Scan.Peek().IsValue() {
+		ctx.Scan.Pop()
+		return errors.New("takes no value: type it at the prompt or pipe it in")
 	}
+	*f = true
 	return nil
 }
 
-func (*apiKeyFlag) IsBool() bool { return true }
+func (*secretFlag) IsBool() bool { return true }
 
 func (f secretFlags) check(clientID *string) error {
+	secret, key := bool(f.ClientSecret), bool(f.APIKey)
+	header := f.APIKeyHeader != nil && *f.APIKeyHeader != ""
+	client := clientID != nil && *clientID != ""
 	switch {
-	case f.ClientSecret && f.APIKey.set:
+	case secret && key:
 		return errors.New("--client-secret and --api-key cannot be combined")
-	case f.APIKey.set && (f.APIKey.header == nil || *f.APIKey.header != "") && clientID != nil && *clientID != "":
+	case key && client:
 		return errors.New("--api-key and --client-id cannot be combined")
+	case header && client:
+		return errors.New("--api-key-header and --client-id cannot be combined")
+	case key && f.APIKeyHeader != nil && !header:
+		return errors.New("--api-key and an empty --api-key-header cannot be combined")
 	}
 	return nil
 }
 
 // read reads the secrets the flags ask for into spec. header is the
-// server's api_key now, kept by an --api-key that names none.
+// server's api_key now, kept by an --api-key without --api-key-header.
 func (f secretFlags) read(spec *server.SignInSpec, header string) error {
-	if f.APIKey.set {
-		spec.APIKey = f.APIKey.header
+	spec.APIKey = f.APIKeyHeader
+	if f.APIKey {
 		if spec.APIKey == nil && header == "" {
 			spec.APIKey = new("Authorization")
 		}
-		if spec.APIKey == nil || *spec.APIKey != "" {
-			key, err := readSecret("API key: ")
-			if err != nil {
-				return err
-			}
-			if key == "" {
-				return errors.New("no API key: type it at the prompt or pipe it in")
-			}
-			spec.APIKeyValue = &key
+		key, err := readSecret("API key: ")
+		if err != nil {
+			return err
 		}
+		if key == "" {
+			return errors.New("no API key: type it at the prompt or pipe it in")
+		}
+		spec.APIKeyValue = &key
 	}
-	if f.ClientSecret || spec.ClientID != nil && *spec.ClientID != "" && term.IsTerminal(int(os.Stdin.Fd())) {
+	if bool(f.ClientSecret) || spec.ClientID != nil && *spec.ClientID != "" && term.IsTerminal(int(os.Stdin.Fd())) {
 		secret, err := readSecret("Client secret (Enter for a public client): ")
 		if err != nil {
 			return err
@@ -636,7 +644,7 @@ func (c serverEditCmd) Run(d *admin) error {
 		return err
 	}
 	header := ""
-	if c.APIKey.set && c.APIKey.header == nil {
+	if c.APIKey && c.APIKeyHeader == nil {
 		// --api-key alone keeps the header the server has.
 		var st server.Status
 		if err := d.call("status", server.StatusInput{}, &st); err != nil {

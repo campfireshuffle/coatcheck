@@ -25,8 +25,10 @@ type signInError struct{ why *auth.Error }
 func (e signInError) Error() string { return "sign-in failed: " + e.why.Cause }
 
 // failedSignIn is why a server's last sign-in to url, with these sign-in
-// fields, failed.
+// fields, failed. Its next step names the server, so it lasts only while
+// the server keeps that name.
 type failedSignIn struct {
+	name   string
 	url    string
 	signIn config.SignIn
 	err    *auth.Error
@@ -395,7 +397,7 @@ func (s *Server) fail(srv *config.Server, err *auth.Error) {
 		delete(s.failed, srv.ID)
 		return
 	}
-	s.failed[srv.ID] = failedSignIn{srv.URL, srv.SignIn, err}
+	s.failed[srv.ID] = failedSignIn{srv.Name, srv.URL, srv.SignIn, err}
 }
 
 // signingIn records a sign-in in progress until the returned function runs, so

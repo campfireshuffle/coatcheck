@@ -428,10 +428,11 @@ func (s *Server) swap(cfg *config.Config) {
 }
 
 // signsIn reports whether cfg still has the server with this ID as it was
-// when its sign-in failed: on that URL, with those sign-in fields.
+// when its sign-in failed: by that name, on that URL, with those sign-in
+// fields.
 func signsIn(cfg *config.Config, id string, failed failedSignIn) bool {
 	srv := cfg.Server(id)
-	return srv != nil && srv.URL != "" && srv.URL == failed.url && reflect.DeepEqual(srv.SignIn, failed.signIn)
+	return srv != nil && srv.Name == failed.name && srv.URL != "" && srv.URL == failed.url && reflect.DeepEqual(srv.SignIn, failed.signIn)
 }
 
 // check asks rawURL to initialize without credentials, unless that is
