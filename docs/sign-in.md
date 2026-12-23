@@ -1,0 +1,233 @@
+# Sign-in methods
+
+Most servers need nothing but **Sign in**: CoatCheck reads the server's
+sign-in metadata and registers itself. This page is for the servers that
+need more: your own OAuth client, a sign-in service the server doesn't
+name, or an API key.
+
+## How CoatCheck picks a method
+
+CoatCheck follows the order of the MCP authorization spec's "Client
+Registration Approaches". The first one that fits wins:
+
+| Order | Method | Used when | Status says |
+|---|---|---|---|
+| 1 | Pre-registered client | The server has a `client_id` | `pre-registered` |
+| 2 | Client ID metadata document | The sign-in service takes one, and the daemon listens on port 7777 | `client ID document` |
+| 3 | Dynamic registration | The sign-in service has a registration endpoint | `registered` |
+| 4 | None | Neither | `needs client ID` |
+
+```mermaid
+flowchart TD
+  start([Sign in]) --> id{client_id set?}
+  id -->|yes| pre[Sign in as your client]
+  id -->|no| doc{Service takes a client ID document?}
+  doc -->|yes, and port 7777| cimd[Sign in as CoatCheck's document]
+  doc -->|no| reg{Service registers clients?}
+  reg -->|yes| dcr[Register, then sign in]
+  reg -->|no| need[needs client ID]
+```
+
+The client ID metadata document is
+`https://campfireshuffle.github.io/coatcheck/client-metadata.json`. It lists
+the redirect URLs `http://127.0.0.1:7777/oauth/callback` and
+`http://localhost:7777/oauth/callback`, so a daemon at another listen
+address registers instead.
+
+A server with an `api_key` skips all of this: it sends the key, and never
+signs in.
+
+## The fields
+
+Each field is optional and applies to URL servers only. Set them with
+`coatcheck server add` or `server edit`, the admin MCP's `set_server`, or
+by hand in `config.toml`. An empty value, such as `--client-id ''`, clears
+one.
+
+### `client_id`
+
+A client you registered with the server's sign-in service yourself:
+
+```sh
+coatcheck server edit --server example --client-id my-client
+```
+
+```toml
+client_id = "my-client"
+```
+
+On a terminal, `--client-id` then asks for the client secret. Press Enter
+for a public client, one with no secret.
+
+### `scopes`
+
+Scopes to ask for instead of the ones the server names. Repeat `--scope`
+for more; it replaces the server's scopes:
+
+```sh
+coatcheck server edit --server example --scope files.read --scope files.write
+```
+
+```toml
+scopes = ["files.read", "files.write"]
+```
+
+Without `scopes`, CoatCheck asks for the scopes in the server's challenge,
+else the ones its metadata lists, else none.
+
+### `authorization_server`
+
+The sign-in service to use for a server that publishes no sign-in
+metadata (RFC 9728 protected resource metadata):
+
+```sh
+coatcheck server edit --server example --authorization-server https://auth.example.com
+```
+
+```toml
+authorization_server = "https://auth.example.com"
+```
+
+It's used only when every metadata URL answers 404 Not Found. When a
+sign-in finds that the server publishes its own, status notes
+`authorization_server is not used: the server publishes its own sign-in metadata`.
+
+### `api_key`
+
+The header that carries an API key, instead of an OAuth sign-in.
+`Authorization` sends `Bearer <key>`; any other header sends the key as
+it is:
+
+```sh
+coatcheck server edit --server example --api-key-header X-API-Key --api-key
+```
+
+```toml
+api_key = "X-API-Key"
+```
+
+`--api-key` alone uses the header the server has, or `Authorization`.
+`api_key` can't be combined with `client_id`, `scopes` or
+`authorization_server`; the error names both fields. It can't name a
+header HTTP sets itself, such as `Host` or `Content-Length`.
+
+## Secrets
+
+The client secret and the API key are secrets. They never go in
+`config.toml`, a flag value or a command's output.
+
+| Where | How you enter one |
+|---|---|
+| CLI | `--client-secret` or `--api-key` take no value. On a terminal they prompt without echo; otherwise they read stdin |
+| Admin MCP | The write-only `set_server` fields `client_secret` and `api_key_value` |
+| Web UI | A password field |
+
+Pipe a secret from a password manager:
+
+```sh
+op read op://Private/Example/api-key | coatcheck server edit --server example --api-key
+```
+
+A flag value such as `--api-key KEY` is refused, without the value in the
+error, and nothing is saved.
+
+- **Where it lives**: the file `secrets/<server id>` in the state folder,
+  encrypted with the same Keychain key as sign-ins. See
+  [Config, state and settings](config.md).
+- **What you see**: status says only whether each one is set:
+  `clientSecretSet` and `apiKeySet` in `status --json`.
+- **When it's deleted**: when you clear it, remove the server, or change
+  the server so the secret no longer fits: another origin, another or no
+  `client_id`, a folder or command instead of a URL, or `api_key` added
+  (the client secret) or removed (the API key). Signing out keeps it.
+- **Duplicates**: `server duplicate` copies the client secret, which
+  belongs to the app, but not the API key, which belongs to an account.
+
+## Refresh tokens
+
+CoatCheck adds `offline_access` to the scopes when the sign-in service
+lists it, or is an OpenID provider, so the sign-in gets a refresh token.
+An OpenID provider also gets `prompt=consent`, which OpenID Connect needs
+before it issues one. CoatCheck never asks for `offline_access` alone: with
+no other scope, the request names none. `offline_access` in your own
+`scopes` is kept beside the others. A sign-in without a refresh token shows
+`the sign-in lasts until its access token expires` under the status table:
+sign in again once it ends, or set `scopes` so there is one to add
+`offline_access` to.
+
+## Status words
+
+`coatcheck status` shows each URL server's state, with the method in
+brackets once known, such as `signed in (registered)`. A state that needs a
+change prints the command under the table.
+
+| State | What it means | Next step |
+|---|---|---|
+| `signed in` | CoatCheck holds a working sign-in | Nothing |
+| `not signed in` | No sign-in yet | `coatcheck sign-in --server NAME` |
+| `needs client ID` | The sign-in service registers no clients | Register a client with it, then `coatcheck server edit --server NAME --client-id ID` |
+| `needs sign-in metadata` | The server publishes no sign-in metadata | `coatcheck server edit --server NAME --authorization-server URL` |
+| `needs an API key` | The server has `api_key` but no key | `coatcheck server edit --server NAME --api-key` |
+| `key set` | The server sends its API key | Nothing |
+| `sign-in failed: …` | The sign-in service refused, or the sign-in ended | Sign in again; see [Troubleshooting](troubleshooting.md) |
+
+## Examples
+
+### A server that needs your own OAuth client: Google Workspace
+
+Google's Workspace MCP servers, such as Gmail at
+`https://gmailmcp.googleapis.com/mcp/v1`, sign in at Google, which
+registers no clients. Without a client ID, sign-in stops at
+`needs client ID`.
+
+1. Create an OAuth client by following Google's guide,
+   [Configure the Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers).
+   For your own account, its
+   [quick setup for personal use](https://developers.google.com/workspace/guides/configure-mcp-servers#quick-setup)
+   ("Personal mode") does it on one page. Either way:
+   - choose **Web application** as the application type;
+   - add the authorized redirect URI `http://127.0.0.1:7777/oauth/callback`
+     (with your port if you changed the listen address);
+   - select **Use this client for an AI-powered agent**. Google rejects
+     requests from clients without it.
+2. Add the server with the client ID, and paste the client secret at the
+   prompt:
+
+   ```sh
+   coatcheck server add --name gmail --url https://gmailmcp.googleapis.com/mcp/v1 \
+     --client-id 123456789012-abc.apps.googleusercontent.com
+   ```
+
+3. Sign in:
+
+   ```sh
+   coatcheck sign-in --server gmail
+   ```
+
+Each Workspace product is its own server. Add each with the same client ID
+and secret.
+
+### A server with no sign-in metadata
+
+A server that asks for a token but publishes no protected resource metadata
+stops at `needs sign-in metadata`. Find its sign-in service in the
+server's docs, then:
+
+```sh
+coatcheck server edit --server example --authorization-server https://auth.example.com
+coatcheck sign-in --server example
+```
+
+The sign-in service must publish its own metadata (RFC 8414 or OpenID
+Connect). CoatCheck never guesses endpoints.
+
+### An API-key server
+
+```sh
+coatcheck server add --name example --url https://mcp.example.com/mcp --api-key
+```
+
+CoatCheck asks for the key and sends it as `Authorization: Bearer <key>`.
+For another header, add `--api-key-header X-API-Key`. The server needs no
+sign-in: status shows `key set`. Until a key is set, requests to
+its endpoint get 503 with the command that sets one.
