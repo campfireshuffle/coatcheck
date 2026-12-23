@@ -139,17 +139,76 @@ func TestStepUpLifetime(t *testing.T) {
 }
 
 // Step-ups add up: each asks for what the sign-in it adds to asked for,
-// which may itself be a step-up's, and the new challenge's scopes.
+// which may itself be a step-up's, and every challenge's scopes recorded
+// since, not only the last one's.
 func TestStepUpsAddUp(t *testing.T) {
 	p := newProvider(t, &provider{dcr: true, challengeScope: "a"})
 	m, err := p.signIn(t, Client{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []struct{ scope, want string }{{"b", "a b"}, {"c", "a b c"}} {
-		deny(m, p.URL+"/mcp", insufficient(step.scope))
-		if err := p.login(t, m, Client{}); err != nil || scopeSet(p.authorize) != step.want {
-			t.Fatalf("step-up for %s: Login = %v, asked for %q, want %q", step.scope, err, scopeSet(p.authorize), step.want)
+	for _, step := range []struct {
+		scopes []string
+		want   string
+	}{{[]string{"b"}, "a b"}, {[]string{"c"}, "a b c"}, {[]string{"d", "e"}, "a b c d e"}} {
+		for _, scope := range step.scopes {
+			deny(m, p.URL+"/mcp", insufficient(scope))
 		}
+		if err := p.login(t, m, Client{}); err != nil || scopeSet(p.authorize) != step.want {
+			t.Fatalf("step-up for %v: Login = %v, asked for %q, want %q", step.scopes, err, scopeSet(p.authorize), step.want)
+		}
+	}
+}
+
+// An insufficient_scope challenge that names no scope still asks for a
+// step-up: status says the sign-in needs more access, and the next
+// sign-in asks again for what this one did.
+func TestStepUpWithoutScope(t *testing.T) {
+	p := newProvider(t, &provider{dcr: true, challengeScope: "a"})
+	m, err := p.signIn(t, Client{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny(m, p.URL+"/mcp", []string{`Bearer error="insufficient_scope"`})
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != NeedsMoreAccess+": sign in again" {
+		t.Fatalf("State = %v %#v, want %q", signedIn, why, NeedsMoreAccess+": sign in again")
+	}
+	if err := p.login(t, m, Client{}); err != nil || scopeSet(p.authorize) != "a" {
+		t.Fatalf("Login = %v, asked for %q, want a", err, scopeSet(p.authorize))
+	}
+	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil {
+		t.Fatalf("State after the step-up = %v %#v", signedIn, why)
+	}
+}
+
+// A step-up adds to the scopes configured now, never to the ones the
+// current sign-in asked for when the config named others: configured
+// scopes are never replaced.
+func TestStepUpAddsToTheConfiguredScopes(t *testing.T) {
+	p := newProvider(t, &provider{dcr: true, challengeScope: "a"})
+	m, err := p.signIn(t, Client{Scopes: []string{"old"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny(m, p.URL+"/mcp", insufficient("b"))
+	if err := p.login(t, m, Client{Scopes: []string{"new"}}); err != nil || scopeSet(p.authorize) != "b new" {
+		t.Fatalf("Login = %v, asked for %q, want b new", err, scopeSet(p.authorize))
+	}
+}
+
+// A sign-in whose own initialize gets 403 insufficient_scope asks for that
+// challenge's scopes with the ones recorded at runtime, not instead of them.
+func TestStepUpKeepsRecordedScopesOnAForbiddenProbe(t *testing.T) {
+	p := newProvider(t, &provider{dcr: true, stepUp: "c"})
+	m, err := p.signIn(t, Client{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scopeSet(p.authorize); got != "c" {
+		t.Fatalf("first sign-in asked for %q, want c", got)
+	}
+	deny(m, p.URL+"/mcp", insufficient("b"))
+	if err := p.login(t, m, Client{}); err != nil || scopeSet(p.authorize) != "b c" {
+		t.Fatalf("Login = %v, asked for %q, want b c", err, scopeSet(p.authorize))
 	}
 }
