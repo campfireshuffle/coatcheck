@@ -242,10 +242,12 @@ func TestSignIn(t *testing.T) {
 	if out := mustCLI(t, "status"); !strings.Contains(out, "echo   http  -  ready          http") {
 		t.Errorf("status = %q", out)
 	}
-	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
+	// It publishes no sign-in metadata: the error names the next step.
+	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil ||
+		err.Error() != "sign-in failed: publishes no sign-in metadata (next: coatcheck server edit --server oauth --authorization-server URL)" {
 		t.Errorf("failed sign-in = %q %v", out, err)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  sign-in failed: authorization failed  http") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  sign-in failed: publishes no sign-in metadata  http") {
 		t.Errorf("status after a failed sign-in = %q", out)
 	}
 }

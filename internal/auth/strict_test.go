@@ -120,7 +120,7 @@ func signInAgain(m *Manager, s *strictServer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return m.Login(ctx, serverID, s.URL+"/mcp")
+	return m.Login(ctx, serverID, s.URL+"/mcp", Client{})
 }
 
 // A refresh names the resource the authorization and the code exchange named,

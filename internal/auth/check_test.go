@@ -144,10 +144,25 @@ func TestLoginFailure(t *testing.T) {
 			return upstream.URL
 		}, nil, "server returned 404", ""},
 		{"keychain", func() string { return "http://127.0.0.1:1" }, errors.New("locked"), "credential store unavailable", ""},
-		{"no resource metadata", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "authorization failed", "/register: HTTP 401"},
+		{"no resource metadata", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "publishes no sign-in metadata", "--authorization-server URL"},
+		// The step that failed is named, not the discovery before it.
+		{"registration refused", func() string {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case published(w, r):
+				case r.URL.Path == "/register":
+					http.Error(w, "private-provider-secret", 401)
+				default:
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.WriteHeader(401)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			return upstream.URL + "/mcp"
+		}, nil, "authorization failed", "/register: HTTP 401"},
 		{"no authorization server", func() string {
 			return oauthUpstream(t, func(host string) string { return `{"resource":"http://` + host + `/mcp","authorization_servers":[]}` }).URL + "/mcp"
-		}, nil, "authorization failed", ""},
+		}, nil, "names no authorization server", ""},
 		// The SDK refuses the metadata, which names no failed request.
 		{"script authorization endpoint", func() string {
 			return oauthUpstream(t, func(host string) string {
@@ -162,7 +177,7 @@ func TestLoginFailure(t *testing.T) {
 				keyring.MockInitWithError(tc.keychain)
 			}
 			t.Cleanup(keyring.MockInit)
-			err := m.Login(context.Background(), serverID, upstream)
+			err := m.Login(context.Background(), serverID, upstream, Client{})
 			keyring.MockInit()
 			if saved, _ := store.Load(serverID); saved != nil {
 				t.Error("saved a failed sign-in")
@@ -187,6 +202,9 @@ func TestRegistrationMetadata(t *testing.T) {
 			http.Error(w, "", 400)
 			return
 		}
+		if published(w, r) {
+			return
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(401)
 	}))
@@ -195,7 +213,7 @@ func TestRegistrationMetadata(t *testing.T) {
 	Version = "1.2.3"
 	t.Cleanup(func() { Version = previous })
 	m, _ := newManager(t, "http://127.0.0.1/cb", upstream.URL+"/mcp")
-	m.Login(context.Background(), serverID, upstream.URL+"/mcp")
+	m.Login(context.Background(), serverID, upstream.URL+"/mcp", Client{})
 	got := <-registered
 	for key, want := range map[string]string{
 		"client_name":      "CoatCheck",
@@ -210,16 +228,38 @@ func TestRegistrationMetadata(t *testing.T) {
 	}
 }
 
+// published answers r if it asks for the metadata of a server that is its
+// own authorization server and registers clients.
+func published(w http.ResponseWriter, r *http.Request) bool {
+	base := "http://" + r.Host
+	var document map[string]any
+	switch r.URL.Path {
+	case "/.well-known/oauth-protected-resource":
+		document = map[string]any{"resource": base, "authorization_servers": []string{base}}
+	case "/.well-known/oauth-authorization-server":
+		document = map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+			"registration_endpoint": base + "/register", "response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}}
+	default:
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(document)
+	return true
+}
+
 // A 403 that is not a step-up asks for nothing the SDK can sign in to.
 func TestLoginWithoutTokenFails(t *testing.T) {
 	keyring.MockInit()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if published(w, r) {
+			return
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		w.WriteHeader(403)
 	}))
 	defer upstream.Close()
 	m, _ := newManager(t, "http://127.0.0.1/cb", upstream.URL)
-	err := m.Login(context.Background(), serverID, upstream.URL)
+	err := m.Login(context.Background(), serverID, upstream.URL, Client{})
 	var got *Error
 	if !errors.As(err, &got) || got.Cause != "authorization failed" {
 		t.Fatalf("Login = %v", err)
@@ -241,7 +281,7 @@ func TestCheckRefusesSelf(t *testing.T) {
 		m.Configure(map[string]string{serverID: serverURL})
 		for name, err := range map[string]error{
 			"check":   m.Check(ctx, serverURL),
-			"sign-in": m.Login(ctx, serverID, serverURL),
+			"sign-in": m.Login(ctx, serverID, serverURL, Client{}),
 		} {
 			if got, ok := err.(*Error); !ok || got.Cause != config.ErrSelf.Error() {
 				t.Errorf("%s %s = %#v", name, serverURL, err)

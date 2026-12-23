@@ -681,7 +681,7 @@ func TestManagerLoginRefreshRestart(t *testing.T) {
 	upstream := r.up.URL + "/work/mcp"
 	id := r.key("work")
 	manager.Configure(map[string]string{id: upstream})
-	if err := manager.Login(ctx, id, upstream); err != nil {
+	if err := manager.Login(ctx, id, upstream, auth.Client{}); err != nil {
 		cancel()
 		t.Fatal(err)
 	}

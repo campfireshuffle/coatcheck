@@ -131,7 +131,7 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 				default:
 				}
 			})
-			err := m.Login(ctx, serverID, upstream)
+			err := m.Login(ctx, serverID, upstream, Client{})
 			saved, _ := store.Load(serverID)
 			committed := saved != nil
 			var got *Error
@@ -172,7 +172,7 @@ func TestCallbackPageWaitIsBounded(t *testing.T) {
 	m, _ := newManager(t, "http://127.0.0.1/oauth/callback", upstream)
 	m.wait = 50 * time.Millisecond
 	shown = browse(m, url.Values{"code": {"c"}}, nil)
-	err := m.Login(ctx, serverID, upstream)
+	err := m.Login(ctx, serverID, upstream, Client{})
 	if err != nil || page.status != http.StatusGatewayTimeout || !strings.Contains(page.body, "still signing in") {
 		t.Fatalf("Login = %v, page = %d %q", err, page.status, page.body)
 	}
