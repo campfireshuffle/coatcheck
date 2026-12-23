@@ -144,8 +144,7 @@ func TestLoginFailure(t *testing.T) {
 			return upstream.URL
 		}, nil, "server returned 404", ""},
 		{"keychain", func() string { return "http://127.0.0.1:1" }, errors.New("locked"), "credential store unavailable", ""},
-		// The challenge's resource_metadata URL is the only one read.
-		{"challenged metadata not found", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "sign-in metadata unavailable", "/.well-known/oauth-protected-resource: HTTP 404"},
+		{"no resource metadata", func() string { return oauthUpstream(t, nil).URL + "/mcp" }, nil, "publishes no sign-in metadata", "--authorization-server URL"},
 		// The step that failed is named, not the discovery before it.
 		{"registration refused", func() string {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -58,15 +59,11 @@ var metadataFailures = []struct {
 
 // With a challenge that names resource_metadata, that URL is the only
 // source of protected resource metadata (MCP 2025-11-25: the header's URL
-// "when present; otherwise" the well-known URLs). When it fails, even with
-// a 404, the sign-in ends with its cause: no well-known URL is read, no
-// browser opens.
+// "when present; otherwise" the well-known URLs). When it fails other than
+// with a 404, the sign-in ends with its cause, even with a configured
+// authorization server: no well-known URL is read, no browser opens.
 func TestChallengedMetadataIsTheOnlySource(t *testing.T) {
-	cases := append(metadataFailures[:len(metadataFailures):len(metadataFailures)], struct {
-		name, cause string
-		answer      func(w http.ResponseWriter, r *http.Request)
-	}{"404", "sign-in metadata unavailable", http.NotFound})
-	for _, tc := range cases {
+	for _, tc := range metadataFailures {
 		t.Run(tc.name, func(t *testing.T) {
 			var read reads
 			p := hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
@@ -138,6 +135,63 @@ func TestRootMetadataOnlyAfterNotFound(t *testing.T) {
 			if n := read.of("/.well-known/oauth-protected-resource"); n != 0 || p.authorize != nil {
 				t.Fatalf("root read %d times, authorized %v: want none", n, p.authorize)
 			}
+		})
+	}
+}
+
+// Metadata not found, a 404 at the challenge's resource_metadata URL (the
+// shape decision 004 is for) or at every well-known URL, means the server
+// publishes none: a configured authorization server stands in (MCP
+// 2025-11-25: "Abort or use pre-configured values"), and without one the
+// refusal names the setting. A challenged 404 reads no well-known URL.
+func TestMetadataNotFoundUsesTheConfiguredServer(t *testing.T) {
+	wellKnown := []string{"/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"}
+	for _, challenged := range []bool{true, false} {
+		serve := func(t *testing.T) (*provider, *reads) {
+			var read reads
+			return hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+				read.add(r.URL.Path)
+				switch r.URL.Path {
+				case "/mcp":
+					challenge := "Bearer"
+					if challenged {
+						challenge += ` resource_metadata="http://` + r.Host + `/challenged"`
+					}
+					w.Header().Set("WWW-Authenticate", challenge)
+					w.WriteHeader(401)
+				case "/challenged", wellKnown[0], wellKnown[1]:
+					http.NotFound(w, r)
+				default:
+					return false
+				}
+				return true
+			}), &read
+		}
+		check := func(t *testing.T, read *reads) {
+			t.Helper()
+			if n := read.of(wellKnown[0]) + read.of(wellKnown[1]); challenged && n != 0 {
+				t.Fatalf("%d well-known reads after a challenged 404: want none", n)
+			}
+		}
+		name := map[bool]string{true: "challenged 404", false: "well-known 404"}[challenged]
+		t.Run(name+"/configured", func(t *testing.T) {
+			as := newProvider(t, &provider{dcr: true})
+			p, read := serve(t)
+			if _, err := p.signIn(t, Client{AuthorizationServer: as.URL}, ""); err != nil || as.token == nil {
+				t.Fatalf("Login = %v, configured server's token %v", err, as.token)
+			}
+			check(t, read)
+		})
+		t.Run(name+"/not configured", func(t *testing.T) {
+			p, read := serve(t)
+			_, err := p.signIn(t, Client{Server: "work"}, "")
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != NoSignInMetadata || !strings.Contains(got.Detail, "--authorization-server URL") {
+				t.Fatalf("Login = %#v, want %q naming --authorization-server", err, NoSignInMetadata)
+			}
+			if p.authorize != nil {
+				t.Fatalf("authorized %v: want no browser", p.authorize)
+			}
+			check(t, read)
 		})
 	}
 }
