@@ -479,6 +479,7 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 	if err != nil {
 		return failure(err, trail.failed())
 	}
+	read.seal()
 	if client.ID == "" && !found.registers(m.documented()) {
 		return needsClientID(client.Server)
 	}
@@ -523,7 +524,11 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 		return err
 	}
 	err = h.Authorize(ctx, req, resp)
-	switch {
+	switch refused := read.refusal(); {
+	case refused != "":
+		// The SDK looked for metadata discovery did not find, as it does
+		// before its 2025-03-26 fallbacks: nothing was sent after.
+		return &Error{Cause: "sign-in fallback refused", Detail: "GET " + refused + ": not the metadata discovery found"}
 	case err != nil && coded >= 0 && trail.sent() == coded:
 		// Nothing but the authorization response was checked since the code came back.
 		return failure(err, "authorization response refused: issuer (iss) not accepted")
