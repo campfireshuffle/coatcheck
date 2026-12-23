@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest something CoatCheck should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem, not the solution. Which harness and MCP server?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: How you imagine CoatCheck could help, if you have one.
