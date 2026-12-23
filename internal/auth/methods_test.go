@@ -279,6 +279,7 @@ func TestScopeSelection(t *testing.T) {
 		{"never offline_access alone", &provider{serverScopes: []string{"offline_access"}}, Client{}, ""},
 		{"never offline_access alone from the resource", &provider{resourceScopes: []string{"offline_access"}, serverScopes: []string{"s", "offline_access"}}, Client{}, ""},
 		{"configured offline_access kept", &provider{}, Client{Scopes: []string{"mine", "offline_access"}}, "mine offline_access"},
+		{"configured offline_access alone", &provider{challengeScope: "c", resourceScopes: []string{"r"}}, Client{Scopes: []string{"offline_access"}}, "offline_access"},
 		{"challenged offline_access kept", &provider{challengeScope: "c offline_access"}, Client{}, "c offline_access"},
 		{"step-up adds to the configured", &provider{stepUp: "more"}, Client{Scopes: []string{"mine"}}, "mine more"},
 		{"step-up", &provider{stepUp: "more", resourceScopes: []string{"r"}}, Client{}, "more"},
