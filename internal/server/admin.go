@@ -150,7 +150,7 @@ func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks 
 // which would echo the secret. The refusals quote nothing.
 // https://github.com/campfireshuffle/coatcheck/issues/44
 func secretsAreStrings(raw json.RawMessage) error {
-	if raw = bytes.TrimSpace(raw); len(raw) > 0 && raw[0] != '{' && string(raw) != "null" {
+	if len(raw) > 0 && raw[0] != '{' && string(raw) != "null" {
 		return errors.New("arguments must be a JSON object")
 	}
 	var fields map[string]json.RawMessage
@@ -158,7 +158,7 @@ func secretsAreStrings(raw json.RawMessage) error {
 		return nil // the schema says what is wrong
 	}
 	for _, field := range []string{"client_secret", "api_key_value"} {
-		if value := bytes.TrimSpace(fields[field]); len(value) > 0 && value[0] != '"' && string(value) != "null" {
+		if value := fields[field]; len(value) > 0 && value[0] != '"' && string(value) != "null" {
 			return refuse(field, errors.New(field+" must be a string"))
 		}
 	}
