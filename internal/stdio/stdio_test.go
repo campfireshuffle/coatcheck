@@ -714,7 +714,9 @@ func TestExitKeepsAnswers(t *testing.T) {
 // exits still gets every message the child wrote, and then the end, though
 // a writer outside the group still writes.
 func TestExitKeepsOutputForSlowReader(t *testing.T) {
-	const lines = 300
+	// 100 lines, about 5 KB, fit in a pipe that nobody reads until the child
+	// exits; a macOS pipe holds 16 KB, and a child that fills it never exits.
+	const lines = 100
 	spec := childSpec("lines", nil)
 	h := &Host{env: func() []string { return baseEnv }}
 	c, err := h.spawn(&program{spec: spec}, spec)

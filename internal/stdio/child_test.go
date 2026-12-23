@@ -25,7 +25,7 @@ import (
 // "chatter" for one that writes a notification every few milliseconds,
 // "farewell" for one that answers initialize and, once its stdin ends,
 // writes one more message and notes in its folder whether that worked,
-// "lines" for one that starts a chatter outside its group, writes 300
+// "lines" for one that starts a chatter outside its group, writes 100
 // notifications, prints the chatter's pid on stderr and exits, "detach" for
 // one that starts a sleep in a session of its own, holding the FIFO, writes
 // the sleep's pid and its own to it and waits, "leave" for one that starts
@@ -107,7 +107,7 @@ func TestMain(m *testing.M) {
 		if err := chatter.Start(); err != nil {
 			os.Exit(1)
 		}
-		for i := range 300 {
+		for i := range 100 {
 			fmt.Printf(`{"jsonrpc":"2.0","method":"n","params":{"i":%d}}`+"\n", i)
 		}
 		fmt.Fprintln(os.Stderr, chatter.Process.Pid)
