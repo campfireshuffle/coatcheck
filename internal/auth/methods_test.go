@@ -39,6 +39,7 @@ type provider struct {
 	noMetadata     bool   // no protected resource metadata, and a challenge that names none
 	failures       int    // how many reads of its protected resource metadata fail first, with a 503
 	noAuthMetadata bool   // its authorization server publishes no metadata
+	issuerSlash    bool   // that metadata's issuer ends in a slash
 
 	mu         sync.Mutex
 	reads      int // of its protected resource metadata
@@ -70,7 +71,11 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 	if p.openIDAppended {
 		openID = p.issuerPath + "/.well-known/openid-configuration"
 	}
-	server := map[string]any{"issuer": issuer, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+	advertised := issuer
+	if p.issuerSlash {
+		advertised += "/"
+	}
+	server := map[string]any{"issuer": advertised, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
 		"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "none"}, "scopes_supported": p.serverScopes,
 		"client_id_metadata_document_supported": p.cimd}
@@ -426,8 +431,15 @@ func TestClientSecretIsForItsIssuer(t *testing.T) {
 	if err := p.login(t, m, mine); err != nil || p.basic != "typed" {
 		t.Fatalf("Login = %v, secret %q", err, p.basic)
 	}
+	// The same issuer with a trailing slash is the same authorization server (RFC 8414 §3).
 	p.mu.Lock()
-	p.authServer, p.authorize = other.URL, nil
+	p.issuerSlash, p.basic = true, ""
+	p.mu.Unlock()
+	if err := p.login(t, m, mine); err != nil || p.basic != "typed" {
+		t.Fatalf("Login with the issuer's trailing slash = %v, secret %q", err, p.basic)
+	}
+	p.mu.Lock()
+	p.authServer, p.authorize, p.issuerSlash = other.URL, nil, false
 	p.mu.Unlock()
 	err := p.login(t, m, mine)
 	if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "authorization server changed" {
@@ -509,8 +521,9 @@ func TestConfiguredAuthorizationServer(t *testing.T) {
 
 // A configured authorization_server is not used when the server publishes
 // protected resource metadata: the metadata names the authorization server.
+// The configured one, which registers no clients, is not even consulted.
 func TestConfiguredAuthorizationServerOnlyWithoutMetadata(t *testing.T) {
-	as := newProvider(t, &provider{dcr: true})
+	as := newProvider(t, &provider{})
 	p := newProvider(t, &provider{dcr: true})
 	if _, err := p.signIn(t, Client{AuthorizationServer: as.URL}, ""); err != nil {
 		t.Fatal(err)

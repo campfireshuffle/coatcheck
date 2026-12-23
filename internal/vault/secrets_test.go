@@ -83,6 +83,9 @@ func TestSecretsAreBoundToTheirOrigin(t *testing.T) {
 	if got := secret(t, s, serverID, Owner{Origin: "https://other.example:443"}, ClientSecret); got != "" {
 		t.Fatalf("another origin read %q", got)
 	}
+	if got, _, _ := s.ClientSecret(serverID, Owner{Origin: "https://other.example:443"}); got != "" {
+		t.Fatalf("another origin was sent %q", got)
+	}
 	if err := s.KeepSecrets(serverID, mine); err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +244,13 @@ func TestClientSecretIsBoundToItsIssuer(t *testing.T) {
 	s.SetSecret(serverID, mine, ClientSecret, "second")
 	if got, issuer := read(); got != "second" || issuer != "" {
 		t.Fatalf("a new secret: %q bound to %q, want unbound", got, issuer)
+	}
+	// A sign-in that sent no client secret binds nothing, even beside an API key.
+	s.SetSecret(serverID, mine, ClientSecret, "")
+	if err := s.BindIssuer(serverID, mine, "", "https://as.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, issuer := read(); issuer != "" {
+		t.Fatalf("a sign-in without a secret bound %q", issuer)
 	}
 }
