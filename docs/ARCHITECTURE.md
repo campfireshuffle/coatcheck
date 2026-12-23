@@ -163,8 +163,10 @@ flowchart LR
 
 Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or its URL changes, coatcheck sends it an `initialize` without
-credentials: an MCP answer means Ready, an OAuth challenge means it needs a
-sign-in, and anything else marks it unavailable with the reason. Reading the
+credentials: an MCP answer means Ready, unless the server also publishes
+protected resource metadata (RFC 9728) at its well-known URL; that, or an
+OAuth challenge, means it needs a sign-in, and anything else marks it
+unavailable with the reason. Reading the
 status checks unavailable servers again. A `set_server` that adds a server or
 sets its URL waits up to 3 seconds for the check, then answers with `checking`
 set; the change is saved either way. Other changes don't wait.
@@ -271,9 +273,71 @@ only a sign-in leaves it.
 
 ## Sign-in and the Keychain
 
-Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
-issuer discovery, dynamic client registration and PKCE. Registration names
-CoatCheck (`client_uri`, `logo_uri`, `software_id` and `software_version`).
+Sign-in follows the MCP 2025-11-25 authorization spec through the official
+MCP Go SDK's OAuth support (PKCE, the code exchange, RFC 8707 `resource`).
+Nothing in it names a provider: every choice comes from the server's config
+and the metadata it publishes, and nothing stands in for metadata the spec
+requires, except what the spec itself allows.
+
+```
+probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadata
+  └► discover: protected resource metadata (challenge URL, path-aware, root)
+        ├─ found ─────────────► its first authorization server
+        ├─ none + authorization_server in config ─► that one
+        └─ none, none ────────► refuse: "publishes no sign-in metadata"
+     ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
+       or appended), else refuse
+  └► SDK flow, reading the same documents (a per-sign-in snapshot)
+  └► code exchange succeeded ─► bind the client secret to that issuer ─► save
+```
+
+- **Discovery**: CoatCheck reads the metadata once, before the SDK, and
+  the SDK's own reads of it get the same answers (a snapshot kept for the
+  sign-in only), so what CoatCheck chose is what the SDK signs in to. A server
+  that publishes no protected resource metadata uses the config's
+  `authorization_server` (the spec's "pre-configured values"); without one,
+  the sign-in fails before a browser opens with "publishes no sign-in
+  metadata" and the next step, `coatcheck server edit --server <name>
+  --authorization-server URL`. An authorization server without metadata is
+  refused too. The 2025-03-26 fallbacks, the server's origin as its
+  authorization server and default `/authorize`, `/token` and `/register`
+  endpoints, are never used.
+- **Client registration**, in the spec's order: a `client_id` in the
+  config signs in as that pre-registered client, with its client secret from
+  the state, or as a public client without one. With no `client_id`, an
+  authorization server with `client_id_metadata_document_supported` gets
+  CoatCheck's client ID metadata document
+  (`https://campfireshuffle.github.io/coatcheck/client-metadata.json`,
+  published from `docs/client-metadata.json`) if the daemon's redirect URL
+  is one of the document's `redirect_uris`, the default listener's at
+  `127.0.0.1` or `localhost`. Otherwise, and when the server takes no
+  document, one with a `registration_endpoint` gets a dynamic registration
+  naming CoatCheck (`client_uri`, `logo_uri`, `software_id` and
+  `software_version`). With neither, the sign-in fails before a browser
+  opens: "server needs a client ID". The SDK would try the metadata
+  document before a configured client, so it is offered only when there is
+  no `client_id`.
+- **Scopes** (the spec's "Scope Selection Strategy"): the config's `scopes`;
+  else the challenge's `scope`; else the protected resource's
+  `scopes_supported`; else none, and the request has no `scope` (the
+  authorization server's `scopes_supported` is not used). A step-up after a
+  403 `insufficient_scope` adds the challenge's scope to the configured
+  ones. `offline_access` is added when the authorization server lists it, or
+  publishes OpenID Connect discovery metadata, and never asked for alone.
+  An OpenID provider gets `prompt=consent` with it (OpenID Connect Core
+  §11). A sign-in that ends with no refresh token shows `noRefreshToken`
+  in `status`: it needs a new sign-in once the access token expires.
+- **No challenge**: a server that answers `initialize` without asking for
+  a token but publishes protected resource metadata at its well-known URL
+  (path-aware first, then the root) is offered a sign-in, which runs from
+  that metadata. One that publishes none needs no sign-in.
+- An `iss` in the authorization response that the server doesn't advertise
+  is accepted if it matches exactly (`AcceptUnadvertisedIss`, local policy
+  that RFC 9207 §2.4 allows).
+- `api_key = "<header>"` is a server that takes an API key instead of a
+  sign-in: `Authorization` gets `Bearer <key>`, any other header the key as
+  it is. It excludes `client_id`, `scopes` and `authorization_server`.
+
 The browser redirect comes back to `/oauth/callback`. It sits outside `/v1`
 because OAuth defines its contract, so it never needs a version. That page waits, up
 to 45 seconds, for the code exchange and the saved session, then says
@@ -318,6 +382,24 @@ to 45 seconds, for the code exchange and the saved session, then says
   another origin, is never read or sent. It stays, so a server that comes
   back with the same id and origin (say, after a `git revert`) is signed in
   again.
+- A server's client secret and API key are secrets, never config: they are
+  the file `secrets/<server id>`, beside `sessions/`, encrypted with the
+  same key and bound to `secrets/<id>`, and to the origin and `client_id`
+  they were set for. Nothing returns a secret; status can say only whether
+  one is set. A secret is used only for that origin and client. It lasts
+  until it is cleared, the server is removed or stops being a URL through
+  CoatCheck, or a config edit, through CoatCheck or by hand, moves the
+  server to another origin or changes or removes its `client_id`; a
+  sign-out keeps it. As with sign-ins, a server removed by hand from
+  `config.toml` keeps its file, never read, until it comes back.
+- A client secret is bound to the authorization server it was sent to, and
+  only once a code exchange with it succeeded: a sign-in that failed or was
+  refused binds nothing. A bound secret goes to that server only (an issuer
+  differing only by a trailing slash is the same): a server whose metadata
+  later names another fails its sign-in, before a browser opens, with
+  "authorization server changed", until the secret is set again. A sign-in
+  keeps the client secret it signed in with in its session, for its
+  refreshes.
 - Each server has one lock, held while its file is written or removed, and a
   generation that each sign-in and sign-out bumps. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh

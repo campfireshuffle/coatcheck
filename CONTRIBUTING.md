@@ -33,7 +33,7 @@ another check using the same ports.
 |---|---|---|
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
-| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 180 mutations |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 281 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
@@ -118,6 +118,27 @@ endpoint, and a server whose metadata is only at the root: its authorization
 server takes a refresh only with the `resource` the sign-in named, and once it
 refuses one, `status` must show the server signed out with the reason.
 
+Each sign-in method has its own strict server too: one that takes only
+CoatCheck's client ID metadata document, for the redirect URLs the repo's
+`docs/client-metadata.json` lists, which a daemon configured for the
+default listener must sign in and refresh with (it serves on a free port;
+the browser shim reaches it with `--connect-to`, so a CoatCheck already on
+7777 doesn't matter), while a daemon on another port must register, or say
+it needs a client ID; one that registers no clients, where a sign-in must
+say "server needs a client ID" without opening a browser, and then sign in
+and refresh as a configured client with its stored secret, which never
+shows in `status` or the config; an OpenID provider that issues a refresh
+token only for `offline_access` with `prompt=consent`, and one whose
+sign-in gets none, which `status` must show; a server that answers
+`initialize` without a challenge but publishes RFC 9728 metadata, which
+must not show ready and must sign in from that metadata; servers with no
+scopes in their protected resource metadata or only `offline_access`, where
+the sign-in must leave `scope` out, whatever the authorization server lists;
+and a server that publishes no protected resource metadata, whose sign-in
+must fail with "publishes no sign-in metadata" and the next step, though its
+origin serves authorization server metadata, and must sign in at the
+config's `authorization_server` once it has one.
+
 ```sh
 verification/auth/run.sh -v
 ```
@@ -128,7 +149,7 @@ mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
 
-`python3 verification/auth/doctor.py` applies 180 source mutations through Go
+`python3 verification/auth/doctor.py` applies 281 source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
 the request guard (one mutation per rule of the `Host` check, and the
 `Origin` check on every listener), the listen address (what it accepts,
@@ -136,7 +157,13 @@ the request guard (one mutation per rule of the `Host` check, and the
 passthrough, origin binding, redirects, empty bodies), the
 sign-in states (what ends a sign-in, renewal and its wait), persistence (what
 deletes or rewrites a session file, and when), the config watcher and writes,
-how the CLI finds its daemon, skills folders and the registration metadata.
+how the CLI finds its daemon, skills folders and the registration metadata,
+and the sign-in methods: registration order, scope selection,
+`offline_access` and `prompt=consent`, servers without a challenge,
+discovery without the origin or default-endpoint fallbacks, the configured
+`authorization_server`, the metadata the SDK reads, where secrets live, the
+origin, client and authorization server each is bound to (the last only
+after a code exchange), when they go, and the config fields for them.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
 with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
 
