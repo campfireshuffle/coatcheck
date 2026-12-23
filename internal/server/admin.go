@@ -144,11 +144,15 @@ func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks 
 	})
 }
 
-// secretsAreStrings refuses a client_secret or api_key_value that is not a
-// string or null, before the schema's check: go-sdk's validation error
-// quotes the value it refuses, which would echo the secret.
+// secretsAreStrings refuses arguments that are not a JSON object, and a
+// client_secret or api_key_value that is not a string or null, before the
+// schema's check: go-sdk's validation error quotes the value it refuses,
+// which would echo the secret. The refusals quote nothing.
 // https://github.com/campfireshuffle/coatcheck/issues/44
 func secretsAreStrings(raw json.RawMessage) error {
+	if raw = bytes.TrimSpace(raw); len(raw) > 0 && raw[0] != '{' && string(raw) != "null" {
+		return errors.New("arguments must be a JSON object")
+	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return nil // the schema says what is wrong
