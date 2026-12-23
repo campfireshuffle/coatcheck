@@ -37,18 +37,16 @@ To upgrade, run `brew upgrade coatcheck`, then `brew services restart coatcheck`
 
 ## Quick start
 
-1. **Add a server and sign in.** Run `coatcheck ui` and press **+ Server**, or:
+1. **Open the UI** and add a server with **+ Server**:
 
    ```sh
-   coatcheck server add --name linear --url https://mcp.linear.app/mcp
-   coatcheck sign-in --server linear
+   coatcheck ui
    ```
 
-2. **Copy its endpoint** from `coatcheck status`:
+   Press **Sign in** on its row. Your browser opens the server's sign-in page.
 
-   ```
-   linear  http  -  signed in  http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3
-   ```
+2. **Copy its endpoint** with the copy button on its row, such as
+   `http://127.0.0.1:7777/v1/mcp/linear-a58755c853a3`.
 
 3. **Add it to your harness** as a Streamable HTTP server:
 
@@ -59,21 +57,15 @@ To upgrade, run `brew upgrade coatcheck`, then `brew services restart coatcheck`
    For Cursor and other harnesses with an `mcpServers` file, run
    `coatcheck export --path ~/.cursor/mcp.json`.
 
-## Everyday use
-
-| To… | Run |
-|---|---|
-| See every server and its state | `coatcheck status` |
-| Manage servers in a browser | `coatcheck ui` |
-| Run a local stdio server | `coatcheck server add --name github --command "npx -y @modelcontextprotocol/server-github"` |
-| Serve a folder of skills | `coatcheck server add --name skills --dir ~/skills` |
-| Group servers into a profile | `coatcheck server link --server linear --profile work` |
-| Use a second account | `coatcheck server duplicate --server linear` |
-| See every command | `coatcheck --help` |
+Prefer the terminal? Every step has a command:
+`coatcheck server add --name linear --url https://mcp.linear.app/mcp`, then
+`coatcheck sign-in --server linear` and `coatcheck status`. See the
+[CLI and admin MCP reference](docs/reference.md).
 
 ## Learn more
 
 - [Connect a harness](docs/harnesses.md)
+- [CLI and admin MCP reference](docs/reference.md)
 - [Stdio servers](docs/stdio-servers.md)
 - [Profiles, second accounts and skills folders](docs/profiles-and-skills.md)
 - [Config, state and settings](docs/config.md)
