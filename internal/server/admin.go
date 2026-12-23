@@ -54,9 +54,9 @@ func (s *Server) adminMCP() http.Handler {
 	additive := &mcp.ToolAnnotations{DestructiveHint: &no}
 	tool(server, checks, &mcp.Tool{Name: "status", Description: "List servers, profiles, endpoints and sign-in state.", Annotations: readOnly},
 		func(context.Context, StatusInput) (Status, error) { return s.statusData(), nil })
-	tool(server, checks, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon and profiles. Fields left out stay as they are. A new URL origin signs the server out.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon, profiles, and how a URL server signs in. Fields left out stay as they are; an empty sign-in field clears it. client_secret and api_key_value are write-only: no result returns them. A new URL origin signs the server out.", Annotations: destructive},
 		func(_ context.Context, in SetServerInput) (ServerChange, error) { return s.setServer(in) })
-	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles. A copy of a sign-in server starts signed out, for a second account.", Annotations: additive},
+	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles, with its sign-in fields and client secret. A copy of a sign-in server starts signed out and without the API key, for a second account.", Annotations: additive},
 		func(_ context.Context, in DuplicateServerInput) (ServerChange, error) { return s.duplicateServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.removeServer(in) })
@@ -117,6 +117,9 @@ func callsTool(body []byte) bool {
 func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks map[string]func(json.RawMessage) error, t *mcp.Tool, run func(context.Context, In) (Out, error)) {
 	t.InputSchema = inputSchema[In]()
 	checks[t.Name] = func(raw json.RawMessage) error {
+		if err := secretsAreStrings(raw); err != nil {
+			return err
+		}
 		var in In
 		if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
 			return nil // the schema says what is wrong
@@ -139,6 +142,23 @@ func tool[In interface{ Validate() error }, Out any](server *mcp.Server, checks 
 		}
 		return nil, out, nil
 	})
+}
+
+// secretsAreStrings refuses a client_secret or api_key_value that is not a
+// string or null, before the schema's check: go-sdk's validation error
+// quotes the value it refuses, which would echo the secret.
+// https://github.com/campfireshuffle/coatcheck/issues/44
+func secretsAreStrings(raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil // the schema says what is wrong
+	}
+	for _, field := range []string{"client_secret", "api_key_value"} {
+		if value := bytes.TrimSpace(fields[field]); len(value) > 0 && value[0] != '"' && string(value) != "null" {
+			return refuse(field, errors.New(field+" must be a string"))
+		}
+	}
+	return nil
 }
 
 // refusal is the result of a call that failed with err.

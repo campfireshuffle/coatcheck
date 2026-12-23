@@ -27,14 +27,50 @@ type StatusInput struct{}
 
 // ServerSpec is what a server is. Fields left out keep what the server has.
 type ServerSpec struct {
-	Name     string            `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
-	URL      string            `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
-	Dir      string            `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
-	Command  string            `json:"command,omitempty" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
-	Env      map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
-	Cwd      string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~."`
-	Icon     string            `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
-	Profiles []string          `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more." description:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has."`
+	Name       string            `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
+	URL        string            `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
+	Dir        string            `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
+	Command    string            `json:"command,omitempty" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
+	Env        map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
+	Cwd        string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~."`
+	Icon       string            `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
+	Profiles   []string          `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more." description:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has."`
+	SignInSpec `embed:""`
+}
+
+// SignInSpec is how a URL server signs in, when discovery is not enough
+// (decision 004 A′). An empty value clears a field. The secrets are
+// write-only: stored encrypted, never in a result; status says only
+// whether one is set.
+type SignInSpec struct {
+	ClientID            *string  `json:"client_id,omitempty" placeholder:"ID" help:"A pre-registered OAuth client to sign in as, for a server whose authorization server registers no clients. Empty clears it."`
+	Scopes              []string `json:"scopes,omitempty" name:"scope" sep:"none" help:"A scope to ask for instead of the ones the server names. Repeat for more; replaces the server's scopes. Empty clears them." description:"Scopes to ask for instead of the ones the server names; replaces the server's scopes. [] clears them."`
+	AuthorizationServer *string  `json:"authorization_server,omitempty" placeholder:"URL" help:"The authorization server to sign in at, for a server that publishes no sign-in metadata; not used when it does. Empty clears it."`
+	APIKey              *string  `json:"api_key,omitempty" kong:"-" description:"Sign in with an API key instead of OAuth: the header that carries it. Authorization sends Bearer and the key; any other header, the key as it is. Empty clears it, and the stored key."`
+	ClientSecret        *string  `json:"client_secret,omitempty" kong:"-" description:"Write-only: the pre-registered client's secret, stored encrypted and never returned. Empty clears it, for a public client."`
+	APIKeyValue         *string  `json:"api_key_value,omitempty" kong:"-" description:"Write-only: the API key that api_key's header carries, stored encrypted and never returned. Empty clears it."`
+}
+
+// signIn is current with the fields in set to their values.
+func (in SignInSpec) signIn(current config.SignIn) config.SignIn {
+	for _, field := range []struct{ value, to *string }{{in.ClientID, &current.ClientID}, {in.AuthorizationServer, &current.AuthorizationServer}, {in.APIKey, &current.APIKey}} {
+		if field.value != nil {
+			*field.to = *field.value
+		}
+	}
+	if in.Scopes != nil {
+		current.Scopes = in.Scopes
+	}
+	if clearsScopes(in.Scopes) {
+		current.Scopes = nil
+	}
+	return current
+}
+
+// clearsScopes reports scopes that clear the server's: [], or the command
+// line's one empty --scope.
+func clearsScopes(scopes []string) bool {
+	return scopes != nil && (len(scopes) == 0 || len(scopes) == 1 && scopes[0] == "")
 }
 
 func (in ServerSpec) Validate() error {

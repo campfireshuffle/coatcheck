@@ -56,18 +56,25 @@ var clientMetadata = struct {
 	},
 }
 
+// The causes of a sign-in that needs a field of the server's config first,
+// which status names.
+const (
+	NeedsClientID    = "server needs a client ID"
+	NoSignInMetadata = "publishes no sign-in metadata"
+)
+
 // needsClientID is a sign-in that no registration method the spec names can
 // start: no client_id in the config, and an authorization server that takes
 // neither a client metadata document nor a registration.
 func needsClientID(server string) *Error {
-	return &Error{Cause: "server needs a client ID", Detail: "next: coatcheck server edit --server " + server + " --client-id ID"}
+	return &Error{Cause: NeedsClientID, Detail: "next: coatcheck server edit --server " + server + " --client-id ID"}
 }
 
 // noSignInMetadata is a server that publishes no protected resource
 // metadata, with no authorization_server configured: the spec's other
 // choice is to abort.
 func noSignInMetadata(server string) *Error {
-	return &Error{Cause: "publishes no sign-in metadata", Detail: "next: coatcheck server edit --server " + server + " --authorization-server URL"}
+	return &Error{Cause: NoSignInMetadata, Detail: "next: coatcheck server edit --server " + server + " --authorization-server URL"}
 }
 
 var (
@@ -82,6 +89,9 @@ type metadata struct {
 	server *oauthex.AuthServerMeta
 	// openID says the authorization server publishes OpenID Connect discovery metadata.
 	openID bool
+	// published says the server publishes protected resource metadata, so
+	// a configured authorization server is not used.
+	published bool
 }
 
 // discover reads what a sign-in to serverURL starts from (MCP 2025-11-25,
@@ -107,6 +117,7 @@ func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, 
 		return found, noAuthorizationServer
 	case resource != nil:
 		issuer = resource.AuthorizationServers[0]
+		found.published = true
 	case issuer == "":
 		return found, noSignInMetadata(client.Server)
 	default:

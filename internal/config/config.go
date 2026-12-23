@@ -593,6 +593,9 @@ var (
 var notForKeys = []string{"Host", "Content-Length", "Transfer-Encoding", "Trailer", "Connection", "Te", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Proxy-Authenticate"}
 
 // validate checks s for a server that has a URL, or not.
+// ErrNeedsURL refuses a sign-in field for a server without a URL.
+var ErrNeedsURL = errors.New("client_id, scopes, authorization_server and api_key need a url")
+
 func (s SignIn) validate(hasURL bool) error {
 	var oauth []string // the OAuth fields set
 	for _, field := range []struct {
@@ -605,7 +608,7 @@ func (s SignIn) validate(hasURL bool) error {
 	}
 	switch {
 	case !hasURL && (oauth != nil || s.APIKey != ""):
-		return errors.New("client_id, scopes, authorization_server and api_key need a url")
+		return ErrNeedsURL
 	case s.APIKey != "" && oauth != nil:
 		return fmt.Errorf("api_key cannot be combined with %s", oauth[0])
 	case s.APIKey != "" && !headerName.MatchString(s.APIKey):
