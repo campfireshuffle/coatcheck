@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -326,7 +327,7 @@ func nexts(out string) []string {
 	var commands []string
 	for line := range strings.SplitSeq(out, "\n") {
 		if _, command, ok := strings.Cut(line, "next: "); ok {
-			commands = append(commands, command)
+			commands = append(commands, strings.TrimRight(command, `",`)) // also in a JSON string
 		}
 	}
 	return commands
@@ -334,7 +335,8 @@ func nexts(out string) []string {
 
 // Every next step that status, a change or a refusal prints is a command
 // this CLI parses, for a server by the name it has now, also after a
-// rename.
+// rename, and a change it names goes through. A refusal for a server
+// without a URL, or of an add, names no next step.
 func TestNextStepsAreCommands(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	if err := cfg.SetServer("bare", "", challenging(t)); err != nil {
@@ -357,6 +359,10 @@ func TestNextStepsAreCommands(t *testing.T) {
 	s.must(t, "", "server", "duplicate", "--server", "keyed")
 	s.must(t, "", "server", "add", "--name", "plain", "--url", "https://example.com/plain")
 	s.run(t, "cs", "server", "edit", "--server", "plain", "--client-secret")
+	s.must(t, "", "server", "add", "--name", "tool", "--command", "echo hi")
+	s.run(t, "cs", "server", "edit", "--server", "tool", "--client-secret")
+	s.run(t, "ak", "server", "edit", "--server", "tool", "--api-key")
+	s.run(t, "cs", "server", "add", "--name", "nope", "--url", "https://example.com/nope", "--client-secret")
 	s.must(t, "", "status")
 	s.must(t, "", "status", "--json")
 
@@ -415,5 +421,43 @@ func TestNextStepsAreCommands(t *testing.T) {
 		if i := slices.Index(args, "--server"); i < 0 || find(st, args[i+1]) == nil || find(st, args[i+1]).Name != args[i+1] {
 			t.Errorf("%q names no server by its name", command)
 		}
+	}
+	// Each change a next step names goes through, with any secret it asks
+	// for piped in. A sign-in step is only parsed: it would leave loopback.
+	slices.Sort(now)
+	for _, command := range slices.Compact(now) {
+		args := strings.Fields(command)[1:]
+		if args[0] != "server" {
+			continue
+		}
+		for i, arg := range args {
+			args[i] = cmp.Or(map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg], arg)
+		}
+		if out, err := runPiped(t, "next-step-secret", args...); err != nil {
+			t.Errorf("%q: %v\n%s", command, err, out)
+		}
+	}
+}
+
+// A piped secret over 64 KB is refused, and the refusal quotes none of it.
+func TestLongPipedSecretIsRefused(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("keyed", "", "https://example.com/keyed"); err != nil {
+		t.Fatal(err)
+	}
+	daemon(t, cfg)
+	secret := strings.Repeat("LONGSECRET", 64<<10/10+1)
+	out, err := runPiped(t, secret, "server", "edit", "--server", "keyed", "--api-key")
+	if err == nil || err.Error() != "the secret piped in is over 64 KB" {
+		t.Fatalf("refusal: %v", err)
+	}
+	if strings.Contains(out, "LONGSECRET") || strings.Contains(err.Error(), "LONGSECRET") {
+		t.Fatalf("the secret shows: %q %v", out, err)
+	}
+	var st server.Status
+	out, _ = runCLI(t, "status", "--json")
+	json.Unmarshal([]byte(out), &st)
+	if row := find(st, "keyed"); row == nil || row.APIKeySet || row.APIKeyHeader != "" {
+		t.Fatalf("the long key changed the server: %+v", row)
 	}
 }

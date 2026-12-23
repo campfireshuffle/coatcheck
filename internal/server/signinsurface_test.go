@@ -415,3 +415,67 @@ func TestAPIKeyServerSkipsTheOAuthCheck(t *testing.T) {
 		t.Fatalf("without api_key: %+v, %d probes", got, probes.Load())
 	}
 }
+
+// A refused secret names no next step that would fail too: a server
+// without a URL takes no sign-in field, and a refused add leaves no server
+// to edit, so its refusal says what goes in the same call.
+func TestSecretRefusalsNameNoDeadEnd(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	r.must("set_server", `{"name":"tool","command":"echo hi"}`)
+	for _, tc := range []struct{ args, want string }{
+		{`{"server":"tool","client_secret":"cs-1"}`, "server tool: client_id, scopes, authorization_server and api_key need a url"},
+		{`{"server":"tool","api_key_value":"ak-1"}`, "server tool: client_id, scopes, authorization_server and api_key need a url"},
+		{`{"name":"nope","url":"https://example.com/nope","client_secret":"cs-2"}`, "nope: client_secret needs client_id"},
+		{`{"name":"nope","url":"https://example.com/nope","api_key_value":"ak-2"}`, "nope: api_key_value needs api_key"},
+	} {
+		if _, err := r.call("set_server", tc.args); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: %v, want %q", tc.args, err, tc.want)
+		}
+	}
+	r.leaks(path, "cs-1", "ak-1", "cs-2", "ak-2")
+}
+
+// A next step names the server as it is now, also when the server was
+// renamed while its sign-in failed, before the failure was recorded.
+func TestNextStepNamesTheServerAsItIsNow(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	s := New(path, cfg, nil)
+	r := &recorder{t: t, h: s.Handler()}
+	before := *s.config().Server("work")
+	r.must("set_server", `{"server":"work","name":"renamed"}`)
+	for _, tc := range []struct {
+		failed *auth.Error
+		want   string
+	}{
+		{&auth.Error{Cause: auth.NeedsClientID, Detail: "next: coatcheck server edit --server work --client-id ID"}, "coatcheck server edit --server renamed --client-id ID"},
+		{&auth.Error{Cause: auth.NoSignInMetadata, Detail: "next: coatcheck server edit --server work --authorization-server URL"}, "coatcheck server edit --server renamed --authorization-server URL"},
+	} {
+		s.fail(&before, tc.failed) // the sign-in that started before the rename ends after it
+		if got := r.server("renamed"); got.Next != tc.want {
+			t.Errorf("%s: next %q, want %q", tc.failed.Cause, got.Next, tc.want)
+		}
+	}
+}
+
+// go-sdk quotes a value of the wrong type in its schema error (#44), so a
+// secret of the wrong type is refused first, with a message that quotes
+// nothing.
+func TestSecretsOfTheWrongTypeAreNotQuoted(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	for _, field := range []string{"client_secret", "api_key_value"} {
+		for _, value := range []string{`["SECRET-IN-ARRAY"]`, `{"v":"SECRET-IN-OBJECT"}`, `42424242`, `true`} {
+			for _, target := range []string{`"server":"work"`, `"name":"new","url":"https://example.com/new"`} {
+				args := `{` + target + `,"` + field + `":` + value + `}`
+				if _, err := r.call("set_server", args); err == nil || err.Error() != field+" must be a string" {
+					t.Errorf("%s: %v", args, err)
+				}
+			}
+		}
+	}
+	r.leaks(path, "SECRET-IN-ARRAY", "SECRET-IN-OBJECT", "42424242")
+}
