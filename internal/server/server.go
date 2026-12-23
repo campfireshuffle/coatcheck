@@ -478,6 +478,7 @@ func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err e
 // mutateFile is mutate with the file's listen address to change, since the
 // running config keeps the address the daemon listens on.
 func (s *Server) mutateFile(change func(c *config.Config, listen *string) error) (stranded bool, err error) {
+	defer afterCommit()
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
@@ -527,6 +528,10 @@ func proxiedURLs(cfg *config.Config) map[string]string {
 
 // afterRead runs between reading the config and saving a change; tests edit the file there.
 var afterRead = func() {}
+
+// afterCommit runs once a change's commit has ended, before its caller
+// goes on; tests run another change there.
+var afterCommit = func() {}
 
 // apply switches to cfg, which the config file holds. The caller holds s.commit.
 func (s *Server) apply(cfg *config.Config) {
