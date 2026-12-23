@@ -33,8 +33,8 @@ another check using the same ports.
 |---|---|---|
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
-| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 291 mutations |
-| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 14 mutations |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 294 mutations |
+| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 19 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
@@ -149,7 +149,7 @@ mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
 
-`python3 verification/auth/doctor.py` applies 291 source mutations through Go
+`python3 verification/auth/doctor.py` applies 294 source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
 the request guard (one mutation per rule of the `Host` check, and the
 `Origin` check on every listener), the listen address (what it accepts,
@@ -199,13 +199,16 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` applies 14 mutations. It keeps the file on sign-out, lets a refresh
+verification/concurrency/doctor.py` applies 19 mutations. It keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
 profile, lets an upstream 401 end a sign-in, never recovers from one,
 renews on every 401, lets a call that works reset the wait or holds it only
-after a rejected renewal, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
+after a rejected renewal, rewrites an unchanged config, drops the client
+secret from a duplicate or copies its API key, keeps the API key when
+`api_key` is cleared or the secrets of a removed server, and says nothing
+when a secret could not be saved; each must fail. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance
@@ -370,7 +373,10 @@ resource listing, DNS-rebinding protection, the Skills scenarios, legacy
 initialization and the stateless transport scenarios, at 2025-11-25 and
 2026-07-28. Four probes need diagnostic tools the product does not have; the
 check accepts exactly those four "Not testable" results and fails on any other
-failure or warning. Product tests in `internal/server` cover the 11 tools,
+failure or warning. It also checks, through the official SDK client, that
+`client_secret` and `api_key_value` go in write-only: no listed tool,
+result or refusal carries one, and status says only whether each is set.
+Product tests in `internal/server` cover the 11 tools,
 their schemas with formats and patterns, descriptions and annotations, the
 browser header, and that no other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
 against an in-process daemon and check that bad input fails before any call.

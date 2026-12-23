@@ -397,8 +397,10 @@ to 45 seconds, for the code exchange and the saved session, then says
   until it is cleared, the server is removed through CoatCheck, or a
   config edit, through CoatCheck or by hand, makes it a folder or command
   server, moves it to another origin or changes or removes its
-  `client_id`; a
-  sign-out keeps it. As with sign-ins, a server removed by hand from
+  `client_id`, or `set_server` clears `api_key`, which deletes the API
+  key; a sign-out keeps it. A `duplicate_server` copy gets the client
+  secret, bound as the original's is, since it is the app's, but not the
+  API key, which is an account's. As with sign-ins, a server removed by hand from
   `config.toml` keeps its file, never read, until it comes back.
 - A client secret is bound to the authorization server it was sent to, and
   only once a code exchange with it succeeded: a sign-in that failed or was
