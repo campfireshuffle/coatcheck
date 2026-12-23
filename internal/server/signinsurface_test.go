@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -253,7 +254,7 @@ func TestDuplicateCopiesTheClientSecretNotTheAPIKey(t *testing.T) {
 }
 
 // What a failed sign-in needs shows as the state with the command that
-// gives it, until the server's sign-in fields change.
+// gives it, until the server's name or sign-in fields change.
 func TestSignInStatesNameTheNextStep(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, challenging(t))
@@ -283,6 +284,35 @@ func TestSignInStatesNameTheNextStep(t *testing.T) {
 	r.must("set_server", `{"server":"work","icon":"W"}`)
 	if got := r.server("work"); got.SignInState != StateNeedsClientID {
 		t.Fatalf("an icon change cleared the failure: %+v", got.SignInView)
+	}
+	// While the upstream is checked, or unavailable, that says more than the failure.
+	url := s.config().Server("work").URL
+	for name, state := range map[string]func(){
+		"checking":    func() { s.checking[url] = make(chan struct{}) },
+		"unavailable": func() { s.upstreams[url], s.checking[url] = errors.New("down"), make(chan struct{}) },
+	} {
+		s.mu.Lock()
+		state()
+		s.mu.Unlock()
+		if got := r.server("work"); got.SignInState != "" || got.Next != "" || !got.Checking && got.Unavailable == "" {
+			t.Fatalf("%s: %+v", name, got)
+		}
+		s.mu.Lock()
+		delete(s.upstreams, url)
+		delete(s.checking, url)
+		s.mu.Unlock()
+	}
+	// The failure names the server: a rename ends it, so no next step names the old name.
+	r.must("set_server", `{"server":"work","client_id":"","authorization_server":""}`)
+	if _, err := r.call("sign_in", `{"server":"work"}`); err == nil {
+		t.Fatal("signed in")
+	}
+	if got := r.server("work"); got.SignInState != StateNeedsMetadata {
+		t.Fatalf("before the rename: %+v", got.SignInView)
+	}
+	r.must("set_server", `{"server":"work","name":"renamed"}`)
+	if got := r.server("renamed"); got.SignInState != StateSignedOut || got.Next != "" || got.SignInError != nil {
+		t.Fatalf("after a rename: %+v %+v", got.SignInView, got.SignInError)
 	}
 }
 
@@ -353,7 +383,12 @@ func TestAPIKeyServerSkipsTheOAuthCheck(t *testing.T) {
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	signIn(t, path, workSrvID, upstream.URL+"/mcp") // left from before it used a key
+	// Left from before it used a key, and since refused.
+	left := vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "a", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	left.ResourceOrigin, left.Refused = vault.Origin(upstream.URL+"/mcp"), &vault.Refusal{Cause: "refresh refused"}
+	if err := store(path).Save(workSrvID, left); err != nil {
+		t.Fatal(err)
+	}
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	settle(s)

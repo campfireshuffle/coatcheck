@@ -2,7 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -105,9 +108,9 @@ func TestSignInFlags(t *testing.T) {
 // Secrets are never flag values: --client-secret and --api-key read them
 // from stdin when it is piped, less the final line break. Enter alone at
 // the client secret is a public client; an API key cannot be empty.
-// --api-key=HEADER picks the header, --api-key alone keeps the server's or
-// takes Authorization, and --api-key= clears it with its key. No output
-// and no config shows a secret.
+// --api-key-header picks the header, --api-key alone keeps the server's or
+// takes Authorization, and --api-key-header= clears it with its key. No
+// output and no config shows a secret.
 func TestSecretFlags(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
@@ -131,13 +134,26 @@ func TestSecretFlags(t *testing.T) {
 	if row := s.jsonStatus(t, "work"); !row.ClientSecretSet {
 		t.Fatalf("status: %+v", row.SignInView)
 	}
+	// --client-id asks for the secret only on a terminal: piped in, it
+	// leaves the stored one as it is.
+	s.must(t, "not-a-secret", "server", "edit", "--server", "work", "--client-id", "app")
+	if got, _, _ := secrets.ClientSecret(id, app); got != clientSecret {
+		t.Fatalf("--client-id from a pipe stored %q", got)
+	}
 	s.must(t, "\n", "server", "edit", "--server", "work", "--client-secret")
 	if got, _, _ := secrets.ClientSecret(id, app); got != "" {
 		t.Fatalf("Enter kept the secret %q", got)
 	}
 
-	if _, err := s.run(t, "x", "server", "edit", "--server", "work", "--client-secret", "--api-key"); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
-		t.Fatalf("both secrets: %v", err)
+	for args, want := range map[string]string{
+		"--client-secret --api-key":              "server edit: --client-secret and --api-key cannot be combined",
+		"--api-key --client-id app":              "server edit: --api-key and --client-id cannot be combined",
+		"--api-key-header X-Key --client-id app": "server edit: --api-key-header and --client-id cannot be combined",
+		"--api-key --api-key-header=":            "server edit: --api-key and an empty --api-key-header cannot be combined",
+	} {
+		if _, err := s.run(t, "x", append([]string{"server", "edit", "--server", "work"}, strings.Fields(args)...)...); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %q", args, err, want)
+		}
 	}
 	if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--client-secret"); err == nil || err.Error() != "server add: --client-secret needs --client-id" {
 		t.Fatalf("add with a secret and no client: %v", err)
@@ -160,7 +176,7 @@ func TestSecretFlags(t *testing.T) {
 	if out := s.must(t, "", "status"); !strings.Contains(out, "work  http  -  key set  http") {
 		t.Fatalf("status:\n%s", out)
 	}
-	s.must(t, apiKey+"-2", "server", "edit", "--server", "work", "--api-key=X-Api-Key")
+	s.must(t, apiKey+"-2", "server", "edit", "--server", "work", "--api-key", "--api-key-header", "X-Api-Key")
 	s.must(t, apiKey+"-3", "server", "edit", "--server", "work", "--api-key")
 	if saved, _ := config.Load(path); saved.Server("work").APIKey != "X-Api-Key" || keyOf() != apiKey+"-3" {
 		t.Fatalf("--api-key alone: %+v %q", saved.Server("work").SignIn, keyOf())
@@ -169,9 +185,9 @@ func TestSecretFlags(t *testing.T) {
 		t.Fatalf("sign-in = %q", out)
 	}
 	s.must(t, "", "server", "duplicate", "--server", "work")
-	s.must(t, "", "server", "edit", "--server", "work", "--api-key=")
+	s.must(t, "", "server", "edit", "--server", "work", "--api-key-header=")
 	if saved, _ := config.Load(path); saved.Server("work").APIKey != "" || keyOf() != "" {
-		t.Fatalf("--api-key=: %+v %q", saved.Server("work").SignIn, keyOf())
+		t.Fatalf("--api-key-header=: %+v %q", saved.Server("work").SignIn, keyOf())
 	}
 	s.must(t, "", "status", "--json")
 	s.must(t, "", "export")
@@ -202,7 +218,7 @@ func TestStatusNotes(t *testing.T) {
 		}
 	})
 	var s transcript
-	if out := s.must(t, "ak-1", "server", "add", "--name", "keyed", "--url", "https://example.com/keyed", "--api-key=X-Api-Key"); strings.Contains(out, "next:") {
+	if out := s.must(t, "ak-1", "server", "add", "--name", "keyed", "--url", "https://example.com/keyed", "--api-key", "--api-key-header", "X-Api-Key"); strings.Contains(out, "next:") {
 		t.Fatalf("add with a key:\n%s", out)
 	}
 	if out := s.must(t, "", "server", "duplicate", "--server", "keyed"); !strings.HasSuffix(out, "\n    next: coatcheck server edit --server keyed-2 --api-key\n") {
@@ -214,7 +230,7 @@ func TestStatusNotes(t *testing.T) {
 		"keyed http - key set http",
 		"keyed-2 http - needs an API key http",
 		"work http - signed in (registered) http",
-		" keyed-2: next: coatcheck server edit --server keyed-2 --api-key work: the sign-in lasts until its access token expires",
+		" keyed-2: needs an API key; next: coatcheck server edit --server keyed-2 --api-key work: the sign-in lasts until its access token expires",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -222,5 +238,182 @@ func TestStatusNotes(t *testing.T) {
 	}
 	if row := s.jsonStatus(t, "work"); row.SignInMethod != server.MethodRegistered || !row.NoRefreshToken {
 		t.Fatalf("status --json: %+v", row)
+	}
+}
+
+// A secret given as a flag value, as --client-secret=S, --api-key S or
+// --api-key=S, is refused before anything is saved, and the refusal does
+// not quote it.
+func TestSecretFlagsTakeNoValue(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	path := daemon(t, cfg)
+	const secret = "sk-live-hunter2"
+	var s transcript
+	for _, tc := range []struct {
+		flag string
+		args []string
+	}{
+		{"--client-secret", []string{"--client-id", "app", "--client-secret=" + secret}},
+		{"--client-secret", []string{"--client-id", "app", "--client-secret", secret}},
+		{"--api-key", []string{"--api-key=" + secret}},
+		{"--api-key", []string{"--api-key", secret}},
+		{"--api-key", []string{"--api-key", secret, "--api-key-header", "X-Api-Key"}},
+	} {
+		_, err := s.run(t, "piped", append([]string{"server", "edit", "--server", "work"}, tc.args...)...)
+		if want := tc.flag + ": takes no value: type it at the prompt or pipe it in"; err == nil || err.Error() != want {
+			t.Errorf("%v: %v, want %q", tc.args, err, want)
+		}
+	}
+	if saved, _ := config.Load(path); !reflect.DeepEqual(saved.Server("work").SignIn, config.SignIn{}) {
+		t.Fatalf("saved %+v", saved.Server("work").SignIn)
+	}
+	for _, out := range s {
+		if strings.Contains(out, secret) {
+			t.Fatalf("the secret shows in %q", out)
+		}
+	}
+}
+
+// challenging is a loopback server that asks for a sign-in and publishes
+// no sign-in metadata.
+func challenging(t *testing.T) string {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/.well-known/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream.URL + "/mcp"
+}
+
+// registrationless is a loopback server whose authorization server takes
+// neither a client ID metadata document nor a registration: a sign-in to
+// it needs a client ID.
+func registrationless(t *testing.T) string {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host
+		reply := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(v)
+		}
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource/mcp":
+			reply(map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base}})
+		case "/.well-known/oauth-authorization-server":
+			reply(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+				"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}})
+		case "/mcp":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream.URL + "/mcp"
+}
+
+// nexts are the commands after each "next: " in out, one to a line.
+func nexts(out string) []string {
+	var commands []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if _, command, ok := strings.Cut(line, "next: "); ok {
+			commands = append(commands, command)
+		}
+	}
+	return commands
+}
+
+// Every next step that status, a change or a refusal prints is a command
+// this CLI parses, for a server by the name it has now, also after a
+// rename.
+func TestNextStepsAreCommands(t *testing.T) {
+	cfg := &config.Config{Listen: config.DefaultListen}
+	if err := cfg.SetServer("bare", "", challenging(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetServer("unregistered", "", registrationless(t)); err != nil {
+		t.Fatal(err)
+	}
+	daemon(t, cfg)
+	var s transcript
+	s.run(t, "", "sign-in", "--server", "bare")
+	s.run(t, "", "sign-in", "--server", "unregistered")
+	s.must(t, "", "server", "edit", "--server", "bare", "--name", "renamed")
+	renamed := len(s) // what follows names the servers as they are now
+	s.must(t, "", "status")
+	s.must(t, "", "status", "--json")
+	s.run(t, "", "sign-in", "--server", "renamed")
+	s.must(t, "", "server", "add", "--name", "keyed", "--url", "https://example.com/keyed", "--api-key-header", "X-Api-Key")
+	s.run(t, "", "sign-in", "--server", "keyed")
+	s.must(t, "", "server", "duplicate", "--server", "keyed")
+	s.must(t, "", "server", "add", "--name", "plain", "--url", "https://example.com/plain")
+	s.run(t, "cs", "server", "edit", "--server", "plain", "--client-secret")
+	s.must(t, "", "status")
+	s.must(t, "", "status", "--json")
+
+	var st server.Status
+	json.Unmarshal([]byte(s[len(s)-1]), &st)
+	var commands, now []string
+	for i, out := range s {
+		commands = append(commands, nexts(out)...)
+		if i >= renamed {
+			now = append(now, nexts(out)...)
+		}
+	}
+	for _, out := range []string{s[renamed+1], s[len(s)-1]} {
+		var st server.Status
+		json.Unmarshal([]byte(out), &st)
+		for _, row := range st.Servers {
+			if row.Next != "" {
+				commands, now = append(commands, row.Next), append(now, row.Next)
+			}
+		}
+	}
+	for _, want := range []string{
+		"coatcheck server edit --server renamed --authorization-server URL",
+		"coatcheck server edit --server unregistered --client-id ID",
+		"coatcheck server edit --server keyed --api-key",
+		"coatcheck server edit --server keyed-2 --api-key",
+		"coatcheck sign-in --server plain",
+		"coatcheck server edit --server plain --client-id ID --client-secret",
+	} {
+		if !slices.Contains(commands, want) {
+			t.Errorf("no next step %q in %q", want, commands)
+		}
+	}
+	parser, err := newParser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range commands {
+		args := strings.Fields(command)
+		for i, arg := range args {
+			args[i] = map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg]
+			if args[i] == "" {
+				args[i] = arg
+			}
+		}
+		if args[0] != "coatcheck" {
+			t.Errorf("%q is not a coatcheck command", command)
+			continue
+		}
+		if _, err := parser.Parse(args[1:]); err != nil {
+			t.Errorf("%q: %v", command, err)
+		}
+	}
+	for _, command := range now {
+		args := strings.Fields(command)
+		if i := slices.Index(args, "--server"); i < 0 || find(st, args[i+1]) == nil || find(st, args[i+1]).Name != args[i+1] {
+			t.Errorf("%q names no server by its name", command)
+		}
 	}
 }

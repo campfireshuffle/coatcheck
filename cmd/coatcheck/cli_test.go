@@ -252,7 +252,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("failed sign-in = %q %v", out, err)
 	}
 	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  needs sign-in metadata  http") ||
-		!strings.HasSuffix(out, "\noauth: next: coatcheck server edit --server oauth --authorization-server URL\n") {
+		!strings.HasSuffix(out, "\noauth: needs sign-in metadata; next: coatcheck server edit --server oauth --authorization-server URL\n") {
 		t.Errorf("status after a failed sign-in = %q", out)
 	}
 }
@@ -367,10 +367,13 @@ Flags:
                                 client. --client-id asks for it on a terminal
                                 too.
   --api-key                     Sign in with an API key instead of OAuth,
-                                typed at a prompt or piped in. --api-key=HEADER
-                                sends it in HEADER as it is; the default,
-                                Authorization, sends Bearer and the key.
-                                --api-key= clears it.
+                                typed at a prompt or piped in. It goes in
+                                --api-key-header, or the header the server has,
+                                or Authorization.
+  --api-key-header=HEADER       The header that carries the API key:
+                                Authorization sends Bearer and the key; any
+                                other header, the key as it is. Empty clears it,
+                                and the key.
 `
 	if out != want {
 		t.Errorf("server edit --help:\n%s", out)
