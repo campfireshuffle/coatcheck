@@ -31,7 +31,8 @@ Every change keeps these rules. Each one has a check in [CONTRIBUTING.md](../CON
    reloads), worked out from the file as read and as saved. The running
    config is never the source. A change's secrets (a typed client secret or
    API key, a copy's client secret) are written in the same commit, after
-   the save and before the next change can start.
+   the save and before the change goes live (so its first call already has
+   them) or the next change can start.
 3. **Nothing is dropped silently.** Every skip or refusal carries its reason
    in the data, and `status`, the UI and the CLI show it: skipped skills,
    a config that doesn't load, a refused change, an ended sign-in.

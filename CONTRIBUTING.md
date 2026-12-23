@@ -34,7 +34,7 @@ another check using the same ports.
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
 | Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 333 mutations |
-| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 22 mutations |
+| Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 23 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
 | Motion | `verification/motion/run.sh 18581` | `verification/motion/run.sh --doctor 18581`, 9 variants |
@@ -205,7 +205,7 @@ verification/concurrency/run.sh -v
 
 `run.sh` builds against a copy of go-keyring whose mock can be scripted;
 running the package without it fails setup. `python3
-verification/concurrency/doctor.py` applies 22 mutations. It keeps the file on sign-out, lets a refresh
+verification/concurrency/doctor.py` applies 23 mutations. It keeps the file on sign-out, lets a refresh
 write back after a sign-out or a removal, signs out on every change, keeps the
 sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
@@ -215,9 +215,10 @@ after a rejected renewal, rewrites an unchanged config, drops the client
 secret from a duplicate or copies its API key, keeps the secrets of a
 removed server, says nothing
 when a secret could not be saved or copied, writes a change's secrets
-before its save or after its commit ends, or lets arguments that are not a
-JSON object reach the SDK's quoting; each must fail. The last four run the
-in-package test that forces the window with the `afterCommit` hook. Run fresh seeds for a while with
+before its save, after it goes live or after its commit ends, or lets
+arguments that are not a JSON object reach the SDK's quoting; each must
+fail. The last five run in-package tests; those about a change's window
+force it with the `afterCommit` or `afterSwap` hook. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance

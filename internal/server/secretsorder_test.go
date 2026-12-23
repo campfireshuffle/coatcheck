@@ -1,6 +1,7 @@
 package server
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -181,4 +182,38 @@ func TestNoArgumentShapeEchoesASecret(t *testing.T) {
 		}
 	}
 	mustTool(t, h, "status", `null`)
+}
+
+// A change's secrets are written before it is swapped in: a call that
+// reaches the server the moment the change is live already sends the API
+// key it set (ARCHITECTURE invariant 2).
+func TestSecretIsInPlaceWhenItsChangeGoesLive(t *testing.T) {
+	keyring.MockInit()
+	sent := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, _ := io.ReadAll(r.Body); strings.Contains(string(body), `"method":"ping"`) {
+			sent <- r.Header.Get("X-Api-Key")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	h := New(path, cfg, nil).Handler()
+	status := 0
+	afterSwap = func() {
+		if status == 0 {
+			status = mcpCall(h, xWorkPath)
+		}
+	}
+	t.Cleanup(func() { afterSwap = func() {} })
+	mustTool(t, h, "set_server", `{"server":"work","api_key":"X-Api-Key","api_key_value":"ak-live"}`)
+	select {
+	case key := <-sent:
+		if key != "ak-live" {
+			t.Fatalf("the first call after the swap sent key %q", key)
+		}
+	default:
+		t.Fatalf("the call right after the swap never reached the server: status %d", status)
+	}
 }

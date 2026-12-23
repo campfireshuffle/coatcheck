@@ -19,6 +19,7 @@ print("Mutation logs:", scratch, flush=True)
 manager, source, health, server, operations, config = "internal/auth/manager.go", "internal/auth/source.go", "internal/auth/health.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
 admin = "internal/server/admin.go"
 committed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsWrittenInItsCommit$"]
+live = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsInPlaceWhenItsChangeGoesLive$"]
 quoted = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoArgumentShapeEchoesASecret$"]
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
@@ -50,6 +51,8 @@ mutants = [
         (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
     ("secrets-before-save", [(server, "\tcfg.Listen = listen // the file", "\tsaved()\n\tcfg.Listen = listen // the file"),
         (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    # ...and before the change goes live: the afterSwap hook calls the server.
+    ("secrets-after-apply", [(server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)\n\tsaved()")], live),
     ("copy-warning-dropped", [(operations, "\t\t\tout.Warning = \"the client secret could not be copied\"", "\t\t\t_ = out")], committed),
     # Arguments that are not an object never reach go-sdk's quoting (#44).
     ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),

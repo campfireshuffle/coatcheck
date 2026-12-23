@@ -543,11 +543,16 @@ var afterRead = func() {}
 // goes on; tests run another change there.
 var afterCommit = func() {}
 
+// afterSwap runs once a config is swapped in, before apply returns; tests
+// call a server there.
+var afterSwap = func() {}
+
 // apply switches to cfg, which the config file holds. The caller holds s.commit.
 func (s *Server) apply(cfg *config.Config) {
 	s.configureAuth(cfg)
 	s.stdio.Configure(commands(cfg))
 	s.swap(cfg)
+	afterSwap()
 	s.mu.Lock()
 	s.configError = ""
 	s.mu.Unlock()
