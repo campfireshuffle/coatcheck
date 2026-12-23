@@ -111,7 +111,7 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		if err != nil {
 			return err
 		}
-		if err := needsField(srv, in.SignInSpec); err != nil {
+		if err := needsField(srv, in.SignInSpec, previous == nil); err != nil {
 			return err
 		}
 		id, rawURL, signIn = srv.ID, srv.URL, srv.SignIn
@@ -165,13 +165,30 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 
 // needsField refuses a secret for srv that no field of its config uses:
 // a client secret needs a client_id, and an API key needs api_key, the
-// header that carries it.
-func needsField(srv *config.Server, in SignInSpec) error {
-	switch {
-	case in.ClientSecret != nil && *in.ClientSecret != "" && srv.ClientID == "":
-		return refuse("client_secret", fmt.Errorf("%s: a client secret needs a client ID; next: coatcheck server edit --server %s --client-id ID --client-secret", srv.Name, srv.Name))
-	case in.APIKeyValue != nil && *in.APIKeyValue != "" && srv.APIKey == "":
-		return refuse("api_key_value", fmt.Errorf("%s: an API key needs the header that carries it; next: coatcheck server edit --server %s --api-key", srv.Name, srv.Name))
+// header that carries it. Its next step is a change that can go through:
+// none for a server without a URL, which takes no sign-in field, or for
+// an add, which leaves no server to change.
+func needsField(srv *config.Server, in SignInSpec, add bool) error {
+	for _, need := range []struct {
+		field, uses   string
+		secret        *string
+		missing       bool
+		problem, next string
+	}{
+		{"client_secret", "client_id", in.ClientSecret, srv.ClientID == "", "a client secret needs a client ID", "--client-id ID --client-secret"},
+		{"api_key_value", "api_key", in.APIKeyValue, srv.APIKey == "", "an API key needs the header that carries it", "--api-key"},
+	} {
+		if need.secret == nil || *need.secret == "" || !need.missing {
+			continue
+		}
+		switch {
+		case srv.URL == "":
+			return refuse(need.field, fmt.Errorf("server %s: %w", srv.Name, config.ErrNeedsURL))
+		case add:
+			return refuse(need.field, fmt.Errorf("%s: %s needs %s", srv.Name, need.field, need.uses))
+		default:
+			return refuse(need.field, fmt.Errorf("%s: %s; next: coatcheck server edit --server %s %s", srv.Name, need.problem, srv.Name, need.next))
+		}
 	}
 	return nil
 }

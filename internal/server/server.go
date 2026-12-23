@@ -279,12 +279,12 @@ func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
 	case view.Available:
 		out.SignInMethod = MethodNone
 	case view.Unavailable != "" || view.Checking:
+	// Each next step names the server as it is now: a rename while a
+	// sign-in ran can leave the failure with the old name.
 	case why != nil && why.Cause == auth.NeedsClientID:
-		out.SignInState = StateNeedsClientID
-		out.Next, _ = strings.CutPrefix(why.Detail, "next: ")
+		out.SignInState, out.Next = StateNeedsClientID, "coatcheck server edit --server "+srv.Name+" --client-id ID"
 	case why != nil && why.Cause == auth.NoSignInMetadata:
-		out.SignInState = StateNeedsMetadata
-		out.Next, _ = strings.CutPrefix(why.Detail, "next: ")
+		out.SignInState, out.Next = StateNeedsMetadata, "coatcheck server edit --server "+srv.Name+" --authorization-server URL"
 	default:
 		out.SignInState = StateSignedOut
 	}
