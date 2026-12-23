@@ -75,7 +75,8 @@ mutants = [
     ("shutdown-skips", host, "h.closed = true\n\tfor _, p := range h.programs {", "h.closed = true\n\tfor _, p := range []*program{} {", "TestStopsKillTheGroup"),
     ("no-idle", host, "time.AfterFunc(h.idle, func() { h.expire(s) })", "time.AfterFunc(h.idle, func() {})", "TestStopsKillTheGroup"),
     ("idle-joins-unlocked", host, "\th.mu.Lock()\n\tdefer h.mu.Unlock()\n\tif !h.closed {\n\t\th.stopping.Go", "\tif true {\n\t\th.stopping.Go", "TestIdleAtClose", "-race"),
-    ("idle-not-reset", host, "\t\t\ts.idle.Reset(h.idle)\n", "", "TestRequestsResetIdle"),
+    ("idle-not-reset", host, "\tif s.open--; s.open == 0 {\n\t\ts.idle.Reset(h.idle)\n\t}\n", "\ts.open--\n", "TestRequestsResetIdle"),
+    ("stream-idles", host, "\ts.open++\n\ts.idle.Stop()\n", "\ts.open++\n\ts.idle.Reset(h.idle)\n", "TestOpenStreamKeepsSession"),
     ("no-login-env", host, "env := merge(h.env(), spec.Env)", "env := merge(nil, spec.Env)", "TestEnvironment"),
     ("cwd-not-folder", host, "case !info.IsDir():", "case false && !info.IsDir():", "TestCheck"),
     ("cwd-ignored", host, "Env: env, Dir: dir,", "Env: env, Dir: home + dir[:0],", "TestEnvironment"),
@@ -92,6 +93,9 @@ mutants = [
     ("check-not-awaited", "internal/server/operations.go", "done = s.stdio.Checked(id)", "done = nil", "TestStdioCheckReportsBadCommand"),
     ("two-sources", "internal/config/config.go", "})); set != 1 {", "})); set == 0 {", "TestCommandServers"),
     ("env-without-command", "internal/config/config.go", 'if s.Command == "" && (s.Env != nil || s.Cwd != "") {', "if false {", "TestCommandServers"),
+    ("no-eviction", host, "\t\th.evictLocked(p, s)\n", "", "TestSessionCap"),
+    ("evicts-newest", host, "used.Before(oldestUsed)", "oldestUsed.Before(used)", "TestSessionCap"),
+    ("evicts-busy", host, "s != keep && idle && (", "s != keep && (idle || true) && (", "TestCapSparesBusySessions"),
 ]
 
 packages = ["./internal/stdio", "./internal/server", "./internal/config"]
