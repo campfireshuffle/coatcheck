@@ -33,8 +33,8 @@ Flags for `server add` and `server edit`:
 | `--url` | Upstream MCP server URL: https, or http on loopback |
 | `--dir` | A folder of skills to serve: absolute or under `~/`. Setting it reads the folder again |
 | `--command` | A stdio MCP server's command, such as `"npx -y pkg"`. Runs without a shell |
-| `--env NAME=VALUE` | A variable for the command. Repeat for more; replaces the server's env |
-| `--cwd` | The folder the command runs in. Default: `~` |
+| `--env NAME=VALUE` | A variable for the command. Repeat for more; replaces the server's env. `--env=""` clears it |
+| `--cwd` | The folder the command runs in. Default: `~`. `--cwd=""` goes back to it |
 | `--icon` | `auto`, or a short label such as one emoji |
 | `--profile` | Profiles to put the server in, in place of the ones it has. Repeat for more |
 
@@ -67,7 +67,7 @@ Flags for `server add` and `server edit`:
 | CLI | Admin MCP tool | Does |
 |---|---|---|
 | `coatcheck settings` | `status` | Prints the listen address in use, and a saved one waiting for a restart |
-| `coatcheck settings --listen ADDR` | `set_settings` | Saves a listen address, such as `127.0.0.1:7778` or `0.0.0.0:7777`, to apply after a restart |
+| `coatcheck settings --listen ADDR` | `set_settings` | Saves a listen address, such as `127.0.0.1:7778` or `0.0.0.0:7777`, to apply after a restart. `--listen=""` goes back to `127.0.0.1:7777` |
 | `coatcheck serve` | | Runs the daemon in the foreground. The Homebrew service runs this for you |
 | `coatcheck ui` | | Opens the web UI in your browser |
 | `coatcheck --version` | | Prints the version |

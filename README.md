@@ -37,11 +37,6 @@ brew services start coatcheck
 
 To upgrade, run `brew upgrade coatcheck`, then `brew services restart coatcheck`.
 
-To upgrade, run `brew upgrade coatcheck`, then `brew services restart
-coatcheck`. The CLI refuses a daemon of another version, naming both
-versions. If you run `coatcheck serve` in a terminal instead, stop and rerun
-it.
-
 ## Quick start
 
 1. **Open the UI** and add a server with **+ Server**:
