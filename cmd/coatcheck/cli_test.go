@@ -248,10 +248,11 @@ func TestSignIn(t *testing.T) {
 	}
 	// It publishes no sign-in metadata: the error names the next step.
 	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil ||
-		err.Error() != "sign-in failed: publishes no sign-in metadata (next: coatcheck server edit --server oauth --authorization-server URL)" {
+		err.Error() != "oauth: publishes no sign-in metadata; next: coatcheck server edit --server oauth --authorization-server URL" {
 		t.Errorf("failed sign-in = %q %v", out, err)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  sign-in failed: publishes no sign-in metadata  http") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  needs sign-in metadata  http") ||
+		!strings.HasSuffix(out, "\noauth: next: coatcheck server edit --server oauth --authorization-server URL\n") {
 		t.Errorf("status after a failed sign-in = %q", out)
 	}
 }
@@ -333,22 +334,43 @@ func TestEditHelp(t *testing.T) {
 Change a server. Options left out stay as they are.
 
 Flags:
-  --help               Show help.
-  --version            Print the version.
+  --help                        Show help.
+  --version                     Print the version.
 
-  --server=STRING      The server to change, by name or id.
-  --name=STRING        Name: lowercase letters, digits and dashes.
-  --url=STRING         Upstream MCP server URL (https, or http on loopback).
-  --dir=STRING         Folder of skills to serve instead of a URL: absolute or
-                       under ~/. Setting it reads the folder again.
-  --command=STRING     Command of a stdio MCP server, such as "npx -y pkg".
-                       Runs without a shell.
-  --env=NAME=VALUE     A variable for the command. Repeat for more; replaces the
-                       server's env.
-  --cwd=STRING         Folder the command runs in. Default: ~.
-  --icon=STRING        Icon: auto, or a short label such as one emoji.
-  --profile=PROFILE    Profiles (names or ids) to put the server in; on a
-                       change, in place of the ones it has. Repeat for more.
+  --server=STRING               The server to change, by name or id.
+  --name=STRING                 Name: lowercase letters, digits and dashes.
+  --url=STRING                  Upstream MCP server URL (https, or http on
+                                loopback).
+  --dir=STRING                  Folder of skills to serve instead of a URL:
+                                absolute or under ~/. Setting it reads the
+                                folder again.
+  --command=STRING              Command of a stdio MCP server, such as "npx -y
+                                pkg". Runs without a shell.
+  --env=NAME=VALUE              A variable for the command. Repeat for more;
+                                replaces the server's env.
+  --cwd=STRING                  Folder the command runs in. Default: ~.
+  --icon=STRING                 Icon: auto, or a short label such as one emoji.
+  --profile=PROFILE             Profiles (names or ids) to put the server in;
+                                on a change, in place of the ones it has.
+                                Repeat for more.
+  --client-id=ID                A pre-registered OAuth client to sign in as, for
+                                a server whose authorization server registers no
+                                clients. Empty clears it.
+  --scope=SCOPE                 A scope to ask for instead of the ones the
+                                server names. Repeat for more; replaces the
+                                server's scopes. Empty clears them.
+  --authorization-server=URL    The authorization server to sign in at,
+                                for a server that publishes no sign-in metadata;
+                                not used when it does. Empty clears it.
+  --client-secret               Type the client secret of the server's client
+                                ID at a prompt, or pipe it in. Nothing: a public
+                                client. --client-id asks for it on a terminal
+                                too.
+  --api-key                     Sign in with an API key instead of OAuth,
+                                typed at a prompt or piped in. --api-key=HEADER
+                                sends it in HEADER as it is; the default,
+                                Authorization, sends Bearer and the key.
+                                --api-key= clears it.
 `
 	if out != want {
 		t.Errorf("server edit --help:\n%s", out)

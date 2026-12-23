@@ -33,6 +33,13 @@ mutants = [
     ("accept-resets-wait", [(health, "\tcase resets:\n\t\ts.wait = 0", "\tcase resets:\n\t\ts.wait, s.retryAt = 0, time.Time{}")]),
     ("wait-only-backing-off", [(source, "case time.Now().Before(s.retryAt):", "case s.health.phase == backingOff && time.Now().Before(s.retryAt):")]),
     ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "\t_ = rewrite\n")]),
+    # A server's secrets follow it (decision 001).
+    ("duplicate-drops-client-secret", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if false && s.auth.CopyClientSecret(")]),
+    ("duplicate-copies-api-key", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if s.auth.CopyClientSecret("),
+        (manager, "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n", "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n\tif key, _ := m.store.Secret(from, o, vault.APIKey); key != \"\" {\n\t\tm.store.SetSecret(to, o, vault.APIKey, key)\n\t}\n")]),
+    ("clearing-api-key-keeps-key", [(operations, "if in.APIKey != nil && *in.APIKey == \"\" {", "if false {")]),
+    ("remove-keeps-secrets", [(server, "\t\t\tstranded = s.auth.ForgetSecrets(id) != nil || stranded\n", "")]),
+    ("unsaved-secret-silent", [(operations, "\t\t\tunsaved = append(unsaved, ", "\t\t\t_ = append(unsaved, ")]),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
 reference = subprocess.run(run, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
