@@ -20,7 +20,7 @@ flowchart LR
 
 ## Invariants
 
-Every change keeps these rules. Each one has a check in `CONTRIBUTING.md`.
+Every change keeps these rules. Each one has a check in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 1. **A sign-in has one state, moved by one table.** Its state changes only
    along `transitions` in `internal/auth/health.go`. Only a refusal from the
