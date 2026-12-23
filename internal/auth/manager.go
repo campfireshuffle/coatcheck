@@ -90,6 +90,12 @@ type account struct {
 	// long as the account, which a removal or a move to another origin
 	// drops, and is not kept across a restart.
 	published bool
+	// stepUp is the scopes 403 insufficient_scope challenges to calls with
+	// source's token asked for (MCP 2025-11-25, "Step-Up Authorization
+	// Flow"), and nil when none did. Set by StepUp; cleared by the next
+	// sign-in that succeeds; dropped with the account, when the server is
+	// removed or moves to another origin; not kept across a restart.
+	stepUp []string
 }
 
 // Source hands out a sign-in's access token, refreshing it when it expires.
@@ -336,10 +342,51 @@ func (m *Manager) State(id string) (signedIn bool, refused *Error, err error) {
 		return false, a.health.why, a.err
 	}
 	signedIn, why := a.health.shown()
-	if signedIn && why == nil && a.unsaved {
+	switch {
+	case !signedIn || why != nil:
+	case a.unsaved:
 		why = &Error{Cause: "could not save the sign-in"}
+	case a.stepUp != nil:
+		why = &Error{Cause: NeedsMoreAccess, Detail: "sign in again"}
+		if len(a.stepUp) > 0 {
+			why.Detail += " for scope " + strings.Join(a.stepUp, " ")
+		}
 	}
 	return signedIn, why, a.err
+}
+
+// stepping is stepUp, which is not nil once a step-up is asked for.
+func stepping(stepUp []string) []string {
+	if stepUp == nil {
+		return []string{}
+	}
+	return stepUp
+}
+
+// NeedsMoreAccess is a sign-in the server refused a call with 403
+// insufficient_scope: the next sign-in steps up.
+const NeedsMoreAccess = "needs more access"
+
+// StepUp takes the server's answer to a call signed in with src's token: a
+// 403 whose challenges are read here. A Bearer insufficient_scope challenge
+// asks the next sign-in for its scopes with the ones it asks for anyway
+// (MCP 2025-11-25, "Step-Up Authorization Flow"), and status says it needs
+// more access. Its WWW-Authenticate never reaches the harness: the
+// harness signs in only through CoatCheck. Nothing else is read, and an
+// answer to a sign-in replaced since is ignored.
+func (m *Manager) StepUp(id string, src Source, challenges []string) {
+	parsed, _ := oauthex.ParseWWWAuthenticate(challenges)
+	i := slices.IndexFunc(parsed, func(c oauthex.Challenge) bool {
+		return strings.EqualFold(c.Scheme, "bearer") && c.Params["error"] == "insufficient_scope"
+	})
+	if i < 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a := m.accounts[id]; a != nil && src != nil && a.source == src {
+		a.stepUp = union(stepping(a.stepUp), strings.Fields(parsed[i].Params["scope"]))
+	}
 }
 
 // NoRefreshToken reports whether the server is signed in with no refresh
@@ -545,6 +592,11 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 	}
 	m.mu.Lock()
 	a.published = found.published
+	stepUp := a.stepUp
+	var granted []string // what the sign-in a step-up adds to asked for
+	if s, ok := a.source.(*savingSource); ok {
+		granted = s.cfg.Scopes
+	}
 	m.mu.Unlock()
 	read.seal()
 	if client.ID == "" && !found.registers(m.documented()) {
@@ -568,7 +620,11 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 			return res, err
 		},
 		ScopeFilter: func(discovered []string) []string {
-			return scopes(client.Scopes, discovered, found, resp.StatusCode == http.StatusForbidden)
+			if resp.StatusCode == http.StatusForbidden {
+				// The SDK starts from a 403 only for insufficient_scope.
+				stepUp = union(stepping(stepUp), discovered)
+			}
+			return scopes(client.Scopes, granted, stepUp, discovered, found)
 		},
 		// Some servers send iss without advertising it. The SDK still
 		// requires an exact match: local policy, as RFC 9207 §2.4 allows.
@@ -748,7 +804,7 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, resource st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a.gen++
-	a.err, a.unsaved, a.health = nil, false, health{}
+	a.err, a.unsaved, a.health, a.stepUp = nil, false, health{}, nil
 	// The flow's context ends with the sign-in request; refreshes outlive it.
 	a.source = m.refreshing(id, a, session, context.WithoutCancel(ctx), client)
 	return nil

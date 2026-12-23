@@ -75,8 +75,19 @@ coatcheck server edit --server example --scope files.read --scope files.write
 scopes = ["files.read", "files.write"]
 ```
 
-Without `scopes`, CoatCheck asks for the scopes in the server's challenge,
-else the ones its metadata lists, else none.
+CoatCheck asks for your `scopes` as you set them, even
+`scopes = ["offline_access"]` alone. Without `scopes`, it asks for the
+scopes in the server's challenge, else the ones its metadata lists, else
+none.
+
+When the server refuses a call with 403 `insufficient_scope`, CoatCheck
+keeps the server's challenge from your agent, which would otherwise sign
+in to the server around CoatCheck. Status shows the server signed in with
+`needs more access: sign in again for scope …`. The sign-in still works for
+the calls it allows. Run `coatcheck sign-in --server NAME`: it asks for
+your `scopes`, or else the scopes the current sign-in asked for, plus the
+ones the server asked for. CoatCheck remembers them until that sign-in
+succeeds, or until it restarts.
 
 ### `authorization_server`
 
@@ -91,7 +102,10 @@ coatcheck server edit --server example --authorization-server https://auth.examp
 authorization_server = "https://auth.example.com"
 ```
 
-It's used only when every metadata URL answers 404 Not Found. When a
+It's used only when the server publishes no metadata: the metadata URL its
+challenge names answers 404 Not Found, or, when it names none, both
+well-known metadata URLs do. Any other failure to read them stops the
+sign-in with why. When a
 sign-in finds that the server publishes its own, status notes
 `authorization_server is not used: the server publishes its own sign-in metadata`.
 
@@ -181,6 +195,7 @@ change prints the command under the table.
 | State | What it means | Next step |
 |---|---|---|
 | `signed in` | CoatCheck holds a working sign-in | Nothing |
+| `needs more access: …` | Signed in, but the server refused a call for a scope it lacks | `coatcheck sign-in --server NAME` |
 | `not signed in` | No sign-in yet | `coatcheck sign-in --server NAME` |
 | `needs client ID` | The sign-in service registers no clients | Register a client with it, then `coatcheck server edit --server NAME --client-id ID` |
 | `needs sign-in metadata` | The server publishes no sign-in metadata | `coatcheck server edit --server NAME --authorization-server URL` |

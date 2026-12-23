@@ -219,10 +219,12 @@ For a URL server the proxy:
    that refresh. Then no 401 renews until a wait is over, whatever other
    calls answer: 30 seconds, doubled at each renewal up to 30 minutes, and
    reset only when the upstream takes a renewed token. Meanwhile the harness
-   gets the 401 without its `WWW-Authenticate` challenge, and `status` shows
+   gets the 401, and `status` shows
    "renewing: server rejected a renewed token" until a token works. A 401
-   never ends the sign-in (see the states below). An `api_key` server gets
-   its API key instead (below).
+   never ends the sign-in (see the states below). A 403 with a Bearer
+   `insufficient_scope` challenge is a step-up (below): the harness gets the
+   403, and the next sign-in asks for the challenge's scope. An `api_key`
+   server gets its API key instead (below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -233,6 +235,9 @@ For a URL server the proxy:
    A request with no body goes up with `Content-Length: 0`.
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
+7. Drops the upstream's `WWW-Authenticate` from every answer: the harness
+   signs in only through CoatCheck, and a challenge's `resource_metadata`
+   would lead it to the upstream's authorization server instead.
 
 A server with `api_key = "<header>"` takes its stored API key in place of
 step 3, on every request and redirect hop:
@@ -242,7 +247,7 @@ step 3, on every request and redirect hop:
   dropped, as its `Authorization` always is, trailers included.
 - No token, sign-in or renewal applies, even if an old sign-in is stored.
 - An upstream 401 is the answer to that key. It reaches the harness as it
-  is, once, without its `WWW-Authenticate` challenge.
+  is, once, without its `WWW-Authenticate` challenge (step 7).
 - With no key stored, nothing goes upstream. The harness gets 503
   "coatcheck: <name>: needs an API key; next: coatcheck server edit --server
   <name> --api-key", not 401, as for a missing sign-in.
@@ -300,11 +305,16 @@ requires, except what the spec itself allows.
 
 ```
 probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadata
-  └► discover: protected resource metadata (challenge URL, path-aware, root)
-        ├─ found ─────────────► its first authorization server
-        ├─ a read failed, not 404 ─► refuse with that cause
-        ├─ all 404 + authorization_server in config ─► that one
-        └─ all 404, none ─────► refuse: "publishes no sign-in metadata"
+  └► discover: protected resource metadata
+        challenge names resource_metadata ─► that URL only
+        otherwise ─► path-aware well-known URL, then the root
+     ► each URL read
+           ├─ found ──────────► its first authorization server
+           ├─ 404 ────────────► next URL, if any
+           └─ any other failure ─► refuse with that cause
+     ► every URL read answered 404 (not found)
+           ├─ authorization_server in config ─► that one
+           └─ none ─► refuse: "publishes no sign-in metadata"
      ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
        or appended), else refuse
   └► SDK flow, reading only those documents (a sealed per-sign-in snapshot)
@@ -317,9 +327,12 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   discovery is done the snapshot is sealed: a read it does not hold is
   refused, and every request after it, so the sign-in fails with "sign-in
   fallback refused" rather than reach a document CoatCheck did not choose.
-  A server whose protected resource metadata URLs all answer 404 Not Found
-  publishes none, and uses the config's `authorization_server` (the spec's
-  "pre-configured values"); any other failure to read them (a 5xx, the
+  A challenge's `resource_metadata` URL is the only one read (the spec:
+  that URL "when present; otherwise" the well-known URLs). Without one, the
+  path-aware well-known URL is read, then the root only if it answered 404
+  Not Found. A server whose challenged URL, or both well-known URLs, answer
+  404 publishes none, and uses the config's `authorization_server` (the
+  spec's "Abort or use pre-configured values"); any other failure to read them (a 5xx, the
   network, a document that is not this server's metadata) ends the sign-in
   with that cause, and nothing is sent or bound. Without an
   `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in
@@ -343,13 +356,24 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   opens: "server needs a client ID". The SDK would try the metadata
   document before a configured client, so it is offered only when there is
   no `client_id`.
-- **Scopes** (the spec's "Scope Selection Strategy"): the config's `scopes`;
-  else the challenge's `scope`; else the protected resource's
-  `scopes_supported`; else none, and the request has no `scope` (the
-  authorization server's `scopes_supported` is not used). A step-up after a
-  403 `insufficient_scope` adds the challenge's scope to the configured
-  ones. `offline_access` is added when the authorization server lists it, or
-  publishes OpenID Connect discovery metadata, and never asked for alone.
+- **Scopes** (the spec's "Scope Selection Strategy"): the config's `scopes`,
+  as they are, never replaced by discovered ones; else the challenge's
+  `scope`; else the protected resource's `scopes_supported`; else none, and
+  the request has no `scope` (the authorization server's `scopes_supported`
+  is not used). `offline_access` is added when the authorization server
+  lists it, or publishes OpenID Connect discovery metadata, and is never
+  asked for alone unless the config's `scopes` say so.
+- **Step-up** (the spec's "Step-Up Authorization Flow"): a 403 with a
+  Bearer `insufficient_scope` challenge, to a call with the current
+  sign-in's token, records the challenge's `scope`. The sign-in keeps
+  working, and `status` shows it signed in with "needs more access: sign in
+  again for scope <scopes>". The next sign-in, which the user starts as any
+  other, asks for the config's `scopes`, or else the scopes the current
+  sign-in asked for, plus every recorded one. Lifetime: kept in memory
+  only; set by each such 403, cleared by the next sign-in that succeeds, and
+  dropped when the server is removed or moves to another origin. A
+  restart forgets it, and the next 403 records it again. An `initialize`
+  without a token that gets the 403 steps up the same way.
   An OpenID provider gets `prompt=consent` with it (OpenID Connect Core
   §11). A sign-in that ends with no refresh token shows `noRefreshToken`
   in `status`: it needs a new sign-in once the access token expires.

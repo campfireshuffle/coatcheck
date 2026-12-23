@@ -96,13 +96,14 @@ type metadata struct {
 
 // discover reads what a sign-in to serverURL starts from (MCP 2025-11-25,
 // "Authorization Server Discovery"): the protected resource metadata, from
-// the challenge's resource_metadata URL, then the path-aware and root
-// well-known URLs (RFC 9728); its first authorization server, or, when
-// every one of those URLs answered 404 Not Found, the configured one (the
-// spec's "Root metadata not found → Abort or use pre-configured values");
-// and that server's metadata, in the spec's order of RFC 8414 and OpenID
-// Connect URLs. Metadata that failed to read any other way ends the
-// sign-in with that cause. Without the metadata and a configured server,
+// the challenge's resource_metadata URL when it names one, and otherwise
+// from the path-aware, then the root, well-known URL (RFC 9728); its first
+// authorization server, or, when the metadata was not found (404 Not Found
+// at the challenged URL, or at both well-known URLs), the configured one
+// (the spec's "Root metadata not found → Abort or use pre-configured
+// values"); and that server's metadata, in the spec's order of RFC 8414
+// and OpenID Connect URLs. Metadata that failed to read any other way ends
+// the sign-in with that cause. Without the metadata and a configured server,
 // or without the authorization server's metadata, it refuses: nothing
 // stands in for either.
 func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, challenged string, client Client) (metadata, error) {
@@ -147,44 +148,44 @@ func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, 
 type candidate struct{ metadata, resource string }
 
 // resourceMetadataURLs are where serverURL's protected resource metadata
-// may be, in the order the spec and the SDK read them: the challenge's
-// resource_metadata URL, then the path-aware and root well-known URLs (MCP
-// 2025-11-25, "Protected Resource Metadata Discovery Requirements").
+// may be (MCP 2025-11-25, "Protected Resource Metadata Discovery
+// Requirements"): the challenge's resource_metadata URL when it names one,
+// and otherwise the path-aware, then the root, well-known URL (RFC 9728
+// §3.1), the order the SDK reads them in too.
 func resourceMetadataURLs(serverURL, challenged string) []candidate {
-	var candidates []candidate
 	if challenged != "" {
-		candidates = append(candidates, candidate{challenged, serverURL})
+		return []candidate{{challenged, serverURL}}
 	}
 	u, err := url.Parse(serverURL)
 	if err != nil {
-		return candidates
+		return nil
 	}
 	path, root := *u, url.URL{Scheme: u.Scheme, Host: u.Host}
 	path.Path, path.RawPath = "/.well-known/oauth-protected-resource/"+strings.TrimLeft(u.Path, "/"), ""
 	rootMetadata := root
 	rootMetadata.Path = "/.well-known/oauth-protected-resource"
-	return append(candidates, candidate{path.String(), serverURL}, candidate{rootMetadata.String(), root.String()})
+	return []candidate{{path.String(), serverURL}, {rootMetadata.String(), root.String()}}
 }
 
 // protectedResource reads serverURL's protected resource metadata from the
-// first of its URLs that has it, and returns that URL. When none has it,
-// the error is nil only if every URL answered 404 Not Found: the server
-// publishes none. Otherwise it is why the first other URL failed.
+// first of its URLs that has it, and returns that URL. Only a 404 Not
+// Found moves on to the next URL; any other failure ends discovery with
+// its cause. When every URL answered 404, the challenged one alone if the
+// challenge names one, the server publishes none, and the error is nil.
 func protectedResource(ctx context.Context, client *http.Client, serverURL, challenged string) (string, *oauthex.ProtectedResourceMetadata, error) {
 	last := &lastAnswer{base: cmp.Or[http.RoundTripper](client.Transport, http.DefaultTransport)}
 	reading := *client
 	reading.Transport = last
-	var failed error
 	for _, c := range resourceMetadataURLs(serverURL, challenged) {
 		found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &reading)
 		switch {
 		case err == nil && found != nil:
 			return c.metadata, found, nil
-		case failed == nil && (last.err != nil || last.status != http.StatusNotFound):
-			failed = unreadable(c.metadata, last)
+		case last.err != nil || last.status != http.StatusNotFound:
+			return "", nil, unreadable(c.metadata, last)
 		}
 	}
-	return "", nil, failed
+	return "", nil, nil
 }
 
 // lastAnswer remembers how its last request was answered: a status, or
@@ -269,31 +270,42 @@ func (found metadata) refreshes() bool {
 const offlineAccess = "offline_access"
 
 // scopes picks the scopes a sign-in asks for (MCP 2025-11-25, "Scope
-// Selection Strategy"): the configured ones, else discovered (the
-// challenge's, else the protected resource's scopes_supported), else none:
-// the scope parameter is left out. A step-up adds the challenge's to the
-// configured ones. offline_access is added when the authorization server
-// issues refresh tokens for it, and never asked for alone.
-func scopes(configured, discovered []string, found metadata, stepUp bool) []string {
-	if stepUp && configured != nil {
-		configured = slices.Clone(configured)
-		for _, scope := range discovered {
-			if !slices.Contains(configured, scope) {
-				configured = append(configured, scope)
-			}
+// Selection Strategy" and "Step-Up Authorization Flow"): the configured
+// ones, as they are; else, for a step-up, the ones the sign-in it adds to
+// asked for (granted); else the discovered ones (the challenge's, else the
+// protected resource's scopes_supported); else none: the scope parameter
+// is left out. A step-up (stepUp not nil) adds the scopes its
+// insufficient_scope challenges named. offline_access is added when the
+// authorization server issues refresh tokens for it, and, unless
+// configured, never asked for alone.
+func scopes(configured, granted, stepUp, discovered []string, found metadata) []string {
+	base := discovered
+	switch {
+	case len(configured) > 0:
+		base = configured
+	case stepUp != nil && granted != nil:
+		base = granted
+	}
+	asked := union(base, stepUp)
+	rest := slices.DeleteFunc(slices.Clone(asked), func(scope string) bool { return scope == offlineAccess })
+	if len(configured) == 0 && len(rest) == 0 {
+		return nil
+	}
+	if found.refreshes() && len(rest) == len(asked) {
+		asked = append(asked, offlineAccess)
+	}
+	return asked
+}
+
+// union is a's scopes, then b's that a lacks.
+func union(a, b []string) []string {
+	all := slices.Clone(a)
+	for _, scope := range b {
+		if !slices.Contains(all, scope) {
+			all = append(all, scope)
 		}
 	}
-	for _, source := range [][]string{configured, discovered} {
-		asked := slices.DeleteFunc(slices.Clone(source), func(scope string) bool { return scope == offlineAccess })
-		if len(asked) == 0 {
-			continue
-		}
-		if found.refreshes() || len(asked) < len(source) {
-			asked = append(asked, offlineAccess)
-		}
-		return asked
-	}
-	return nil
+	return all
 }
 
 // snapshot answers each metadata GET of one sign-in the way it was first

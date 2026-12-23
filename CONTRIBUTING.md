@@ -33,7 +33,7 @@ another check using the same ports.
 |---|---|---|
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
-| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 333 mutations |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 354 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 23 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
@@ -149,7 +149,7 @@ mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
 
-`python3 verification/auth/doctor.py` applies 333 source mutations through Go
+`python3 verification/auth/doctor.py` applies 354 source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
 the request guard (one mutation per rule of the `Host` check, and the
 `Origin` check on every listener), the listen address (what it accepts,
@@ -164,7 +164,11 @@ deletes or rewrites a session file, and when), the config watcher and writes,
 how the CLI finds its daemon, skills folders and the registration metadata,
 and the sign-in methods: registration order, scope selection,
 `offline_access` and `prompt=consent`, servers without a challenge,
-discovery without the origin or default-endpoint fallbacks, the configured
+discovery without the origin or default-endpoint fallbacks (a challenged
+metadata URL is the only one read, and only a 404 moves on or lets the
+configured `authorization_server` stand in),
+step-up on a 403 `insufficient_scope` with its challenge kept from the
+harness, the configured
 `authorization_server`, the metadata the SDK reads, where secrets live, the
 origin, client and authorization server each is bound to (the last only
 after a code exchange), when they go, the config fields for them, and the
