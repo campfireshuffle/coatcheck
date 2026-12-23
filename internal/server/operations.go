@@ -125,16 +125,11 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		return ServerChange{}, err
 	}
 	// The config is saved, so the secrets are for the server as it is now.
-	// Dropping api_key drops its key.
-	apiKey := in.APIKeyValue
-	if in.APIKey != nil && *in.APIKey == "" {
-		apiKey = new("")
-	}
 	var unsaved []string
 	for _, secret := range []struct {
 		kind  vault.Secret
 		value *string
-	}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, apiKey}} {
+	}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, in.APIKeyValue}} {
 		if secret.value != nil && s.auth.SetSecret(id, rawURL, signIn.ClientID, secret.kind, *secret.value) != nil {
 			unsaved = append(unsaved, strings.ReplaceAll(string(secret.kind), "_", " "))
 		}

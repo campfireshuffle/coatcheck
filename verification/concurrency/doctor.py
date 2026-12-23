@@ -37,7 +37,7 @@ mutants = [
     ("duplicate-drops-client-secret", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if false && s.auth.CopyClientSecret(")]),
     ("duplicate-copies-api-key", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if s.auth.CopyClientSecret("),
         (manager, "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n", "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n\tif key, _ := m.store.Secret(from, o, vault.APIKey); key != \"\" {\n\t\tm.store.SetSecret(to, o, vault.APIKey, key)\n\t}\n")]),
-    ("clearing-api-key-keeps-key", [(operations, "if in.APIKey != nil && *in.APIKey == \"\" {", "if false {")]),
+    # Clearing api_key deletes its key through KeepSecrets: apikey-kept-without-api-key and apikey-deleted-by-apply in verification/auth/doctor.py.
     ("remove-keeps-secrets", [(server, "\t\t\tstranded = s.auth.ForgetSecrets(id) != nil || stranded\n", "")]),
     ("unsaved-secret-silent", [(operations, "\t\t\tunsaved = append(unsaved, ", "\t\t\t_ = append(unsaved, ")]),
 ]
