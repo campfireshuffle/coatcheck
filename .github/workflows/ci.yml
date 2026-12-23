@@ -22,7 +22,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: make test
+      - run: go vet ./...
+      - name: go test
+        run: |
+          set -o pipefail
+          go test -v -timeout 8m $(go list ./... | grep -v -e /verification/auth$ -e /verification/concurrency$) 2>&1 | tee go-test.log | grep -E '^(ok|FAIL|---|panic)'
+      - run: verification/auth/run.sh
+      - run: verification/concurrency/run.sh
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-test-log
+          path: go-test.log
 
   web:
     name: web build and lint
