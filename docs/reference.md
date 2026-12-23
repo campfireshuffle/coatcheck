@@ -46,9 +46,12 @@ empty value, such as `--client-id ''`, clears a field:
 | `--client-id ID` | `client_id` | A pre-registered OAuth client. On a terminal it then asks for the client secret; press Enter for a public client |
 | `--scope SCOPE` | `scopes` | A scope to ask for instead of the ones the server names. Repeat for more; replaces the server's scopes |
 | `--authorization-server URL` | `authorization_server` | Where to sign in, for a server that publishes no sign-in metadata. Not used when it does; status then notes it |
-| `--client-secret` | `client_secret` | Reads the client secret: typed at a prompt that doesn't echo, or piped in. Never a flag value |
-| `--api-key[=HEADER]` | `api_key`, `api_key_value` | Signs in with an API key instead of OAuth, read like the client secret: `op read … \| coatcheck server edit --server NAME --api-key`. `Authorization`, the default, sends `Bearer <key>`; another header sends the key as it is. `--api-key` alone keeps the header the server has; `--api-key=` clears it and its key |
+| `--client-secret` | `client_secret` | Reads the client secret: typed at a prompt that doesn't echo, or piped in. It takes no value |
+| `--api-key` | `api_key_value` | Signs in with an API key instead of OAuth, read like the client secret: `op read … \| coatcheck server edit --server NAME --api-key`. It takes no value. The key goes in `--api-key-header`, or the header the server has, or `Authorization` |
+| `--api-key-header HEADER` | `api_key` | The header that carries the API key. `Authorization` sends `Bearer <key>`; another header sends the key as it is. `--api-key-header ''` clears it and its key |
 
+A secret is never a flag value: `--client-secret=S`, `--api-key S` and the
+like are refused, without the value in the error, and nothing is saved.
 `client_secret` and `api_key_value` are write-only: they're stored
 encrypted in the state folder, never in `config.toml`, and no command or
 tool returns them. Status says only whether each is set.
@@ -57,7 +60,10 @@ Status shows each URL server's sign-in state: `signed in`, `not signed in`,
 `needs client ID`, `needs sign-in metadata`, `needs an API key` or `key set`,
 and, once known, the method: pre-registered, client ID document,
 registered, or API key. A state that needs a change prints the command for
-it, such as `next: coatcheck server edit --server NAME --client-id ID`.
+it under the table, such as
+`NAME: needs client ID; next: coatcheck server edit --server NAME --client-id ID`.
+The command names the server as it is now: renaming a server ends a failed
+sign-in's state, and the next sign-in says what it needs.
 `status --json` has the same in `signInState`, `signInMethod`, `next`,
 `note`, `clientSecretSet` and `apiKeySet`.
 
