@@ -38,7 +38,8 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 	var id, rawURL string
 	var signIn config.SignIn
 	var changed, wasSignedIn bool
-	stranded, err := s.mutate(func(c *config.Config) error {
+	var unsaved []string
+	stranded, err := s.mutateThen(func(c *config.Config) error {
 		ref, definition := in.Server, &config.Server{Name: in.Name}
 		previous := c.Server(ref)
 		var before config.Server
@@ -120,19 +121,9 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 			!slices.Equal(c.ProfilesOf(srv), beforeProfiles) || !reflect.DeepEqual(srv.SignIn, before.SignIn) ||
 			in.ClientSecret != nil || in.APIKeyValue != nil
 		return nil
-	})
+	}, func() { unsaved = s.setSecrets(id, rawURL, signIn.ClientID, in.SignInSpec) })
 	if err != nil {
 		return ServerChange{}, err
-	}
-	// The config is saved, so the secrets are for the server as it is now.
-	var unsaved []string
-	for _, secret := range []struct {
-		kind  vault.Secret
-		value *string
-	}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, in.APIKeyValue}} {
-		if secret.value != nil && s.auth.SetSecret(id, rawURL, signIn.ClientID, secret.kind, *secret.value) != nil {
-			unsaved = append(unsaved, strings.ReplaceAll(string(secret.kind), "_", " "))
-		}
 	}
 	// Status right after an add, a new URL or a new command says whether the
 	// server needs a sign-in or starts, unless the server is slow to say; the
@@ -156,6 +147,20 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		out.Warning = "the " + strings.Join(unsaved, " and ") + " could not be saved"
 	}
 	return out, nil
+}
+
+// setSecrets keeps the secrets in typed for the server with this ID, as
+// the saved config has it, and names those it could not save.
+func (s *Server) setSecrets(id, rawURL, clientID string, in SignInSpec) (unsaved []string) {
+	for _, secret := range []struct {
+		kind  vault.Secret
+		value *string
+	}{{vault.ClientSecret, in.ClientSecret}, {vault.APIKey, in.APIKeyValue}} {
+		if secret.value != nil && s.auth.SetSecret(id, rawURL, clientID, secret.kind, *secret.value) != nil {
+			unsaved = append(unsaved, strings.ReplaceAll(string(secret.kind), "_", " "))
+		}
+	}
+	return unsaved
 }
 
 // needsField refuses a secret for srv that no field of its config uses:
@@ -213,7 +218,8 @@ var checkWait = 3 * time.Second
 func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) {
 	var id string
 	var from config.Server
-	_, err := s.mutate(func(c *config.Config) error {
+	out := ServerChange{Changed: true}
+	_, err := s.mutateThen(func(c *config.Config) error {
 		original := c.Server(in.Server)
 		if original == nil {
 			return refuse("server", fmt.Errorf("no server %q", in.Server))
@@ -231,15 +237,15 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) 
 			id = srv.ID
 		}
 		return err
+	}, func() {
+		// The copy signs in as the same app, so it gets the client secret; an
+		// API key is an account's, and a copy is for a second account.
+		if from.ClientID != "" && s.auth.CopyClientSecret(from.ID, id, from.URL, from.ClientID) != nil {
+			out.Warning = "the client secret could not be copied"
+		}
 	})
 	if err != nil {
 		return ServerChange{}, err
-	}
-	// The copy signs in as the same app, so it gets the client secret; an
-	// API key is an account's, and a copy is for a second account.
-	out := ServerChange{Changed: true}
-	if from.ClientID != "" && s.auth.CopyClientSecret(from.ID, id, from.URL, from.ClientID) != nil {
-		out.Warning = "the client secret could not be copied"
 	}
 	// A copy of a command starts its own check; a URL's is already done.
 	awaitCheck(s.stdio.Checked(id))
@@ -326,7 +332,7 @@ func (s *Server) setSettings(in SettingsInput) (Result, error) {
 	_, err := s.mutateFile(func(_ *config.Config, listen *string) error {
 		*listen = cmp.Or(in.Listen, *listen)
 		return nil
-	})
+	}, noSecrets)
 	return Result{Result: "saved"}, err
 }
 

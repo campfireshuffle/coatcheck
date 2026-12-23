@@ -17,6 +17,10 @@ root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-concurrency-mutants-", dir=os.environ.get("COATCHECK_CONCURRENCY_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)
 manager, source, health, server, operations, config = "internal/auth/manager.go", "internal/auth/source.go", "internal/auth/health.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
+admin = "internal/server/admin.go"
+committed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsWrittenInItsCommit$"]
+live = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsInPlaceWhenItsChangeGoesLive$"]
+quoted = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoArgumentShapeEchoesASecret$"]
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
     ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
@@ -40,14 +44,27 @@ mutants = [
     # Clearing api_key deletes its key through KeepSecrets: apikey-kept-without-api-key and apikey-deleted-by-apply in verification/auth/doctor.py.
     ("remove-keeps-secrets", [(server, "\t\t\tstranded = s.auth.ForgetSecrets(id) != nil || stranded\n", "")]),
     ("unsaved-secret-silent", [(operations, "\t\t\tunsaved = append(unsaved, ", "\t\t\t_ = append(unsaved, ")]),
+    # A change's secrets are written in its commit, after its save. The
+    # window is forced with the afterCommit hook, which only an in-package
+    # test can set, so these name their test.
+    ("secrets-after-commit", [(server, "\tdefer afterCommit()\n", "\tdefer func() {\n\t\tif err == nil {\n\t\t\tsaved()\n\t\t}\n\t}()\n\tdefer afterCommit()\n"),
+        (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    ("secrets-before-save", [(server, "\tcfg.Listen = listen // the file", "\tsaved()\n\tcfg.Listen = listen // the file"),
+        (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    # ...and before the change goes live: the afterSwap hook calls the server.
+    ("secrets-after-apply", [(server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)\n\tsaved()")], live),
+    ("copy-warning-dropped", [(operations, "\t\t\tout.Warning = \"the client secret could not be copied\"", "\t\t\t_ = out")], committed),
+    # Arguments that are not an object never reach go-sdk's quoting (#44).
+    ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
-reference = subprocess.run(run, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-(scratch / "reference.log").write_text(reference.stdout)
-if reference.returncode != 0:
-    sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
+for command in [run] + list({tuple(m[2]) for m in mutants if len(m) > 2}):
+    reference = subprocess.run(list(command), cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (scratch / "reference.log").open("a").write(reference.stdout)
+    if reference.returncode != 0 or "no tests to run" in reference.stdout:
+        sys.exit("Reference failed; inspect " + str(scratch / "reference.log"))
 failed = []
-for name, edits in mutants:
+for name, edits, *own in mutants:
     folder = scratch / name
     folder.mkdir()
     texts = {}
@@ -62,7 +79,7 @@ for name, edits in mutants:
         replace[str(root / path)] = str(source)
     overlay = folder / "overlay.json"
     overlay.write_text(json.dumps({"Replace": replace}))
-    result = subprocess.run(run + ["-overlay", str(overlay)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = subprocess.run((own[0] if own else run) + ["-overlay", str(overlay)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (folder / "test.log").write_text(result.stdout)
     killed = result.returncode != 0 and "--- FAIL: Test" in result.stdout and "panic: test timed out" not in result.stdout and "[build failed]" not in result.stdout
     print(name, "KILLED" if killed else "SURVIVED/SETUP", flush=True)

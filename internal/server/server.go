@@ -466,18 +466,28 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // mutate applies change to a copy of the config on disk and saves it, which
 // commits the change; only then is it swapped in. What it signs out follows
 // from the file as read and as saved, never from the running config. A
-// config file that is
-// missing or does not load refuses every change. A server the change removes,
-// or moves to an origin its sign-in is not for, is signed out once the save
-// succeeds, and loses its secrets; stranded says a sign-in could not be deleted, and is then never
-// read again.
+// config file that is missing or does not load refuses every change. A
+// server the change removes, or moves to an origin its sign-in is not for,
+// is signed out once the save succeeds, and loses its secrets; stranded says
+// a sign-in could not be deleted, and is then never read again.
 func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
-	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) })
+	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) }, noSecrets)
 }
 
-// mutateFile is mutate with the file's listen address to change, since the
-// running config keeps the address the daemon listens on.
-func (s *Server) mutateFile(change func(c *config.Config, listen *string) error) (stranded bool, err error) {
+// noSecrets is the step of a change that writes no secrets.
+func noSecrets() {}
+
+// mutateThen is mutate with saved, the change's secrets, run once the file
+// is saved and in the same commit: no other change lands between the
+// config and the secrets that belong to it.
+func (s *Server) mutateThen(change func(*config.Config) error, saved func()) (stranded bool, err error) {
+	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) }, saved)
+}
+
+// mutateFile is mutateThen with the file's listen address to change, since
+// the running config keeps the address the daemon listens on.
+func (s *Server) mutateFile(change func(c *config.Config, listen *string) error, saved func()) (stranded bool, err error) {
+	defer afterCommit()
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	current := s.config()
@@ -511,6 +521,7 @@ func (s *Server) mutateFile(change func(c *config.Config, listen *string) error)
 			stranded = s.auth.Moved(id, now) != nil || stranded
 		}
 	}
+	saved()
 	s.apply(cfg)
 	return stranded, nil
 }
@@ -528,11 +539,20 @@ func proxiedURLs(cfg *config.Config) map[string]string {
 // afterRead runs between reading the config and saving a change; tests edit the file there.
 var afterRead = func() {}
 
+// afterCommit runs once a change's commit has ended, before its caller
+// goes on; tests run another change there.
+var afterCommit = func() {}
+
+// afterSwap runs once a config is swapped in, before apply returns; tests
+// call a server there.
+var afterSwap = func() {}
+
 // apply switches to cfg, which the config file holds. The caller holds s.commit.
 func (s *Server) apply(cfg *config.Config) {
 	s.configureAuth(cfg)
 	s.stdio.Configure(commands(cfg))
 	s.swap(cfg)
+	afterSwap()
 	s.mu.Lock()
 	s.configError = ""
 	s.mu.Unlock()
