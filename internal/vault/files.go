@@ -26,9 +26,12 @@ var fileName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // ErrDamaged is a session file that cannot be read back: a new sign-in replaces it.
 var ErrDamaged = errors.New("stored session is damaged")
 
-// Store is a folder of session files, one per server ID.
+// Store is a folder of session files, one per server ID, and beside it a
+// folder of secrets files, also one per server ID.
 type Store struct {
 	dir string
+	// secretsMu serializes changes to a secrets file, each a read and a write.
+	secretsMu sync.Mutex
 
 	// mu guards aead only; no file I/O happens under it, and Keychain
 	// I/O only while the key is read once.
@@ -36,6 +39,7 @@ type Store struct {
 	aead cipher.AEAD
 }
 
+// NewStore keeps sessions in dir, and secrets in the folder "secrets" beside it.
 func NewStore(dir string) *Store { return &Store{dir: dir} }
 
 // Ready reports whether the Keychain gives out the files' key.
@@ -50,6 +54,32 @@ func (s *Store) Load(id string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	plain, err := s.open(path, id)
+	if plain == nil || err != nil {
+		return nil, err
+	}
+	var session Session
+	if err := json.Unmarshal(plain, &session); err != nil || session.Token == nil || session.Token.AccessToken == "" {
+		return nil, ErrDamaged
+	}
+	return &session, nil
+}
+
+// Save writes id's session.
+func (s *Store) Save(id string, session *Session) error {
+	path, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	plain, err := json.Marshal(session)
+	if err != nil {
+		return err
+	}
+	return s.seal(path, id, plain)
+}
+
+// open reads and decrypts the file at path, sealed with data; nil if there is none.
+func (s *Store) open(path, data string) ([]byte, error) {
 	sealed, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -65,38 +95,28 @@ func (s *Store) Load(id string) (*Session, error) {
 	if len(sealed) < size {
 		return nil, ErrDamaged
 	}
-	plain, err := a.Open(nil, sealed[:size], sealed[size:], []byte(id))
+	plain, err := a.Open(nil, sealed[:size], sealed[size:], []byte(data))
 	if err != nil {
 		return nil, ErrDamaged
 	}
-	var session Session
-	if err := json.Unmarshal(plain, &session); err != nil || session.Token == nil || session.Token.AccessToken == "" {
-		return nil, ErrDamaged
-	}
-	return &session, nil
+	return plain, nil
 }
 
-// Save writes a temporary file and renames it over id's: the rename is the commit.
-func (s *Store) Save(id string, session *Session) error {
-	path, err := s.path(id)
-	if err != nil {
-		return err
-	}
-	plain, err := json.Marshal(session)
-	if err != nil {
-		return err
-	}
+// seal encrypts plain, bound to data, and writes it to path: it writes a
+// temporary file and renames it over path, so the rename is the commit.
+func (s *Store) seal(path, data string, plain []byte) error {
 	a, err := s.cipher()
 	if err != nil {
 		return err
 	}
 	nonce := make([]byte, a.NonceSize())
 	rand.Read(nonce)
-	sealed := a.Seal(nonce, nonce, plain, []byte(id))
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+	sealed := a.Seal(nonce, nonce, plain, []byte(data))
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, ".write-*")
+	tmp, err := os.CreateTemp(dir, ".write-*")
 	if err != nil {
 		return err
 	}
@@ -121,6 +141,11 @@ func (s *Store) Delete(id string) error {
 	if err != nil {
 		return err
 	}
+	return remove(path)
+}
+
+// remove deletes the file at path. None is no error.
+func remove(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
