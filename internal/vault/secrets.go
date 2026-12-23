@@ -30,7 +30,8 @@ type Owner struct {
 //   - Values: set by SetSecret, for Owner. Invalidated by another owner: a
 //     read for one gets nothing. Deleted when cleared, by SetSecret for
 //     another owner, by KeepSecrets when the server's origin or client_id
-//     changes (any config apply, by hand or not) or the file is damaged, and
+//     changes, or its api_key is added (the client secret) or removed (the
+//     API key) (any config apply, by hand or not) or the file is damaged, and
 //     by DeleteSecrets when the server is removed or stops being a URL. A
 //     sign-out keeps them.
 //   - Issuer: set by BindIssuer once a code exchange that sent the client
@@ -108,19 +109,33 @@ func (s *Store) SetSecret(id string, owner Owner, kind Secret, value string) err
 }
 
 // KeepSecrets deletes id's secrets unless they are for owner, what the
-// server is now: a secret is never sent to another origin, or as another
-// client. A damaged file is deleted too.
-func (s *Store) KeepSecrets(id string, owner Owner) error {
+// server is now, and of kind, the one it takes now: a secret is never sent
+// to another origin, or as another client, and an API key goes with the
+// server's api_key. A damaged file is deleted too.
+func (s *Store) KeepSecrets(id string, owner Owner, kind Secret) error {
 	s.secretsMu.Lock()
 	defer s.secretsMu.Unlock()
 	file, err := s.secrets(id)
 	switch {
 	case err != nil && !errors.Is(err, ErrDamaged):
 		return err
-	case err == nil && file.Owner == owner:
+	case err != nil || file.Owner != owner:
+		return s.saveSecrets(id, secrets{})
+	}
+	stale := false
+	for other := range file.Values {
+		if other != kind {
+			delete(file.Values, other)
+			stale = true
+		}
+	}
+	if !stale {
 		return nil
 	}
-	return s.saveSecrets(id, secrets{})
+	if kind != ClientSecret {
+		file.Issuer = "" // it binds the client secret, just deleted
+	}
+	return s.saveSecrets(id, file)
 }
 
 // DeleteSecrets deletes id's secrets. None is no error.
