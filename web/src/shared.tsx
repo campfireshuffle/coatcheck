@@ -1,14 +1,15 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { createContext, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { createContext, use, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, mcpJSON, SignInFailed, type Profile, type Server, type ServerState } from '@/api'
+import { api, describe, mcpJSON, signInNeed, SignInFailed, type Profile, type Server, type ServerState } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { serverDialog } from '@/dialogs'
 import { isSigningOut, keepSignedIn, refreshStatus, usePending } from '@/store'
 
 /** Whether the config file fails to load: no control offers a change to it. */
@@ -137,14 +138,20 @@ export function useShown(server: Server): Shown {
   return shown === 'signedIn' && isSigningOut(pending, server.id) ? 'signedOut' : shown
 }
 
+/** A status word of the daemon's, such as "needs client ID", as the row shows it. */
+const word = (state: string) => state.charAt(0).toUpperCase() + state.slice(1)
+
 /**
  * One control or one dot: a row that needs a sign-in shows only the Sign in button, with an
- * amber dot and the reason when the last try failed; a ready row shows a green dot; one that
- * cannot be used, an amber dot and a short reason.
+ * amber dot and the reason when the last try failed or the sign-in needs a change first; a ready
+ * row shows a green dot; one that cannot be used, an amber dot and a short reason. Sign in on a
+ * sign-in that needs a change opens the server at the field that gives it, so it is off, as Edit is, while the config
+ * does not load.
  */
 export function StatusCell({ server }: { server: Server }) {
   const shown = useShown(server)
   const signIn = useSignIn(server)
+  const locked = use(Locked)
   if (signIn.waiting)
     return (
       <span className="text-muted-foreground inline-flex h-10 items-center gap-2 text-sm" role="status">
@@ -154,14 +161,16 @@ export function StatusCell({ server }: { server: Server }) {
     )
   if (shown === 'signedOut') {
     const failed = server.signInError
-    const why = failed && (failed.detail ? `${failed.cause}: ${failed.detail}` : failed.cause)
+    const need = signInNeed(server)
+    const why = need ? word(server.signInState) : failed && (failed.detail ? `${failed.cause}: ${failed.detail}` : failed.cause)
     const button = (
       <Button
         size="sm"
         variant="outline"
-        onClick={signIn.start}
+        disabled={locked && need !== null}
+        onClick={need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}
         aria-label={`Sign in to ${server.name}`}
-        aria-description={why ? `Last try failed: ${why}` : undefined}
+        aria-description={need ? word(server.signInState) : why ? `Last try failed: ${why}` : undefined}
       >
         {why && <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber-500" />}
         Sign in
@@ -174,7 +183,11 @@ export function StatusCell({ server }: { server: Server }) {
   const reason =
     shown === 'unavailable' ? server.unavailable : trouble ? (trouble.detail ? `${trouble.cause}: ${trouble.detail}` : trouble.cause) : ''
   const name =
-    shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : { available: 'Ready', checking: 'Checking', signedIn: 'Signed in' }[shown]
+    shown === 'unavailable'
+      ? (server.dir ? 'Folder unavailable' : 'Unavailable')
+      : shown === 'available' && server.signInState === 'key set'
+        ? word(server.signInState)
+        : { available: 'Ready', checking: 'Checking', signedIn: 'Signed in' }[shown]
   const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
   // A reason or a skipped skill can be read from the keyboard too: the dot takes focus and shows it. In the grid it
   // is never wider than the room between the sticky cells (--room), so focused it shows whole; its words wrap.

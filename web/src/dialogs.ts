@@ -81,8 +81,11 @@ export function useEditing<T extends { id: string; name: string }>(items: T[], i
   return current ?? opened
 }
 
-/** Add a server in some profiles, or edit one by ID. */
-export type ServerRequest = { server?: string; profiles: string[] }
+/**
+ * Add a server in some profiles, or edit one by ID. `need` opens an edit at the sign-in field a sign-in
+ * is waiting for, with why.
+ */
+export type ServerRequest = { server?: string; profiles: string[]; need?: { field: 'client-id' | 'authorization-server' | 'api-key'; why: string } }
 export const serverDialog = slot<ServerRequest>()
 
 /** Create a profile, or edit one by ID. */

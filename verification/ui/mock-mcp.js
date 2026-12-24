@@ -9,7 +9,8 @@
 // returns the status to answer, as if it changed elsewhere.
 // Each server's state is derived from its other fields as the daemon does (ServerStatus.state in internal/server/server.go).
 ;(() => {
-  const stateOf = (s) => (s.available ? 'available' : s.unavailable ? 'unavailable' : s.signedIn ? 'signedIn' : s.checking ? 'checking' : 'signedOut')
+  const stateOf = (s) =>
+    s.available ? 'available' : s.unavailable ? 'unavailable' : s.signInState === 'key set' ? 'available' : s.signedIn ? 'signedIn' : s.checking ? 'checking' : 'signedOut'
   const fetch = window.fetch.bind(window)
   window.__mcp = { sent: [], fail: null, statusDelay: () => 0, toolDelay: () => 0, edit: (status) => status }
   const reply = (id, result) =>
