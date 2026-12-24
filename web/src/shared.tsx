@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { createContext, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { createContext, use, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
@@ -145,11 +145,13 @@ const word = (state: string) => state.charAt(0).toUpperCase() + state.slice(1)
  * One control or one dot: a row that needs a sign-in shows only the Sign in button, with an
  * amber dot and the reason when the last try failed or the sign-in needs a change first; a ready
  * row shows a green dot; one that cannot be used, an amber dot and a short reason. Sign in on a
- * sign-in that needs a change opens the server at the field that gives it.
+ * sign-in that needs a change opens the server at the field that gives it, so it is off, as Edit is, while the config
+ * does not load.
  */
 export function StatusCell({ server }: { server: Server }) {
   const shown = useShown(server)
   const signIn = useSignIn(server)
+  const locked = use(Locked)
   if (signIn.waiting)
     return (
       <span className="text-muted-foreground inline-flex h-10 items-center gap-2 text-sm" role="status">
@@ -165,6 +167,7 @@ export function StatusCell({ server }: { server: Server }) {
       <Button
         size="sm"
         variant="outline"
+        disabled={locked && need !== null}
         onClick={need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}
         aria-label={`Sign in to ${server.name}`}
         aria-description={need ? word(server.signInState) : why ? `Last try failed: ${why}` : undefined}

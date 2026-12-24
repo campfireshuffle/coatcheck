@@ -316,7 +316,7 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
                             need={need}
                             problem={problem}
                           >
-                            <FieldDescription>Only for a server that publishes no sign-in metadata.</FieldDescription>
+                            {need?.field !== 'authorization-server' && <FieldDescription>Only for a server that publishes no sign-in metadata.</FieldDescription>}
                           </TextField>
                         </FieldGroup>
                       </CollapsibleContent>
@@ -397,7 +397,14 @@ type Need = ServerRequest['need']
 
 /** The line under the field a sign-in waits for, saying why; the field reads it as its description. */
 const why = (id: string, need: Need) => (need?.field === id ? <FieldDescription id={`${id}-why`}>{need.why}</FieldDescription> : null)
-const describedBy = (id: string, need: Need) => (need?.field === id ? `${id}-why` : undefined)
+/**
+ * The field a sign-in waits for takes focus; on touch the dialog keeps it, as any edit's does there, so no keyboard
+ * comes up, and the field is marked instead. The mark lasts while the dialog is open.
+ */
+const needed = (id: string, need: Need) =>
+  need?.field === id
+    ? { autoFocus: !touch(), 'data-need': touch() || undefined, className: 'data-need:border-ring data-need:ring-3 data-need:ring-ring/50', 'aria-describedby': `${id}-why` }
+    : {}
 
 /** A sign-in field that holds a name or a URL. */
 function TextField({ id, label, value, onChange, placeholder, type = 'text', need, problem, children }: {
@@ -416,8 +423,7 @@ function TextField({ id, label, value, onChange, placeholder, type = 'text', nee
         {...noAutofill}
         autoCapitalize="none"
         spellCheck={false}
-        autoFocus={need?.field === id}
-        aria-describedby={describedBy(id, need)}
+        {...needed(id, need)}
         aria-invalid={invalid || undefined}
       />
       {why(id, need)}
@@ -448,8 +454,7 @@ function SecretField({ id, label, input, set, cleared, onClear, placeholder, nee
           {...noAutofill}
           autoCapitalize="none"
           spellCheck={false}
-          autoFocus={need?.field === id}
-          aria-describedby={describedBy(id, need)}
+          {...needed(id, need)}
           aria-invalid={invalid || undefined}
         />
         {stored && (

@@ -290,10 +290,11 @@ const needs: Record<string, 'client-id' | 'authorization-server' | 'api-key'> = 
   'needs an API key': 'api-key',
 }
 
-/** The field a sign-in of this server needs filled in, and why in the daemon's words; null when Sign in can start. */
+/** The field a sign-in of this server needs filled in, and why in the daemon's words as the row's bubble shows them; null when Sign in can start. */
 export function signInNeed(server: Server) {
   const field = needs[server.signInState]
-  return field ? { field, why: `${server.name}: ${server.signInError?.cause || server.signInState}.` } : null
+  const cause = server.signInError?.cause || server.signInState
+  return field ? { field, why: `${cause.charAt(0).toUpperCase()}${cause.slice(1)}.` } : null
 }
 
 /** The sign-in fields a save sends: only those changed, and those the method in use excludes cleared. */
