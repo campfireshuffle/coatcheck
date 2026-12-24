@@ -32,6 +32,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
     reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason \
+    signin-next return-remount return-standin return-handoff config-signin-reason \
     signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-need-touch signin-why signin-collapsed \
     signin-secret-attr signin-secret-storage signin-secret-console signin-secret-fold signin-clear signin-refusal \
     signin-refusal-field signin-keyboard signin-fit signin-contrast; do
@@ -205,7 +206,7 @@ elif case == 'config-row':
     mutate('Grid.tsx', '            variant="destructive"\n            disabled={locked}\n', '            variant="destructive"\n')
 elif case == 'config-signin':
     # Sign in on a row whose sign-in needs a change still opens Edit while the config does not load.
-    mutate('shared.tsx', 'disabled={locked && need !== null}', 'disabled={false && locked}')
+    mutate('shared.tsx', 'const off = locked && need !== null', 'const off = false && locked')
 elif case == 'config-profile':
     # A profile's Edit stays on while the config does not load.
     mutate('AppSidebar.tsx', '<Item disabled={locked} onSelect={() => profileDialog', '<Item onSelect={() => profileDialog')
@@ -528,7 +529,22 @@ elif case == 'reason-blur':
     mutate('shared.tsx', "        asChild\n        onFocus=", "        asChild\n        onBlur={(event) => event.preventDefault()}\n        onFocus=")
 elif case == 'signin-reason':
     # A failed sign-in's reason is for screen readers only.
-    mutate('shared.tsx', "return why ? <Reason content={why}>{button}</Reason> : button", "return button")
+    mutate('shared.tsx', '<Reason content={why || null}>', '<Reason content={null}>')
+elif case == 'signin-next':
+    # The page shows the daemon's messages whole, the CLI's next step and all.
+    mutate('api.ts', "message.replace(/(?:^|;\\s*)next: [\\s\\S]*$/, '').trim()", 'message.trim()')
+elif case == 'return-remount':
+    # Sign in is a new element when its reason comes or goes, so a save that ends its need drops focus on the page.
+    mutate('shared.tsx', '<Reason content={why || null}>', '<Reason key={String(Boolean(why))} content={why || null}>')
+elif case == 'return-standin':
+    # A dialog whose opener has gone hands focus to the page.
+    mutate('dialogs.ts', 'const to = from?.isConnected ? from : standIn(cell)', 'const to = from?.isConnected ? from : null')
+elif case == 'return-handoff':
+    # A status control that goes while it has focus leaves it on the page.
+    mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || el) return')
+elif case == 'config-signin-reason':
+    # Off, Sign in is disabled: no pointer or focus reaches it, so it never says why.
+    mutate('shared.tsx', 'aria-disabled={off || undefined}', 'disabled={off}')
 elif case == 'skipped-dot':
     # A folder that skipped skills looks ready.
     mutate('shared.tsx', "reason || skipped.length ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
@@ -572,8 +588,8 @@ elif case == 'signin-words':
     mutate('shared.tsx', "shown === 'available' && server.signInState === 'key set'", "shown === 'available' && server.signInState === 'never'")
 elif case == 'signin-need':
     # Sign in starts a sign-in that can only fail, instead of opening the field it needs.
-    mutate('shared.tsx', 'onClick={need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}', 'onClick={signIn.start}')
-    mutate('shared.tsx', "import { serverDialog } from '@/dialogs'\n", '')
+    mutate('shared.tsx', 'need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}', 'signIn.start}')
+    mutate('shared.tsx', "import { serverDialog, standIn } from '@/dialogs'", "import { standIn } from '@/dialogs'")
 elif case == 'signin-need-focus':
     # The dialog opens at the address, as any edit does, instead of the client ID or authorization server.
     mutate('ServerDialog.tsx', 'autoFocus: !touch(),', 'autoFocus: false,')
@@ -793,6 +809,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != reason-outside ]] || property=status-outside
     [[ $case_name != reason-blur ]] || property=status-blur
     [[ $case_name != signin-reason ]] || property=signin-reason
+    [[ $case_name != return-* ]] || property=signin-return
     [[ $case_name != grid-fits ]] || property='grid-fits 1280'
     [[ $case_name != bar-cover ]] || property=bar-cover
     [[ $case_name != empty-view ]] || property='empty-view reduced'
@@ -817,7 +834,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != signin-secret-* ]] || property=signin-secret
     [[ $case_name != signin-refusal-field ]] || property=signin-refusal
     [[ $case_name != signin-contrast ]] || property='axe signin'
-    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|server-gone|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit|signin-status|signin-words|signin-need|signin-clear|signin-refusal|signin-keyboard|signin-fit)
+    case $case_name in signin-next|signed-out|warning|emoji-focus|emoji-preload|server-error|server-gone|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit|signin-status|signin-words|signin-need|signin-clear|signin-refusal|signin-keyboard|signin-fit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then

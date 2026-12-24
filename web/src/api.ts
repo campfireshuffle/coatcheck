@@ -120,7 +120,7 @@ async function call(name: string, args: Record<string, unknown> = {}, hiding = f
     const why = signInError(result.structuredContent)
     if (why) throw new SignInFailed(why)
     const message = (result.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join(' ')
-    throw new ApiError('tool', message.trim(), isObject(result.structuredContent) ? text(result.structuredContent.field) : '')
+    throw new ApiError('tool', problem(message), isObject(result.structuredContent) ? text(result.structuredContent.field) : '')
   }
   return result.structuredContent as unknown
 }
@@ -133,7 +133,12 @@ const objects = (v: unknown) => (Array.isArray(v) ? v.filter(isObject) : [])
 const env = (v: unknown) =>
   Object.fromEntries(isObject(v) ? Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string') : [])
 const signInError = (v: unknown): SignInError | null =>
-  isObject(v) && text(v.cause) ? { cause: text(v.cause), detail: text(v.detail) } : null
+  isObject(v) && text(v.cause) ? { cause: text(v.cause), detail: problem(text(v.detail)) } : null
+/**
+ * What is wrong, without the next step the daemon ends a message with for the CLI ("; next: coatcheck …"): the page
+ * never shows a command; its own controls, such as Sign in opening the field a sign-in needs, are the next step.
+ */
+const problem = (message: string) => message.replace(/(?:^|;\s*)next: [\s\S]*$/, '').trim()
 
 /** The daemon's warnings in one tool result or a list of them: what a change could do only in part. */
 export const warnings = (results: unknown) =>

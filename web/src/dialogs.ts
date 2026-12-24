@@ -20,15 +20,34 @@ function opener() {
   return (menu ? document.querySelector(`[aria-controls="${menu.id}"]`) : active) as HTMLElement | null
 }
 
+/** What can hold focus in a row's cell: a control, or a status that holds it while a sign-in waits. */
+const focusable = 'button:not(:disabled), [tabindex]'
+
+/**
+ * Where focus goes for a control that left its row's cell with focus, or that opened a dialog and was gone by its
+ * close: what holds focus in that cell now, else the next control in the row, else the previous one. Null when the
+ * cell has gone, or is no grid cell.
+ */
+export function standIn(cell: Element | null): HTMLElement | null {
+  if (!cell?.isConnected) return null
+  const own = cell.querySelector<HTMLElement>(focusable)
+  if (own) return own
+  const controls = [...(cell.closest('tr')?.querySelectorAll<HTMLElement>(focusable) ?? [])].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0)
+  const after = (el: HTMLElement) => Boolean(cell.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+  return controls.find(after) ?? controls.filter((el) => !after(el)).at(-1) ?? null
+}
+
 /**
  * One open request per dialog, so any page or menu can open the shared dialogs.
  * A request lives from open() until the dialog closes; `seq` tells requests apart.
- * The opener is kept from the first open until close, so focus can go back to it.
+ * The opener and its grid cell are kept from the first open until close, so focus can go back to it, or to its
+ * stand-in when the row has replaced it.
  */
 function slot<T>() {
   let value: (T & { seq: number }) | null = null
   let seq = 0
   let from: HTMLElement | null = null
+  let cell: Element | null = null
   const listeners = new Set<() => void>()
   const set = (next: (T & { seq: number }) | null) => {
     value = next
@@ -40,7 +59,10 @@ function slot<T>() {
   }
   return {
     open: (next: T) => {
-      if (!value) from = opener()
+      if (!value) {
+        from = opener()
+        cell = from?.closest('td') ?? null
+      }
       set({ ...next, seq: ++seq })
     },
     close: () => set(null),
@@ -50,11 +72,13 @@ function slot<T>() {
     focus: {
       onOpenAutoFocus: focusContent,
       onCloseAutoFocus: (e: Event) => {
-        if (from?.isConnected) {
+        const to = from?.isConnected ? from : standIn(cell)
+        if (to) {
           e.preventDefault()
-          from.focus()
+          to.focus()
         }
         from = null
+        cell = null
       },
     },
   }

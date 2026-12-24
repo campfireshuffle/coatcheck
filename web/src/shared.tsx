@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { serverDialog } from '@/dialogs'
+import { serverDialog, standIn } from '@/dialogs'
 import { isSigningOut, keepSignedIn, refreshStatus, usePending } from '@/store'
 
 /** Whether the config file fails to load: no control offers a change to it. */
@@ -138,6 +138,22 @@ export function useShown(server: Server): Shown {
   return shown === 'signedIn' && isSigningOut(pending, server.id) ? 'signedOut' : shown
 }
 
+/**
+ * A ref for a status control the row swaps for another (Sign in for Waiting…, either for a dot): when it goes while
+ * it has focus, focus moves to its stand-in once the row shows what replaced it, never to the page.
+ */
+function handsOnFocus(el: HTMLElement | null) {
+  if (!el) return
+  return () => {
+    if (document.activeElement !== el) return
+    const cell = el.closest('td')
+    // React removes the control after this; the microtask runs once the row has rendered its replacement.
+    queueMicrotask(() => {
+      if (!document.activeElement || document.activeElement === document.body) standIn(cell)?.focus()
+    })
+  }
+}
+
 /** A status word of the daemon's, such as "needs client ID", as the row shows it. */
 const word = (state: string) => state.charAt(0).toUpperCase() + state.slice(1)
 
@@ -146,7 +162,8 @@ const word = (state: string) => state.charAt(0).toUpperCase() + state.slice(1)
  * amber dot and the reason when the last try failed or the sign-in needs a change first; a ready
  * row shows a green dot; one that cannot be used, an amber dot and a short reason. Sign in on a
  * sign-in that needs a change opens the server at the field that gives it, so it is off, as Edit is, while the config
- * does not load.
+ * does not load; off, it still takes focus and shows its reason. Sign in stays one element whether or not it has a
+ * reason, so a change that ends the need (a save in the dialog it opened) keeps it, and focus with it.
  */
 export function StatusCell({ server }: { server: Server }) {
   const shown = useShown(server)
@@ -154,7 +171,12 @@ export function StatusCell({ server }: { server: Server }) {
   const locked = use(Locked)
   if (signIn.waiting)
     return (
-      <span className="text-muted-foreground inline-flex h-10 items-center gap-2 text-sm" role="status">
+      <span
+        ref={handsOnFocus}
+        tabIndex={-1}
+        className="text-muted-foreground focus-visible:ring-ring/50 inline-flex h-10 items-center gap-2 rounded-md text-sm outline-none focus-visible:ring-2"
+        role="status"
+      >
         <Spinner />
         <span className="truncate">Waiting…</span>
       </span>
@@ -163,20 +185,24 @@ export function StatusCell({ server }: { server: Server }) {
     const failed = server.signInError
     const need = signInNeed(server)
     const why = need ? word(server.signInState) : failed && (failed.detail ? `${failed.cause}: ${failed.detail}` : failed.cause)
-    const button = (
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={locked && need !== null}
-        onClick={need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}
-        aria-label={`Sign in to ${server.name}`}
-        aria-description={need ? word(server.signInState) : why ? `Last try failed: ${why}` : undefined}
-      >
-        {why && <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber-500" />}
-        Sign in
-      </Button>
+    const off = locked && need !== null
+    return (
+      <Reason content={why || null}>
+        <Button
+          ref={handsOnFocus}
+          size="sm"
+          variant="outline"
+          aria-disabled={off || undefined}
+          className="aria-disabled:opacity-50 aria-disabled:hover:bg-background aria-disabled:active:translate-y-0 dark:aria-disabled:hover:bg-input/30"
+          onClick={off ? undefined : need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}
+          aria-label={`Sign in to ${server.name}`}
+          aria-description={need ? word(server.signInState) : why ? `Last try failed: ${why}` : undefined}
+        >
+          {why && <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber-500" />}
+          Sign in
+        </Button>
+      </Reason>
     )
-    return why ? <Reason content={why}>{button}</Reason> : button
   }
   // A sign-in that still works but is renewing or could not be saved shows its reason in amber.
   const trouble = shown === 'signedIn' ? server.signInError : undefined
@@ -231,7 +257,7 @@ export function StatusCell({ server }: { server: Server }) {
 /**
  * A control's reason in a bubble: under the pointer, and on keyboard focus for as long as the control keeps it, whatever
  * scrolls (a tooltip closes on any scroll around its control). Radix alone opens and closes it: on hover, focus, blur,
- * Escape and a press anywhere. The focus a mouse press gives does not reopen it.
+ * Escape and a press anywhere. The focus a mouse press gives does not reopen it. Without content there is no bubble.
  */
 function Reason({ children, content, className }: { children: ReactElement; content: ReactNode; className?: string }) {
   return (
@@ -244,9 +270,11 @@ function Reason({ children, content, className }: { children: ReactElement; cont
       >
         {children}
       </HoverCardTrigger>
-      <HoverCardContent data-reason className={className}>
-        {content}
-      </HoverCardContent>
+      {content && (
+        <HoverCardContent data-reason className={className}>
+          {content}
+        </HoverCardContent>
+      )}
     </HoverCard>
   )
 }
