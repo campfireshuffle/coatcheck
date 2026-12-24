@@ -401,7 +401,7 @@ func TestNextStepsAreCommands(t *testing.T) {
 		"coatcheck server edit --server keyed-2 --api-key",
 		"coatcheck sign-in --server plain",
 		"coatcheck server edit --server plain --client-id ID --client-secret",
-		"coatcheck server edit --server keyed --api-key-header '' --client-id ID --client-secret",
+		`coatcheck server edit --server keyed --api-key-header="" --client-id ID --client-secret`,
 	} {
 		if !slices.Contains(commands, want) {
 			t.Errorf("no next step %q in %q", want, commands)
@@ -414,10 +414,7 @@ func TestNextStepsAreCommands(t *testing.T) {
 	for _, command := range commands {
 		args := strings.Fields(command)
 		for i, arg := range args {
-			args[i] = map[string]string{"ID": "app", "URL": "https://as.example.com", "''": ""}[arg]
-			if args[i] == "" && arg != "''" {
-				args[i] = arg
-			}
+			args[i] = cmp.Or(map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg], strings.TrimSuffix(arg, `""`))
 		}
 		if args[0] != "coatcheck" {
 			t.Errorf("%q is not a coatcheck command", command)
@@ -442,10 +439,8 @@ func TestNextStepsAreCommands(t *testing.T) {
 			continue
 		}
 		for i, arg := range args {
-			args[i] = cmp.Or(map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg], arg)
-			if arg == "''" { // the shell's empty value
-				args[i] = ""
-			}
+			// The shell reads an empty --flag="" as --flag=.
+			args[i] = cmp.Or(map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg], strings.TrimSuffix(arg, `""`))
 		}
 		if out, err := runPiped(t, "next-step-secret", args...); err != nil {
 			t.Errorf("%q: %v\n%s", command, err, out)

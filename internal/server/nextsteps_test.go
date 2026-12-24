@@ -28,10 +28,10 @@ func TestConflictingSecretNamesAWayThrough(t *testing.T) {
 	r.must("set_server", `{"name":"keyed","url":"https://example.com/keyed","api_key":"X-Key"}`)
 	for _, tc := range []struct{ refused, want, next string }{
 		{`{"server":"work","api_key_value":"ak-1"}`,
-			"work: an API key needs the header that carries it; next: coatcheck server edit --server work --client-id '' --scope '' --api-key",
+			"work: an API key needs the header that carries it; next: coatcheck server edit --server work --client-id=\"\" --scope=\"\" --api-key",
 			`{"server":"work","client_id":"","scopes":[],"api_key":"Authorization","api_key_value":"ak-1"}`},
 		{`{"server":"keyed","client_secret":"cs-1"}`,
-			"keyed: a client secret needs a client ID; next: coatcheck server edit --server keyed --api-key-header '' --client-id ID --client-secret",
+			"keyed: a client secret needs a client ID; next: coatcheck server edit --server keyed --api-key-header=\"\" --client-id ID --client-secret",
 			`{"server":"keyed","api_key":"","client_id":"app","client_secret":"cs-1"}`},
 	} {
 		if _, err := r.call("set_server", tc.refused); err == nil || err.Error() != tc.want {

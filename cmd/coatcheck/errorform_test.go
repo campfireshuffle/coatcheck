@@ -27,6 +27,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/mattn/go-shellwords"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -95,11 +96,14 @@ func cliParser() (*kong.Kong, error) {
 
 // commandError says why command is not one a user can run: a brew command
 // from brewCommands, or coatcheck with a command path and flags the CLI
-// parses, and nothing after them. "" when it is.
+// parses, as the shell reads them (an empty --env="" is empty), and nothing
+// after them. "" when it is.
 func commandError(command string) string {
-	words := strings.Fields(command)
+	words, err := shellwords.NewParser().Parse(command)
 	switch {
-	case strings.Join(words, " ") != command || len(words) == 0:
+	case err != nil:
+		return fmt.Sprintf("%q does not read as a shell command: %v", command, err)
+	case strings.Join(strings.Fields(command), " ") != command || len(words) == 0:
 		return fmt.Sprintf("%q is not spaced as a command", command)
 	case words[0] == "brew":
 		if !slices.Contains(brewCommands, command) {
@@ -591,7 +595,24 @@ func formSignIn(t *testing.T, r *formRun) {
 	if _, err := cfg.ReplaceServer("keyed", &config.Server{URL: "https://example.com/keyed", SignIn: config.SignIn{APIKey: "X-Api-Key"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	daemon(t, cfg)
+	if _, err := cfg.ReplaceServer("oauth", &config.Server{URL: "https://example.com/oauth", SignIn: config.SignIn{ClientID: "app"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A client secret bound to another authorization server than the one
+	// the sign-in finds: the sign-in stops before the browser.
+	as := strings.TrimSuffix(registrationless(t), "/mcp")
+	rebound := &config.Server{URL: challenging(t), SignIn: config.SignIn{ClientID: "app", AuthorizationServer: as}}
+	if _, err := cfg.ReplaceServer("rebound", rebound, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := daemon(t, cfg)
+	if out, err := runPiped(t, "cs", "server", "edit", "--server", "rebound", "--client-secret"); err != nil {
+		t.Fatalf("set the client secret: %v\n%s", err, out)
+	}
+	owner := vault.Owner{Origin: vault.Origin(rebound.URL), ClientID: "app"}
+	if err := vault.NewStore(config.Sessions(path)).BindIssuer(cfg.Server("rebound").ID, owner, "cs", "https://other.example.com"); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
 		{"server", "edit", "--server", "notes", "--client-secret", "--api-key"},
 		{"server", "edit", "--server", "notes", "--api-key", "--client-id", "app"},
@@ -609,6 +630,10 @@ func formSignIn(t *testing.T, r *formRun) {
 	r.cli(t, "internal/server/operations.go (secrets)", "sign-in", "--server", "keyed")
 	r.cli(t, "cmd/coatcheck/main.go (sign-in)", "sign-in", "--server", "bare")
 	r.cli(t, "cmd/coatcheck/main.go (sign-in)", "sign-in", "--server", "unregistered")
+	r.cli(t, "cmd/coatcheck/main.go (sign-in)", "sign-in", "--server", "rebound")
+	// A secret whose field the server's own field excludes: the next step
+	// clears that field too.
+	r.piped(t, "internal/server/operations.go (secrets)", "cs", "server", "edit", "--server", "keyed", "--client-secret")
 
 	// A hand-edited config with a sign-in field that breaks a rule.
 	const id = "01890a5d-ac96-774b-bcce-b302099a8057"
@@ -620,7 +645,8 @@ func formSignIn(t *testing.T, r *formRun) {
 		"a key header with a space":       server + url + "api_key = 'X Key'\n",
 		"a key header HTTP sets":          server + url + "api_key = 'Host'\n",
 		"a client with a control":         server + url + "client_id = \"a\\u0001\"\n",
-		"no scopes":                       server + url + "scopes = []\n",
+		"a scope with a space":            server + url + "scopes = ['a b']\n",
+		"a key header MCP sets":           server + url + "api_key = 'Mcp-Session-Id'\n",
 		"an authorization server on http": server + url + "authorization_server = 'http://as.example.com'\n",
 	} {
 		path := daemon(t, formConfig(t))
@@ -645,6 +671,7 @@ func formSignIn(t *testing.T, r *formRun) {
 		map[string]any{"server": "local", "client_secret": "cs"},
 		map[string]any{"name": "a", "url": "https://example.com/mcp", "client_secret": "cs"},
 		map[string]any{"server": "notes", "api_key_value": "k"},
+		map[string]any{"server": "oauth", "api_key_value": "k"},
 		map[string]any{"server": "notes", "client_secret": 3},
 		[]any{"notes"},
 	} {
