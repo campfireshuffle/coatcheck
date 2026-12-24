@@ -278,9 +278,10 @@ const offlineAccess = "offline_access"
 // asked for (granted); else the discovered ones (the challenge's, else the
 // protected resource's scopes_supported); else none: the scope parameter
 // is left out. A step-up (stepUp not nil) adds the scopes its
-// insufficient_scope challenges named. offline_access is added when the
-// authorization server issues refresh tokens for it, and, unless
-// configured, never asked for alone.
+// insufficient_scope challenges named. offline_access is added to a
+// request that asks for something when the authorization server issues
+// refresh tokens for it; discovered and configured scopes are asked for as
+// they are, offline_access alone too (the challenge's are authoritative).
 func scopes(configured, granted, stepUp, discovered []string, found metadata) []string {
 	base := discovered
 	switch {
@@ -290,11 +291,7 @@ func scopes(configured, granted, stepUp, discovered []string, found metadata) []
 		base = granted
 	}
 	asked := union(base, stepUp)
-	rest := slices.DeleteFunc(slices.Clone(asked), func(scope string) bool { return scope == offlineAccess })
-	if len(configured) == 0 && len(rest) == 0 {
-		return nil
-	}
-	if found.refreshes() && len(rest) == len(asked) {
+	if len(asked) > 0 && found.refreshes() && !slices.Contains(asked, offlineAccess) {
 		asked = append(asked, offlineAccess)
 	}
 	return asked
