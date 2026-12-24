@@ -43,8 +43,8 @@ Each message the table produces is checked against all of these
    `Get "`, `parse "`.
 8. **`next:`** comes after `; ` and is followed by a command a user can run,
    with at most one `(or <command>)` after it. A `coatcheck …` command must
-   parse with the CLI's own Kong model (`cliParser`, built as `run` builds
-   it, parsed but never run): a known command path and its flags, nothing
+   parse with the CLI's own Kong model (`cliParser`, `run`'s own
+   `newParser`, parsed but never run): a known command path and its flags, nothing
    after them. A `brew …` command must be `brew services start coatcheck`,
    `brew services restart coatcheck` or `brew upgrade coatcheck`. One
    alternative is allowed that is not a command, and only after brew's

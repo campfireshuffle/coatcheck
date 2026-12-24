@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -88,12 +87,10 @@ var (
 	byHand = map[string]string{"brew services restart coatcheck": "stop and rerun coatcheck serve"}
 )
 
-// cliParser is the CLI's own Kong model, built as run builds it, that
-// prints nothing and never exits.
+// cliParser is the CLI's own Kong model, the one run uses, that prints
+// nothing and never exits.
 func cliParser() (*kong.Kong, error) {
-	return kong.New(&cli{}, kong.Name("coatcheck"), kong.Vars{"version": version}, kong.NoDefaultHelp(),
-		kong.TypeMapper(reflect.TypeFor[map[string]string](), kong.MapperFunc(envMapper)),
-		kong.Writers(io.Discard, io.Discard), kong.Exit(func(int) {}))
+	return newParser(kong.Writers(io.Discard, io.Discard), kong.Exit(func(int) {}))
 }
 
 // commandError says why command is not one a user can run: a brew command
