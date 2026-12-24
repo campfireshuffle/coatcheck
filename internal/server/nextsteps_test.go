@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -125,6 +126,10 @@ func TestRefusedClientNamesTheSecret(t *testing.T) {
 	}
 	r.must("set_server", `{"server":"work","client_id":"app"}`)
 	srv := s.config().Server("work")
+	grant := &auth.Error{Cause: "token request refused", Detail: "invalid_grant"}
+	if got := explained(srv, grant); got != grant {
+		t.Fatalf("another refusal: %+v", got)
+	}
 	s.fail(srv, explained(srv, refused))
 	got := r.server("work")
 	if got.Next != "coatcheck server edit --server work --client-secret" || got.SignInError == nil ||
@@ -142,20 +147,97 @@ func TestSignInNeedsSurviveARestart(t *testing.T) {
 	if _, err := r.call("sign_in", `{"server":"work"}`); err == nil {
 		t.Fatal("signed in")
 	}
-	restart := func() *recorder {
-		loaded, err := config.Load(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return &recorder{t: t, h: New(path, loaded, nil).Handler()}
-	}
-	r = restart()
+	r = startAgain(t, path)
 	if got := r.server("work"); got.SignInState != StateNeedsMetadata || got.Next != "coatcheck server edit --server work --authorization-server URL" {
 		t.Fatalf("after a restart: %+v", got.SignInView)
 	}
 	r.must("sign_out", `{"server":"work"}`)
-	if got := restart().server("work"); got.SignInState != StateSignedOut || got.Next != "" {
+	if got := startAgain(t, path).server("work"); got.SignInState != StateSignedOut || got.Next != "" {
 		t.Fatalf("after a sign-out and a restart: %+v", got.SignInView)
+	}
+}
+
+// startAgain starts the config at path again, as after a stop.
+func startAgain(t *testing.T, path string) *recorder {
+	t.Helper()
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &recorder{t: t, h: New(path, loaded, nil).Handler()}
+}
+
+// A client secret set or cleared ends only the failures a secret may fix:
+// needs sign-in metadata stays, also across a restart.
+func TestASecretKeepsWhatItCannotFix(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	r.must("set_server", `{"server":"work","client_id":"app"}`)
+	if _, err := r.call("sign_in", `{"server":"work"}`); err == nil {
+		t.Fatal("signed in")
+	}
+	for _, secret := range []string{`"cs-1"`, `""`} {
+		r.must("set_server", `{"server":"work","client_secret":`+secret+`}`)
+		if got := r.server("work"); got.SignInState != StateNeedsMetadata {
+			t.Fatalf("after client_secret %s: %+v", secret, got.SignInView)
+		}
+	}
+	if got := startAgain(t, path).server("work"); got.SignInState != StateNeedsMetadata {
+		t.Fatalf("after a restart: %+v", got.SignInView)
+	}
+	r.leaks(path, "cs-1")
+}
+
+// A need saved before a stop ends at the next start when config.toml
+// changed the server's sign-in fields meanwhile.
+func TestSignInNeedsEndWithAHandEdit(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	if _, err := r.call("sign_in", `{"server":"work"}`); err == nil {
+		t.Fatal("signed in")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(raw, "authorization_server = 'https://as.example.com'\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := startAgain(t, path).server("work"); got.SignInState == StateNeedsMetadata || got.SignInError != nil {
+		t.Fatalf("a need outlived its config: %+v %+v", got.SignInView, got.SignInError)
+	}
+}
+
+// Only the needs last across a restart: another failure does not.
+func TestOtherSignInFailuresEndWithARestart(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	s := New(path, cfg, nil)
+	s.fail(s.config().Server("work"), &auth.Error{Cause: "token request refused", Detail: "invalid_grant"})
+	if got := startAgain(t, path).server("work"); got.SignInError != nil {
+		t.Fatalf("after a restart: %+v", got.SignInError)
+	}
+}
+
+// A damaged needs.json, with an entry that has no error, is dropped at
+// start, so the next failure saved does not trip on it.
+func TestNeedsWithoutAnErrorAreDropped(t *testing.T) {
+	keyring.MockInit()
+	upstream := challenging(t)
+	cfg, path := credentialConfig(t, upstream)
+	damaged := `{"` + workSrvID + `":{"name":"work","url":"` + upstream + `","signIn":{},"error":null}}`
+	if err := config.WriteFile(needsFile(path), []byte(damaged)); err != nil {
+		t.Fatal(err)
+	}
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	r.must("set_server", `{"name":"other","url":"`+upstream+`"}`)
+	if _, err := r.call("sign_in", `{"server":"other"}`); err == nil {
+		t.Fatal("signed in")
+	}
+	if got := r.server("work"); got.SignInError != nil {
+		t.Fatalf("work: %+v", got.SignInError)
 	}
 }
 
