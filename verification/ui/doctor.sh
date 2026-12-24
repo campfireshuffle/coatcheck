@@ -535,7 +535,7 @@ elif case == 'signin-next':
     mutate('api.ts', "message.replace(/(?:^|;\\s*)next: [\\s\\S]*$/, '').trim()", 'message.trim()')
 elif case == 'return-standin':
     # A dialog whose opener has gone hands focus to the page.
-    mutate('dialogs.ts', 'const to = from?.isConnected ? from : standIn(cell)', 'const to = from?.isConnected ? from : null')
+    mutate('dialogs.ts', 'const to = from?.isConnected ? from : standIn(cell)', 'const to = from?.isConnected ? from : standIn(cell && null)')
 elif case == 'return-handoff':
     # A status control that goes while it has focus leaves it on the page.
     mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || el) return')
