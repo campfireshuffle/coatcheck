@@ -38,6 +38,10 @@ type Session struct {
 	// RegisteredClientSecret is the client secret dynamic registration
 	// issued with ClientID (RFC 7591 §3.2.1): the sign-in's, gone with it.
 	RegisteredClientSecret string `json:"registered_client_secret,omitempty"`
+	// Preregistered says the sign-in used the server's configured client_id
+	// (MCP 2025-11-25, "Client Registration Approaches"), not a client ID
+	// metadata document or a registration, whose ClientID says which.
+	Preregistered bool `json:"preregistered,omitempty"`
 	// Refused says why the sign-in ended, as when its refresh was refused.
 	// The token is not used again until a sign-in replaces the file.
 	Refused *Refusal `json:"refused,omitempty"`

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -316,17 +317,27 @@ func TestSignInStatesNameTheNextStep(t *testing.T) {
 	}
 }
 
-// A signed-in server's method is the client its sign-in was issued to:
-// the configured one, CoatCheck's client ID metadata document, or one
-// registered for it. A server that needs no sign-in uses none.
+// A signed-in server's method is how its sign-in got its client, as its
+// file records it: the configured client, CoatCheck's client ID metadata
+// document, or one registered for it. A pre-registered sign-in whose
+// client_id has since changed or gone shows the method the next sign-in
+// uses, once known. A server that needs no sign-in uses none.
 func TestStatusNamesTheMethodInUse(t *testing.T) {
-	for _, tc := range []struct{ configured, issued, want string }{
-		{"app", "app", MethodPreregistered},
-		{"", auth.ClientMetadataURL, MethodDocument},
-		{"", "registered-123", MethodRegistered},
-		{"app", "registered-123", MethodRegistered}, // signed in before the client ID was set
+	for _, tc := range []struct {
+		configured, issued string
+		preregistered      bool
+		want               string
+	}{
+		{"app", "app", true, MethodPreregistered},
+		{"", auth.ClientMetadataURL, false, MethodDocument},
+		{"", "registered-123", false, MethodRegistered},
+		{"app", "registered-123", false, MethodRegistered}, // signed in before the client ID was set
+		{"app", "app", false, MethodRegistered},            // registration issued the ID set since
+		{"other", "app", true, MethodPreregistered},        // the next sign-in uses "other"
+		{"", "app", true, ""},                              // the next sign-in's method is not known yet
+		{"", "registered-123", true, ""},
 	} {
-		t.Run(tc.want+tc.configured, func(t *testing.T) {
+		t.Run(cmp.Or(tc.want, "unknown")+tc.configured, func(t *testing.T) {
 			keyring.MockInit()
 			upstream := challenging(t)
 			cfg, path := credentialConfig(t, upstream)
@@ -335,7 +346,7 @@ func TestStatusNamesTheMethodInUse(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := vault.NewSession(&oauth2.Config{ClientID: tc.issued}, &oauth2.Token{AccessToken: "a", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-			session.ResourceOrigin = vault.Origin(upstream)
+			session.ResourceOrigin, session.Preregistered = vault.Origin(upstream), tc.preregistered
 			if err := store(path).Save(workSrvID, session); err != nil {
 				t.Fatal(err)
 			}
