@@ -501,7 +501,7 @@ func (s *Server) statusData() Status {
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = oauthChecked(srv) && !checked && s.checking[srv.URL] != nil
-		if failed, ok := s.failed[srv.ID]; ok && srv.APIKey == "" {
+		if failed, ok := s.failed[srv.ID]; ok {
 			view.SignInError = failed.Err
 		}
 		s.mu.RUnlock()
