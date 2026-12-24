@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -109,6 +110,9 @@ func (s SignIn) KeyValue(key string) string {
 const shapeError = "use [[servers]] (id, name, url, dir or command with env and cwd, icon, client_id, scopes, authorization_server, api_key) and [[profiles]] (id, name, icon, servers = server ids)"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// segmentPattern is an endpoint path segment: a suffix, after any name and a dash.
+var segmentPattern = regexp.MustCompile(`(^|-)[0-9a-f]{12}$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -299,34 +303,26 @@ func Suffix(id string) string { return id[max(0, len(id)-12):] }
 
 // Profile finds a profile by ID or name.
 func (c *Config) Profile(ref string) *Profile {
-	return find(c.Profiles, ref, func(p *Profile) (string, string) { return p.ID, p.Name })
+	return find(c.Profiles, func(p *Profile) bool { return p.ID == ref || p.Name == ref })
 }
 
 // Server finds a server by ID or name.
 func (c *Config) Server(ref string) *Server {
-	return find(c.Servers, ref, func(s *Server) (string, string) { return s.ID, s.Name })
-}
-
-func find[T any](entities []*T, ref string, key func(*T) (id, name string)) *T {
-	for _, e := range entities {
-		if id, name := key(e); id == ref || name == ref {
-			return e
-		}
-	}
-	return nil
+	return find(c.Servers, func(s *Server) bool { return s.ID == ref || s.Name == ref })
 }
 
 // Route resolves an endpoint path segment, "<name>-<sid12>", to the server
 // whose ID ends in sid12. The name is there for people; only the suffix routes.
 func (c *Config) Route(segment string) *Server {
-	suffix := Suffix(segment)
-	if !suffixPattern.MatchString(suffix) || (len(segment) > 12 && segment[len(segment)-13] != '-') {
+	if !segmentPattern.MatchString(segment) {
 		return nil
 	}
-	for _, s := range c.Servers {
-		if Suffix(s.ID) == suffix {
-			return s
-		}
+	return find(c.Servers, func(s *Server) bool { return Suffix(s.ID) == Suffix(segment) })
+}
+
+func find[T any](entities []*T, is func(*T) bool) *T {
+	if i := slices.IndexFunc(entities, is); i >= 0 {
+		return entities[i]
 	}
 	return nil
 }
@@ -362,10 +358,7 @@ func (c *Config) SetProfile(ref string, definition Profile) (*Profile, error) {
 		p = &Profile{ID: c.newID(), Name: ref, Servers: []string{}}
 		c.Profiles = append(c.Profiles, p)
 	}
-	if definition.Name != "" {
-		p.Name = definition.Name
-	}
-	p.Icon = definition.Icon
+	p.Name, p.Icon = cmp.Or(definition.Name, p.Name), definition.Icon
 	return p, c.validate()
 }
 
@@ -386,13 +379,10 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	if definition.URL != "" && c.Self(definition.URL) {
 		return nil, FieldError{"url", ErrSelf}
 	}
-	var tagged []*Profile
 	for _, ref := range profiles {
-		p := c.Profile(ref)
-		if p == nil {
+		if c.Profile(ref) == nil {
 			return nil, FieldError{"profiles", fmt.Errorf("no profile %q", ref)}
 		}
-		tagged = append(tagged, p)
 	}
 	s := c.Server(ref)
 	if s == nil {
@@ -401,15 +391,12 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	}
 	if profiles != nil {
 		for _, p := range c.Profiles {
-			c.Link(p, s, slices.Contains(tagged, p))
+			c.Link(p, s, slices.Contains(profiles, p.ID) || slices.Contains(profiles, p.Name))
 		}
 	}
-	if definition.Name != "" {
-		s.Name = definition.Name
-	}
-	s.URL, s.Dir, s.Icon = definition.URL, definition.Dir, definition.Icon
-	s.Command, s.Env, s.Cwd = definition.Command, definition.Env, definition.Cwd
-	s.Skills, s.SkillsError, s.SignIn = definition.Skills, definition.SkillsError, definition.SignIn
+	id, name := s.ID, cmp.Or(definition.Name, s.Name)
+	*s = *definition
+	s.ID, s.Name = id, name
 	return s, c.validate()
 }
 
@@ -428,12 +415,10 @@ func (c *Config) RemoveServer(ref string) error {
 
 // Link puts s in p or takes it out. Other servers keep their place in p.
 func (c *Config) Link(p *Profile, s *Server, in bool) {
-	at := slices.Index(p.Servers, s.ID)
-	switch {
-	case in && at < 0:
+	if !in {
+		p.Servers = slices.DeleteFunc(slices.Clone(p.Servers), func(id string) bool { return id == s.ID })
+	} else if !slices.Contains(p.Servers, s.ID) {
 		p.Servers = append(p.Servers, s.ID)
-	case !in && at >= 0:
-		p.Servers = slices.Delete(slices.Clone(p.Servers), at, at+1)
 	}
 }
 
@@ -441,14 +426,8 @@ func (c *Config) Link(p *Profile, s *Server, in bool) {
 func (c *Config) newID() string {
 	for {
 		id := newUUID().String()
-		taken := false
-		for _, p := range c.Profiles {
-			taken = taken || Suffix(p.ID) == Suffix(id)
-		}
-		for _, s := range c.Servers {
-			taken = taken || Suffix(s.ID) == Suffix(id)
-		}
-		if !taken {
+		profile := find(c.Profiles, func(p *Profile) bool { return Suffix(p.ID) == Suffix(id) })
+		if profile == nil && c.Route(Suffix(id)) == nil {
 			return id
 		}
 	}
