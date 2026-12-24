@@ -29,10 +29,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/felixge/httpsnoop"
 	"github.com/mattn/go-shellwords"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"golang.org/x/sys/unix"
+	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/campfireshuffle/coatcheck/internal/files"
 )
@@ -73,6 +74,7 @@ func Words(command string) ([]string, error) {
 
 const (
 	maxBody     = 16 << 20
+	maxPipe     = 1 << 20 // the most a pipe holds: 64 KB on macOS, 1 MB on Linux
 	stderrLines = 20
 	// A child that exits this soon after starting failed; one still alive
 	// then resets the count. After maxFailures in a row new sessions wait.
@@ -108,8 +110,10 @@ type Host struct {
 // program is one server's spec, its sessions and how its children fared.
 // A change of spec makes a new program.
 type program struct {
-	spec     Spec
+	spec     Spec // never changes
+	name     string
 	sessions map[string]*session
+	quiet    []*session // those with no request open, least recently used first
 
 	failures int // quick exits in a row
 	backoff  time.Duration
@@ -140,21 +144,27 @@ func (h *Host) Configure(specs map[string]Spec) {
 	}
 	for id, p := range h.programs {
 		if spec, ok := specs[id]; ok && spec.same(p.spec) {
-			p.spec.Name = spec.Name
+			p.name = spec.Name
 			continue
 		}
 		delete(h.programs, id)
-		p.stopCheck(nil)
-		for _, s := range p.sessions {
-			h.stopping.Go(func() { h.end(s, nil) })
-		}
+		h.stopLocked(p, nil)
 	}
 	for id, spec := range specs {
 		if h.programs[id] == nil {
-			p := &program{spec: spec, sessions: map[string]*session{}}
+			p := &program{spec: spec, name: spec.Name, sessions: map[string]*session{}}
 			h.programs[id] = p
 			h.check(p)
 		}
+	}
+}
+
+// stopLocked ends p's check, for this reason, and its sessions, without
+// waiting. The caller holds h.mu.
+func (h *Host) stopLocked(p *program, why error) {
+	p.stopCheck(why)
+	for _, s := range p.sessions {
+		h.endSoon(s)
 	}
 }
 
@@ -172,11 +182,10 @@ func (h *Host) State(id string) State {
 	if p == nil {
 		return State{}
 	}
-	st := State{Checking: p.checking != nil, Stderr: append([]string(nil), p.stderr...)}
-	switch {
-	case p.failures >= maxFailures:
+	st := State{Checking: p.checking != nil, Stderr: slices.Clone(p.stderr)}
+	if p.failures >= maxFailures {
 		st.Trouble = p.trouble
-	case p.checkErr != nil:
+	} else if p.checkErr != nil {
 		st.Trouble = p.checkErr.Error()
 	}
 	return st
@@ -186,7 +195,7 @@ func (h *Host) State(id string) State {
 func (h *Host) Checked(id string) <-chan struct{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if p := h.programs[id]; p != nil && p.checking != nil {
+	if p := h.programs[id]; p != nil {
 		return p.checking
 	}
 	return nil
@@ -203,48 +212,37 @@ func (h *Host) Stop() {
 	defer h.mu.Unlock()
 	h.closed = true
 	for _, p := range h.programs {
-		p.stopCheck(ErrStopping)
-		for _, s := range p.sessions {
-			h.stopping.Go(func() { h.end(s, nil) })
-		}
+		h.stopLocked(p, ErrStopping)
 	}
 }
 
 // Close stops the host and waits for its children to stop, until ctx ends.
 func (h *Host) Close(ctx context.Context) error {
 	h.Stop()
-	done := make(chan struct{})
+	stopped, done := context.WithCancel(ctx)
 	go func() {
 		h.stopping.Wait()
-		close(done)
+		done()
 	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	<-stopped.Done()
+	return ctx.Err()
 }
 
 // ServeHTTP serves the endpoint of the server with this ID.
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if sid := r.Header.Get("Mcp-Session-Id"); sid != "" {
-		h.mu.Lock()
-		var s *session
-		if p := h.programs[id]; p != nil {
-			s = p.sessions[sid]
-		}
-		h.mu.Unlock()
-		switch {
-		case s == nil:
+		s := h.open(id, sid)
+		if s == nil {
 			http.Error(w, "coatcheck: session not found; start a new one with initialize", http.StatusNotFound)
-		case r.Method == http.MethodDelete:
+			return
+		}
+		defer h.free(s)
+		switch r.Method {
+		case http.MethodDelete:
 			h.end(s, nil)
 			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet || r.Method == http.MethodPost:
-			h.busy(s)
-			defer h.free(s)
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		case http.MethodGet, http.MethodPost:
 			s.http.ServeHTTP(w, r)
 		default:
 			w.Header().Set("Allow", "GET, POST, DELETE")
@@ -252,67 +250,29 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "coatcheck: request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if msg, err := jsonrpc.DecodeMessage(body); r.Method != http.MethodPost || err != nil || !initialize(msg) {
+	msg, _ := jsonrpc.DecodeMessage(body)
+	if req, ok := msg.(*jsonrpc.Request); r.Method != http.MethodPost || !ok || !req.IsCall() || req.Method != "initialize" {
 		http.Error(w, "coatcheck: this server needs a session; send initialize first", http.StatusBadRequest)
 		return
 	}
-	s, err := h.start(id)
-	var busy backingOff
-	switch {
-	case errors.As(err, &busy):
-		w.Header().Set("Retry-After", fmt.Sprint(int(busy.wait.Seconds())+1))
-		http.Error(w, "coatcheck: "+err.Error(), http.StatusServiceUnavailable)
-		return
-	case err != nil:
+	s, wait, err := h.start(id)
+	if err != nil {
+		if wait > 0 {
+			w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		}
 		http.Error(w, "coatcheck: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	answer := &delivery{ResponseWriter: w}
-	s.http.ServeHTTP(answer, r)
-	if !answer.wrote || answer.status >= 300 {
+	if answer := httpsnoop.CaptureMetrics(s.http, w, r); answer.Written == 0 || answer.Code >= 300 {
 		h.end(s, nil) // the harness has no session it can reach
 	}
 }
-
-// delivery notes the status of a response and whether any of it was written.
-type delivery struct {
-	http.ResponseWriter
-	status int
-	wrote  bool
-}
-
-func (d *delivery) WriteHeader(status int) {
-	if d.status == 0 {
-		d.status = status
-	}
-	d.ResponseWriter.WriteHeader(status)
-}
-
-func (d *delivery) Write(b []byte) (int, error) {
-	n, err := d.ResponseWriter.Write(b)
-	d.wrote = d.wrote || n > 0 && err == nil
-	return n, err
-}
-
-func (d *delivery) Unwrap() http.ResponseWriter { return d.ResponseWriter }
-
-func initialize(msg jsonrpc.Message) bool {
-	req, ok := msg.(*jsonrpc.Request)
-	return ok && req.IsCall() && req.Method == "initialize"
-}
-
-type backingOff struct {
-	name, trouble string
-	wait          time.Duration
-}
-
-func (e backingOff) Error() string { return e.name + ": " + e.trouble }
 
 // session is one harness session and the child that serves it.
 type session struct {
@@ -323,62 +283,70 @@ type session struct {
 	child   *child
 	started time.Time
 	idle    *time.Timer
-	settled *time.Timer // fires once the child has outlived the quick window
-	end     sync.Once
+	ending  sync.Once
 
-	mu       sync.Mutex
+	// Under Host.mu.
 	calls    map[jsonrpc.ID]bool // the harness's, still unanswered
 	answered bool                // the child answered initialize
-	open     int                 // the harness's requests in progress
-	used     time.Time           // when its last request ended, or it started
+	requests int                 // the harness's, in progress
 }
 
-// start runs a child for a new session of the server with this ID.
-func (h *Host) start(id string) (*session, error) {
+// start runs a child for a new session of the server with this ID. While
+// its children keep failing, it returns how long until it will.
+func (h *Host) start(id string) (*session, time.Duration, error) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	p := h.programs[id]
 	switch {
 	case h.closed:
-		h.mu.Unlock()
-		return nil, ErrStopping
+		return nil, 0, ErrStopping
 	case p == nil:
-		h.mu.Unlock()
-		return nil, errors.New("no such server")
+		return nil, 0, errors.New("no such server")
 	}
 	if wait := time.Until(p.until); p.failures >= maxFailures && wait > 0 {
-		h.mu.Unlock()
-		return nil, backingOff{p.spec.Name, p.trouble, wait}
+		return nil, wait, errors.New(p.name + ": " + p.trouble)
 	}
-	spec, quick := p.spec, h.quick
 	h.mu.Unlock()
-
-	s := &session{id: rand.Text(), program: p, started: time.Now(), calls: map[jsonrpc.ID]bool{}}
-	s.used = s.started
-	var err error
-	s.child, err = h.spawn(p, spec)
+	now := time.Now()
+	c, err := h.spawn(p)
+	h.mu.Lock()
 	if err != nil {
-		h.failed(p, err.Error())
-		return nil, fmt.Errorf("%s: can't start: %w", spec.Name, err)
+		p.failLocked("can't start: "+err.Error(), true)
+		return nil, 0, errors.New(p.name + ": " + p.trouble)
 	}
+	if h.programs[id] != p || h.closed {
+		h.mu.Unlock()
+		c.stop()
+		c.conn.Close()
+		h.mu.Lock()
+		return nil, 0, errors.New("no such server")
+	}
+
+	s := &session{id: rand.Text(), program: p, child: c, started: now, calls: map[jsonrpc.ID]bool{}}
 	s.http = &mcp.StreamableServerTransport{SessionID: s.id}
 	s.up, _ = s.http.Connect(context.Background()) // fails only when connected twice
 	s.idle = time.AfterFunc(h.idle, func() { h.expire(s) })
-	s.settled = time.AfterFunc(quick, func() { h.settled(s) })
-
-	h.mu.Lock()
-	running := h.programs[id] == p && !h.closed
-	if running {
-		p.sessions[s.id] = s
-		h.evictLocked(p, s)
+	// A child still alive past the quick window, answered or not, resets
+	// the failures.
+	time.AfterFunc(h.quick, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if p.sessions[s.id] == s {
+			p.failures, p.backoff = 0, 0
+		}
+	})
+	p.sessions[s.id] = s
+	// A session in use is never ended, even if p stays over the cap.
+	for len(p.sessions) > h.most && len(p.quiet) > 0 {
+		oldest := p.quiet[0]
+		p.quiet = p.quiet[1:]
+		delete(p.sessions, oldest.id)
+		h.endSoon(oldest)
 	}
-	h.mu.Unlock()
-	if !running {
-		h.end(s, nil)
-		return nil, errors.New("no such server")
-	}
+	p.quiet = append(p.quiet, s)
 	go h.fromHarness(s)
 	go h.fromChild(s)
-	return s, nil
+	return s, 0, nil
 }
 
 // command is the child for spec, in a process group of its own so that
@@ -413,7 +381,7 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 }
 
 // child is a running command, its process group and its descendants. Its
-// whole life is in spawn, run and stop.
+// whole life is in spawn and stop.
 type child struct {
 	conn   mcp.Connection // its stdin and stdout
 	cmd    *exec.Cmd
@@ -422,192 +390,137 @@ type child struct {
 	stderr *output
 	last   <-chan string // its last line of stderr, once stderr ends
 
-	exited   chan struct{} // the child has exited and been reaped
-	stopping chan struct{} // closed by stop
-	stop1    sync.Once
-	done     chan struct{} // the group is gone; byItself is set
-	byItself bool          // the child exited before it was signalled
-	tree     map[int]int64 // the processes it started outside its group, by pid, with their start times
+	exited   chan struct{} // the child has exited and its output is drained
+	stopping sync.Once
+	byItself bool                       // the child exited before it was signalled; set by stop
+	tree     map[int32]*process.Process // what it started outside its group, by pid
 }
 
-// spawn starts spec's command. Stdout and stderr are pipes of the host's
-// own, so waiting for the child never closes them: run counts what is left
-// to read. Stderr goes to the log and to p's last lines.
-func (h *Host) spawn(p *program, spec Spec) (*child, error) {
-	cmd, err := h.command(spec)
+// spawn starts p's command. Stderr goes to the log and to p's last lines.
+func (h *Host) spawn(p *program) (*child, error) {
+	cmd, err := h.command(p.spec)
 	if err != nil {
 		return nil, err
 	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
+	stdin, inErr := cmd.StdinPipe()
+	stdout, outErr := cmd.StdoutPipe()
+	stderr, errErr := cmd.StderrPipe()
+	if err := cmp.Or(inErr, outErr, errErr); err != nil {
 		return nil, err
 	}
-	outRead, outWrite, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	errRead, errWrite, err := os.Pipe()
-	if err != nil {
-		outRead.Close()
-		outWrite.Close()
-		return nil, err
-	}
-	cmd.Stdout, cmd.Stderr = outWrite, errWrite
-	err = cmd.Start()
-	outWrite.Close()
-	errWrite.Close()
-	if err != nil {
-		outRead.Close()
-		errRead.Close()
+	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	c := &child{
-		cmd: cmd, stdin: stdin, stdout: newOutput(outRead), stderr: newOutput(errRead),
-		exited: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
-		tree: map[int]int64{},
+		cmd: cmd, stdin: stdin, stdout: newOutput(stdout), stderr: newOutput(stderr),
+		exited: make(chan struct{}), tree: map[int32]*process.Process{},
 	}
 	c.last = h.logStderr(p, c.stderr)
 	// No cap on a message's size, as over HTTP.
 	c.conn, _ = (&mcp.IOTransport{Reader: c.stdout, Writer: stdin, MaxLineLength: -1}).Connect(context.Background())
 	go func() {
-		cmd.Wait()
+		cmd.ProcessState, _ = cmd.Process.Wait() // cmd.Wait would close the pipes unread
+		c.stdout.drain()
+		c.stderr.drain()
 		close(c.exited)
+		c.stop()
 	}()
-	go c.run()
 	return c, nil
 }
 
-// run ends the child's process group and its descendants once the child
-// exits or stop asks:
+// stop ends the child's process group and its descendants, once the child
+// exits or before:
 //
-//	child exits ──────────────────────────────────────────────────────┐
-//	stop ─▶ trace ─▶ close stdin ─▶ 1 s ─▶ SIGTERM tree ─▶ 1 s ───────┴─▶ SIGKILL tree
+//	trace ─▶ close stdin ─▶ 1 s ─▶ SIGTERM tree ─▶ 1 s ─▶ SIGKILL tree
+//	                         └── child has exited ────────┘
 //
 // A child can't exit while it is writing, so once it has exited, all it
 // wrote is read or in its pipes. The readers get exactly those bytes, at
-// their own pace; whatever comes later is from outside the group and is
-// dropped.
-func (c *child) run() {
-	select {
-	case <-c.exited:
-		c.byItself = true
-	case <-c.stopping:
-		c.byItself = c.ask()
-	}
-	c.signal(syscall.SIGKILL)
-	<-c.exited
-	c.stdout.count()
-	c.stderr.count()
-	close(c.done)
+// their own pace; whatever comes later is from what outlived the child and
+// is dropped.
+func (c *child) stop() {
+	c.stopping.Do(func() {
+		c.trace() // while the processes it started still have it as their parent
+		c.stdin.Close()
+		if c.byItself = c.exitsWithin(grace); !c.byItself {
+			c.signal(syscall.SIGTERM)
+			c.exitsWithin(grace)
+		}
+		c.signal(syscall.SIGKILL)
+		<-c.exited
+	})
 }
 
-// output is a child's stdout or stderr. Once counted, it ends after the
+// output is a child's stdout or stderr. Once drained, it ends after the
 // bytes that were in the pipe when the child exited.
 type output struct {
 	file    *os.File
-	mu      sync.Mutex // held for each read of file, so the count is exact
-	left    int        // bytes left to read once counted, else -1
-	counted chan struct{}
+	mu      sync.Mutex // held for each read of the pipe, so drain comes after it
+	rest    bytes.Buffer
+	drained chan struct{}
 }
 
-func newOutput(file *os.File) *output {
-	return &output{file: file, left: -1, counted: make(chan struct{})}
+func newOutput(pipe io.ReadCloser) *output {
+	return &output{file: pipe.(*os.File), drained: make(chan struct{})}
 }
 
 func (o *output) Read(b []byte) (int, error) {
-	for {
-		o.mu.Lock()
-		if o.left == 0 {
-			o.mu.Unlock()
-			return 0, io.EOF
-		}
-		counted := o.left > 0
-		if counted {
-			b = b[:min(len(b), o.left)]
-		}
-		n, err := o.file.Read(b)
-		if counted {
-			o.left -= n
-		}
-		o.mu.Unlock()
-		if counted || !errors.Is(err, os.ErrDeadlineExceeded) {
-			return n, err
-		}
-		<-o.counted // count stopped this read; read again with the count
+	o.mu.Lock()
+	n, err := o.file.Read(b)
+	o.mu.Unlock()
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		return n, err
 	}
+	<-o.drained
+	return o.rest.Read(b)
 }
 
-// count stops a read in progress and notes how many bytes are in the pipe.
-func (o *output) count() {
+// drain ends reads of the pipe, for good, and takes what is left in it.
+func (o *output) drain() {
+	defer close(o.drained)
 	o.file.SetReadDeadline(time.Now())
 	o.mu.Lock()
-	o.left = 0
+	defer o.mu.Unlock()
 	if raw, err := o.file.SyscallConn(); err == nil {
-		raw.Control(func(fd uintptr) { o.left, _ = unix.IoctlGetInt(int(fd), fionread) })
+		left := make([]byte, maxPipe)
+		raw.Control(func(fd uintptr) {
+			n, _ := syscall.Read(int(fd), left)
+			o.rest.Write(left[:max(n, 0)])
+		})
 	}
-	o.file.SetReadDeadline(time.Time{})
-	o.mu.Unlock()
-	close(o.counted)
 }
 
 func (o *output) Close() error { return o.file.Close() }
 
-// ask closes the child's stdin, then sends SIGTERM to all it started, each
-// with the grace period to exit. It reports whether the child exited before SIGTERM.
-func (c *child) ask() bool {
-	c.trace() // while the processes it started still have it as their parent
-	c.stdin.Close()
-	if c.exitsWithin(grace) {
-		return true
-	}
-	c.signal(syscall.SIGTERM)
-	c.exitsWithin(grace)
-	return false
-}
-
-// process is an entry of the process table.
-type process struct {
-	parent, group int
-	start         int64 // tells it from a later process with the same pid
-}
-
 // trace adds to the tree every descendant of the child's group that left
-// it, and returns the table it read. One whose parent had exited before
-// it was traced can't be found.
-func (c *child) trace() map[int]process {
-	all := processes()
-	children := map[int][]int{}
-	var next []int
-	for pid, p := range all {
-		children[p.parent] = append(children[p.parent], pid)
-		if p.group == c.cmd.Process.Pid {
-			next = append(next, pid)
+// it. One whose parent had exited before it was traced can't be found.
+func (c *child) trace() {
+	all, _ := process.Processes()
+	found := map[int32]bool{}
+	for more := true; more; {
+		more = false
+		for _, p := range all {
+			group, _ := syscall.Getpgid(int(p.Pid))
+			inGroup := group == c.cmd.Process.Pid
+			if parent, _ := p.Ppid(); found[p.Pid] || !inGroup && !found[parent] {
+				continue
+			}
+			found[p.Pid], more = true, true
+			if !inGroup {
+				c.tree[p.Pid] = p
+			}
 		}
 	}
-	seen := map[int]bool{}
-	for len(next) > 0 {
-		pid := next[len(next)-1]
-		next = next[:len(next)-1]
-		if seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		if all[pid].group != c.cmd.Process.Pid {
-			c.tree[pid] = all[pid].start
-		}
-		next = append(next, children[pid]...)
-	}
-	return all
 }
 
 // signal sends sig to the child's group, and by pid to each process that
 // left it and still runs.
 func (c *child) signal(sig syscall.Signal) {
-	all := c.trace()
+	c.trace()
 	syscall.Kill(-c.cmd.Process.Pid, sig)
-	for pid, start := range c.tree {
-		if p, ok := all[pid]; ok && p.start == start {
-			syscall.Kill(pid, sig)
+	for _, p := range c.tree {
+		if same, _ := p.IsRunning(); same { // not a later process with its pid
+			p.SendSignal(sig)
 		}
 	}
 }
@@ -621,33 +534,21 @@ func (c *child) exitsWithin(d time.Duration) bool {
 	}
 }
 
-// stop ends the child and what it started and reports whether the child exited
-// by itself. Messages it wrote can still be read.
-func (c *child) stop() bool {
-	c.stop1.Do(func() { close(c.stopping) })
-	<-c.done
-	return c.byItself
-}
-
-// lastLine is the child's last line of stderr, once it has stopped.
-func (c *child) lastLine() string { return <-c.last }
-
 // logStderr logs each line from read and keeps the last ones in p; the
 // channel gets the last line once read ends.
-func (h *Host) logStderr(p *program, read io.ReadCloser) <-chan string {
+func (h *Host) logStderr(p *program, read *output) <-chan string {
 	last := make(chan string, 1)
 	go func() {
 		defer read.Close()
 		line := ""
 		lines := bufio.NewScanner(read)
-		lines.Buffer(nil, 64<<10)
 		for lines.Scan() {
 			line = strings.TrimSpace(lines.Text())
 			if line == "" {
 				continue
 			}
 			h.mu.Lock()
-			slog.Info("[" + p.spec.Name + "] " + line)
+			slog.Info("[" + p.name + "] " + line)
 			p.stderr = append(p.stderr, line)
 			p.stderr = p.stderr[max(0, len(p.stderr)-stderrLines):]
 			h.mu.Unlock()
@@ -667,9 +568,9 @@ func (h *Host) fromHarness(s *session) {
 			return // the session ended
 		}
 		if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
-			s.mu.Lock()
+			h.mu.Lock()
 			s.calls[req.ID] = true
-			s.mu.Unlock()
+			h.mu.Unlock()
 		}
 		if err := s.child.conn.Write(ctx, msg); err != nil {
 			s.child.stop() // its stdout then ends, and with it the session
@@ -691,14 +592,12 @@ func (h *Host) fromChild(s *session) {
 			return
 		}
 		if resp, ok := msg.(*jsonrpc.Response); ok {
-			s.mu.Lock()
+			h.mu.Lock()
 			delete(s.calls, resp.ID)
-			first := !s.answered
-			s.answered = true
-			s.mu.Unlock()
-			if first {
-				h.answered(s.program)
+			if !s.answered {
+				s.answered, s.program.checkErr = true, nil
 			}
+			h.mu.Unlock()
 		}
 		if err := s.up.Write(ctx, msg); err != nil {
 			if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
@@ -709,46 +608,36 @@ func (h *Host) fromChild(s *session) {
 	}
 }
 
-// busy holds s's idle timer while a request of the harness is open, such as
-// its GET stream, so only a harness that has gone quiet or away idles out.
-func (h *Host) busy(s *session) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.open++
+// open finds a session for one more request of the harness, or returns nil.
+// Its idle timer stops while one is open, such as its GET stream, so only a
+// harness that has gone quiet or away idles out.
+func (h *Host) open(id, sid string) *session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.programs[id]
+	if p == nil || p.sessions[sid] == nil {
+		return nil
+	}
+	s := p.sessions[sid]
+	s.requests++
 	s.idle.Stop()
+	p.unquiet(s)
+	return s
 }
 
 // free starts s's idle timer again once its last open request ends.
 func (h *Host) free(s *session) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.used = time.Now()
-	if s.open--; s.open == 0 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s.requests--
+	if p := s.program; s.requests == 0 && p.sessions[s.id] == s {
 		s.idle.Reset(h.idle)
+		p.quiet = append(p.quiet, s)
 	}
 }
 
-// evictLocked ends, while p has more than h.most sessions, the least
-// recently used of those with no request open, other than keep. A session
-// in use is never ended, even if p stays over the cap. The caller holds h.mu.
-func (h *Host) evictLocked(p *program, keep *session) {
-	for len(p.sessions) > h.most {
-		var oldest *session
-		var oldestUsed time.Time
-		for _, s := range p.sessions {
-			s.mu.Lock()
-			idle, used := s.open == 0, s.used
-			s.mu.Unlock()
-			if s != keep && idle && (oldest == nil || used.Before(oldestUsed)) {
-				oldest, oldestUsed = s, used
-			}
-		}
-		if oldest == nil {
-			return
-		}
-		delete(p.sessions, oldest.id) // end finds it gone and stops the child
-		h.stopping.Go(func() { h.end(oldest, nil) })
-	}
+func (p *program) unquiet(s *session) {
+	p.quiet = slices.DeleteFunc(p.quiet, func(q *session) bool { return q == s })
 }
 
 // expire ends an idle session, unless Close has taken over: the stopping
@@ -757,8 +646,13 @@ func (h *Host) expire(s *session) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.closed {
-		h.stopping.Go(func() { h.end(s, nil) })
+		h.endSoon(s)
 	}
+}
+
+// endSoon ends s without waiting. The caller holds h.mu.
+func (h *Host) endSoon(s *session) {
+	h.stopping.Go(func() { h.end(s, nil) })
 }
 
 // end stops the session's child and its process group, once. lost is why
@@ -766,42 +660,42 @@ func (h *Host) expire(s *session) {
 // session. A lost child counts toward the backoff. The calls left get an
 // error before the session closes, so the harness sees why and then a 404.
 func (h *Host) end(s *session, lost error) {
-	s.end.Do(func() {
+	s.ending.Do(func() {
+		p := s.program
 		h.mu.Lock()
-		if s.program.sessions[s.id] == s {
-			delete(s.program.sessions, s.id)
-		}
-		name, closed := s.program.spec.Name, h.closed
+		delete(p.sessions, s.id)
+		p.unquiet(s)
 		h.mu.Unlock()
 		s.idle.Stop()
-		s.settled.Stop()
-		byItself := s.child.stop()
-		last := s.child.lastLine()
-		why := "coatcheck: " + name + ": stopped"
+		s.child.stop()
+		cause := s.child.reason(lost)
+
+		h.mu.Lock()
+		why := p.name + ": stopped"
 		switch {
 		case lost != nil:
-			cause := reason(s.child.cmd, byItself, lost, last)
-			h.exited(s, cause)
-			why = "coatcheck: " + name + ": exited: " + cause
-		case closed:
-			why = "coatcheck: " + ErrStopping.Error()
+			why = p.name + ": exited: " + cause
+			p.failLocked("keeps exiting: "+cause, time.Since(s.started) < h.quick)
+		case h.closed:
+			why = ErrStopping.Error()
 		}
-		s.mu.Lock()
-		for id := range s.calls {
-			failure := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: why}
+		calls := slices.Collect(maps.Keys(s.calls))
+		h.mu.Unlock()
+		for _, id := range calls {
+			failure := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "coatcheck: " + why}
 			s.up.Write(context.Background(), &jsonrpc.Response{ID: id, Error: failure})
 		}
-		s.mu.Unlock()
 		s.up.Close()
 	})
 }
 
-// reason is why a child ended: its exit status when it exited by itself,
-// else what broke, and its last line of stderr.
-func reason(cmd *exec.Cmd, byItself bool, lost error, last string) string {
-	why := lost.Error()
-	if byItself {
-		why = cmd.ProcessState.String()
+// reason is why a stopped child ended: its exit status when it exited by
+// itself, else lost, and its last line of stderr.
+func (c *child) reason(lost error) string {
+	last := <-c.last
+	why := fmt.Sprint(lost)
+	if c.byItself {
+		why = c.cmd.ProcessState.String()
 	}
 	if last != "" {
 		why += ": " + last
@@ -809,48 +703,18 @@ func reason(cmd *exec.Cmd, byItself bool, lost error, last string) string {
 	return why
 }
 
-// exited records why s's child ended.
-func (h *Host) exited(s *session, why string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	p := s.program
-	p.trouble = "keeps exiting: " + why
-	if quick := time.Since(s.started) < h.quick; quick {
-		h.failLocked(p)
+// failLocked records what went wrong with a child, a failure if it was
+// quick; the caller holds Host.mu.
+func (p *program) failLocked(trouble string, quick bool) {
+	p.trouble = trouble
+	if !quick {
+		return
 	}
-}
-
-// settled resets the failures once s's child is still alive past the quick
-// window, answered or not.
-func (h *Host) settled(s *session) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if s.program.sessions[s.id] == s {
-		s.program.failures, s.program.backoff = 0, 0
-	}
-}
-
-// failed records a child that could not start.
-func (h *Host) failed(p *program, why string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	p.trouble = "can't start: " + why
-	h.failLocked(p)
-}
-
-func (h *Host) failLocked(p *program) {
 	p.failures++
 	if p.failures >= maxFailures {
 		p.backoff = min(max(time.Second, 2*p.backoff), maxBackoff)
 		p.until = time.Now().Add(p.backoff)
 	}
-}
-
-// answered clears a failed check once a child answers initialize.
-func (h *Host) answered(p *program) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	p.checkErr = nil
 }
 
 // check starts p's command once and initializes it, as a harness would,
@@ -860,10 +724,9 @@ func (h *Host) check(p *program) {
 	ctx, cancel := context.WithTimeoutCause(stopped, 10*time.Second, errors.New("no answer to initialize within 10s"))
 	done := make(chan struct{})
 	p.checking, p.stopCheck = done, stop
-	spec := p.spec
 	h.stopping.Go(func() {
 		defer cancel()
-		err := h.probe(ctx, spec, p)
+		err := h.probe(ctx, p)
 		h.mu.Lock()
 		p.checking, p.checkErr = nil, err
 		h.mu.Unlock()
@@ -871,15 +734,15 @@ func (h *Host) check(p *program) {
 	})
 }
 
-func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
-	c, err := h.spawn(p, spec)
+func (h *Host) probe(ctx context.Context, p *program) error {
+	c, err := h.spawn(p)
 	if err != nil {
 		return err
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck"}, nil)
 	session, err := client.Connect(ctx, connected{c.conn}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	// As a session ends: the child gets to exit while its stdout is read.
-	byItself := c.stop()
+	c.stop()
 	if err == nil {
 		session.Close()
 	}
@@ -889,10 +752,10 @@ func (h *Host) probe(ctx context.Context, spec Spec, p *program) error {
 		return nil
 	case ctx.Err() != nil:
 		return context.Cause(ctx)
-	case byItself && c.cmd.ProcessState.Success(): // "exit status 0" reads like success
-		byItself, err = false, errors.New("exited before answering initialize")
+	case c.byItself && c.cmd.ProcessState.Success(): // "exit status 0" reads like success
+		c.byItself, err = false, errors.New("exited before answering initialize")
 	}
-	return errors.New(reason(c.cmd, byItself, err, c.lastLine()))
+	return errors.New(c.reason(err))
 }
 
 // connected is a transport whose connection is already open.

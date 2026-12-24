@@ -610,8 +610,7 @@ flowchart LR
   `initialize` that ends without a 2xx answer reaching the harness each end
   the session. Its calls in flight get a JSON-RPC error, except at shutdown,
   where they are dropped when the HTTP server closes. The host first lists
-  the child's descendants by parent PID (`kern.proc`, read with
-  `unix.SysctlKinfoProcSlice`), which finds those that left the group too,
+  the child's descendants by parent PID (gopsutil), which finds those that left the group too,
   such as a browser started with `setsid`. It closes the child's stdin and
   gives it 1 second to exit, then sends the group and each listed
   descendant SIGTERM and gives them another second, then SIGKILL, so what
@@ -619,7 +618,7 @@ flowchart LR
   parent had already exited belongs to launchd and can't be traced to the
   child, so it keeps running.
 - **Exit.** When a child exits, the host kills its process group and every
-  descendant it can still trace at once, and counts the bytes left in the
+  descendant it can still trace at once, and takes the bytes left in the
   stdout and stderr pipes. A child can't exit while it writes, so those bytes end what it wrote. The harness gets
   all of stdout's, as slowly as it reads, and the log all of stderr's. Then
   both pipes close, even if something outside the group still holds them
