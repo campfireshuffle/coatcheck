@@ -114,7 +114,9 @@ state in a `state` folder beside it, so a throwaway `COATCHECK_CONFIG` never
 touches the real sign-ins. The state is `sessions/`: one encrypted file per
 signed-in server, named by its id. A server with a file is signed in; one
 without is signed out. Beside it is `daemon`, which the running daemon locks
-and where it writes the address it listens on.
+and where it writes the address it listens on, and `needs.json`, the failed
+sign-ins that only a config change fixes (`needs client ID`, `needs sign-in
+metadata`), kept for as long as status would show them.
 
 ```
 ~/.local/state/coatcheck/sessions/01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f

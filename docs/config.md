@@ -14,9 +14,15 @@
   with the CLI or the UI, not by hand.
 - If the file goes missing or doesn't load, the daemon keeps the last good
   config, shows why, and refuses changes until you fix it.
-- Removing a server from the file by hand doesn't delete its sign-in, so
-  undoing the edit brings it back. Only signing out, removing the server or
-  moving it to another origin deletes one.
+- Removing a server from the file by hand doesn't delete its sign-in or
+  its secrets, so undoing the edit brings them back. Only signing out,
+  removing the server with CoatCheck or moving it to another origin
+  deletes a sign-in. Its secrets stay until the server is removed with
+  CoatCheck (`coatcheck server remove`, or the admin MCP).
+- A hand edit that a secret no longer fits deletes it at once: changing
+  or removing `client_id` deletes the client secret for good, and undoing
+  the edit doesn't bring it back. See
+  [when a secret is deleted](sign-in.md#secrets).
 
 ## Sign-ins
 

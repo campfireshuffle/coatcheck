@@ -51,6 +51,11 @@ The client secret was first used with another sign-in service, and goes
 only to that one. Set it again: `coatcheck server edit --server NAME
 --client-secret`.
 
+**Sign-in fails with `token request refused (invalid_client: …)`.**
+The sign-in service didn't accept your client. Its secret may be missing,
+as on a machine your config was synced to, or wrong. Set it:
+`coatcheck server edit --server NAME --client-secret`.
+
 **Status says the sign-in lasts until its access token expires.**
 The sign-in service issued no refresh token, so you'll sign in again when
 the token ends. See [Refresh tokens](sign-in.md#refresh-tokens).
