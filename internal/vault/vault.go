@@ -18,8 +18,8 @@ import (
 const service = "coatcheck"
 
 // Session is everything needed to refresh a token without signing in again,
-// but the client secret: a refresh reads that from the secret store, so a
-// secret cleared or changed there is never sent from here.
+// but a client secret the user typed: a refresh reads that from the secret
+// store, so a secret cleared or changed there is never sent from here.
 type Session struct {
 	ResourceOrigin string `json:"resource_origin"`
 	// Resource is the server URL the token was issued for, sent again when
@@ -35,6 +35,9 @@ type Session struct {
 	RedirectURL string           `json:"redirect_url"`
 	Scopes      []string         `json:"scopes,omitempty"`
 	Token       *oauth2.Token    `json:"token"`
+	// RegisteredClientSecret is the client secret dynamic registration
+	// issued with ClientID (RFC 7591 §3.2.1): the sign-in's, gone with it.
+	RegisteredClientSecret string `json:"registered_client_secret,omitempty"`
 	// Refused says why the sign-in ended, as when its refresh was refused.
 	// The token is not used again until a sign-in replaces the file.
 	Refused *Refusal `json:"refused,omitempty"`

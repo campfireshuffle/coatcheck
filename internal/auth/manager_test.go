@@ -189,7 +189,7 @@ func TestSignInAfterChangeIsRefused(t *testing.T) {
 			a := m.accounts[serverID]
 			m.mu.Unlock()
 			m.Configure(after)
-			if err := m.signIn(context.Background(), serverID, a, "https://example.com/mcp", &grant{cfg: &oauth2.Config{}, token: &oauth2.Token{AccessToken: "new"}}); !errors.Is(err, errServerChanged) {
+			if err := m.signIn(context.Background(), serverID, a, a.gen, "https://example.com/mcp", &grant{cfg: &oauth2.Config{}, token: &oauth2.Token{AccessToken: "new"}}); !errors.Is(err, errServerChanged) {
 				t.Fatalf("signIn = %v", err)
 			}
 			if saved, _ := store.Load(serverID); saved != nil {

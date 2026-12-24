@@ -21,7 +21,7 @@ func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx 
 	cfg := session.Config()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
 	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
-	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, issuer: session.Issuer, cfg: cfg, ctx: ctx, tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
+	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, issuer: session.Issuer, registered: session.RegisteredClientSecret, cfg: cfg, ctx: ctx, tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
 	s.src = s.reuse(session.Token)
 	s.working.Store(a.health.phase == working)
 	return s
@@ -33,15 +33,20 @@ func (s *savingSource) reuse(tok *oauth2.Token) oauth2.TokenSource {
 }
 
 // refresher refreshes s's newest token as s's client, with the client
-// secret the secret store holds for it now: none when it was cleared, or
-// is for another client or origin, or is bound to another authorization
-// server. A secret not bound yet is bound to s's issuer before it is sent.
+// secret registration issued it, if any. Otherwise it sends the secret the
+// secret store holds for it now: none when it was cleared, or is for
+// another client or origin, or is bound to another authorization server.
+// A secret not bound yet is bound to s's issuer before it is sent.
 // The caller holds s.mu.
 type refresher struct{ s *savingSource }
 
 func (r refresher) Token() (*oauth2.Token, error) {
 	s := r.s
 	cfg := *s.cfg
+	if s.registered != "" {
+		cfg.ClientSecret = s.registered
+		return cfg.TokenSource(s.ctx, &oauth2.Token{RefreshToken: s.tok.RefreshToken}).Token()
+	}
 	o := vault.Owner{Origin: s.account.origin, ClientID: cfg.ClientID}
 	secret, bound, err := s.manager.store.ClientSecret(s.id, o)
 	switch {
@@ -84,6 +89,9 @@ type savingSource struct {
 	renewable bool
 	retryAt   time.Time // when a 401 may renew again
 	wait      time.Duration
+	// registered is the client secret registration issued, saved with the
+	// sign-in; a typed one is never kept here.
+	registered string
 }
 
 func (s *savingSource) Token() (*oauth2.Token, error) {
@@ -151,6 +159,7 @@ func (s *savingSource) saveEnded(why *Error) {
 	}
 	session := vault.NewSession(s.cfg, s.tok)
 	session.ResourceOrigin, session.Resource, session.Issuer = a.origin, s.resource, s.issuer
+	session.RegisteredClientSecret = s.registered
 	session.Refused = &vault.Refusal{Cause: why.Cause, Detail: why.Detail}
 	if err := m.store.Save(s.id, session); err != nil {
 		slog.Warn("credential store failed", "error", err)
@@ -204,6 +213,7 @@ func (s *savingSource) token(issued event) (*oauth2.Token, error) {
 	session.ResourceOrigin = a.origin
 	session.Resource = s.resource
 	session.Issuer = s.issuer
+	session.RegisteredClientSecret = s.registered
 	err = m.store.Save(s.id, session)
 	m.mu.Lock()
 	defer m.mu.Unlock()

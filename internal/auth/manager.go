@@ -572,6 +572,10 @@ var errServerChanged = errors.New("server changed during sign-in")
 func (m *Manager) login(ctx context.Context, id, serverURL string, client Client, done chan error) error {
 	m.mu.Lock()
 	a := m.accounts[id]
+	var gen int // a sign-in or sign-out since ends this sign-in
+	if a != nil {
+		gen = a.gen
+	}
 	m.mu.Unlock()
 	if a == nil || a.origin != vault.Origin(serverURL) {
 		return errServerChanged
@@ -644,7 +648,10 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 		// SDK reads the issued token as it is, and never refreshes it.
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
 			refresher, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
-			issued = &grant{cfg, tok, refresher, found.server.Issuer}
+			issued = &grant{cfg, tok, refresher, found.server.Issuer, ""}
+			if client.ID == "" {
+				issued.registered = cfg.ClientSecret // registration issued it
+			}
 			return oauth2.StaticTokenSource(tok), nil
 		},
 	}
@@ -670,7 +677,7 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 	case issued == nil:
 		return &Error{Cause: "authorization failed", Detail: "no token issued"}
 	}
-	return m.signIn(ctx, id, a, resource, issued)
+	return m.signIn(ctx, id, a, gen, resource, issued)
 }
 
 // start is the challenge a sign-in to serverURL starts from: its answer to
@@ -760,13 +767,15 @@ func consent(u *url.URL, found metadata) *url.URL {
 	return &with
 }
 
-// grant is what a code exchange issued, the client that refreshes it, and
-// the authorization server that issued it.
+// grant is what a code exchange issued, the client that refreshes it, the
+// authorization server that issued it, and the client secret registration
+// issued, if any.
 type grant struct {
-	cfg    *oauth2.Config
-	token  *oauth2.Token
-	client *http.Client
-	issuer string
+	cfg        *oauth2.Config
+	token      *oauth2.Token
+	client     *http.Client
+	issuer     string
+	registered string
 }
 
 // Check asks serverURL to initialize without credentials. It returns nil if
@@ -784,17 +793,19 @@ func (m *Manager) Check(ctx context.Context, serverURL string) error {
 	return err
 }
 
-// signIn saves the session over a's file, if a is still the server's sign-in
-// and the flow's context is live. resource is what the authorization named.
-func (m *Manager) signIn(ctx context.Context, id string, a *account, resource string, issued *grant) error {
+// signIn saves the session over a's file, if a is still the server's sign-in,
+// with no sign-in or sign-out since gen, and the flow's context is live.
+// resource is what the authorization named.
+func (m *Manager) signIn(ctx context.Context, id string, a *account, gen int, resource string, issued *grant) error {
 	session := vault.NewSession(issued.cfg, issued.token)
 	session.ResourceOrigin = a.origin
 	session.Resource = resource
 	session.Issuer = issued.issuer
+	session.RegisteredClientSecret = issued.registered
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	m.mu.Lock()
-	current := m.accounts[id] == a
+	current := m.accounts[id] == a && a.gen == gen
 	m.mu.Unlock()
 	switch {
 	case ctx.Err() != nil:
