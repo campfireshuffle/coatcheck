@@ -89,7 +89,7 @@ mutants = [
     ("change-not-applied", "internal/server/server.go", "\ts.stdio.Configure(commands(cfg))\n", "", "TestStdioServer"),
     ("shutdown-keeps", "internal/server/server.go", "stopped <- s.stdio.Close(ctx)", "stopped <- nil", "TestStdioServer"),
     ("check-not-awaited", "internal/server/operations.go", "done = s.stdio.Checked(id)", "done = nil", "TestStdioCheckReportsBadCommand"),
-    ("two-sources", "internal/config/config.go", "})); set != 1 {", "})); set == 0 {", "TestCommandServers"),
+    ("two-sources", "internal/config/config.go", "if len(sources) != 1 {", "if len(sources) == 0 {", "TestCommandServers"),
     ("env-without-command", "internal/config/config.go", 'if s.Command == "" && (s.Env != nil || s.Cwd != "") {', "if false {", "TestCommandServers"),
     ("no-eviction", host, "len(p.sessions) > h.most &&", "false &&", "TestSessionCap"),
     ("evicts-newest", host, "\t\toldest := p.quiet[0]\n\t\tp.quiet = p.quiet[1:]\n", "\t\toldest := p.quiet[len(p.quiet)-1]\n\t\tp.quiet = p.quiet[:len(p.quiet)-1]\n", "TestSessionCap"),

@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"uuid"
 
 	"github.com/BurntSushi/toml"
@@ -434,56 +433,24 @@ func (c *Config) newID() string {
 }
 
 func (c *Config) validate() error {
-	if c.Listen == "" {
-		c.Listen = DefaultListen
-	}
+	c.Listen = cmp.Or(c.Listen, DefaultListen)
 	if err := ValidateListen(c.Listen); err != nil {
 		return err
 	}
-	ids := map[string]bool{}
-	names := map[string]bool{}
+	seen := map[string]bool{}
 	for _, s := range c.Servers {
-		if s == nil || !ValidName(s.Name) {
-			return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
-		}
-		if names[s.Name] {
-			return FieldError{"name", fmt.Errorf("server names: %s is already used", s.Name)}
-		}
-		names[s.Name] = true
-		if err := checkID(ids, "server", s.Name, s.ID); err != nil {
+		s.Icon = cmp.Or(s.Icon, defaultServerIcon)
+		if err := validateEntity(seen, "server", s.Name, s.ID, s.Icon); err != nil {
 			return err
 		}
-		if s.Icon == "" {
-			s.Icon = defaultServerIcon
-		}
-		if err := IconError(s.Name, s.Icon); err != nil {
-			return err
-		}
-		if err := c.validateServer(s); err != nil {
-			return err
+		if err := s.validate(); err != nil {
+			return fmt.Errorf("%s: %w", s.Name, err)
 		}
 	}
-	return c.validateLinks()
-}
-
-// validateLinks checks the profiles; each lists existing servers, once each.
-func (c *Config) validateLinks() error {
-	ids, names := map[string]bool{}, map[string]bool{}
+	seen = map[string]bool{}
 	for _, p := range c.Profiles {
-		if p == nil || !ValidName(p.Name) {
-			return errors.New("profile names: use lowercase letters, digits and dashes, not an ID")
-		}
-		if names[p.Name] {
-			return FieldError{"name", fmt.Errorf("profile names: %s is already used", p.Name)}
-		}
-		names[p.Name] = true
-		if p.Icon == "" {
-			p.Icon = defaultProfileIcon
-		}
-		if err := IconError("profile "+p.Name, p.Icon); err != nil {
-			return err
-		}
-		if err := checkID(ids, "profile", "profile "+p.Name, p.ID); err != nil {
+		p.Icon = cmp.Or(p.Icon, defaultProfileIcon)
+		if err := validateEntity(seen, "profile", p.Name, p.ID, p.Icon); err != nil {
 			return err
 		}
 		if p.Servers == nil {
@@ -498,43 +465,57 @@ func (c *Config) validateLinks() error {
 	return nil
 }
 
-// checkID records id's suffix in ids, which is per kind of entity. named is
-// a server's name, or "profile" and a profile's name.
-func checkID(ids map[string]bool, kind, named, id string) error {
-	if id == "" {
+// validateEntity checks what servers and profiles share. seen holds the
+// names and suffixes of the kind's earlier ones; no name looks like a suffix.
+func validateEntity(seen map[string]bool, kind, name, id, icon string) error {
+	named := strings.TrimPrefix(kind+" "+name, "server ")
+	switch {
+	case !ValidName(name):
+		return fmt.Errorf("%s names: use lowercase letters, digits and dashes, not an ID", kind)
+	case seen[name]:
+		return FieldError{"name", fmt.Errorf("%s names: %s is already used", kind, name)}
+	case id == "":
 		return fmt.Errorf("%s: id is missing", named)
-	}
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed.String() != id || id[14] != '7' {
+	case !uuidPattern.MatchString(id) || id[14] != '7':
 		return fmt.Errorf("%s: id must be a lowercase UUIDv7", named)
-	}
-	if ids[kind+Suffix(id)] {
+	case seen[Suffix(id)]:
 		return fmt.Errorf("%s: id must end in a unique 12-hex suffix", named)
 	}
-	ids[kind+Suffix(id)] = true
-	return nil
+	seen[name], seen[Suffix(id)] = true, true
+	return IconError(named, icon)
 }
 
-func (c *Config) validateServer(s *Server) error {
-	if set := len(slices.DeleteFunc([]string{s.URL, s.Dir, s.Command}, func(v string) bool { return v == "" })); set != 1 {
-		return fmt.Errorf("%s: set exactly one of url, dir or command", s.Name)
+// validate checks what s is, and writes its URL in the canonical form.
+func (s *Server) validate() error {
+	sources := slices.DeleteFunc([]string{s.URL, s.Dir, s.Command}, func(v string) bool { return v == "" })
+	if len(sources) != 1 {
+		return errors.New("set exactly one of url, dir or command")
 	}
 	if s.Command == "" && (s.Env != nil || s.Cwd != "") {
-		return fmt.Errorf("%s: env and cwd need a command", s.Name)
+		return errors.New("env and cwd need a command")
 	}
 	if err := s.SignIn.validate(s.URL != ""); err != nil {
-		return fmt.Errorf("%s: %w", s.Name, err)
+		return err
 	}
-	switch {
-	case s.Dir != "":
-		return nil
-	case s.Command != "":
-		return validateCommand(s)
+	if s.Command != "" {
+		if _, err := stdio.Words(s.Command); err != nil {
+			return err
+		}
 	}
-	if err := ValidateURL(s.URL); err != nil {
-		return fmt.Errorf("%s: %w", s.Name, err)
+	for name, value := range s.Env {
+		if !stdio.ValidEnvName(name) || strings.ContainsRune(value, 0) {
+			return fmt.Errorf("%q is not a variable name with a value", name)
+		}
 	}
-	s.URL = CanonicalURL(s.URL)
+	if s.Cwd != "" && s.Cwd != "~" && !strings.HasPrefix(s.Cwd, "~/") && !filepath.IsAbs(s.Cwd) {
+		return errors.New("cwd must be absolute or under ~/")
+	}
+	if s.URL != "" {
+		if err := ValidateURL(s.URL); err != nil {
+			return err
+		}
+		s.URL = CanonicalURL(s.URL)
+	}
 	return nil
 }
 
@@ -564,7 +545,7 @@ var (
 // Trailer, §6.6.2), the connection-specific ones (RFC 9110 §7.6.1), the
 // ones a proxy consumes (§11.7), and the ones the MCP transport sets
 // itself (MCP 2025-11-25, Transports: Mcp-Session-Id, MCP-Protocol-Version).
-var notForKeys = []string{"Host", "Content-Length", "Transfer-Encoding", "Trailer", "Connection", "Te", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Proxy-Authenticate", "Mcp-Session-Id", "MCP-Protocol-Version"}
+var notForKeys = regexp.MustCompile(`(?i)^(Host|Content-Length|Transfer-Encoding|Trailer|Connection|TE|Upgrade|Keep-Alive|Proxy-Connection|Proxy-Authorization|Proxy-Authenticate|Mcp-Session-Id|MCP-Protocol-Version)$`)
 
 // ErrNeedsURL refuses a sign-in field for a server without a URL.
 var ErrNeedsURL = errors.New("client_id, scopes, authorization_server and api_key need a url")
@@ -576,30 +557,27 @@ func (s *SignIn) validate(hasURL bool) error {
 	if len(s.Scopes) == 0 {
 		s.Scopes = nil
 	}
-	var set []string // the fields set, the OAuth ones first
-	for _, field := range []struct {
-		name string
-		set  bool
-	}{{"client_id", s.ClientID != ""}, {"scopes", s.Scopes != nil}, {"authorization_server", s.AuthorizationServer != ""}, {"api_key", s.APIKey != ""}} {
-		if field.set {
-			set = append(set, field.name)
+	badScope := slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) })
+	for _, rule := range []struct {
+		field        string
+		set, refused bool
+		must         string
+	}{
+		{"client_id", s.ClientID != "", !clientID.MatchString(s.ClientID), "must be printable ASCII"},
+		{"scopes", s.Scopes != nil, badScope, "must each be without spaces, quotes or backslashes"},
+		{"authorization_server", s.AuthorizationServer != "", !issuer(s.AuthorizationServer), "must be an https URL without a query or fragment"},
+		{"api_key", s.APIKey != "", !headerName.MatchString(s.APIKey), "must be an HTTP header name"},
+		{"api_key", s.APIKey != "", notForKeys.MatchString(s.APIKey), "cannot be " + s.APIKey + ", a header that HTTP or MCP sets itself or that is dropped at the next hop"},
+	} {
+		switch {
+		case !rule.set:
+		case !hasURL:
+			return FieldError{rule.field, ErrNeedsURL}
+		case s.APIKey != "" && rule.field != "api_key":
+			return FieldError{"api_key", fmt.Errorf("api_key cannot be combined with %s", rule.field)}
+		case rule.refused:
+			return FieldError{rule.field, errors.New(rule.field + " " + rule.must)}
 		}
-	}
-	switch {
-	case !hasURL && set != nil:
-		return FieldError{set[0], ErrNeedsURL}
-	case s.APIKey != "" && set[0] != "api_key":
-		return FieldError{"api_key", fmt.Errorf("api_key cannot be combined with %s", set[0])}
-	case s.APIKey != "" && !headerName.MatchString(s.APIKey):
-		return FieldError{"api_key", errors.New("api_key must be an HTTP header name")}
-	case slices.ContainsFunc(notForKeys, func(name string) bool { return strings.EqualFold(name, s.APIKey) }):
-		return FieldError{"api_key", fmt.Errorf("api_key cannot be %s, a header that HTTP or MCP sets itself or that is dropped at the next hop", s.APIKey)}
-	case s.ClientID != "" && !clientID.MatchString(s.ClientID):
-		return FieldError{"client_id", errors.New("client_id must be printable ASCII")}
-	case slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) }):
-		return FieldError{"scopes", errors.New("scopes must each be without spaces, quotes or backslashes")}
-	case s.AuthorizationServer != "" && !issuer(s.AuthorizationServer):
-		return FieldError{"authorization_server", errors.New("authorization_server must be an https URL without a query or fragment")}
 	}
 	return nil
 }
@@ -614,21 +592,6 @@ func issuer(raw string) bool {
 	}
 	ip, _ := netip.ParseAddr(u.Hostname())
 	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || ip.IsLoopback())
-}
-
-func validateCommand(s *Server) error {
-	if _, err := stdio.Words(s.Command); err != nil {
-		return fmt.Errorf("%s: %w", s.Name, err)
-	}
-	for name, value := range s.Env {
-		if !stdio.ValidEnvName(name) || strings.ContainsRune(value, 0) {
-			return fmt.Errorf("%s: %q is not a variable name with a value", s.Name, name)
-		}
-	}
-	if s.Cwd != "" && s.Cwd != "~" && !strings.HasPrefix(s.Cwd, "~/") && !filepath.IsAbs(s.Cwd) {
-		return fmt.Errorf("%s: cwd must be absolute or under ~/", s.Name)
-	}
-	return nil
 }
 
 // Self reports whether rawURL names this config's own listener.
@@ -702,55 +665,38 @@ func ValidateListen(address string) error {
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("url must be http(s) with a host")
+		return errors.New("url must be http(s) with a host")
 	}
-	if u.User != nil || strings.Contains(raw, "#") {
-		return fmt.Errorf("url must not contain a user, password or fragment")
-	}
-	if u.RawQuery != "" {
-		return fmt.Errorf("url must not contain a query")
-	}
-	host, port := u.Hostname(), u.Port()
+	host := u.Hostname()
 	ip := net.ParseIP(host)
-	if ip == nil && (!hostPattern.MatchString(host) || strings.Contains("."+strings.ToLower(host), ".xn--")) {
-		return fmt.Errorf("url must have an IP literal or ASCII hostname")
-	}
-	authority := host
-	if strings.Contains(host, ":") {
-		authority = "[" + host + "]"
-	}
-	if port != "" {
-		number, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || number == 0 {
-			return fmt.Errorf("url port must be 1-65535")
-		}
-		authority += ":" + port
-	}
-	if u.Host != authority {
-		return fmt.Errorf("url has an invalid authority")
-	}
-	if u.Scheme == "http" && host != "localhost" && !ip.IsLoopback() {
-		return fmt.Errorf("url must use https except on loopback")
+	port, portErr := strconv.ParseUint(cmp.Or(u.Port(), "80"), 10, 16)
+	switch {
+	case u.User != nil || strings.Contains(raw, "#"):
+		return errors.New("url must not contain a user, password or fragment")
+	case u.RawQuery != "":
+		return errors.New("url must not contain a query")
+	case ip == nil && (!hostPattern.MatchString(host) || strings.Contains("."+strings.ToLower(host), ".xn--")):
+		return errors.New("url must have an IP literal or ASCII hostname")
+	case portErr != nil || port == 0:
+		return errors.New("url port must be 1-65535")
+	case u.Host != strings.TrimSuffix(net.JoinHostPort(host, u.Port()), ":"):
+		return errors.New("url has an invalid authority")
+	case u.Scheme == "http" && host != "localhost" && !ip.IsLoopback():
+		return errors.New("url must use https except on loopback")
 	}
 	return nil
 }
 
-// iconRule is what ValidIcon asks of an icon.
-const iconRule = "icon must be at most 64 bytes of text without control characters"
+// badIcon matches what no icon has: control characters and line separators.
+var badIcon = regexp.MustCompile(`[\p{Cc}\p{Zl}\p{Zp}]`)
 
 // IconError is why icon is not valid for what is named, a server's name or
-// "profile" and a profile's name, or nil.
+// "profile" and a profile's name, or nil. It bounds the bytes, not the
+// characters: the UI hints at 8 characters, and 64 bytes leave room for the
+// longest RGI emoji sequences.
 func IconError(named, icon string) error {
-	if ValidIcon(icon) {
-		return nil
+	if len(icon) > 64 || badIcon.MatchString(icon) {
+		return fmt.Errorf("%s: icon must be at most 64 bytes of text without control characters", named)
 	}
-	return fmt.Errorf("%s: %s", named, iconRule)
-}
-
-// ValidIcon bounds the bytes, not the characters: the UI hints at 8 characters,
-// and 64 bytes leave room for the longest RGI emoji sequences.
-func ValidIcon(icon string) bool {
-	return len(icon) <= 64 && !strings.ContainsFunc(icon, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
-	})
+	return nil
 }
