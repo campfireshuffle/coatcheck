@@ -299,7 +299,12 @@ a variable name, a repeated one and the folder, refusals without their field's n
 what Add and Edit send, Duplicate, axe on the open form, and at 1280x800, 390x844
 and 390x500 a long variable name that shows, twelve variables that scroll under
 Cancel and Add, and a repeated name or a refusal that focuses its field, shows
-its reason and marks only the rows at fault), and fuzzed profile icon labels that must stay inside their tile
+its reason and marks only the rows at fault), sign-in (each row's status word; Sign in on
+`needs client ID`, `needs sign-in metadata` and `needs an API key` opening the server dialog focused on the
+field that gives it, with why, and sending nothing; the folded Sign-in section and its fields, what Add and
+Edit send to `set_server`, a secret shown only as set and Clear, a typed secret never in the page, URL, storage
+or console, a refused field unfolding with focus, real keys through the section, and axe and the fit at 1100,
+390 and 320 px), and fuzzed profile icon labels that must stay inside their tile
 (`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
 official client, against an admin MCP in memory. The daemon has no servers, so the run never touches the
 Keychain.

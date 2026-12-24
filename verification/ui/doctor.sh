@@ -31,7 +31,10 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus focus-resize status-keyboard status-stops skipped-dot status-column grid-fits \
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
-    reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason; do
+    reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason \
+    signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-why signin-collapsed \
+    signin-secret-attr signin-secret-storage signin-secret-console signin-secret-fold signin-clear signin-refusal \
+    signin-refusal-field signin-keyboard signin-fit signin-contrast; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -552,6 +555,62 @@ elif case == 'stdio-footer':
 elif case == 'stdio-reject':
     # A rejected save leaves focus and the fields where they were.
     mutate('ServerDialog.tsx', "    wrong?.focus()\n    wrong?.closest", "    wrong?.closest(':not(*)')?.closest")
+elif case == 'signin-spec':
+    # A typed client secret is never sent; only a cleared one is.
+    mutate('api.ts', 'if (clientSecret !== undefined) spec.client_secret = clientSecret', "if (clientSecret === '') spec.client_secret = clientSecret")
+elif case == 'signin-exclusive':
+    # API key leaves the OAuth fields set, so the daemon refuses the pair.
+    mutate('api.ts', "if (method === 'none' || method === 'apiKey') {", "if (method === 'none') {")
+elif case == 'signin-status':
+    # Status loses whether the client secret is set.
+    mutate('api.ts', 'clientSecretSet: s.clientSecretSet === true,', 'clientSecretSet: false,')
+elif case == 'signin-words':
+    # A server whose API key is set reads Ready, not Key set.
+    mutate('shared.tsx', "shown === 'available' && server.signInState === 'key set'", "shown === 'available' && server.signInState === 'never'")
+elif case == 'signin-need':
+    # Sign in starts a sign-in that can only fail, instead of opening the field it needs.
+    mutate('shared.tsx', 'onClick={need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}', 'onClick={signIn.start}')
+    mutate('shared.tsx', "import { serverDialog } from '@/dialogs'\n", '')
+elif case == 'signin-need-focus':
+    # The dialog opens at the address, as any edit does, instead of the client ID or authorization server.
+    mutate('ServerDialog.tsx', '        spellCheck={false}\n        autoFocus={need?.field === id}\n', '        spellCheck={false}\n')
+elif case == 'signin-why':
+    # The field shows without saying why.
+    mutate('ServerDialog.tsx', "(need?.field === id ? <FieldDescription id={`${id}-why`}>{need.why}</FieldDescription> : null)", '(id && need && null)')
+elif case == 'signin-collapsed':
+    # The Sign-in section starts unfolded.
+    mutate('ServerDialog.tsx', 'useState(need !== undefined)', 'useState(true)')
+elif case == 'signin-secret-attr':
+    # A typed secret lands in the field's value attribute, as a controlled field's does.
+    mutate('ServerDialog.tsx', '          type="password"\n', '          type="password"\n          onInput={(e) => e.currentTarget.setAttribute("value", e.currentTarget.value)}\n')
+elif case == 'signin-secret-storage':
+    # A typed secret is kept as a draft in session storage.
+    mutate('ServerDialog.tsx', '          type="password"\n', '          type="password"\n          onInput={(e) => sessionStorage.setItem(id, e.currentTarget.value)}\n')
+elif case == 'signin-secret-console':
+    # A save logs what it sends.
+    mutate('api.ts', '  const result = await api.setServer(target, spec)', '  console.debug(spec)\n  const result = await api.setServer(target, spec)')
+elif case == 'signin-secret-fold':
+    # Folding the section unmounts its fields, and the secret typed in goes with them.
+    mutate('ServerDialog.tsx', '              <CollapsibleContent forceMount className="pt-3 data-[state=closed]:hidden">\n                <FieldGroup>\n                  <SegmentedControl',
+           '              <CollapsibleContent className="pt-3">\n                <FieldGroup>\n                  <SegmentedControl')
+elif case == 'signin-clear':
+    # Clear does nothing.
+    mutate('ServerDialog.tsx', '            onClick={() => {\n              onClear()\n', '            onClick={() => {\n              void onClear\n')
+elif case == 'signin-refusal':
+    # A refused field stays folded away, out of reach.
+    mutate('ServerDialog.tsx', 'signInFields.includes(field)) setSignInOpen(true)', 'signInFields.includes(field)) void setSignInOpen')
+elif case == 'signin-refusal-field':
+    # A refused client ID shows under the address.
+    mutate('ServerDialog.tsx', "  client_id: 'client-id', ", '  ')
+elif case == 'signin-keyboard':
+    # Advanced takes no keyboard focus.
+    mutate('ServerDialog.tsx', 'className="-mx-2 self-start px-2', 'tabIndex={-1} className="-mx-2 self-start px-2')
+elif case == 'signin-fit':
+    # A secret field with a fixed width pushes Clear out of a narrow dialog.
+    mutate('ServerDialog.tsx', '          type="password"\n', '          type="password"\n          className="min-w-64"\n')
+elif case == 'signin-contrast':
+    # An unfolded section's summary sits on the muted fill of an open menu's trigger.
+    mutate('ServerDialog.tsx', 'justify-between px-2 aria-expanded:bg-transparent', 'justify-between px-2')
 elif case == 'stdio-remove':
     # Removing a row keeps the reason, so its red mark lands on another row.
     mutate('ServerDialog.tsx', "                  setEnv(rows)\n                  setProblem(null)\n", "                  setEnv(rows)\n")
@@ -746,7 +805,13 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-footer ]] || property=stdio-footer
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
-    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|server-gone|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
+    [[ $case_name != signin-spec && $case_name != signin-exclusive ]] || property=signin-spec
+    [[ $case_name != signin-need-focus && $case_name != signin-why ]] || property=signin-need
+    [[ $case_name != signin-collapsed ]] || property=signin-fields
+    [[ $case_name != signin-secret-* ]] || property=signin-secret
+    [[ $case_name != signin-refusal-field ]] || property=signin-refusal
+    [[ $case_name != signin-contrast ]] || property='axe signin'
+    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|server-gone|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit|signin-status|signin-words|signin-need|signin-clear|signin-refusal|signin-keyboard|signin-fit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then

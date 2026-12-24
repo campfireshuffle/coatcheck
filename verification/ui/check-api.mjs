@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.argv[2] || '.'
-const { api, describe, mcpJSON, parseStatus, planServer, saveServer, source, warnings } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
+const { api, describe, mcpJSON, parseStatus, planServer, saveServer, signInNeed, source, warnings } = await import(pathToFileURL(resolve(root, 'web/src/api.ts')))
 
 // An admin MCP in memory: it answers initialize, records each tool call and answers it with `answer`.
 const calls = []
@@ -43,7 +43,8 @@ const sent = () => {
   return [calls[0].tool, calls[0].args]
 }
 
-const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], ...over })
+const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], signInError: null,
+  clientId: '', scopes: [], authorizationServer: '', apiKeyHeader: '', clientSecretSet: false, apiKeySet: false, signInState: '', ...over })
 const alpha = server({ id: 'sid-alpha', name: 'alpha', url: 'https://mcp.example.com/mcp', dir: '', icon: '🔷', profiles: ['pid-work'], signedIn: true })
 const skills = server({ id: 'sid-skills', name: 'skills', url: '', dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
 const memory = server({ id: 'sid-memory', name: 'memory', url: '', dir: '', command: 'npx -y pkg', env: { TOKEN: 'x' }, cwd: '~/work', icon: 'auto', profiles: [] })
@@ -301,6 +302,55 @@ await check('server-error', 'a refusal keeps its reason and its field', () =>
       assert.deepEqual([error.kind, error.field, error.message], ['tool', 'name', 'server names: use lowercase letters, digits and dashes, not an ID'])
       return true
     })))
+// Sign-in (decision 004): the form sends set_server's sign-in fields, only those changed. A secret goes only when
+// typed in, or as "" when cleared; API key clears the OAuth fields, and OAuth the API key; a command or a folder drops
+// them all. Status keeps the fields and whether each secret is set; never a secret.
+const oauth = (over) => ({ method: 'oauth', clientId: '', scopes: '', authorizationServer: '', header: 'Authorization', ...over })
+const acme = server({ id: 'sid-acme', name: 'acme', url: 'https://acme.example.com/mcp', icon: 'auto', profiles: [], clientId: 'acme-client', scopes: ['files.read'], clientSecretSet: true })
+const keyed = server({ id: 'sid-keyed', name: 'keyed', url: 'https://keyed.example.com/mcp', icon: 'auto', profiles: [], apiKeyHeader: 'X-API-Key', apiKeySet: true })
+const signIn = (editing, over, kind = 'url') =>
+  planServer({ ...status, servers: [...status.servers, acme, keyed] }, editing, form({ name: editing?.name ?? 'new', kind, address: kind === 'url' ? 'https://e.example.com/mcp' : 'npx pkg', profiles: [], signIn: over })).spec
+await check('signin-spec', 'an add sends only the fields filled in', () => {
+  assert.deepEqual(signIn(undefined, oauth({})), { name: 'new', url: 'https://e.example.com/mcp', profiles: [] })
+  assert.deepEqual(signIn(undefined, oauth({ clientId: ' my-client ', clientSecret: 's', scopes: ' a  b ', authorizationServer: 'https://auth.example.com' })),
+    { name: 'new', url: 'https://e.example.com/mcp', profiles: [], client_id: 'my-client', scopes: ['a', 'b'], authorization_server: 'https://auth.example.com', client_secret: 's' })
+  assert.deepEqual(signIn(undefined, oauth({ method: 'apiKey', header: '', apiKey: 'k' })),
+    { name: 'new', url: 'https://e.example.com/mcp', profiles: [], api_key: 'Authorization', api_key_value: 'k' })
+})
+await check('signin-spec', 'an edit sends what changed, and keeps a secret left alone', () => {
+  const as = (over) => oauth({ clientId: 'acme-client', scopes: 'files.read', ...over })
+  assert.deepEqual(signIn(acme, as({})), { url: 'https://e.example.com/mcp' })
+  assert.deepEqual(signIn(acme, as({ clientSecret: undefined })), { url: 'https://e.example.com/mcp' })
+  assert.deepEqual(signIn(acme, as({ clientSecret: null })), { url: 'https://e.example.com/mcp', client_secret: '' })
+  assert.deepEqual(signIn(acme, as({ clientSecret: 'new' })), { url: 'https://e.example.com/mcp', client_secret: 'new' })
+  assert.deepEqual(signIn(acme, as({ clientId: '', scopes: '' })), { url: 'https://e.example.com/mcp', client_id: '', scopes: [] })
+  assert.deepEqual(signIn(keyed, oauth({ method: 'apiKey', header: 'X-API-Key' })), { url: 'https://e.example.com/mcp' })
+  assert.deepEqual(signIn(keyed, oauth({ method: 'apiKey', header: 'X-API-Key', apiKey: null })), { url: 'https://e.example.com/mcp', api_key_value: '' })
+})
+await check('signin-spec', 'one method clears the other; a command clears both', () => {
+  assert.deepEqual(signIn(acme, oauth({ method: 'apiKey', apiKey: 'k' })),
+    { url: 'https://e.example.com/mcp', client_id: '', scopes: [], api_key: 'Authorization', api_key_value: 'k' })
+  assert.deepEqual(signIn(keyed, oauth({ clientId: 'c' })), { url: 'https://e.example.com/mcp', api_key: '', client_id: 'c' })
+  assert.deepEqual(signIn(acme, oauth({}), 'command'), { command: 'npx pkg', env: {}, client_id: '', scopes: [] })
+  assert.deepEqual(signIn(keyed, oauth({}), 'command'), { command: 'npx pkg', env: {}, api_key: '' })
+  // Without the sign-in form, a URL keeps what the server has.
+  assert.deepEqual(planServer(status, acme, form({ name: 'acme', profiles: [] })).spec, { url: 'https://example.com/mcp' })
+})
+await check('signin-need', 'a sign-in that needs a change names the field and why', () => {
+  const need = (signInState, signInError = null) => signInNeed(server({ name: 'x', signInState, signInError }))
+  assert.deepEqual(need('needs client ID', { cause: 'server needs a client ID', detail: 'next: …' }), { field: 'client-id', why: 'x: server needs a client ID.' })
+  assert.deepEqual(need('needs sign-in metadata', { cause: 'publishes no sign-in metadata', detail: '' }), { field: 'authorization-server', why: 'x: publishes no sign-in metadata.' })
+  assert.deepEqual(need('needs an API key'), { field: 'api-key', why: 'x: needs an API key.' })
+  for (const state of ['', 'signed in', 'not signed in', 'key set']) assert.equal(need(state), null)
+})
+await check('signin-status', 'status keeps the sign-in fields and only whether a secret is set', () => {
+  const raw = { servers: [{ id: 's', name: 'acme', url: 'https://acme.example.com/mcp', profiles: [], state: 'signedIn', clientId: 'c', scopes: ['a', 'b'],
+    authorizationServer: 'https://auth.example.com', apiKeyHeader: '', clientSecretSet: true, apiKeySet: false, signInState: 'signed in', next: '' }], profiles: [] }
+  const [acmeStatus] = parseStatus(raw).servers
+  assert.deepEqual([acmeStatus.clientId, acmeStatus.scopes, acmeStatus.authorizationServer, acmeStatus.apiKeyHeader, acmeStatus.clientSecretSet, acmeStatus.apiKeySet, acmeStatus.signInState],
+    ['c', ['a', 'b'], 'https://auth.example.com', '', true, false, 'signed in'])
+})
+
 // A folder in a home folder shows as ~.
 await check('source', 'home folders read as ~', () => {
   assert.equal(source(server({ dir: '/home/someone/skills' })), '~/skills')
@@ -317,4 +367,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (set-server, existing-name, icon, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')
+console.log('PASS: UI API contract (signin-spec, signin-need, signin-status, set-server, existing-name, icon, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')

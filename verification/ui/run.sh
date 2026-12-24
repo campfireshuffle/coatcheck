@@ -118,6 +118,22 @@ status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/
                       server(4, "team", dir="~/team", transport="skills", available=True,
                              skipped=["old: unexpected frontmatter field version", "draft: no description"])]
 print(json.dumps(status))' "$fixture" "$url")
+# URL servers in no profile at each sign-in state: gmail needs a client ID, legacy needs sign-in metadata and keyed an
+# API key; vault's key is set; acme signs in as its own client, its secret set.
+signin=$(python3 -c 'import json, sys
+status = json.loads(sys.argv[1])
+def server(n, name, **rest):
+    sid = "01900000-0000-7000-8000-00000000d%03d" % n
+    return {"id": sid, "name": name, "icon": "auto", "url": "https://%s.example.com/mcp" % name, "profiles": [], "signedIn": False,
+            "endpoint": "%s/v1/mcp/%s-%s" % (sys.argv[2], name, sid[-12:]), **rest}
+def failed(cause, name, flag):
+    return {"cause": cause, "detail": "next: coatcheck server edit --server %s %s" % (name, flag)}
+status["servers"] += [server(1, "gmail", signInState="needs client ID", signInError=failed("server needs a client ID", "gmail", "--client-id ID")),
+                      server(2, "legacy", signInState="needs sign-in metadata", signInError=failed("publishes no sign-in metadata", "legacy", "--authorization-server URL")),
+                      server(3, "keyed", apiKeyHeader="Authorization", signInMethod="API key", signInState="needs an API key", next="coatcheck server edit --server keyed --api-key"),
+                      server(4, "vault", apiKeyHeader="X-API-Key", apiKeySet=True, signInMethod="API key", signInState="key set"),
+                      server(5, "acme", clientId="acme-client", clientSecretSet=True, scopes=["files.read"], signedIn=True, signInMethod="pre-registered", signInState="signed in")]
+print(json.dumps(status))' "$fixture" "$url")
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -171,6 +187,40 @@ for mode in normal reduced; do
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab eval --stdin < "$checks/check-ui.js" > "$scratch/$mode.json"
+  # Sign-in: the rows at each state and the server dialog's sign-in fields, on a laptop and on a phone, then at 320 px;
+  # each run ends with Edit acme unfolded, for the accessibility rules. Then real keys through the fields.
+  ab network unroute "$url/fixture/status" >/dev/null
+  ab network route "$url/fixture/status" --body "$signin" >/dev/null
+  if [[ $mode == reduced ]]; then widths='390 320'; else widths=1100; fi
+  for width in $widths; do
+    [[ $width != 320 ]] || ab set viewport 320 700 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-auth.js" > "$scratch/auth-$width.json"
+    ab a11y --json --selector '[role=dialog]' > "$scratch/auth-$width-axe.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/auth-$width.png" >/dev/null; fi
+  done
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval '(async () => { document.querySelector("header [aria-label=\"Add server\"]").click()
+    for (let i = 0; i < 120 && !document.querySelector("[data-signin]"); i++) await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
+    document.querySelector("[data-signin] > [data-slot=collapsible-trigger]")?.focus() })()' >/dev/null
+  # Where focus is and what the section shows, after each key. An arrow key moves focus in a zero-delay timer, and
+  # timers of one delay run in order: one set after the key runs once focus has moved.
+  keyed='(async () => { await new Promise(requestAnimationFrame); await new Promise(resolve => setTimeout(resolve))
+    return JSON.stringify({focus: (el => el.id || `${el.getAttribute("role") ?? el.tagName} ${el.textContent.trim()}`)(document.activeElement),
+    open: document.querySelector("[data-signin] > [data-slot=collapsible-trigger]")?.getAttribute("aria-expanded") ?? null,
+    method: document.querySelector("[data-signin] [role=radio][aria-checked=true]")?.textContent.trim() ?? null}) })()'
+  : > "$scratch/auth-keys-$mode.txt"
+  for key in Enter Tab ArrowRight Tab Tab Shift+Tab Shift+Tab ArrowLeft Tab Enter Tab; do
+    ab press "$key" >/dev/null
+    ab eval "$keyed" >> "$scratch/auth-keys-$mode.txt"
+  done
+  ab network unroute "$url/fixture/status" >/dev/null
+  ab network route "$url/fixture/status" --body "$fixture" >/dev/null
+  if [[ $mode == reduced ]]; then ab set device 'iPhone 14' >/dev/null; fi
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab eval "$sheet" >/dev/null
