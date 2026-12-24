@@ -164,6 +164,8 @@ error, and nothing is saved.
   `clientSecretSet` and `apiKeySet` in `status --json`.
 - **How it's used**: each sign-in and each token refresh reads the client
   secret as it is now, so a cleared or changed secret is never sent again.
+  A sign-in whose secret is cleared or changed while the browser is open
+  ends without sending it; sign in again.
   It goes only to the sign-in service it was first sent to. A client
   secret the sign-in service issues when CoatCheck registers belongs to
   that sign-in instead: it's saved, encrypted, with the sign-in, and goes
@@ -192,9 +194,10 @@ error, and nothing is saved.
 CoatCheck adds `offline_access` to the scopes when the sign-in service
 lists it, or is an OpenID provider, so the sign-in gets a refresh token.
 An OpenID provider also gets `prompt=consent`, which OpenID Connect needs
-before it issues one. CoatCheck never asks for `offline_access` alone: with
-no other scope, the request names none. `offline_access` in your own
-`scopes` is kept beside the others.
+before it issues one. CoatCheck adds it only to a request that already
+asks for something: with no scope found, the request names none. When the
+server's challenge or metadata names `offline_access`, alone or not, or
+your own `scopes` do, CoatCheck asks for it as given.
 
 A sign-in without a refresh token shows
 `the sign-in lasts until its access token expires` under the status table.

@@ -134,11 +134,11 @@ token only for `offline_access` with `prompt=consent`, and one whose
 sign-in gets none, which `status` must show; a server that answers
 `initialize` without a challenge but publishes RFC 9728 metadata, which
 must not show ready and must sign in from that metadata; servers with no
-scopes in their protected resource metadata or only `offline_access`, where
-the sign-in must leave `scope` out, whatever the authorization server lists;
-and a server that publishes no protected resource metadata, whose sign-in
-must fail with "publishes no sign-in metadata" and the next step, though its
-origin serves authorization server metadata, and must sign in at the
+scopes in their protected resource metadata, where the sign-in must leave
+`scope` out, whatever the authorization server lists, or only
+`offline_access`, which it must ask for as given; and a server that
+publishes no protected resource metadata, whose sign-in must fail with
+"publishes no sign-in metadata" and the next step, though its origin serves authorization server metadata, and must sign in at the
 config's `authorization_server` once it has one.
 
 ```sh
@@ -173,7 +173,8 @@ step-up on a 403 `insufficient_scope` with its challenge kept from the
 harness, the configured
 `authorization_server`, the metadata the SDK reads, where secrets live, the
 origin, client and authorization server each is bound to (the last only
-after a code exchange), when they go, the config fields for them, and the
+after a code exchange), when they go (a secret changed while a sign-in
+waits on the browser is never sent in its code exchange), the config fields for them, and the
 CLI's secret flags, which take no value, and next steps, which parse and
 name the server as it is now.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
