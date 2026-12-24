@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { serverDialog, standIn } from '@/dialogs'
+import { besides, serverDialog, standIn } from '@/dialogs'
 import { isSigningOut, keepSignedIn, refreshStatus, usePending } from '@/store'
 
 /** Whether the config file fails to load: no control offers a change to it. */
@@ -140,16 +140,19 @@ export function useShown(server: Server): Shown {
 
 /**
  * A ref for a status control the row swaps for another (Sign in for Waiting…, either for a dot): when it goes while
- * it has focus, focus moves to its stand-in once the row shows what replaced it, never to the page.
+ * it has focus, focus moves to its stand-in once the row shows what replaced it, or to a neighbouring row's when the
+ * whole row has left the list; never to the page.
  */
 function handsOnFocus(el: HTMLElement | null) {
   if (!el) return
   return () => {
     if (document.activeElement !== el) return
     const cell = el.closest('td')
-    // React removes the control after this; the microtask runs once the row has rendered its replacement.
+    // React removes the control, and the row with it if the row is leaving, after this: the neighbours are read now.
+    const beside = besides(cell)
+    // The microtask runs once the row has rendered its replacement, or has gone.
     queueMicrotask(() => {
-      if (!document.activeElement || document.activeElement === document.body) standIn(cell)?.focus()
+      if (!document.activeElement || document.activeElement === document.body) (standIn(cell) ?? beside())?.focus()
     })
   }
 }
@@ -160,7 +163,8 @@ const word = (state: string) => state.charAt(0).toUpperCase() + state.slice(1)
 /**
  * One control or one dot: a row that needs a sign-in shows only the Sign in button, with an
  * amber dot and the reason when the last try failed or the sign-in needs a change first; a ready
- * row shows a green dot; one that cannot be used, an amber dot and a short reason. Sign in on a
+ * row shows a green dot, and Sign in beside it when the server offers a sign-in it does not need; one that cannot be
+ * used, an amber dot and a short reason. Sign in on a
  * sign-in that needs a change opens the server at the field that gives it, so it is off, as Edit is, while the config
  * does not load; off, it still takes focus and shows its reason. Sign in stays one element whether or not it has a
  * reason, so a change that ends the need (a save in the dialog it opened) keeps it, and focus with it.
@@ -219,7 +223,7 @@ export function StatusCell({ server }: { server: Server }) {
   // is never wider than the room between the sticky cells (--room), so focused it shows whole; its words wrap.
   // The reason lives as long as the tab stop: a dot that gains or loses one starts closed.
   const more = Boolean(reason) || skipped.length > 0
-  return (
+  const dot = (
     <Reason
       key={String(more)}
       className="flex-col items-start"
@@ -251,6 +255,16 @@ export function StatusCell({ server }: { server: Server }) {
         {!reason && skipped.length > 0 && <span className="text-muted-foreground truncate">{skipped.length} skipped</span>}
       </span>
     </Reason>
+  )
+  // Ready without a sign-in on a server that publishes how to sign in: the dot stays green, and Sign in is offered beside it.
+  if (shown !== 'available' || !server.signInOffered) return dot
+  return (
+    <span className="inline-flex items-center gap-2">
+      {dot}
+      <Button ref={handsOnFocus} size="sm" variant="outline" onClick={signIn.start} aria-label={`Sign in to ${server.name}`} aria-description="Sign-in offered">
+        Sign in
+      </Button>
+    </span>
   )
 }
 

@@ -32,7 +32,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
     reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason \
-    signin-next return-standin return-handoff config-signin-reason \
+    signin-next return-standin return-handoff return-leave return-leave-late offered-hidden offered-unshown offered-demanded offered-start config-signin-reason \
     signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-need-touch signin-why signin-collapsed \
     signin-secret-attr signin-secret-storage signin-secret-console signin-secret-fold signin-clear signin-refusal \
     signin-refusal-field signin-keyboard signin-fit signin-contrast; do
@@ -535,10 +535,29 @@ elif case == 'signin-next':
     mutate('api.ts', "message.replace(/(?:^|;\\s*)next: [\\s\\S]*$/, '').trim()", 'message.trim()')
 elif case == 'return-standin':
     # A dialog whose opener has gone hands focus to the page.
-    mutate('dialogs.ts', 'const to = from?.isConnected ? from : standIn(cell)', 'const to = from?.isConnected ? from : standIn(cell && null)')
+    mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell && null) ?? beside?.())')
 elif case == 'return-handoff':
     # A status control that goes while it has focus leaves it on the page.
     mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || Boolean(el)) return')
+elif case == 'return-leave':
+    # A dialog whose opener's row has left the list hands focus to the page.
+    mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell) ?? (beside && null))')
+elif case == 'return-leave-late':
+    # A status control whose row leaves the list while it has focus, after its dialog has closed, hands focus to the page.
+    mutate('shared.tsx', '(standIn(cell) ?? beside())?.focus()', '(standIn(cell) ?? (beside() && null))?.focus()')
+elif case == 'offered-hidden':
+    # Status loses whether a sign-in is offered.
+    mutate('api.ts', 'signInOffered: s.signInOffered === true,', 'signInOffered: false,')
+elif case == 'offered-unshown':
+    # A row that offers a sign-in shows only its green dot.
+    mutate('shared.tsx', "if (shown !== 'available' || !server.signInOffered) return dot", "if (shown !== 'available' || !server.signInOffered || shown) return dot")
+elif case == 'offered-demanded':
+    # An offered sign-in looks needed: the green dot goes.
+    mutate('shared.tsx', '      {dot}\n      <Button ref={handsOnFocus}', '      <Button ref={handsOnFocus}')
+elif case == 'offered-start':
+    # An offered Sign in starts nothing.
+    mutate('shared.tsx', 'onClick={signIn.start} aria-label={`Sign in to ${server.name}`} aria-description="Sign-in offered"',
+           'onClick={undefined} aria-label={`Sign in to ${server.name}`} aria-description="Sign-in offered"')
 elif case == 'config-signin-reason':
     # Off, Sign in is disabled: no pointer or focus reaches it, so it never says why.
     mutate('shared.tsx', 'aria-disabled={off || undefined}', 'disabled={off}')
@@ -586,7 +605,7 @@ elif case == 'signin-words':
 elif case == 'signin-need':
     # Sign in starts a sign-in that can only fail, instead of opening the field it needs.
     mutate('shared.tsx', 'need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}', 'signIn.start}')
-    mutate('shared.tsx', "import { serverDialog, standIn } from '@/dialogs'", "import { standIn } from '@/dialogs'")
+    mutate('shared.tsx', "import { besides, serverDialog, standIn } from '@/dialogs'", "import { besides, standIn } from '@/dialogs'")
 elif case == 'signin-need-focus':
     # The dialog opens at the address, as any edit does, instead of the client ID or authorization server.
     mutate('ServerDialog.tsx', 'autoFocus: !touch(),', 'autoFocus: false,')
@@ -806,7 +825,9 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != reason-outside ]] || property=status-outside
     [[ $case_name != reason-blur ]] || property=status-blur
     [[ $case_name != signin-reason ]] || property=signin-reason
-    [[ $case_name != return-* ]] || property=signin-return
+    [[ $case_name != return-* && $case_name != offered-start ]] || property=signin-return
+    [[ $case_name != offered-hidden ]] || property=signin-status
+    [[ $case_name != offered-unshown && $case_name != offered-demanded ]] || property=signin-words
     [[ $case_name != grid-fits ]] || property='grid-fits 1280'
     [[ $case_name != bar-cover ]] || property=bar-cover
     [[ $case_name != empty-view ]] || property='empty-view reduced'

@@ -44,7 +44,7 @@ const sent = () => {
 }
 
 const server = (over) => ({ endpoint: '', signedIn: false, available: false, unavailable: '', skipped: [], signInError: null,
-  clientId: '', scopes: [], authorizationServer: '', apiKeyHeader: '', clientSecretSet: false, apiKeySet: false, signInState: '', ...over })
+  clientId: '', scopes: [], authorizationServer: '', apiKeyHeader: '', clientSecretSet: false, apiKeySet: false, signInState: '', signInOffered: false, ...over })
 const alpha = server({ id: 'sid-alpha', name: 'alpha', url: 'https://mcp.example.com/mcp', dir: '', icon: '🔷', profiles: ['pid-work'], signedIn: true })
 const skills = server({ id: 'sid-skills', name: 'skills', url: '', dir: '/skills', icon: 'auto', profiles: ['pid-work'] })
 const memory = server({ id: 'sid-memory', name: 'memory', url: '', dir: '', command: 'npx -y pkg', env: { TOKEN: 'x' }, cwd: '~/work', icon: 'auto', profiles: [] })
@@ -372,12 +372,14 @@ await check('signin-need', 'a sign-in that needs a change names the field and wh
   assert.deepEqual(need('needs an API key'), { field: 'api-key', why: 'Needs an API key.' })
   for (const state of ['', 'signed in', 'not signed in', 'key set']) assert.equal(need(state), null)
 })
-await check('signin-status', 'status keeps the sign-in fields and only whether a secret is set', () => {
+await check('signin-status', 'status keeps the sign-in fields, only whether a secret is set, and whether a sign-in is offered', () => {
   const raw = { servers: [{ id: 's', name: 'acme', url: 'https://acme.example.com/mcp', profiles: [], state: 'signedIn', clientId: 'c', scopes: ['a', 'b'],
     authorizationServer: 'https://auth.example.com', apiKeyHeader: '', clientSecretSet: true, apiKeySet: false, signInState: 'signed in', next: '' }], profiles: [] }
   const [acmeStatus] = parseStatus(raw).servers
   assert.deepEqual([acmeStatus.clientId, acmeStatus.scopes, acmeStatus.authorizationServer, acmeStatus.apiKeyHeader, acmeStatus.clientSecretSet, acmeStatus.apiKeySet, acmeStatus.signInState],
     ['c', ['a', 'b'], 'https://auth.example.com', '', true, false, 'signed in'])
+  const offered = parseStatus({ servers: [{ id: 'o', name: 'drive', url: 'https://drive.example.com/mcp', profiles: [], state: 'available', available: true, signInOffered: true }], profiles: [] })
+  assert.deepEqual([offered.servers[0].signInOffered, acmeStatus.signInOffered], [true, false])
 })
 
 // A folder in a home folder shows as ~.

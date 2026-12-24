@@ -43,6 +43,8 @@ export type Server = {
   apiKeySet: boolean
   /** The sign-in state in the daemon's words, such as "needs client ID"; empty for a server that needs no sign-in. */
   signInState: string
+  /** Ready without a sign-in, yet the server publishes how to sign in: a sign-in is offered, not needed. */
+  signInOffered: boolean
 }
 
 export type ServerState = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
@@ -181,6 +183,7 @@ export function parseStatus(raw: unknown): Status {
         clientSecretSet: s.clientSecretSet === true,
         apiKeySet: s.apiKeySet === true,
         signInState: text(s.signInState),
+        signInOffered: s.signInOffered === true,
       },
     ]
   })
