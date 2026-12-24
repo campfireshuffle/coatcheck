@@ -139,7 +139,7 @@ mutants=[
 ('no-refresh-token-401-persisted','internal/auth/source.go','\t\ts.on(rejected, rejectedLast)','\t\ts.on(refused, rejectedLast)','./internal/proxy','TestOneRejectedCallKeepsTheSignIn'),
 ('unproven-never-proven','internal/auth/health.go','accepted: {working, resets}, rejected:','rejected:','./internal/auth','TestRenewalBacksOff'),
 ('acceptance-ignored','internal/proxy/proxy.go','\tsrc.Accept(tok)\n','','./internal/proxy','TestLateServerKeepsTheSignIn'),
-('failed-renewal-refreshes-again','internal/auth/source.go','\t\ts.src = s.cfg.TokenSource(s.ctx, tok)\n','','./internal/proxy','TestFailedRenewalBacksOff'),
+('failed-renewal-refreshes-again','internal/auth/source.go','\t\ts.src = s.reuse(tok)\n','','./internal/proxy','TestFailedRenewalBacksOff'),
 ('challenge-relayed','internal/proxy/proxy.go','resp.Header.Del("WWW-Authenticate")','resp.Header.Del("X-Unset")','./internal/proxy','TestRejectedRenewedTokenIsBackedOff'),
 ('delete-on-transient-origin','internal/server/server.go','stranded = s.auth.Moved(id, now) != nil || stranded','stranded = s.auth.SignOut(id) != nil || stranded','./internal/server','TestMoveBackKeepsTheSignIn'),
 ('moved-keeps-any','internal/auth/manager.go','case err == nil && session != nil && session.ResourceOrigin == vault.Origin(rawURL):','case session != nil || true:','./internal/server','TestMoveBackKeepsTheSignIn'),
