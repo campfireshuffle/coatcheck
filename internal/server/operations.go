@@ -126,7 +126,7 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 		return ServerChange{}, err
 	}
 	if in.ClientSecret != nil {
-		s.fail(&config.Server{ID: id}, nil) // a new client secret ends the failure it may have caused
+		s.secretSet(id)
 	}
 	// Status right after an add, a new URL or a new command says whether the
 	// server needs a sign-in or starts, unless the server is slow to say; the
@@ -437,6 +437,16 @@ func (s *Server) fail(srv *config.Server, err *auth.Error) {
 	}
 	s.failed[srv.ID] = failedSignIn{srv.Name, srv.URL, srv.SignIn, err}
 	s.saveNeeds()
+}
+
+// secretSet ends the failure of server id's sign-in when it is one a
+// client secret set again may fix. No such failure is in needs.json.
+func (s *Server) secretSet(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if failed, ok := s.failed[id]; ok && secretFixes(failed.SignIn.ClientID, failed.Err) {
+		delete(s.failed, id)
+	}
 }
 
 // signingIn records a sign-in in progress until the returned function runs, so

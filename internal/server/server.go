@@ -307,10 +307,16 @@ func signInNext(srv *config.Server, why *auth.Error) (state, next string) {
 		return StateNeedsClientID, edit + " --client-id ID"
 	case why.Cause == auth.NoSignInMetadata:
 		return StateNeedsMetadata, edit + " --authorization-server URL"
-	case srv.ClientID != "" && (why.Cause == causeIssuerChanged || refusedClient(why)):
+	case secretFixes(srv.ClientID, why):
 		return StateSignedOut, edit + " --client-secret"
 	}
 	return StateSignedOut, ""
+}
+
+// secretFixes reports whether setting the client secret of a server with
+// this client ID again may fix why its sign-in failed.
+func secretFixes(clientID string, why *auth.Error) bool {
+	return clientID != "" && (why.Cause == causeIssuerChanged || refusedClient(why))
 }
 
 // refusedClient reports a token request refused with invalid_client (RFC
