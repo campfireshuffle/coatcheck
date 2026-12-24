@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,8 +29,10 @@ import (
 // "lines" for one that starts a chatter outside its group, writes 100
 // notifications, prints the chatter's pid on stderr and exits, "detach" for
 // one that starts a sleep in a session of its own, holding the FIFO, writes
-// the sleep's pid and its own to it and waits, "leave" for one that starts
-// a detach in its group and exits once its stdin ends, "term" for one that
+// the sleep's pid and its own to it and waits (with LINGER, only until that
+// long after its stdin ends), "leave" for one that starts a detach in its
+// group, whose stdin ends when it exits, once its own ends, "late" for one that
+// starts it once its stdin ends and waits for it, "term" for one that
 // ignores SIGTERM and starts a "trap" in a session of its own, and "trap"
 // for one that, holding the FIFO, writes its pid to it and on SIGTERM
 // writes term to the file out and exits.
@@ -48,15 +51,27 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintln(fifo, sleep.Process.Pid, os.Getpid())
 		fifo.Close()
+		if linger, err := time.ParseDuration(os.Getenv("LINGER")); err == nil {
+			io.Copy(io.Discard, os.Stdin)
+			time.Sleep(linger)
+			os.Exit(0)
+		}
 		time.Sleep(time.Hour)
 	case "leave":
 		helper := exec.Command(os.Args[0])
 		helper.Env = append(os.Environ(), "TEST_CHILD=detach")
-		if err := helper.Start(); err != nil {
+		held, err := helper.StdinPipe()
+		if err != nil || helper.Start() != nil {
 			os.Exit(1)
 		}
 		io.Copy(io.Discard, os.Stdin)
+		runtime.KeepAlive(held) // collected, it would close early
 		os.Exit(0)
+	case "late":
+		io.Copy(io.Discard, os.Stdin)
+		helper := exec.Command(os.Args[0])
+		helper.Env = append(os.Environ(), "TEST_CHILD=detach")
+		helper.Run()
 	case "term":
 		signal.Ignore(syscall.SIGTERM)
 		helper := exec.Command(os.Args[0])
@@ -169,44 +184,38 @@ func serve() {
 	// the child's stdout or stderr too when asked, from its own group if
 	// asked, and writes to it if asked.
 	raw("spawn", func(req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if where, ok := strings.CutPrefix(string(req.Params.Arguments), `{"detach":`); ok {
-			helper := exec.Command(os.Args[0])
-			helper.Env = append(os.Environ(), "TEST_CHILD=detach")
-			helper.SysProcAttr = &syscall.SysProcAttr{Setsid: where == `"own"}`}
-			if err := helper.Start(); err != nil {
+		var in struct {
+			Detach, Hold, Group string
+			Write               bool
+		}
+		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+			return nil, err
+		}
+		helper := exec.Command("sleep", "1000")
+		if in.Write || in.Detach != "" {
+			helper = exec.Command(os.Args[0])
+			helper.Env = append(os.Environ(), "TEST_CHILD="+map[bool]string{true: "chatter", false: "detach"}[in.Write])
+		}
+		helper.SysProcAttr = &syscall.SysProcAttr{Setsid: in.Group == "own" || in.Detach == "own"}
+		if in.Detach == "" { // detach opens the FIFO itself
+			fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
+			if err != nil {
 				return nil, err
 			}
-			go helper.Wait()
-			return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid(), "grandchild": helper.Process.Pid}}, nil
+			defer fifo.Close()
+			helper.Stdout, helper.Stderr = fifo, fifo
 		}
-		fifo, err := os.OpenFile(os.Getenv("FIFO"), os.O_WRONLY, 0)
-		if err != nil {
+		switch in.Hold {
+		case "stdout":
+			helper.Stdout = os.Stdout
+		case "stderr":
+			helper.Stdout = os.Stderr
+		}
+		if err := helper.Start(); err != nil {
 			return nil, err
 		}
-		defer fifo.Close()
-		sleep := exec.Command("sleep", "1000")
-		sleep.Stdout = fifo
-		switch string(req.Params.Arguments) {
-		case `{"hold":"stdout"}`:
-			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
-		case `{"hold":"stdout","group":"own"}`:
-			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
-			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		case `{"hold":"stdout","group":"own","write":true}`:
-			sleep = exec.Command(os.Args[0])
-			sleep.Env = append(os.Environ(), "TEST_CHILD=chatter")
-			sleep.Stdout, sleep.Stderr = os.Stdout, fifo
-			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		case `{"hold":"stderr","group":"own","write":true}`:
-			sleep = exec.Command(os.Args[0])
-			sleep.Env = append(os.Environ(), "TEST_CHILD=chatter")
-			sleep.Stdout, sleep.Stderr = os.Stderr, fifo
-			sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		}
-		if err := sleep.Start(); err != nil {
-			return nil, err
-		}
-		return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid(), "grandchild": sleep.Process.Pid}}, nil
+		go helper.Wait()
+		return &mcp.CallToolResult{StructuredContent: map[string]int{"pid": os.Getpid(), "grandchild": helper.Process.Pid}}, nil
 	})
 	server.Run(context.Background(), &mcp.StdioTransport{})
 }

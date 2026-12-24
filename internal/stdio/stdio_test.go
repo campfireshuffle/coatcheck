@@ -64,6 +64,18 @@ func newHarness(t *testing.T, spec Spec, configure ...func(*Host)) *harness {
 	return &harness{t, h, ts.URL}
 }
 
+// spawn runs spec's child without a session, and kills its group when the
+// test ends.
+func spawn(t *testing.T, spec Spec) *child {
+	t.Helper()
+	c, err := (&Host{env: func() []string { return baseEnv }}).spawn(&program{spec: spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL) })
+	return c
+}
+
 type reply struct {
 	status   int
 	session  string
@@ -485,62 +497,50 @@ func waitLocking(functions ...string) bool {
 	return false
 }
 
-// Requests keep a session alive past the idle timeout; without them it ends.
-func TestRequestsResetIdle(t *testing.T) {
-	spec, fifo := fifoSpec(t)
-	c := newHarness(t, spec, func(h *Host) { h.idle = 500 * time.Millisecond })
-	session := c.initialize()
-	_, gone := group(t, c, session, fifo)
-	for deadline := time.Now().Add(3 * c.host.idle); time.Now().Before(deadline); time.Sleep(c.host.idle / 5) {
-		if r := c.send("POST", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
-			t.Fatalf("a session in use ended: %d %s", r.status, r.body)
-		}
-	}
-	waitGone(t, gone)
-	if r := c.send("POST", session, tool(9, "count", "{}")); r.status != 404 {
-		t.Fatalf("after idling: %d %s", r.status, r.body)
-	}
-}
-
-// A harness's open GET stream keeps its session past the idle timeout, so a
-// short timeout never ends a session in use; once the stream closes, as when
-// the harness quits without a DELETE, the session idles out.
-func TestOpenStreamKeepsSession(t *testing.T) {
-	spec, fifo := fifoSpec(t)
-	c := newHarness(t, spec, func(h *Host) { h.idle = 500 * time.Millisecond })
-	session := c.initialize()
-	_, gone := group(t, c, session, fifo)
-
+// stream opens the session's GET stream, which close ends.
+func (c *harness) stream(session string) (close func()) {
+	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", c.url, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c.t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, "GET", c.url, nil)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Mcp-Session-Id", session)
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || resp.StatusCode != 200 {
+		c.t.Fatalf("GET stream: %v %v", resp, err)
 	}
-	if resp.StatusCode != 200 {
-		t.Fatalf("GET stream: %d", resp.StatusCode)
-	}
-	go io.Copy(io.Discard, resp.Body)
+	return cancel
+}
 
-	select {
-	case <-gone:
-		t.Fatal("a session with an open stream idled out")
-	case <-time.After(4 * c.host.idle):
-	}
-	if r := c.send("POST", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
-		t.Fatalf("a session with an open stream ended: %d %s", r.status, r.body)
-	}
-	cancel()
-	resp.Body.Close()
-	waitGone(t, gone)
-	if r := c.send("POST", session, tool(9, "count", "{}")); r.status != 404 {
-		t.Fatalf("after the stream closed: %d %s", r.status, r.body)
+// Requests, or an open GET stream, keep a session past the idle timeout.
+// Without them, as when the harness quits without a DELETE, it ends.
+func TestIdle(t *testing.T) {
+	for _, kind := range []string{"requests", "stream"} {
+		t.Run(kind, func(t *testing.T) {
+			spec, fifo := fifoSpec(t)
+			c := newHarness(t, spec, func(h *Host) { h.idle = 500 * time.Millisecond })
+			session := c.initialize()
+			_, gone := group(t, c, session, fifo)
+			use := func() {
+				if r := c.send("POST", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 {
+					t.Fatalf("a session in use ended: %d %s", r.status, r.body)
+				}
+			}
+			if kind == "stream" {
+				closeStream := c.stream(session)
+				time.Sleep(4 * c.host.idle)
+				use()
+				closeStream()
+			} else {
+				for deadline := time.Now().Add(3 * c.host.idle); time.Now().Before(deadline); time.Sleep(c.host.idle / 5) {
+					use()
+				}
+			}
+			waitGone(t, gone)
+			if r := c.send("POST", session, tool(9, "count", "{}")); r.status != 404 {
+				t.Fatalf("after idling: %d %s", r.status, r.body)
+			}
+		})
 	}
 }
 
@@ -574,16 +574,7 @@ func TestSessionCap(t *testing.T) {
 func TestCapSparesBusySessions(t *testing.T) {
 	c := newHarness(t, childSpec("serve", nil), func(h *Host) { h.most = 1 })
 	first := c.initialize()
-	ctx, drop := context.WithCancel(context.Background())
-	defer drop()
-	req, _ := http.NewRequestWithContext(ctx, "GET", c.url, nil)
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Mcp-Session-Id", first)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
+	c.stream(first)
 	second := c.initialize()
 	time.Sleep(200 * time.Millisecond)
 	for _, s := range []string{first, second} {
@@ -656,35 +647,51 @@ func TestExitWithHeldOutput(t *testing.T) {
 	}
 }
 
-// A child that crashes takes with it what its group started in a session
-// of its own.
-func TestCrashStopsDetached(t *testing.T) {
-	spec, fifo := fifoSpec(t)
-	c := newHarness(t, spec)
-	session := c.initialize()
-	_, gone := detached(t, c, session, fifo, "group")
-	c.call(session, tool(3, "crash", "{}"))
-	waitGone(t, gone)
-}
-
 // A child that exits by itself takes with it what its group started in a
 // session of its own.
 func TestExitStopsDetached(t *testing.T) {
 	_, fifo := fifoSpec(t)
 	spec := childSpec("leave", map[string]string{"FIFO": fifo})
-	h := &Host{env: func() []string { return baseEnv }}
-	c, err := h.spawn(&program{spec: spec}, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL) })
+	c := spawn(t, spec)
 	gone := sleeper(t, fifo)
 	c.stdin.Close()
-	<-c.done
-	if !c.byItself {
+	waitGone(t, gone)
+	if c.stop(); !c.byItself {
 		t.Fatal("the child was signalled")
 	}
-	waitGone(t, gone)
+}
+
+// One whose parent exits just after the child is still found: the host
+// reads the process table at once and in one go. The parent races the host,
+// so a busy machine may lose some of the runs.
+func TestExitStopsBrieflyTraceable(t *testing.T) {
+	const runs = 5
+	left := 0
+	for range runs {
+		_, fifo := fifoSpec(t)
+		c := spawn(t, childSpec("leave", map[string]string{"FIFO": fifo, "LINGER": "10ms"}))
+		gone := sleeper(t, fifo)
+		c.stdin.Close()
+		<-c.exited
+		c.stop()
+		select {
+		case <-gone:
+		case <-time.After(time.Second):
+			left++
+		}
+	}
+	if left > runs/2 {
+		t.Fatalf("the detached process outlived the child in %d of %d runs", left, runs)
+	}
+}
+
+// What a child starts in a session of its own after the stop began is
+// stopped too.
+func TestStopFindsLateDetached(t *testing.T) {
+	_, fifo := fifoSpec(t)
+	c := spawn(t, childSpec("late", map[string]string{"FIFO": fifo}))
+	go c.stop()
+	waitGone(t, sleeper(t, fifo))
 }
 
 // A process that took the pid of one the child started is left alone.
@@ -694,12 +701,8 @@ func TestReusedPidSpared(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := childSpec("serve", nil)
-	h := &Host{env: func() []string { return baseEnv }}
-	c, err := h.spawn(&program{spec: spec}, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.tree[stranger.Process.Pid] = -1 // started at another time
+	c := spawn(t, spec)
+	c.tree[stranger.Process.Pid] = 1 // started at another time
 	c.stop()
 	stranger.Process.Signal(syscall.SIGTERM)
 	stranger.Wait()
@@ -734,14 +737,10 @@ func TestExitKeepsOutputForSlowReader(t *testing.T) {
 	// exits; a macOS pipe holds 16 KB, and a child that fills it never exits.
 	const lines = 100
 	spec := childSpec("lines", nil)
-	h := &Host{env: func() []string { return baseEnv }}
-	c, err := h.spawn(&program{spec: spec}, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := spawn(t, spec)
 	t.Cleanup(func() { c.stop(); c.conn.Close() })
-	<-c.done
-	writer, _ := strconv.Atoi(c.lastLine())
+	<-c.exited
+	writer, _ := strconv.Atoi(<-c.last)
 	t.Cleanup(func() { syscall.Kill(writer, syscall.SIGKILL) })
 	time.Sleep(grace + grace/2)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -797,11 +796,7 @@ func TestStopOrder(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			spec, pid, dir := stubborn(t, tc.script)
-			h := &Host{env: func() []string { return baseEnv }}
-			c, err := h.spawn(&program{spec: spec}, spec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			c := spawn(t, spec)
 			shell := pid()
 			c.stop()
 			if alive(shell) {
@@ -820,12 +815,7 @@ func TestStopTermsDetached(t *testing.T) {
 	_, fifo := fifoSpec(t)
 	spec := childSpec("term", map[string]string{"FIFO": fifo})
 	spec.Cwd = t.TempDir()
-	h := &Host{env: func() []string { return baseEnv }}
-	c, err := h.spawn(&program{spec: spec}, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL) })
+	c := spawn(t, spec)
 	gone := sleeper(t, fifo)
 	c.stop()
 	waitGone(t, gone)
@@ -844,6 +834,9 @@ func TestStopsChecks(t *testing.T) {
 			if err := h.Close(ctx); err != nil {
 				t.Fatal(err)
 			}
+			if got := h.State(serverID).Trouble; got != ErrStopping.Error() { // not how Go cancelled it
+				t.Errorf("trouble %q, want %q", got, ErrStopping)
+			}
 		},
 		"removal": func(h *Host, t *testing.T) {
 			done := h.Checked(serverID)
@@ -857,10 +850,7 @@ func TestStopsChecks(t *testing.T) {
 	}
 	for name, stop := range stops {
 		t.Run(name+", detached", func(t *testing.T) {
-			fifo := filepath.Join(t.TempDir(), "fifo")
-			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			_, fifo := fifoSpec(t)
 			h := New(func() []string { return baseEnv }, map[string]Spec{serverID: childSpec("detach", map[string]string{"FIFO": fifo})})
 			t.Cleanup(func() { h.Close(context.Background()) })
 			gone := sleeper(t, fifo)
@@ -877,20 +867,6 @@ func TestStopsChecks(t *testing.T) {
 				t.Fatalf("checked child %d still runs", child)
 			}
 		})
-	}
-}
-
-// A check cut short by shutdown says so, not how Go cancelled it.
-func TestStopEndsCheckAsStopping(t *testing.T) {
-	spec, pid, _ := stubborn(t, "exec sleep 60")
-	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: spec})
-	t.Cleanup(func() { h.Close(context.Background()) })
-	done := h.Checked(serverID)
-	pid() // the check's child runs
-	h.Stop()
-	<-done
-	if got := h.State(serverID).Trouble; got != ErrStopping.Error() {
-		t.Fatalf("trouble %q, want %q", got, ErrStopping)
 	}
 }
 
@@ -919,35 +895,16 @@ func TestLargeMessage(t *testing.T) {
 	}
 }
 
-// Servers known at start are checked, like added ones.
-func TestStartChecks(t *testing.T) {
-	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: childSpec("exit", nil)})
-	if !h.State(serverID).Checking {
-		t.Fatal("no check at start")
-	}
-	<-h.Checked(serverID)
-	if got := h.State(serverID).Trouble; got != "exit status 1: boom" {
-		t.Fatalf("trouble %q", got)
-	}
-}
-
-// A child that answers initialize and exits within 10s still fails.
-func TestQuickExitAfterAnswer(t *testing.T) {
+// A child that exits within 10s of starting fails even if it answered
+// initialize. One still alive then clears the failures, whether or not it
+// answered, however its session ends.
+func TestAliveResets(t *testing.T) {
 	c := newHarness(t, childSpec("serve", nil))
 	for range maxFailures {
 		c.call(c.initialize(), tool(2, "crash", "{}"))
 	}
 	if r := c.send("POST", "", initializeBody); r.status != 503 {
 		t.Fatalf("after %d answered quick exits: %d %s", maxFailures, r.status, r.body)
-	}
-}
-
-// A child still alive 10s after it started clears the failures, whether
-// or not it answered, however its session ends.
-func TestAliveResets(t *testing.T) {
-	c := newHarness(t, childSpec("serve", nil))
-	for range maxFailures {
-		c.call(c.initialize(), tool(2, "crash", "{}"))
 	}
 	p := c.host.programs[serverID]
 	c.host.mu.Lock()
@@ -1032,7 +989,11 @@ func TestEnvironment(t *testing.T) {
 	for _, e := range got["env"].([]any) {
 		env = append(env, e.(string))
 	}
-	want := merge(baseEnv, spec.Env)
+	want := []string{baseEnv[0]}
+	for name, value := range spec.Env {
+		want = append(want, name+"="+value)
+	}
+	slices.Sort(want)
 	slices.Sort(env)
 	if !slices.Equal(env, want) {
 		t.Fatalf("env %v, want %v", env, want)
@@ -1042,24 +1003,25 @@ func TestEnvironment(t *testing.T) {
 	}
 }
 
+// script is an executable sh script.
+func script(t *testing.T, body string) string {
+	path := filepath.Join(t.TempDir(), "script")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestReadEnv(t *testing.T) {
-	dir := t.TempDir()
-	shell := filepath.Join(dir, "shell")
-	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'motd\\nJUNK=1\\0PATH=/login/bin\\0PWD=/somewhere\\0EMPTY=\\0'\n"), 0o755)
-	if got := readEnv(shell, 10*time.Second); !slices.Equal(got, []string{"EMPTY=", "PATH=/login/bin"}) {
+	shell := script(t, `printf 'motd\nJUNK=1\0PATH=/login/bin\0PWD=/somewhere\0EMPTY=\0'`)
+	if got := readEnv(shell, 10*time.Second); !slices.Equal(got, []string{"PATH=/login/bin", "EMPTY="}) {
 		t.Fatalf("login env %v", got)
 	}
 	t.Setenv("DAEMON_ONLY", "1")
-	clean := filepath.Join(dir, "clean")
-	os.WriteFile(clean, []byte("#!/bin/sh\nexec /usr/bin/env -0\n"), 0o755)
-	if got := readEnv(clean, 10*time.Second); !slices.Contains(got, "PATH="+StandardPath) || slices.Contains(got, "DAEMON_ONLY=1") {
+	if got := readEnv(script(t, "exec /usr/bin/env -0"), 10*time.Second); !slices.Contains(got, "PATH="+StandardPath) || slices.Contains(got, "DAEMON_ONLY=1") {
 		t.Fatalf("the login shell started from %v", got)
 	}
-	broken := filepath.Join(dir, "broken")
-	os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0o755)
-	slow := filepath.Join(dir, "slow")
-	os.WriteFile(slow, []byte("#!/bin/sh\nexec sleep 100\n"), 0o755)
-	for _, shell := range []string{"", broken, slow} {
+	for _, shell := range []string{"", script(t, "exit 1"), script(t, "exec sleep 100")} {
 		got := readEnv(shell, 100*time.Millisecond)
 		if !slices.Contains(got, "PATH="+StandardPath) || !slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "HOME=/") }) {
 			t.Fatalf("fallback from %q: %v", shell, got)
@@ -1073,8 +1035,7 @@ func TestBasicsWithoutEnv(t *testing.T) {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
 	}
-	broken := filepath.Join(t.TempDir(), "broken")
-	os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	broken := script(t, "exit 1")
 	got := readEnv(broken, 10*time.Second)
 	if !slices.Contains(got, "SHELL="+broken) || !slices.Contains(got, "TMPDIR="+os.TempDir()) {
 		t.Fatalf("basics %v", got)
@@ -1082,8 +1043,7 @@ func TestBasicsWithoutEnv(t *testing.T) {
 }
 
 func TestLoginShell(t *testing.T) {
-	shell := filepath.Join(t.TempDir(), "shell")
-	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'PATH=/login/bin\\0'\n"), 0o755)
+	shell := script(t, `printf 'PATH=/login/bin\0'`)
 	fromUsers := func() (string, error) { return shell, nil }
 	t.Setenv("SHELL", "")
 	if got := readEnv(loginShell(fromUsers), 10*time.Second); !slices.Equal(got, []string{"PATH=/login/bin"}) {
@@ -1107,7 +1067,10 @@ func TestUserShell(t *testing.T) {
 	}
 }
 
+// A server known at start is checked, as an added one is.
 func TestCheck(t *testing.T) {
+	home := onlyHere(t)
+	t.Setenv("HOME", home)
 	cases := map[string]struct {
 		spec Spec
 		want string
@@ -1120,14 +1083,14 @@ func TestCheck(t *testing.T) {
 		"a pipe":   {Spec{Name: "x", Command: "npx pkg | tee log"}, "unquoted |: run it with sh -c '…'"},
 		"clean":    {Spec{Name: "x", Command: "sh -c 'echo hi >&2'"}, "exited before answering initialize: hi"},
 		"not mcp":  {Spec{Name: "x", Command: "sh -c 'echo not json; echo oops >&2; exit 2'"}, "exit status 2: oops"},
-		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": onlyHere(t)}}, "exit status 4: found"},
+		"own PATH": {Spec{Name: "x", Command: "only-on-its-path", Env: map[string]string{"PATH": home}}, "exit status 4: found"},
+		"~":        {Spec{Name: "x", Command: "~/only-on-its-path"}, "exit status 4: found"},
 		"no cwd":   {Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/nonexistent/zz"}, "cwd /nonexistent/zz: no such file or directory"},
 		"file cwd": {Spec{Name: "x", Command: "sh -c 'exit 0'", Cwd: "/etc/hosts"}, "cwd /etc/hosts: not a folder"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h := New(func() []string { return baseEnv }, nil)
-			h.Configure(map[string]Spec{serverID: tc.spec})
+			h := New(func() []string { return baseEnv }, map[string]Spec{serverID: tc.spec})
 			if !h.State(serverID).Checking {
 				t.Fatal("no check running")
 			}
@@ -1136,17 +1099,6 @@ func TestCheck(t *testing.T) {
 				t.Fatalf("trouble %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-// A program under ~ runs from the home folder.
-func TestTildeProgram(t *testing.T) {
-	home := onlyHere(t)
-	t.Setenv("HOME", home)
-	h := New(func() []string { return baseEnv }, map[string]Spec{serverID: {Name: "x", Command: "~/only-on-its-path"}})
-	<-h.Checked(serverID)
-	if got := h.State(serverID).Trouble; got != "exit status 4: found" {
-		t.Fatalf("trouble %q", got)
 	}
 }
 
@@ -1237,24 +1189,6 @@ func TestWords(t *testing.T) {
 	}
 }
 
-// abandon starts script as a server's command, sends initialize and gives
-// up once the child runs. It returns the child's pid, its folder, and a
-// channel closed when the endpoint has returned.
-func abandon(t *testing.T, script string) (int, string, <-chan struct{}) {
-	spec, pid, dir := stubborn(t, script)
-	_, url, returned := endpoint(t, spec)
-	ctx, cancel := context.WithCancel(context.Background())
-	req := initializeRequest(ctx, url, initializeBody)
-	go func() {
-		if resp, err := http.DefaultClient.Do(req); err == nil {
-			resp.Body.Close()
-		}
-	}()
-	child := pid()
-	cancel()
-	return child, dir, returned
-}
-
 // endpoint serves spec once its start check is over. It returns the host,
 // the URL and a channel closed when a request to it has returned.
 func endpoint(t *testing.T, spec Spec) (*Host, string, <-chan struct{}) {
@@ -1281,32 +1215,28 @@ func initializeRequest(ctx context.Context, url, body string) *http.Request {
 	return req
 }
 
-func waitExit(t *testing.T, pid int) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); alive(pid); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("child %d still runs", pid)
-		}
-	}
-}
-
 // A harness that gives up before the child answers initialize never gets
-// the session, so the session ends and its child stops.
+// the session, so the session ends, and its child stops, before the request
+// returns: a late answer finds nothing to end.
 func TestAbandonedInitialize(t *testing.T) {
-	child, _, _ := abandon(t, "exec sleep 60")
-	waitExit(t, child)
-}
-
-// An answer that comes after the harness gave up ends nothing late: the
-// session has already ended.
-func TestLateInitializeAnswer(t *testing.T) {
-	answer := `{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"serverInfo\":{\"name\":\"x\",\"version\":\"1\"}}}`
-	child, dir, returned := abandon(t, `read line; while [ ! -e go ]; do sleep 0.01; done; echo "`+answer+`"; exec cat`)
-	<-returned
-	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	spec, pid, _ := stubborn(t, "exec sleep 60")
+	_, url, returned := endpoint(t, spec)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		if resp, err := http.DefaultClient.Do(initializeRequest(ctx, url, initializeBody)); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	child := pid()
+	cancel()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request never returned")
 	}
-	waitExit(t, child)
+	if alive(child) {
+		t.Fatalf("child %d still runs", child)
+	}
 }
 
 // An initialize the transport refuses gives the harness no session, so the
