@@ -243,6 +243,8 @@ mutants=[
 ('offered-needs-none','internal/server/server.go','\tcase view.SignInOffered:\n','\tcase false:\n','./internal/server','TestSignInOfferedUntilACallIsRefused'),
 ('refused-call-ignored','internal/proxy/proxy.go','\t\t\t\tt.proxy.Refused(t.url)\n','','./internal/server','TestSignInOfferedUntilACallIsRefused'),
 ('refused-call-ends-any-ready','internal/server/server.go','if s.upstreams[rawURL] == auth.ErrSignInOffered {','if proxied(s.cfg, rawURL) {','./internal/server','TestSignInOfferedUntilACallIsRefused'),
+('offered-unsaid-in-status','cmd/coatcheck/main.go','\tif s.SignInOffered {\n\t\tlines','\tif false {\n\t\tlines','./cmd/coatcheck','TestStatusNotes'),
+('offered-unsaid-on-add','cmd/coatcheck/main.go','case s.SignInOffered || !s.Available && !s.SignedIn:','case !s.Available && !s.SignedIn:','./cmd/coatcheck','TestStatusNotes'),
 ('offered-as-signed-out-live','internal/auth/manager.go','\t\treturn ErrSignInOffered\n','\t\treturn ErrSignedOut\n','authcheck','TestUnchallengedServerSignsIn'),
 ('refused-call-ignored-live','internal/proxy/proxy.go','\t\t\t\tt.proxy.Refused(t.url)\n','','authcheck','TestUnchallengedServerSignsIn'),
 ('unchallenged-root-only','internal/auth/discovery.go','return []candidate{{path.String(), serverURL}, {rootMetadata.String(), root.String()}}','return []candidate{{rootMetadata.String(), root.String()}}','./internal/auth','TestSignInWithoutChallenge'),
