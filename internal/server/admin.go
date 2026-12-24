@@ -12,6 +12,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/segmentio/encoding/json"
 )
@@ -102,16 +103,68 @@ func (s *Server) adminMCP() http.Handler {
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" {
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-			if err != nil || callsTool(body) {
-				http.Error(w, "coatcheck: missing "+BrowserHeader+" header", http.StatusForbidden)
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
+		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" && (err != nil || callsTool(body)) {
+			http.Error(w, "coatcheck: missing "+BrowserHeader+" header", http.StatusForbidden)
+			return
 		}
+		if err != nil {
+			http.Error(w, "coatcheck: the request could not be read", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if quoted(body) {
+			http.Error(w, "coatcheck: not a JSON-RPC message the admin MCP takes", http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		handler.ServeHTTP(w, r)
 	})
+}
+
+// quoted reports a body whose refusal go-sdk would quote: one it cannot
+// decode as JSON-RPC, a message whose params are not an object, or a
+// tools/call whose params do not decode. The SDK's error quotes the input,
+// which may hold a client_secret or api_key_value, so such a body is
+// refused first, with a message that quotes nothing. Only tools/call
+// carries secrets, so other methods' params are left to the SDK.
+// https://github.com/campfireshuffle/coatcheck/issues/44
+func quoted(body []byte) bool {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return false // the SDK's refusal of an empty body quotes nothing
+	}
+	var batch []json.RawMessage
+	if json.Unmarshal(body, &batch) != nil {
+		batch = []json.RawMessage{body}
+	}
+	for _, raw := range batch {
+		msg, err := jsonrpc.DecodeMessage(raw)
+		if err != nil {
+			return true
+		}
+		req, ok := msg.(*jsonrpc.Request)
+		if !ok {
+			continue
+		}
+		params := bytes.TrimSpace(req.Params)
+		if len(params) == 0 || string(params) == "null" {
+			continue
+		}
+		if params[0] != '{' {
+			return true
+		}
+		if req.Method == "tools/call" {
+			if _, err := parse(params, &mcp.CallToolParamsRaw{}); err != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parse reads the JSON value at the start of raw into v as the SDK does,
+// with case-sensitive keys, and returns what follows it.
+func parse(raw []byte, v any) (rest []byte, err error) {
+	return json.Parse(raw, v, json.DontMatchCaseInsensitiveStructFields)
 }
 
 // callsTool reports a body that may call a tool: a tools/call, a batch, or
@@ -122,7 +175,7 @@ func callsTool(body []byte) bool {
 		Method string `json:"method"`
 	}
 	body = bytes.TrimSpace(body)
-	rest, err := json.Parse(body, &msg, json.DontMatchCaseInsensitiveStructFields)
+	rest, err := parse(body, &msg)
 	return len(body) > 0 && (body[0] == '[' || err != nil || len(bytes.TrimSpace(rest)) > 0 || msg.Method == "tools/call")
 }
 

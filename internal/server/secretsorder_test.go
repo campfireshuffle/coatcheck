@@ -208,6 +208,7 @@ func TestNoMessageShapeEchoesASecret(t *testing.T) {
 		`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + quotedParams + `}]`,
 		`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":["set_server"],"arguments":` + args + `}}]`,
 		`[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":"` + secret + `"}]`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":"` + secret + `"}`,
 	} {
 		r := httptest.NewRequest("POST", "http://"+config.DefaultListen+"/v1/admin/mcp", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")

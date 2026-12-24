@@ -21,6 +21,7 @@ admin = "internal/server/admin.go"
 committed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsWrittenInItsCommit$"]
 live = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsInPlaceWhenItsChangeGoesLive$"]
 quoted = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoArgumentShapeEchoesASecret$"]
+messages = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoMessageShapeEchoesASecret$"]
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
     ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
@@ -56,6 +57,11 @@ mutants = [
     ("copy-warning-dropped", [(operations, "\t\t\tout.Warning = \"the client secret could not be copied\"", "\t\t\t_ = out")], committed),
     # Arguments that are not an object never reach go-sdk's quoting (#44).
     ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),
+    # Nor does a message around them that the SDK would refuse quoting it.
+    ("malformed-message-passed", [(admin, "\tif quoted(body) {", "\tif false && quoted(body) {")], messages),
+    ("undecodable-message-passed", [(admin, "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true", "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn false")], messages),
+    ("non-object-params-passed", [(admin, "\t\tif params[0] != '{' {", "\t\tif false {")], messages),
+    ("tool-call-params-unchecked", [(admin, "\t\tif req.Method == \"tools/call\" {", "\t\tif false {")], messages),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
 assert any(line.startswith("|") and "verification/concurrency/doctor.py" in line and line.split("|")[2].strip().strip("`").split()[0] == run[0] for line in (root / "CONTRIBUTING.md").read_text().splitlines()), "CONTRIBUTING.md's row doesn't run " + run[0]

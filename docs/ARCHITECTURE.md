@@ -680,9 +680,12 @@ again, before the SDK checks the schema. A refusal about one field, from
 `Validate` or from the config (a `url` that is CoatCheck itself, a missing
 server or profile, a `name` already used), names it as structured content:
 `{"field": "url"}`. The SDK's schema errors quote the value they refuse
-([#44](https://github.com/campfireshuffle/coatcheck/issues/44)), so arguments
-that are not a JSON object, and a `client_secret` or `api_key_value` that is
-not a string or null, are refused first, with a message that quotes nothing. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
+([#44](https://github.com/campfireshuffle/coatcheck/issues/44)), and so do
+its refusals of a body that is not JSON-RPC and of params it cannot decode.
+So arguments that are not a JSON object, a `client_secret` or
+`api_key_value` that is not a string or null, a body the SDK cannot decode,
+params that are not an object, and a `tools/call` whose params do not decode
+are refused first, with a message that quotes nothing. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
 a saved change left undone.
 
 | Tool | Does | CLI |
