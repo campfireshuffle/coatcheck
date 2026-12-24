@@ -78,3 +78,24 @@ func TestSignInOfferedBelongsToTheURL(t *testing.T) {
 		}
 	}
 }
+
+// An API key server is never checked, so another server's check of its URL
+// leaves it as its key says: never checking.
+func TestAPIKeyServerIsNotCheckingAnotherServersCheck(t *testing.T) {
+	keyring.MockInit()
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	t.Cleanup(upstream.Close)
+	t.Cleanup(func() { close(release) })
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	s := New(path, cfg, nil)
+	r := &recorder{t: t, h: s.Handler()}
+	r.must("set_server", `{"name":"keyed","url":"`+upstream.URL+`/mcp","api_key":"X-Api-Key","api_key_value":"ak-1"}`)
+	s.CheckUpstreams()
+	if got := r.server("work"); !got.Checking {
+		t.Fatalf("setup: work is not checking: %+v", got)
+	}
+	if got := r.server("keyed"); got.Checking || got.State != "available" || got.SignInState != StateKeySet {
+		t.Fatalf("keyed while work is checked: state=%s checking=%v %+v", got.State, got.Checking, got.SignInView)
+	}
+}

@@ -80,4 +80,12 @@ func TestServerState(t *testing.T) {
 			t.Errorf("%+v: %s, want %s", view.SignInView, got, want)
 		}
 	}
+	// A store that can't be read says more than the key it holds.
+	for want, view := range map[string]ServerStatus{
+		"unavailable": {Unavailable: "credential store unavailable", SignInView: SignInView{SignInMethod: MethodAPIKey, SignInState: StateKeySet}},
+	} {
+		if got := view.state(); got != want {
+			t.Errorf("%+v: %s, want %s", view.SignInView, got, want)
+		}
+	}
 }
