@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -219,8 +220,8 @@ func TestAPIKeyEndsASignInInFlight(t *testing.T) {
 		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
 		return nil
 	}
-	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{}); err == nil {
-		t.Fatal("a sign-in begun before api_key was added succeeded")
+	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{}); !errors.Is(err, errServerChanged) {
+		t.Fatalf("a sign-in begun before api_key was added: Login = %v, want %v", err, errServerChanged)
 	}
 	if saved, _ := store.Load(serverID); saved != nil {
 		t.Fatal("a sign-in begun before api_key was added saved its file")
@@ -233,8 +234,9 @@ func TestAPIKeyEndsASignInInFlight(t *testing.T) {
 }
 
 // A client secret cleared, rotated or deleted while the browser is open,
-// by a secret edit, a client_id change or the server's removal, is never
-// sent in that sign-in's code exchange: the sign-in ends, unsaved.
+// by a secret edit, a client_id change, api_key or the server's removal,
+// is never sent in that sign-in's code exchange: the sign-in ends, unsaved,
+// as a server changed during sign-in.
 func TestChangedSecretEndsASignInInFlight(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -250,6 +252,9 @@ func TestChangedSecretEndsASignInInFlight(t *testing.T) {
 		{"server removed", func(m *Manager, serverURL string) {
 			m.ForgetSecrets(serverID)
 			m.Configure(map[string]string{})
+		}},
+		{"api_key added", func(m *Manager, serverURL string) {
+			m.KeepSecrets(serverID, serverURL, config.SignIn{APIKey: "Authorization"})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,8 +272,8 @@ func TestChangedSecretEndsASignInInFlight(t *testing.T) {
 			if p.basic != "" || p.token.Get("client_secret") != "" {
 				t.Fatalf("the code exchange sent secret %q %q", p.basic, p.token.Get("client_secret"))
 			}
-			if err == nil {
-				t.Fatal("the sign-in succeeded")
+			if !errors.Is(err, errServerChanged) {
+				t.Fatalf("Login = %v, want %v", err, errServerChanged)
 			}
 			if saved, _ := store.Load(serverID); saved != nil {
 				t.Fatal("the sign-in saved its file")
