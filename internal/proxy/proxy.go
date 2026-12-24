@@ -41,6 +41,9 @@ var transport = func() *http.Transport {
 type Proxy struct {
 	Config func() *config.Config
 	Auth   *auth.Manager
+	// Refused, if set, takes the URL of a server that answered a call made
+	// without a token with 401: it needs a sign-in.
+	Refused func(rawURL string)
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +198,7 @@ func credential(p *Proxy, srv *config.Server, upstream *url.URL) http.RoundTripp
 	if srv.APIKey != "" {
 		return &keyTransport{proxy: p, server: srv}
 	}
-	return &tokenTransport{proxy: p, server: srv.ID, name: srv.Name, origin: upstream.Scheme + "://" + upstream.Host}
+	return &tokenTransport{proxy: p, server: srv.ID, name: srv.Name, url: srv.URL, origin: upstream.Scheme + "://" + upstream.Host}
 }
 
 // keyTransport sends each request with the server's stored API key as the
@@ -224,6 +227,7 @@ type tokenTransport struct {
 	proxy  *Proxy
 	server string
 	name   string
+	url    string
 	origin string
 }
 
@@ -239,6 +243,9 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp, err := t.proxy.send(req)
 		if err == nil && resp.StatusCode == http.StatusUnauthorized {
 			resp.Body.Close()
+			if t.proxy.Refused != nil {
+				t.proxy.Refused(t.url)
+			}
 			return nil, errSignIn
 		}
 		return resp, err

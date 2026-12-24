@@ -65,8 +65,11 @@ it under the table, such as
 `NAME: needs client ID; next: coatcheck server edit --server NAME --client-id ID`.
 The command names the server as it is now: renaming a server ends a failed
 sign-in's state, and the next sign-in says what it needs.
-`status --json` has the same in `signInState`, `signInMethod`, `next`,
-`note`, `clientSecretSet` and `apiKeySet`.
+A server that answers without a sign-in but publishes sign-in metadata is
+`ready`, with `sign-in offered` under the table, until a call it gets
+answers 401 Unauthorized; then it's `not signed in`.
+`status --json` has the same in `signInState`, `signInMethod`,
+`signInOffered`, `next`, `note`, `clientSecretSet` and `apiKeySet`.
 
 ## Sign-in
 

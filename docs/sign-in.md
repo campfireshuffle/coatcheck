@@ -228,6 +228,12 @@ table.
 | `key set` | The server sends its API key | Nothing |
 | `sign-in failed: …` | The sign-in service refused, or the sign-in ended | Sign in again, or the change status prints; see [Troubleshooting](troubleshooting.md) |
 
+A server that answers without a token but publishes sign-in metadata
+(RFC 9728 protected resource metadata) is `ready`, with `sign-in offered`
+and its command under the table: its calls may still need one. Once it
+answers a call 401 Unauthorized, it's `not signed in`, until a restart or
+its URL changes.
+
 `needs client ID` and `needs sign-in metadata` last across a restart,
 until the server signs in or out, or its name, URL or sign-in fields
 change. A sign-in that fails after such a change, having started before

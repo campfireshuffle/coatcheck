@@ -133,7 +133,8 @@ shows in `status` or the config; an OpenID provider that issues a refresh
 token only for `offline_access` with `prompt=consent`, and one whose
 sign-in gets none, which `status` must show; a server that answers
 `initialize` without a challenge but publishes RFC 9728 metadata, which
-must not show ready and must sign in from that metadata; servers with no
+must show ready with a sign-in offered, need a sign-in once a call gets
+401, and sign in from that metadata; servers with no
 scopes in their protected resource metadata, where the sign-in must leave
 `scope` out, whatever the authorization server lists, or only
 `offline_access`, which it must ask for as given; and a server that
@@ -166,7 +167,8 @@ deletes or rewrites a session file, and when), the config watcher and writes,
 how the CLI finds its daemon, skills folders and the registration metadata,
 and the sign-in methods: registration order, the method a sign-in saves
 and status labels, scope selection,
-`offline_access` and `prompt=consent`, servers without a challenge,
+`offline_access` and `prompt=consent`, servers without a challenge
+(ready with a sign-in offered until a call gets 401),
 discovery without the origin or default-endpoint fallbacks (a challenged
 metadata URL is the only one read, and only a 404 moves on or lets the
 configured `authorization_server` stand in),

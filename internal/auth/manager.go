@@ -813,16 +813,16 @@ type grant struct {
 }
 
 // Check asks serverURL to initialize without credentials. It returns nil if
-// the server answers as MCP, ErrSignedOut if it asks for an OAuth sign-in or
-// answers but publishes protected resource metadata (RFC 9728),
-// and an *Error saying why it is unavailable otherwise.
+// the server answers as MCP, ErrSignInOffered if it answers but publishes
+// protected resource metadata (RFC 9728), ErrSignedOut if it asks for an
+// OAuth sign-in, and an *Error saying why it is unavailable otherwise.
 func (m *Manager) Check(ctx context.Context, serverURL string) error {
 	_, resp, err := probe(ctx, m.client, serverURL)
 	if resp != nil {
 		resp.Body.Close()
 	}
 	if err == nil && unchallenged(ctx, m.client, serverURL) != "" {
-		return ErrSignedOut // answering initialize is no sign it serves calls
+		return ErrSignInOffered
 	}
 	return err
 }

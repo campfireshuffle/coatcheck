@@ -132,6 +132,21 @@ func TestSignInOfferedUntilACallIsRefused(t *testing.T) {
 	if got := workServer(t, s); got.State != "signedOut" || got.SignInState != StateSignedOut || got.SignInOffered || got.Available {
 		t.Fatalf("after a refused call: %+v", got)
 	}
+	// One that publishes no metadata offers no sign-in, so a 401 leaves it
+	// ready: a sign-in would say it needs none.
+	status := new(atomic.Int32)
+	plain := mcpUpstream(t, status)
+	cfg, path = credentialConfig(t, plain.URL+"/mcp")
+	s = New(path, cfg, nil)
+	s.CheckUpstreams()
+	settle(s)
+	status.Store(http.StatusUnauthorized)
+	if code := mcpCall(s.Handler(), xWorkPath); code != http.StatusServiceUnavailable {
+		t.Fatalf("a refused call to a server with no metadata: %d", code)
+	}
+	if got := workServer(t, s); got.State != "available" || got.SignInOffered || got.SignInMethod != MethodNone {
+		t.Fatalf("a server with no metadata after a refused call: %+v", got)
+	}
 }
 
 // Adding or retargeting a server checks the new upstream before it answers.

@@ -146,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /oauth/callback", s.auth.Callback)
 	mux.HandleFunc("GET /v1/icons/{host}", s.icon)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
-	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
+	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth, Refused: s.refused}))
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "coatcheck: no such endpoint; next: coatcheck status", http.StatusNotFound)
 	})
@@ -343,6 +343,8 @@ func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
 		case client != "":
 			out.SignInMethod = MethodRegistered
 		}
+	case view.SignInOffered:
+		out.SignInOffered = true
 	case view.Available:
 		out.SignInMethod = MethodNone
 	case view.Unavailable != "" || view.Checking:
@@ -501,6 +503,8 @@ func (s *Server) statusData() Status {
 			view.NoRefreshToken = s.auth.NoRefreshToken(srv.ID)
 		case checked && upstream == nil:
 			view.Available = true
+		case checked && upstream == auth.ErrSignInOffered:
+			view.Available, view.SignInOffered = true, true
 		case checked && !errors.Is(upstream, auth.ErrSignedOut):
 			view.Unavailable = upstream.Error()
 			recheck = append(recheck, srv.URL)
@@ -635,6 +639,17 @@ func (s *Server) check(rawURL string) <-chan struct{} {
 		close(done)
 	}()
 	return done
+}
+
+// refused takes rawURL's answer of 401 to a call made without a token. A
+// server that offered a sign-in needs one now, until its URL is checked
+// again: when it is added or its URL changes, or at a restart.
+func (s *Server) refused(rawURL string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.upstreams[rawURL] == auth.ErrSignInOffered {
+		s.upstreams[rawURL] = auth.ErrSignedOut
+	}
 }
 
 func proxied(cfg *config.Config, rawURL string) bool {
