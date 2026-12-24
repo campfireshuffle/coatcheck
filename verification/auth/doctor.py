@@ -299,7 +299,7 @@ mutants=[
 ('new-secret-keeps-issuer','internal/vault/secrets.go','\t\tfile.Issuer = "" // a new secret','\t\t_ = "" // a new secret','./internal/vault','TestClientSecretIsBoundToItsIssuer'),
 ('api-key-unbinds-issuer','internal/vault/secrets.go','\tif kind == ClientSecret {\n\t\tfile.Issuer = ""','\tif true {\n\t\tfile.Issuer = ""','./internal/vault','TestClientSecretIsBoundToItsIssuer'),
 ('secret-sent-to-another-issuer','internal/auth/manager.go','\t\tcase secret != "" && bound != "" && !sameIssuer(bound, issuer):\n','\t\tcase false:\n','./internal/auth','TestClientSecretIsForItsIssuer'),
-('issuer-exact','internal/auth/source.go','return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")','return a == b','./internal/auth','TestClientSecretIsForItsIssuer'),
+('issuer-exact','internal/auth/source.go','return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")','return strings.TrimSuffix(a, "") == strings.TrimSuffix(b, "")','./internal/auth','TestClientSecretIsForItsIssuer'),
 ('issuer-refusal-unsaid','internal/auth/manager.go','\t\t\treturn "", &Error{Cause: "authorization server changed"','\t\t\tsecret = ""\n\t\t\t_ = &Error{Cause: "authorization server changed"','./internal/auth','TestClientSecretIsForItsIssuer'),
 ('issuer-bound-on-read','internal/auth/manager.go','\t\tconfig.PreregisteredClient = &oauthex.ClientCredentials{ClientID: client.ID}\n','\t\tconfig.PreregisteredClient = &oauthex.ClientCredentials{ClientID: client.ID}\n\t\tm.store.BindIssuer(id, owner(serverURL, client.ID), secret, issuer)\n','./internal/auth','TestIssuerBoundOnlyAfterExchange'),
 ('issuer-not-bound-after-exchange','internal/auth/manager.go','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, found.server.Issuer); err != nil {','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, ""); err != nil {','./internal/auth','TestIssuerBoundOnlyAfterExchange'),
@@ -307,7 +307,7 @@ mutants=[
 # A refresh sends the client secret the store holds now (P1), and an
 # api_key ends the OAuth sign-in (Q5).
 ('refresh-sends-no-secret','internal/auth/source.go','\t\tcfg.ClientSecret = secret\n','','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
-('refresh-secret-any-issuer','internal/auth/source.go','case secret == "" || bound != "" && !sameIssuer(bound, s.issuer):','case secret == "":','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
+('refresh-secret-any-issuer','internal/auth/source.go','case secret == "" || bound != "" && !sameIssuer(bound, s.issuer):','case secret == "" || bound != "" && false:','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
 ('refresh-binds-nothing','internal/auth/source.go','if err := s.manager.store.BindIssuer(s.id, o, secret, s.issuer); err != nil {','if err := error(nil); err != nil {','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
 ('session-issuer-unsaved','internal/auth/manager.go','\tsession.Issuer = issued.issuer\n','','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
 ('api-key-keeps-sign-in','internal/auth/manager.go','\t\tif err := m.SignOut(id); err != nil {\n\t\t\treturn err\n\t\t}\n','','./internal/auth','TestAPIKeyEndsTheSignIn'),

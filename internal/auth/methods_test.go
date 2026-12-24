@@ -799,26 +799,32 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 }
 
 // Why protected resource metadata could not be read names no query: the
-// server URL's query may hold a key.
+// server URL's query, or the challenged metadata URL's, may hold a key.
 func TestUnreadableMetadataNamesNoQuery(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/mcp":
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			w.WriteHeader(401)
-		case strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource"):
-			w.WriteHeader(503)
-		default:
-			http.NotFound(w, r)
+	for _, challenged := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/mcp":
+				challenge := "Bearer"
+				if challenged {
+					challenge += ` resource_metadata="http://` + r.Host + `/meta?key=sekrit"`
+				}
+				w.Header().Set("WWW-Authenticate", challenge)
+				w.WriteHeader(401)
+			case r.URL.Path == "/meta", strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource"):
+				w.WriteHeader(503)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		serverURL := srv.URL + "/mcp?key=sekrit"
+		m, _ := newManager(t, defaultRedirect, serverURL)
+		m.open = func(context.Context, string) error { return errors.New("opened a browser") }
+		err := m.Login(context.Background(), serverID, serverURL, Client{})
+		if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
+			t.Fatalf("challenged %v: Login = %#v", challenged, err)
 		}
-	}))
-	defer srv.Close()
-	serverURL := srv.URL + "/mcp?key=sekrit"
-	m, _ := newManager(t, defaultRedirect, serverURL)
-	m.open = func(context.Context, string) error { return errors.New("opened a browser") }
-	err := m.Login(context.Background(), serverID, serverURL, Client{})
-	if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
-		t.Fatalf("Login = %#v", err)
 	}
 }
 
