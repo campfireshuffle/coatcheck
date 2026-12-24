@@ -6,7 +6,6 @@ package skills
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 
@@ -37,8 +37,7 @@ const (
 // Set is an immutable snapshot of every valid skill in one folder.
 type Set struct {
 	skills  []*skill
-	skipped []string         // "folder: reason", in folder order
-	files   map[string]*file // by URI
+	skipped []string // "folder: reason", in folder order
 	handler http.Handler
 }
 
@@ -49,22 +48,22 @@ type skill struct {
 }
 
 type resource struct {
-	URI    string `json:"uri"`
-	Digest string `json:"digest"`
-	Size   int    `json:"size"`
-}
-
-type file struct {
-	uri, name, mime string
-	data            []byte
+	URI      string `json:"uri"`
+	Digest   string `json:"digest"`
+	Size     int    `json:"size"`
+	name     string // its path in the skill's folder
+	contents *mcp.ResourceContents
 }
 
 // Load reads dir ("~" expands to the home folder) and fails unless it holds
 // at least one valid skill. Invalid skills are skipped; Skipped says why.
 func Load(dir string) (*Set, error) {
-	root, err := expand(dir)
+	root, err := files.ExpandHome(dir)
 	if err != nil {
 		return nil, err
+	}
+	if !filepath.IsAbs(root) {
+		return nil, fmt.Errorf("folder %s must be absolute or start with ~/", dir)
 	}
 	info, err := os.Stat(root)
 	if err != nil {
@@ -78,25 +77,20 @@ func Load(dir string) (*Set, error) {
 		return nil, fmt.Errorf("open %s: %w", dir, err)
 	}
 	defer r.Close()
-	fsys := r.FS()
-	entries, err := fs.ReadDir(fsys, ".")
+	entries, err := fs.ReadDir(r.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", dir, err)
 	}
-	set := &Set{files: map[string]*file{}}
+	set := &Set{}
 	for _, e := range entries {
 		// Hidden folders (.git) are not meant to be skills, and loose files are not skills.
 		if hidden(e.Name()) || !e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
 			continue
 		}
-		var s *skill
-		var files []*file
-		var err error
+		// A link could name any folder, so it is skipped like an invalid skill.
+		s, err := (*skill)(nil), errors.New("is a link, not a folder")
 		if e.IsDir() {
-			s, files, err = loadSkill(fsys, e.Name())
-		} else {
-			// A link could name any folder, so it is skipped like an invalid skill.
-			err = errors.New("is a link, not a folder")
+			s, err = loadSkill(r.FS(), e.Name())
 		}
 		if err == nil && slices.ContainsFunc(set.skills, func(x *skill) bool { return x.URI == s.URI }) {
 			err = errors.New("another folder has the same normalized name")
@@ -107,63 +101,45 @@ func Load(dir string) (*Set, error) {
 			continue
 		}
 		set.skills = append(set.skills, s)
-		for _, f := range files {
-			set.files[f.uri] = f
-		}
 	}
-	if len(set.skills) == 0 {
-		if len(set.skipped) == 0 {
-			return nil, fmt.Errorf("no valid skill in %s", dir)
-		}
-		return nil, fmt.Errorf("no valid skill in %s (%s)", dir, strings.Join(set.skipped[:min(2, len(set.skipped))], "; "))
+	if len(set.skills) > 0 {
+		return set, set.serve()
 	}
-	return set, set.serve()
+	why := ""
+	if len(set.skipped) > 0 {
+		why = " (" + strings.Join(set.skipped[:min(2, len(set.skipped))], "; ") + ")"
+	}
+	return nil, fmt.Errorf("no valid skill in %s%s", dir, why)
 }
 
 // Skipped lists the skills Load left out, each as "folder: reason".
 func (s *Set) Skipped() []string { return s.skipped }
 
-func expand(dir string) (string, error) {
-	dir, err := files.ExpandHome(dir)
-	if err != nil {
-		return "", err
-	}
-	if !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("folder %s must be absolute or start with ~/", dir)
-	}
-	return dir, nil
-}
-
 func hidden(name string) bool { return strings.HasPrefix(name, ".") }
 
-func loadSkill(fsys fs.FS, name string) (*skill, []*file, error) {
+func loadSkill(fsys fs.FS, name string) (*skill, error) {
 	// URIs carry the normalized name, which validate requires the frontmatter to match.
 	prefix := "skill://" + norm.NFKC.String(name) + "/"
 	s := &skill{URI: prefix + "SKILL.md"}
-	var files []*file
+	var front []byte
 	total := 0
 	err := fs.WalkDir(fsys, name, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		if p != name && hidden(d.Name()) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
+		case p != name && hidden(d.Name()) && d.IsDir():
+			return fs.SkipDir
+		case d.IsDir() || hidden(d.Name()):
 			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
 		// A symlink could name a hidden or outside file, so a skill holding one is invalid.
-		if !d.Type().IsRegular() {
+		case !d.Type().IsRegular():
 			return fmt.Errorf("%s is not a regular file", p)
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if len(files) == maxFiles || total+int(info.Size()) > maxBytes {
+		if len(s.Resources) == maxFiles || total+int(info.Size()) > maxBytes {
 			return fmt.Errorf("over %d files or %d bytes", maxFiles, maxBytes)
 		}
 		data, err := fs.ReadFile(fsys, p)
@@ -172,28 +148,24 @@ func loadSkill(fsys fs.FS, name string) (*skill, []*file, error) {
 		}
 		total += len(data)
 		rel := strings.TrimPrefix(p, name+"/")
-		f := &file{uri: prefix + escape(rel), name: rel, mime: mimeType(rel, data), data: data}
-		files = append(files, f)
+		if rel == "SKILL.md" {
+			front = data
+		}
+		uri := prefix + strings.ReplaceAll(url.PathEscape(rel), "%2F", "/")
 		sum := sha256.Sum256(data)
-		s.Resources = append(s.Resources, resource{URI: f.uri, Digest: "sha256:" + hex.EncodeToString(sum[:]), Size: len(data)})
+		s.Resources = append(s.Resources, resource{uri, fmt.Sprintf("sha256:%x", sum), len(data), rel, contents(uri, data)})
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	i := slices.IndexFunc(files, func(f *file) bool { return f.uri == s.URI })
-	if i < 0 {
-		return nil, nil, errors.New("no SKILL.md")
+	if front == nil {
+		return nil, errors.New("no SKILL.md")
 	}
-	front, err := frontmatter(files[i].data)
-	if err != nil {
-		return nil, nil, err
+	if s.Frontmatter, err = frontmatter(front); err != nil {
+		return nil, err
 	}
-	if err := validate(front, name); err != nil {
-		return nil, nil, err
-	}
-	s.Frontmatter = front
-	return s, files, nil
+	return s, validate(s.Frontmatter, name)
 }
 
 // fields are the frontmatter keys Agent Skills defines; any other key is invalid.
@@ -220,7 +192,7 @@ func validate(front map[string]any, folder string) error {
 		return errors.New("description must contain visible ASCII and be at most 1024 bytes")
 	}
 	if c, ok := front["compatibility"]; ok {
-		if c, ok := c.(string); !ok || len(c) > 500 {
+		if c, text := c.(string); !text || len(c) > 500 {
 			return errors.New("compatibility must be at most 500 bytes")
 		}
 	}
@@ -256,70 +228,52 @@ func frontmatter(data []byte) (map[string]any, error) {
 	if dec.Decode(&extra) != io.EOF {
 		return nil, errors.New("frontmatter holds more than one document")
 	}
-	v, err := strict(doc.Content[0])
-	if err != nil {
+	if doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("frontmatter is not a mapping")
+	}
+	if err := strict(&doc); err != nil {
 		return nil, err
 	}
-	front, ok := v.(map[string]any)
-	if !ok {
-		return nil, errors.New("frontmatter is not a mapping")
+	var front map[string]any
+	if err := doc.Decode(&front); err != nil {
+		return nil, errors.New("frontmatter: " + strings.Join(strings.Fields(err.Error()), " ")) // on one line
 	}
 	return front, nil
 }
 
-func strict(n *yaml.Node) (any, error) {
+// strict refuses the YAML under n that StrictYAML does, and makes its
+// scalars strings with their tabs back. Decoding refuses duplicate keys.
+func strict(n *yaml.Node) error {
 	if n.Kind == yaml.AliasNode || n.Anchor != "" || n.Style&(yaml.TaggedStyle|yaml.FlowStyle) != 0 {
-		return nil, errors.New("frontmatter uses flow style, an anchor, an alias or a tag")
+		return errors.New("frontmatter uses flow style, an anchor, an alias or a tag")
 	}
-	switch n.Kind {
-	case yaml.SequenceNode:
-		list := []any{}
-		for _, c := range n.Content {
-			v, err := strict(c)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, v)
+	if n.Kind == yaml.ScalarNode {
+		if n.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0 && strings.Contains(n.Value, tabMark) {
+			return errors.New("frontmatter has a tab outside a quoted or block scalar")
 		}
-		return list, nil
-	case yaml.MappingNode:
-		m := map[string]any{}
-		for i := 0; i < len(n.Content); i += 2 {
-			k, err := strict(n.Content[i])
-			key, ok := k.(string)
-			if err != nil || !ok {
-				return nil, errors.New("frontmatter key is not a plain string")
-			}
-			if _, dup := m[key]; dup {
-				return nil, fmt.Errorf("frontmatter repeats key %s", key)
-			}
-			if m[key], err = strict(n.Content[i+1]); err != nil {
-				return nil, err
-			}
+		n.Tag, n.Value = "!!str", strings.ReplaceAll(n.Value, tabMark, "\t")
+	}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 && c.Kind != yaml.ScalarNode {
+			return errors.New("frontmatter key is not a plain string")
 		}
-		return m, nil
+		if err := strict(c); err != nil {
+			return err
+		}
 	}
-	if n.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0 && strings.Contains(n.Value, tabMark) {
-		return nil, errors.New("frontmatter has a tab outside a quoted or block scalar")
-	}
-	return strings.ReplaceAll(n.Value, tabMark, "\t"), nil
+	return nil
 }
 
-func escape(rel string) string {
-	parts := strings.Split(rel, "/")
-	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
+// contents is the file at uri as resources/read serves it.
+func contents(uri string, data []byte) *mcp.ResourceContents {
+	c := &mcp.ResourceContents{URI: uri, MIMEType: "text/plain"}
+	if utf8.Valid(data) {
+		c.Text = string(data)
+	} else {
+		c.MIMEType, c.Blob = "application/octet-stream", data
 	}
-	return strings.Join(parts, "/")
-}
-
-func mimeType(name string, data []byte) string {
-	switch {
-	case path.Ext(name) == ".md":
-		return "text/markdown"
-	case utf8.Valid(data):
-		return "text/plain"
-	default:
-		return "application/octet-stream"
+	if path.Ext(uri) == ".md" {
+		c.MIMEType = "text/markdown"
 	}
+	return c
 }

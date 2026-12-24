@@ -253,8 +253,8 @@ func TestFolderResourcesCarryCacheHints(t *testing.T) {
 	listed, _ := rpc(t, set, "resources/list", nil)
 	read, _ := rpc(t, set, "resources/read", map[string]string{"uri": "skill://code-review/SKILL.md"})
 	for name, res := range map[string]map[string]any{"resources/list": listed, "resources/read": read} {
-		if res["ttlMs"] != float64(ttlMs) || res["cacheScope"] != "private" {
-			t.Errorf("%s ttlMs=%v cacheScope=%v, want %d private", name, res["ttlMs"], res["cacheScope"], ttlMs)
+		if res["ttlMs"] != 60_000.0 || res["cacheScope"] != "private" {
+			t.Errorf("%s ttlMs=%v cacheScope=%v, want 60000 private", name, res["ttlMs"], res["cacheScope"])
 		}
 	}
 }
@@ -441,7 +441,8 @@ func TestServesOneSkillPerNormalizedName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.skills) != 1 || len(set.skills[0].Resources) != len(set.files) {
-		t.Errorf("served %d skills and %d files for one name", len(set.skills), len(set.files))
+	listed, _ := rpc(t, set, "resources/list", nil)
+	if files := listed["resources"].([]any); len(set.skills) != 1 || len(set.skills[0].Resources) != len(files) {
+		t.Errorf("served %d skills and %d files for one name", len(set.skills), len(files))
 	}
 }
