@@ -17,15 +17,19 @@
 - If the file goes missing or doesn't load, the daemon keeps the last good
   config, shows why, and refuses changes until you fix it.
 - Removing a server from the file by hand doesn't delete its sign-in or
-  its secrets, so undoing the edit brings them back. Only signing out,
-  removing the server or moving it to another origin with CoatCheck, or
-  adding `api_key` by hand or with CoatCheck, deletes a sign-in. A hand
-  edit that moves a server to another origin keeps its sign-in, unread and
-  unsent, until an edit moves it back. Its secrets stay until the server
-  is removed with CoatCheck (`coatcheck server remove`, or the admin MCP).
-- A hand edit that a secret no longer fits deletes it at once: changing
-  or removing `client_id` deletes the client secret for good, and undoing
-  the edit doesn't bring it back. See
+  its secrets, so undoing the edit brings them back. They stay until the
+  server is removed with CoatCheck (`coatcheck server remove`, or the
+  admin MCP).
+- Moving a server to another origin by hand keeps its sign-in, unread and
+  unsent, until an edit moves it back, but deletes its secrets at once.
+- Only signing out, removing the server, or moving it to another origin or
+  changing it to a folder or command with CoatCheck, or adding `api_key` by
+  hand or with CoatCheck, deletes a sign-in.
+- A hand edit that a secret no longer fits deletes it at once, and undoing
+  the edit doesn't bring it back. Moving the server to another origin,
+  or making it a folder or command, deletes its client secret or API key;
+  changing or removing `client_id`, or adding `api_key`, deletes the client
+  secret; removing `api_key` deletes the API key. See
   [when a secret is deleted](sign-in.md#secrets).
 
 ## Sign-ins
