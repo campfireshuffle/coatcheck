@@ -367,7 +367,7 @@ func TestOpenIDProviderAsksForConsent(t *testing.T) {
 func TestSignInWithoutChallenge(t *testing.T) {
 	p := newProvider(t, &provider{open: true, dcr: true, resourceScopes: []string{"r"}})
 	m, _ := newManager(t, "http://127.0.0.1/oauth/callback")
-	if err := m.Check(context.Background(), p.URL+"/mcp"); err != ErrSignedOut {
+	if err := m.Check(context.Background(), p.URL+"/mcp"); err != ErrSignInOffered || errors.Is(err, ErrSignedOut) {
 		t.Fatalf("Check = %v, want a sign-in offered", err)
 	}
 	m, err := p.signIn(t, Client{}, "")

@@ -36,6 +36,11 @@ var ErrNoAuthNeeded = errors.New("server does not require sign-in")
 
 var ErrSignedOut = errors.New("sign-in needed")
 
+// ErrSignInOffered means the upstream server answered without asking for a
+// token, but publishes protected resource metadata (RFC 9728): it is ready,
+// and offers a sign-in.
+var ErrSignInOffered = errors.New("sign-in offered")
+
 // Ended is ErrSignedOut for a sign-in that ended, with why.
 type Ended struct{ Why *Error }
 

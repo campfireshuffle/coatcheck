@@ -282,6 +282,9 @@ type SignInView struct {
 	SignInMethod string `json:"signInMethod,omitempty"`
 	// One of the state constants; none for a server that needs no sign-in.
 	SignInState string `json:"signInState,omitempty"`
+	// The server is ready without a sign-in, and publishes protected
+	// resource metadata: a sign-in is offered, not needed.
+	SignInOffered bool `json:"signInOffered,omitempty"`
 	// The command that gives the server what its state says it needs.
 	Next string `json:"next,omitempty"`
 	// A sign-in field that is set but not used.

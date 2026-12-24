@@ -33,6 +33,7 @@ type provider struct {
 	cimd, dcr      bool
 	openID         bool     // metadata only as OpenID Connect discovery; refresh tokens only for offline_access with prompt=consent
 	open           bool     // initialize needs no token, and other calls without one fail (no challenge)
+	refuses        bool     // with open, those calls get 401, not a JSON-RPC error
 	noMetadata     bool     // no protected resource metadata, and a challenge that names none
 	resourceScopes []string // the protected resource's scopes_supported
 	serverScopes   []string // the authorization server's
@@ -174,6 +175,8 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(200, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{}})
 		case p.open && call.Method == "initialize":
 			reply(200, map[string]any{"jsonrpc": "2.0", "id": 0, "result": map[string]any{}})
+		case p.open && p.refuses:
+			w.WriteHeader(401)
 		case p.open:
 			reply(200, map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{"code": -32001, "message": "sign in"}})
 		case p.noMetadata:
@@ -444,22 +447,35 @@ func TestNoRefreshTokenInStatus(t *testing.T) {
 }
 
 // A server that answers initialize without a challenge but publishes
-// protected resource metadata is not shown ready; a sign-in runs from that
-// metadata, and its calls then work.
+// protected resource metadata is shown ready with a sign-in offered, never
+// "not signed in" on that inference. A call it answers with 401 makes it
+// need a sign-in, and the proxy answers 503. A sign-in runs from that
+// metadata either way, and its calls then work.
 func TestUnchallengedServerSignsIn(t *testing.T) {
-	p := &provider{dcr: true, open: true, resourceScopes: []string{"files"}}
-	r, cfg, _ := daemon(t, p, nil)
-	// Setting the URL it has waits for the check the daemon started with, if it still runs.
-	if status, body := r.tool("set_server", `{"server":"methods","url":"`+cfg.Server("methods").URL+`"}`); status != 200 {
-		t.Fatal(body)
+	for _, refuses := range []bool{false, true} {
+		p := &provider{dcr: true, open: true, refuses: refuses, resourceScopes: []string{"files"}}
+		r, cfg, _ := daemon(t, p, nil)
+		// Setting the URL it has waits for the check the daemon started with, if it still runs.
+		if status, body := r.tool("set_server", `{"server":"methods","url":"`+cfg.Server("methods").URL+`"}`); status != 200 {
+			t.Fatal(body)
+		}
+		if got := r.status(); got.State != "available" || !got.SignInOffered || got.SignInState != "" {
+			t.Fatalf("status before sign-in: %+v", got)
+		}
+		if refuses {
+			endpoint := strings.TrimPrefix(cfg.Endpoint(cfg.Server("methods")), "http://"+cfg.Listen)
+			if status, body := r.call("POST", endpoint); status != 503 || !strings.Contains(body, "not signed in; next: coatcheck sign-in --server methods") {
+				t.Fatalf("a call refused with 401: %d %s", status, body)
+			}
+			if got := r.status(); got.State != "signedOut" || got.SignInState != server.StateSignedOut || got.SignInOffered {
+				t.Fatalf("status after a call refused with 401: %+v", got)
+			}
+		}
+		if q := r.signIn(p); q.Get("resource") != cfg.Server("methods").URL || q.Get("scope") != "files" {
+			t.Fatalf("authorized resource %q scope %q", q.Get("resource"), q.Get("scope"))
+		}
+		r.calls(cfg, p)
 	}
-	if got := r.status(); got.Checking || got.Available || got.SignedIn {
-		t.Fatalf("status before sign-in: %+v", got)
-	}
-	if q := r.signIn(p); q.Get("resource") != cfg.Server("methods").URL || q.Get("scope") != "files" {
-		t.Fatalf("authorized resource %q scope %q", q.Get("resource"), q.Get("scope"))
-	}
-	r.calls(cfg, p)
 }
 
 // With no scopes in the protected resource's metadata, the sign-in has no

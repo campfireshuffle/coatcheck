@@ -85,6 +85,55 @@ func TestReadyWithoutSignIn(t *testing.T) {
 	}
 }
 
+// A server that answers without a token but publishes protected resource
+// metadata (RFC 9728) is ready, with a sign-in offered: never "not signed
+// in" on that inference. A call it answers with 401 makes it need one:
+// status says so, and the proxy answers 503, as for any signed-out server.
+func TestSignInOfferedUntilACallIsRefused(t *testing.T) {
+	keyring.MockInit()
+	var refuse atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/oauth-protected-resource/mcp" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"resource":"http://` + r.Host + `/mcp","authorization_servers":["http://` + r.Host + `"]}`))
+			return
+		}
+		var call struct{ Method string }
+		json.NewDecoder(r.Body).Decode(&call)
+		if refuse.Load() && call.Method != "initialize" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	s := New(path, cfg, nil)
+	s.CheckUpstreams()
+	settle(s)
+	h := s.Handler()
+	for _, when := range []string{"checked", "after a call it answers"} {
+		if got := workServer(t, s); got.State != "available" || !got.SignInOffered || got.SignInState != "" || got.SignInMethod != "" || got.Next != "" {
+			t.Fatalf("%s: %+v", when, got)
+		}
+		if code := mcpCall(h, xWorkPath); code != http.StatusOK {
+			t.Fatalf("%s: call = %d", when, code)
+		}
+	}
+	refuse.Store(true)
+	r := httptest.NewRequest("POST", "http://"+config.DefaultListen+xWorkPath, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "work: not signed in; next: coatcheck sign-in --server work") {
+		t.Fatalf("a refused call: %d %s", w.Code, w.Body.String())
+	}
+	if got := workServer(t, s); got.State != "signedOut" || got.SignInState != StateSignedOut || got.SignInOffered || got.Available {
+		t.Fatalf("after a refused call: %+v", got)
+	}
+}
+
 // Adding or retargeting a server checks the new upstream before it answers.
 func TestAddChecksUpstream(t *testing.T) {
 	keyring.MockInit()
