@@ -253,7 +253,7 @@ func (c *Config) Save(path string) error {
 	if !rewrite {
 		return nil
 	}
-	return writeFile(path, declared)
+	return WriteFile(path, declared)
 }
 
 // encode is the config file for c, without the values that are defaults.

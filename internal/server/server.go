@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -67,6 +69,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
 	}
 	s.configureAuth(cfg)
+	s.loadNeeds(cfg)
 	return s
 }
 
@@ -279,16 +282,59 @@ func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
 	case view.Available:
 		out.SignInMethod = MethodNone
 	case view.Unavailable != "" || view.Checking:
-	// Each next step names the server as it is now: a rename while a
-	// sign-in ran can leave the failure with the old name.
-	case why != nil && why.Cause == auth.NeedsClientID:
-		out.SignInState, out.Next = StateNeedsClientID, "coatcheck server edit --server "+srv.Name+" --client-id ID"
-	case why != nil && why.Cause == auth.NoSignInMetadata:
-		out.SignInState, out.Next = StateNeedsMetadata, "coatcheck server edit --server "+srv.Name+" --authorization-server URL"
 	default:
-		out.SignInState = StateSignedOut
+		out.SignInState, out.Next = signInNext(srv, why)
 	}
 	return out
+}
+
+// The causes, as auth words them, of failed sign-ins that a client secret
+// set again may fix.
+const (
+	causeIssuerChanged = "authorization server changed"
+	causeTokenRefused  = "token request refused"
+)
+
+// signInNext is the state a failed sign-in, or none, leaves srv in, and
+// the change to its config that the next sign-in needs, if any. Each next
+// step names the server as it is now: a rename while a sign-in ran can
+// leave the failure with the old name.
+func signInNext(srv *config.Server, why *auth.Error) (state, next string) {
+	edit := "coatcheck server edit --server " + srv.Name
+	switch {
+	case why == nil:
+	case why.Cause == auth.NeedsClientID:
+		return StateNeedsClientID, edit + " --client-id ID"
+	case why.Cause == auth.NoSignInMetadata:
+		return StateNeedsMetadata, edit + " --authorization-server URL"
+	case srv.ClientID != "" && (why.Cause == causeIssuerChanged || refusedClient(why)):
+		return StateSignedOut, edit + " --client-secret"
+	}
+	return StateSignedOut, ""
+}
+
+// refusedClient reports a token request refused with invalid_client (RFC
+// 6749 §5.2), explained or not: the client failed to authenticate.
+func refusedClient(why *auth.Error) bool {
+	code, _, _ := strings.Cut(why.Detail, ":")
+	return why.Cause == causeTokenRefused && code == "invalid_client"
+}
+
+// explained is why srv's sign-in failed, with the change that may fix it
+// when that is a client secret set again: one bound to another
+// authorization server, or a pre-registered client the token endpoint
+// refuses, whose secret may be missing, as on a machine its config was
+// synced to, or wrong.
+func explained(srv *config.Server, why *auth.Error) *auth.Error {
+	_, next := signInNext(srv, why)
+	if next == "" || strings.Contains(why.Detail, "next: ") {
+		return why
+	}
+	detail := why.Detail
+	if refusedClient(why) {
+		detail += ": the client secret may be missing or wrong"
+	}
+	return &auth.Error{Cause: why.Cause, Detail: detail + "; next: " + next}
 }
 
 // ServerChange is a server after set_server or duplicate_server, and what
@@ -333,8 +379,8 @@ func (s *Server) statusData() Status {
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = !checked && s.checking[srv.URL] != nil
-		if failed, ok := s.failed[srv.ID]; ok && failed.url == srv.URL {
-			view.SignInError = failed.err
+		if failed, ok := s.failed[srv.ID]; ok && failed.URL == srv.URL {
+			view.SignInError = failed.Err
 		}
 		s.mu.RUnlock()
 		signedIn, refused, err := s.auth.State(srv.ID)
@@ -420,11 +466,55 @@ func (s *Server) swap(cfg *config.Config) {
 			s.check(srv.URL)
 		}
 	}
+	s.keepFailures(cfg)
+}
+
+// keepFailures drops the failures of servers that cfg no longer has as
+// they were when their sign-in failed. The caller holds s.mu.
+func (s *Server) keepFailures(cfg *config.Config) {
+	kept := len(s.failed)
 	for key, failed := range s.failed {
-		if !signsIn(cfg, key, failed) {
+		if failed.Err == nil || !signsIn(cfg, key, failed) {
 			delete(s.failed, key)
 		}
 	}
+	if len(s.failed) != kept {
+		s.saveNeeds()
+	}
+}
+
+// saveNeeds writes the failures that only a change to a server's config
+// fixes, needs client ID and needs sign-in metadata, to the state's
+// needs.json, so a restart keeps them. The file mirrors s.failed, so they
+// last as long there: until the server signs in or out, or its name, URL
+// or sign-in fields change. The caller holds s.mu.
+func (s *Server) saveNeeds() {
+	needs := map[string]failedSignIn{}
+	for id, failed := range s.failed {
+		if failed.Err.Cause == auth.NeedsClientID || failed.Err.Cause == auth.NoSignInMetadata {
+			needs[id] = failed
+		}
+	}
+	data, err := json.Marshal(needs)
+	if err == nil {
+		err = config.WriteFile(needsFile(s.configPath), data)
+	}
+	if err != nil {
+		slog.Warn("could not save what sign-ins need", "error", err)
+	}
+}
+
+// loadNeeds reads what saveNeeds wrote, for the servers cfg still has as
+// they were. The caller holds s.mu, or s is not yet shared.
+func (s *Server) loadNeeds(cfg *config.Config) {
+	if data, err := os.ReadFile(needsFile(s.configPath)); err == nil && json.Unmarshal(data, &s.failed) == nil {
+		s.keepFailures(cfg)
+	}
+}
+
+// needsFile is where saveNeeds writes, in the state of the config at path.
+func needsFile(path string) string {
+	return filepath.Join(config.StateDir(path), "needs.json")
 }
 
 // signsIn reports whether cfg still has the server with this ID as it was
@@ -432,7 +522,7 @@ func (s *Server) swap(cfg *config.Config) {
 // fields.
 func signsIn(cfg *config.Config, id string, failed failedSignIn) bool {
 	srv := cfg.Server(id)
-	return srv != nil && srv.Name == failed.name && srv.URL != "" && srv.URL == failed.url && reflect.DeepEqual(srv.SignIn, failed.signIn)
+	return srv != nil && srv.Name == failed.Name && srv.URL != "" && srv.URL == failed.URL && reflect.DeepEqual(srv.SignIn, failed.SignIn)
 }
 
 // check asks rawURL to initialize without credentials, unless that is
