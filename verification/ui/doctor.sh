@@ -548,7 +548,7 @@ elif case == 'stdio-invalid':
     mutate('ServerDialog.tsx', "'icon', 'env', 'cwd'", "'icon', 'cwd'")
 elif case == 'stdio-edit':
     # Edit opens a command server as HTTP.
-    mutate('api.ts', '    transport: s.transport,\n', "    transport: 'http' as Server['transport'],\n")
+    mutate('ServerDialog.tsx', 'formOf(editing ?? {}, opening)', "formOf({ ...editing, transport: 'http' }, opening)")
 elif case == 'stdio-type':
     mutate('shared.tsx', "name: 'stdio', long: 'stdio'", "name: 'stdio', long: 'HTTP'")
 elif case == 'stdio-focus':
