@@ -99,10 +99,6 @@ profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [id
             {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]
 print(json.dumps({"listen": url[7:], "admin": url + "/v1/admin/mcp", "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
                   "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
-locked=$(python3 -c 'import json, sys
-status = json.loads(sys.argv[1])
-status["configError"] = "config.toml is missing; restore it first"
-print(json.dumps(status))' "$fixture")
 # Three stdio servers in no profile: memory runs, broken keeps exiting, slow is being checked;
 # and team, a skills folder that skips two skills.
 stdio=$(python3 -c 'import json, sys
@@ -134,6 +130,11 @@ status["servers"] += [server(1, "gmail", signInState="needs client ID", signInEr
                       server(4, "vault", apiKeyHeader="X-API-Key", apiKeySet=True, signInMethod="API key", signInState="key set"),
                       server(5, "acme", clientId="acme-client", clientSecretSet=True, scopes=["files.read"], signedIn=True, signInMethod="pre-registered", signInState="signed in")]
 print(json.dumps(status))' "$fixture" "$url")
+# The sign-in fixture with a config file that does not load.
+locked=$(python3 -c 'import json, sys
+status = json.loads(sys.argv[1])
+status["configError"] = "config.toml is missing; restore it first"
+print(json.dumps(status))' "$signin")
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}

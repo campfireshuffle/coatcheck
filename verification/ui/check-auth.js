@@ -1,5 +1,6 @@
 // URL servers at each sign-in state (run.sh's signin fixture). Each row shows its status word; Sign in on a row whose
-// sign-in needs a change opens the server dialog at the field that gives it, with why, and sends nothing. Edit acme
+// sign-in needs a change opens the server dialog at the field that gives it (focused, or on touch marked), with why, and
+// sends nothing. Edit acme
 // shows its sign-in fields and its secret only as set; a secret typed in is sent once and never lands in the page,
 // the URL, storage or the console; Clear clears it; API key replaces the OAuth fields; a refused field unfolds and
 // takes focus. It ends with Edit acme open, Sign-in and Advanced unfolded, for how it fits this viewport, the
@@ -101,9 +102,14 @@
     await settle()
     const el = dialog()?.querySelector(`#${field}`)
     const line = document.getElementById(el?.getAttribute('aria-describedby') ?? '')
+    // On touch the dialog keeps focus, as any edit does there, so no keyboard comes up; the field is marked instead.
+    const active = document.activeElement
     needs[name] = {
-      focus: document.activeElement?.id || document.activeElement?.tagName || null,
+      focus: active === dialog() ? 'dialog' : active?.id || active?.tagName || null,
+      marked: el?.hasAttribute('data-need') ?? null,
       why: line?.textContent ?? null,
+      // Every line under the field: the reason alone explains it.
+      lines: [...(el?.closest('[data-slot="field"]')?.querySelectorAll('[data-slot="field-description"]') ?? [])].map(d => d.textContent),
       shows: shows(el) && shows(line),
       method: signIn()?.querySelector('[role="radio"][aria-checked="true"]')?.textContent.trim() ?? null,
     }
@@ -211,7 +217,7 @@
   }
   await settle()
   return JSON.stringify({
-    rows, reason, needs, needSent, folded, fields, typed, kept, saveSecret, savedLeaks, cleared, saveClear, header, saveKey, saveAdd, addLeaks,
+    touch: matchMedia('(pointer: coarse)').matches, rows, reason, needs, needSent, folded, fields, typed, kept, saveSecret, savedLeaks, cleared, saveClear, header, saveKey, saveAdd, addLeaks,
     refused, fit, ids: {acme: idOf('acme')},
   })
 })()

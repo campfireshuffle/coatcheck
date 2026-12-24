@@ -20,7 +20,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order icon-label \
     pending-box \
-    nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
+    nested-interactive folder-status autofill config-banner config-row config-profile config-bar config-signin \
     emoji-focus server-error server-gone api-gone tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
@@ -32,7 +32,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
     reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason \
-    signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-why signin-collapsed \
+    signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-need-touch signin-why signin-collapsed \
     signin-secret-attr signin-secret-storage signin-secret-console signin-secret-fold signin-clear signin-refusal \
     signin-refusal-field signin-keyboard signin-fit signin-contrast; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
@@ -203,6 +203,9 @@ elif case == 'config-banner':
 elif case == 'config-row':
     # A row's Delete stays on while the config does not load.
     mutate('Grid.tsx', '            variant="destructive"\n            disabled={locked}\n', '            variant="destructive"\n')
+elif case == 'config-signin':
+    # Sign in on a row whose sign-in needs a change still opens Edit while the config does not load.
+    mutate('shared.tsx', 'disabled={locked && need !== null}', 'disabled={false && locked}')
 elif case == 'config-profile':
     # A profile's Edit stays on while the config does not load.
     mutate('AppSidebar.tsx', '<Item disabled={locked} onSelect={() => profileDialog', '<Item onSelect={() => profileDialog')
@@ -573,7 +576,10 @@ elif case == 'signin-need':
     mutate('shared.tsx', "import { serverDialog } from '@/dialogs'\n", '')
 elif case == 'signin-need-focus':
     # The dialog opens at the address, as any edit does, instead of the client ID or authorization server.
-    mutate('ServerDialog.tsx', '        spellCheck={false}\n        autoFocus={need?.field === id}\n', '        spellCheck={false}\n')
+    mutate('ServerDialog.tsx', 'autoFocus: !touch(),', 'autoFocus: false,')
+elif case == 'signin-need-touch':
+    # On touch the field a sign-in needs takes focus, and the keyboard comes up over the dialog.
+    mutate('ServerDialog.tsx', 'autoFocus: !touch(),', 'autoFocus: true,')
 elif case == 'signin-why':
     # The field shows without saying why.
     mutate('ServerDialog.tsx', "(need?.field === id ? <FieldDescription id={`${id}-why`}>{need.why}</FieldDescription> : null)", '(id && need && null)')
@@ -806,7 +812,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
     [[ $case_name != signin-spec && $case_name != signin-exclusive ]] || property=signin-spec
-    [[ $case_name != signin-need-focus && $case_name != signin-why ]] || property=signin-need
+    [[ $case_name != signin-need-focus && $case_name != signin-need-touch && $case_name != signin-why ]] || property=signin-need
     [[ $case_name != signin-collapsed ]] || property=signin-fields
     [[ $case_name != signin-secret-* ]] || property=signin-secret
     [[ $case_name != signin-refusal-field ]] || property=signin-refusal

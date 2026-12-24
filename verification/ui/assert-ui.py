@@ -359,6 +359,8 @@ locked = json.loads(json.loads((scratch / "locked.json").read_text()))
 check(locked.get("role") == "status" and "config.toml is missing; restore it first" in (locked.get("banner") or ""), f"config-error: banner {locked.get('banner')!r} ({locked.get('role')})")
 check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not locked["dialog"] and locked["sent"] == [],
       f"config-error: add {locked['add']}, new profile {locked['newProfile']}, sign in {locked['signIn']}, dialog {locked['dialog']}, sent {locked['sent']}")
+# Sign in on a row whose sign-in needs a change opens Edit, so it is off as Edit is.
+check(locked["needs"] == {"gmail": True, "legacy": True, "keyed": True}, f"config-error: Sign in that opens Edit, off {locked['needs']}")
 check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
@@ -417,9 +419,15 @@ for width in (1100, 390, 320):
     check(auth["rows"] == {'gmail': 'button | Needs client ID', 'legacy': 'button | Needs sign-in metadata', 'keyed': 'button | Needs an API key',
                            'vault': 'dot | Key set', 'acme': 'dot | Signed in'} and auth["reason"] == 'Needs client ID',
           f"signin-words {at}: rows {auth['rows']}, gmail's bubble {auth['reason']!r}")
-    check(auth["needs"] == {'gmail': {'focus': 'client-id', 'why': 'gmail: server needs a client ID.', 'shows': True, 'method': 'Automatic'},
-                            'legacy': {'focus': 'authorization-server', 'why': 'legacy: publishes no sign-in metadata.', 'shows': True, 'method': 'Automatic'},
-                            'keyed': {'focus': 'api-key', 'why': 'keyed: needs an API key.', 'shows': True, 'method': 'API key'}}
+    # With a mouse the field takes focus; on touch (the phone at 390) the dialog keeps it, so no keyboard comes up, and the
+    # field is marked.
+    touch = auth["touch"]
+    check(touch == (width == 390), f"signin-need {at}: touch {touch}")
+    def need(field, why, method):
+        return {'focus': 'dialog' if touch else field, 'marked': touch, 'why': why, 'lines': [why], 'shows': True, 'method': method}
+    check(auth["needs"] == {'gmail': need('client-id', 'Server needs a client ID.', 'Automatic'),
+                            'legacy': need('authorization-server', 'Publishes no sign-in metadata.', 'Automatic'),
+                            'keyed': need('api-key', 'Needs an API key.', 'API key')}
           and auth["needSent"] == [],
           f"signin-need {at}: {auth['needs']}, sent {auth['needSent']}")
     check(auth["folded"] == {'sectionOpen': 'false', 'summary': 'Sign-inAutomatic'}

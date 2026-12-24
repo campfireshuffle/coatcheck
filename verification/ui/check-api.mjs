@@ -338,9 +338,9 @@ await check('signin-spec', 'one method clears the other; a command clears both',
 })
 await check('signin-need', 'a sign-in that needs a change names the field and why', () => {
   const need = (signInState, signInError = null) => signInNeed(server({ name: 'x', signInState, signInError }))
-  assert.deepEqual(need('needs client ID', { cause: 'server needs a client ID', detail: 'next: …' }), { field: 'client-id', why: 'x: server needs a client ID.' })
-  assert.deepEqual(need('needs sign-in metadata', { cause: 'publishes no sign-in metadata', detail: '' }), { field: 'authorization-server', why: 'x: publishes no sign-in metadata.' })
-  assert.deepEqual(need('needs an API key'), { field: 'api-key', why: 'x: needs an API key.' })
+  assert.deepEqual(need('needs client ID', { cause: 'server needs a client ID', detail: 'next: …' }), { field: 'client-id', why: 'Server needs a client ID.' })
+  assert.deepEqual(need('needs sign-in metadata', { cause: 'publishes no sign-in metadata', detail: '' }), { field: 'authorization-server', why: 'Publishes no sign-in metadata.' })
+  assert.deepEqual(need('needs an API key'), { field: 'api-key', why: 'Needs an API key.' })
   for (const state of ['', 'signed in', 'not signed in', 'key set']) assert.equal(need(state), null)
 })
 await check('signin-status', 'status keeps the sign-in fields and only whether a secret is set', () => {
