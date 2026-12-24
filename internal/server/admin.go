@@ -70,7 +70,7 @@ func (s *Server) adminMCP() http.Handler {
 	additive := &mcp.ToolAnnotations{DestructiveHint: &no}
 	tool(server, checks, &mcp.Tool{Name: "status", Description: "List servers, profiles, endpoints and sign-in state.", Annotations: readOnly},
 		func(context.Context, StatusInput) (Status, error) { return s.statusData(), nil })
-	tool(server, checks, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon, profiles, and how a URL server signs in. Fields left out stay as they are; an empty sign-in field clears it. client_secret and api_key_value are write-only: no result returns them. A new URL origin signs the server out.", Annotations: destructive},
+	tool(server, checks, &mcp.Tool{Name: "set_server", Description: "Add a server, or change the one named by server: its name, URL, skills folder or command with env and cwd, icon, profiles, and how a URL server signs in. Fields left out stay as they are; an empty sign-in field clears it. client_secret and api_key_value are write-only: no result returns them. A new URL origin, or api_key, signs the server out.", Annotations: destructive},
 		func(_ context.Context, in SetServerInput) (ServerChange, error) { return s.setServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles, with its sign-in fields and client secret. A copy of a sign-in server starts signed out and without the API key, for a second account.", Annotations: additive},
 		func(_ context.Context, in DuplicateServerInput) (ServerChange, error) { return s.duplicateServer(in) })

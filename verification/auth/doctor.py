@@ -93,6 +93,8 @@ mutants=[
 ('failure-kept-after-field-change','internal/server/server.go','srv.URL == failed.URL && reflect.DeepEqual(srv.SignIn, failed.SignIn)','srv.URL == failed.URL && (true || reflect.DeepEqual(srv.SignIn, failed.SignIn))','./internal/server','TestSignInStatesNameTheNextStep'),
 ('unused-issuer-not-noted','internal/auth/manager.go','a.published = found.published','a.published = false','authcheck','TestUnusedAuthorizationServerIsNoted'),
 ('cli-sign-in-cause','cmd/coatcheck/main.go','if json.Unmarshal(raw, &failed) == nil && failed.Cause != "" {','if false {','./cmd/coatcheck','TestSignIn'),
+('cli-api-key-sign-out-as-move','cmd/coatcheck/main.go','case s.SignedOut && s.APIKeyHeader != "":','case false:','./cmd/coatcheck','TestAPIKeySignOutSaysWhy'),
+('cli-api-key-sign-out-no-next','cmd/coatcheck/main.go','\t\tif s.Next != "" {\n\t\t\tfmt.Printf("    next: %s\\n", s.Next)','\t\tif false {\n\t\t\tfmt.Printf("    next: %s\\n", s.Next)','./cmd/coatcheck','TestAPIKeySignOutSaysWhy'),
 ('cli-browser-line','cmd/coatcheck/main.go','fmt.Printf("Signing in to %s…\\n", s.Name)','_ = s','./cmd/coatcheck','TestSignIn'),
 ('typed-unreachable','internal/auth/manager.go','\tcase op != nil:','\tcase false:','./internal/auth','TestFailureCause'),
 ('typed-timeout','internal/auth/manager.go','errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout()','network != nil','./internal/auth','TestCheckTimesOut'),

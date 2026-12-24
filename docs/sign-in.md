@@ -39,7 +39,9 @@ sign-in service takes registrations, else it stops at `needs client ID`.
 
 A server with an `api_key` skips all of this: it sends the key, and never
 signs in. Adding `api_key` to a server ends its sign-in, even one still
-waiting on the browser.
+waiting on the browser; `server edit` then says
+`signed out: the server uses an API key`, with the step that sets the key
+if it has none.
 
 ## The fields
 
