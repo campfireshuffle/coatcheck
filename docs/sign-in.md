@@ -221,7 +221,8 @@ change prints the command under the table.
 
 `needs client ID` and `needs sign-in metadata` last across a restart,
 until the server signs in or out, or its name, URL or sign-in fields
-change.
+change. A sign-in that fails after such a change, having started before
+it, leaves no state behind: what it needed was the server's as it was.
 
 ## Examples
 
