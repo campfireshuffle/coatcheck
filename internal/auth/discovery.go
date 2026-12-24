@@ -16,6 +16,8 @@ import (
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
 // Client is how a server's config says to sign in to it.
@@ -108,7 +110,7 @@ type metadata struct {
 // stands in for either.
 func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, challenged string, client Client) (metadata, error) {
 	var found metadata
-	_, resource, err := protectedResource(ctx, web, serverURL, challenged)
+	metadataURL, resource, err := protectedResource(ctx, web, serverURL, challenged)
 	if err != nil {
 		return found, err
 	}
@@ -119,6 +121,8 @@ func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, 
 	case resource != nil:
 		issuer = resource.AuthorizationServers[0]
 		found.published = true
+		// The SDK compares the resource byte by byte: it reads the matched one.
+		read.set(metadataURL, resource)
 	case issuer == "":
 		return found, noSignInMetadata(client.Server)
 	default:
@@ -172,13 +176,16 @@ func resourceMetadataURLs(serverURL, challenged string) []candidate {
 // well-known URL moves on to the root however it fails. The last URL, the
 // challenged one alone if the challenge names one, decides: a 404 Not
 // Found there means the server publishes none, and the error is nil; any
-// other failure ends discovery with its cause.
+// other failure ends discovery with its cause. The resource may be
+// published with its scheme and host in uppercase; the metadata returned
+// names serverURL's own form.
 func protectedResource(ctx context.Context, client *http.Client, serverURL, challenged string) (string, *oauthex.ProtectedResourceMetadata, error) {
 	last := &lastAnswer{base: cmp.Or[http.RoundTripper](client.Transport, http.DefaultTransport)}
 	reading := *client
 	reading.Transport = last
 	candidates := resourceMetadataURLs(serverURL, challenged)
 	for i, c := range candidates {
+		last.resource = c.resource
 		found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &reading)
 		switch {
 		case err == nil && found != nil:
@@ -192,11 +199,13 @@ func protectedResource(ctx context.Context, client *http.Client, serverURL, chal
 }
 
 // lastAnswer remembers how its last request was answered: a status, or
-// the error it failed with.
+// the error it failed with. Metadata for resource passes through naming it
+// exactly as resource does.
 type lastAnswer struct {
-	base   http.RoundTripper
-	status int
-	err    error
+	base     http.RoundTripper
+	resource string
+	status   int
+	err      error
 }
 
 func (l *lastAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -205,7 +214,31 @@ func (l *lastAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err == nil {
 		l.status = resp.StatusCode
 	}
+	if l.status == http.StatusOK {
+		// The SDK reads at most 1 MiB; it meets a read's error itself.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(named(body, l.resource)), resp.Body), resp.Body}
+	}
 	return resp, err
+}
+
+// named is a metadata document with its resource written as resource is,
+// when the two differ only in the case of their scheme and host (MCP
+// 2025-11-25, "Canonical Server URI": "implementations SHOULD accept
+// uppercase scheme and host components"). Any other document is unchanged.
+func named(document []byte, resource string) []byte {
+	var fields map[string]json.RawMessage
+	var published string
+	if json.Unmarshal(document, &fields) != nil || json.Unmarshal(fields["resource"], &published) != nil ||
+		published == resource || config.CanonicalURL(published) != config.CanonicalURL(resource) {
+		return document
+	}
+	fields["resource"], _ = json.Marshal(resource)
+	document, _ = json.Marshal(fields)
+	return document
 }
 
 // unreadable says why the protected resource metadata at metadataURL,
@@ -388,6 +421,9 @@ func (s *snapshot) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // set makes document the answer at metadataURL.
 func (s *snapshot) set(metadataURL string, document any) {
+	if u, err := url.Parse(metadataURL); err == nil {
+		metadataURL = u.String() // as RoundTrip keys it
+	}
 	body, _ := json.Marshal(document)
 	s.mu.Lock()
 	defer s.mu.Unlock()

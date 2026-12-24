@@ -555,14 +555,14 @@ func (c *Config) validateServer(s *Server) error {
 	if err := ValidateURL(s.URL); err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)
 	}
-	s.URL = canonicalURL(s.URL)
+	s.URL = CanonicalURL(s.URL)
 	return nil
 }
 
-// canonicalURL is a valid URL with its scheme and host in lowercase and the
+// CanonicalURL is a valid URL with its scheme and host in lowercase and the
 // rest as typed (RFC 3986 §6.2.2.1), the form sign-in compares with the
 // server's metadata (MCP 2025-11-25, "Canonical Server URI").
-func canonicalURL(valid string) string {
+func CanonicalURL(valid string) string {
 	scheme, rest, _ := strings.Cut(valid, "://")
 	end := strings.IndexAny(rest, "/?")
 	if end < 0 {
