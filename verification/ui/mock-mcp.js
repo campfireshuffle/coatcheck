@@ -7,7 +7,9 @@
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
 // other tool answers; window.__mcp.edit(status)
 // returns the status to answer, as if it changed elsewhere.
+// Each server's state is derived from its other fields as the daemon does (ServerStatus.state in internal/server/server.go).
 ;(() => {
+  const stateOf = (s) => (s.available ? 'available' : s.unavailable ? 'unavailable' : s.signedIn ? 'signedIn' : s.checking ? 'checking' : 'signedOut')
   const fetch = window.fetch.bind(window)
   window.__mcp = { sent: [], fail: null, statusDelay: () => 0, toolDelay: () => 0, edit: (status) => status }
   const reply = (id, result) =>
@@ -24,7 +26,8 @@
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
       const status = await (await fetch('/fixture/status')).json()
       if (window.__mcp.listen && window.__mcp.listen !== status.listen) status.restart = window.__mcp.listen
-      return reply(message.id, { content: [], structuredContent: window.__mcp.edit(status) })
+      const answer = window.__mcp.edit(status)
+      return reply(message.id, { content: [], structuredContent: { ...answer, servers: answer.servers.map((s) => ({ ...s, state: stateOf(s) })) } })
     }
     if (name === 'export') {
       const { servers } = await (await fetch('/fixture/status')).json()

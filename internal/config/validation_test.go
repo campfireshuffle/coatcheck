@@ -58,11 +58,11 @@ func TestUpstreamURLValidation(t *testing.T) {
 	} {
 		t.Run(tt.url, func(t *testing.T) {
 			c := &Config{}
-			err := c.SetServer("work", "echo", tt.url)
+			err := setServer(c, "work", "echo", tt.url)
 			if (err == nil) != tt.ok {
-				t.Fatalf("SetServer(%q): %v, want ok=%v", tt.url, err, tt.ok)
+				t.Fatalf("setServer(%q): %v, want ok=%v", tt.url, err, tt.ok)
 			}
-			if !tt.ok && !strings.Contains(err.Error(), "server work:") {
+			if !tt.ok && !strings.Contains(err.Error(), "work: ") {
 				t.Fatalf("missing entry: %v", err)
 			}
 		})
@@ -81,7 +81,7 @@ func TestLoadInvalidEntry(t *testing.T) {
 			if err == nil || cfg != nil {
 				t.Fatalf("Load = %+v, %v; want failure", cfg, err)
 			}
-			if !strings.Contains(err.Error(), "server work:") || !strings.Contains(err.Error(), path) {
+			if !strings.Contains(err.Error(), "work: ") || !strings.Contains(err.Error(), path) {
 				t.Fatalf("missing entry/path: %v", err)
 			}
 			after, err := os.ReadFile(path)
@@ -104,9 +104,9 @@ func TestValidationNames(t *testing.T) {
 		{"work", "", true}, {"work", "Echo", false}, {"work", "-echo", false}, {"work", "echo_x", false}, {"0-work", "1-echo", true},
 	} {
 		t.Run(tt.profile+"/"+tt.name, func(t *testing.T) {
-			err := (&Config{}).SetServer(tt.profile, tt.name, "https://example.com/mcp")
+			err := setServer(&Config{}, tt.profile, tt.name, "https://example.com/mcp")
 			if (err == nil) != tt.ok {
-				t.Fatalf("SetServer names: %v, want ok=%v", err, tt.ok)
+				t.Fatalf("setServer names: %v, want ok=%v", err, tt.ok)
 			}
 		})
 	}
@@ -116,7 +116,7 @@ func TestValidationNames(t *testing.T) {
 func TestEndpointHost(t *testing.T) {
 	for listen, want := range map[string]string{"0.0.0.0:7777": "127.0.0.1:7777", "[::]:7777": "127.0.0.1:7777", "127.0.0.1:7777": "127.0.0.1:7777", "localhost:7777": "localhost:7777", "[::1]:7777": "[::1]:7777", "10.0.0.5:7777": "10.0.0.5:7777"} {
 		cfg := &Config{Listen: listen}
-		if err := cfg.SetServer("work", "x", "https://example.com/mcp"); err != nil {
+		if err := setServer(cfg, "work", "x", "https://example.com/mcp"); err != nil {
 			t.Fatal(err)
 		}
 		if got := cfg.Endpoint(cfg.Server("work")); !strings.HasPrefix(got, "http://"+want+"/v1/mcp/work-") {
@@ -147,11 +147,11 @@ func TestSelfURLRefused(t *testing.T) {
 	} {
 		t.Run(tc.listen+" "+tc.url, func(t *testing.T) {
 			added := &Config{Listen: tc.listen}
-			if err := added.SetServer("work", "x", tc.url); errors.Is(err, ErrSelf) != tc.self {
+			if err := setServer(added, "work", "x", tc.url); errors.Is(err, ErrSelf) != tc.self {
 				t.Fatalf("add: %v, want refused=%v", err, tc.self)
 			}
 			edited := &Config{Listen: tc.listen}
-			if err := edited.SetServer("work", "x", "https://example.com/mcp"); err != nil {
+			if err := setServer(edited, "work", "x", "https://example.com/mcp"); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := edited.ReplaceServer("work", &Server{URL: tc.url}, nil); errors.Is(err, ErrSelf) != tc.self {

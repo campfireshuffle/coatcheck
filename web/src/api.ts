@@ -14,6 +14,8 @@ export type Server = {
   cwd: string
   /** An emoji or short label shown on its row, or "auto" for its type's glyph. */
   icon: string
+  /** The site icon an auto icon shows, as a URL on the daemon; empty when none was found. */
+  favicon: string
   /** The IDs of its profiles. */
   profiles: string[]
   endpoint: string
@@ -28,7 +30,12 @@ export type Server = {
   skipped: string[]
   /** Why the last sign-in failed, until the next one. */
   signInError: SignInError | null
+  /** What its row shows, as the daemon decides it from the fields above. */
+  state: ServerState
 }
+
+export type ServerState = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
+const states: readonly string[] = ['available', 'signedIn', 'checking', 'signedOut', 'unavailable'] satisfies ServerState[]
 
 /** Why a sign-in failed, in the daemon's words: one plain line and an optional detail. */
 export type SignInError = { cause: string; detail: string }
@@ -129,6 +136,7 @@ export function parseStatus(raw: unknown): Status {
     const name = text(s.name)
     if (!id || !name) return []
     const unavailable = text(s.unavailable)
+    const state = text(s.state)
     return [
       {
         id,
@@ -139,6 +147,7 @@ export function parseStatus(raw: unknown): Status {
         env: env(s.env),
         cwd: text(s.cwd),
         icon: text(s.icon),
+        favicon: text(s.favicon),
         profiles: strings(s.profiles),
         endpoint: text(s.endpoint),
         signedIn: s.signedIn === true && !unavailable,
@@ -147,6 +156,8 @@ export function parseStatus(raw: unknown): Status {
         unavailable,
         skipped: strings(s.skipped),
         signInError: signInError(s.signInError),
+        // The daemon always sends one; a row without it shows as unusable.
+        state: states.includes(state) ? (state as ServerState) : 'unavailable',
       },
     ]
   })
@@ -214,10 +225,13 @@ export async function mcpJSON(servers: Server[]) {
   return JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2) + '\n'
 }
 
-/** The upstream host, the command, or the folder with a home folder written as ~, without ever throwing on odd input. */
+/** A home folder at the start of a path, or of any word in a command line. */
+const home = /(^|[\s='"])\/(?:Users|home)\/[^/\s'"]+(?=\/|$|[\s'"])/g
+
+/** The upstream host, or the command or folder with each home folder written as ~, without ever throwing on odd input. */
 export function source(server: Server) {
-  if (server.command) return server.command
-  if (server.dir) return server.dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
+  if (server.command) return server.command.replace(home, '$1~')
+  if (server.dir) return server.dir.replace(home, '$1~')
   try {
     return new URL(server.url).host || server.url
   } catch {
@@ -230,7 +244,7 @@ export type Plan =
   | { kind: 'save'; target: string | undefined; spec: ServerSpec; link: string[]; unlink: string[] }
   | { kind: 'exists'; server: Server }
   // rows: the variables at fault, by their place in the form.
-  | { kind: 'invalid'; field: 'env'; message: string; rows: number[] }
+  | { kind: 'invalid'; field: 'name' | 'address' | 'env'; message: string; rows?: number[] }
 
 /**
  * What saving the server form does. Adding or renaming never touches another server:
@@ -243,6 +257,9 @@ export function planServer(
   // before: the profiles the form opened with; icon: empty for the type's glyph.
   form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; icon?: string; profiles: string[]; before?: string[] },
 ): Plan {
+  // Each empty field says so under itself, before anything is sent.
+  if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }
+  if (!form.address) return { kind: 'invalid', field: 'address', message: `Enter a ${{ url: 'URL', command: 'command', dir: 'folder' }[form.kind]}.` }
   const renamed = editing !== undefined && form.name !== editing.name
   if (!editing || renamed) {
     const taken = status.servers.find((s) => s.name === form.name && s.id !== editing?.id)

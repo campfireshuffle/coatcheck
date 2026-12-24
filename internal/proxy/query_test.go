@@ -21,7 +21,7 @@ func TestRawQueryDifferential(t *testing.T) {
 	}))
 	defer upstream.Close()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", upstream.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	routed := httptest.NewServer(server.New("", cfg, nil).Handler())

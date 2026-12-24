@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,12 +18,20 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
-// exportConfig saves alpha (no profile), linear (work) and notion (home).
+// exportConfig saves notion and alpha (home), linear (work and home) and solo (no profile).
 func exportConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	for _, s := range [][2]string{{"notion", "home"}, {"alpha", "home"}, {"linear", "work"}, {"linear", "home"}, {"solo", ""}} {
-		if err := cfg.SetServer(s[0], s[1], "https://"+s[0]+".example.com/mcp"); err != nil {
+	for _, profile := range []string{"home", "work"} {
+		if _, err := cfg.SetProfile(profile, config.Profile{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []struct {
+		name     string
+		profiles []string
+	}{{"notion", []string{"home"}}, {"alpha", []string{"home"}}, {"linear", []string{"work", "home"}}, {"solo", nil}} {
+		if _, err := cfg.ReplaceServer(s.name, &config.Server{URL: "https://" + s.name + ".example.com/mcp"}, s.profiles); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -88,14 +100,14 @@ func TestExportPrints(t *testing.T) {
 	}
 }
 
-// The daemon's reply is unordered; with 40 servers a sorted print is never chance.
+// Map order is random; with 40 servers a sorted print is never chance.
 func TestExportSorts(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	var names []string
 	for i := range 40 {
 		name := fmt.Sprintf("s%02d", (i*7)%40)
 		names = append(names, name)
-		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -225,6 +237,20 @@ func TestExportDryRun(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("dry run left files: %v", entries)
 	}
+
+	// A dry run fails where the write would.
+	absent := filepath.Join(dir, "nodir")
+	if _, err := runExport(t, "--path", filepath.Join(absent, "x.json"), "--dry-run"); err == nil || err.Error() != "folder "+absent+" not found" {
+		t.Errorf("dry run into a missing folder = %v", err)
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	if out, err := runExport(t, "--path", filepath.Join(locked, "mcp.json"), "--dry-run"); err == nil || err.Error() != "write "+filepath.Join(locked, "mcp.json")+": permission denied" || out != "" {
+		t.Errorf("dry run into a read-only folder = %v %q", err, out)
+	}
 }
 
 func TestExportCreatesFile(t *testing.T) {
@@ -333,7 +359,7 @@ func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 	if err == nil {
 		t.Fatal("wrote into a read-only directory")
 	}
-	if msg := err.Error(); !strings.HasSuffix(msg, "/locked/mcp.json: permission denied") || strings.Contains(msg, ".mcp.json.") {
+	if msg := err.Error(); !strings.HasSuffix(msg, "/locked/mcp.json: permission denied") || strings.Contains(msg, ".mcp.json-") {
 		t.Errorf("error = %v, want the file and the cause", err)
 	}
 	if out != "" {
@@ -365,11 +391,19 @@ func TestExportRefusesForeignKey(t *testing.T) {
 	before := `{"mcpServers": {"\u006cinear": {"command": "mine"}}}`
 	writeJSON(t, file, before, 0o600)
 	out, err := runExport(t, "--path", file, "--profile", "work")
-	if err == nil || !strings.Contains(err.Error(), "linear in the file isn't CoatCheck's") {
-		t.Fatalf("export = %v %q, want a refusal", err, out)
+	if want := file + `: mcpServers has a "linear" that isn't CoatCheck's (it has no url); rename or remove it to export linear`; err == nil || err.Error() != want {
+		t.Fatalf("export = %v %q, want %s", err, out, want)
 	}
 	if raw, _ := os.ReadFile(file); string(raw) != before {
 		t.Errorf("file changed:\n%s", raw)
+	}
+
+	// An entry with a url says whose it is not.
+	other := "http://192.0.2.1:7777/v1/mcp/linear-0123456789ab"
+	writeJSON(t, file, `{"mcpServers": {"linear": {"url": "`+other+`"}}}`, 0o600)
+	_, err = runExport(t, "--path", file, "--profile", "work")
+	if want := "(its url " + other + " isn't on CoatCheck at " + config.DefaultListen + ")"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("export = %v, want %s", err, want)
 	}
 }
 
@@ -402,7 +436,7 @@ func TestExportMissingFolder(t *testing.T) {
 func TestExportOnLocalhost(t *testing.T) {
 	cfg := &config.Config{Listen: "localhost:7777"}
 	for _, name := range []string{"one", "two"} {
-		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -501,7 +535,7 @@ func TestExportKeepsAliases(t *testing.T) {
 func TestExportNaturalOrder(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
 	for _, name := range []string{"svc-10", "svc-2", "svc-1"} {
-		if err := cfg.SetServer(name, "", "https://"+name+".example.com/mcp"); err != nil {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -536,5 +570,52 @@ func TestExportAfterListenChanges(t *testing.T) {
 	writeJSON(t, file, `{"mcpServers": {"linear": {"type": "http", "url": "`+moved("linear", "192.0.2.1:7777")+`"}}}`, 0o600)
 	if _, err := runExport(t, "--path", file, "--profile", "work"); err == nil || !strings.Contains(err.Error(), "isn't CoatCheck's") {
 		t.Errorf("another host: %v", err)
+	}
+}
+
+// olderDaemon makes the daemon's export answer carry order instead of the
+// order it computed, or none when order is "", as a daemon before 0.4 does.
+func olderDaemon(t *testing.T, order string) {
+	t.Helper()
+	served := http.DefaultTransport
+	field := regexp.MustCompile(`,?"order":\[[^\]]*\]`)
+	if order != "" {
+		order = `,"order":` + order
+	}
+	http.DefaultTransport = routeTransport(func(r *http.Request) (*http.Response, error) {
+		res, err := served.RoundTrip(r)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			return nil, err
+		}
+		body = field.ReplaceAllLiteral(body, []byte(order))
+		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		res.Header.Del("Content-Length")
+		return res, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = served })
+}
+
+// Export never writes or prints from an answer whose order doesn't list
+// each exported server once: it would remove the ones left out.
+func TestExportNeedsTheOrder(t *testing.T) {
+	for _, order := range []string{"", `[]`, `["alpha","linear","notion"]`, `["alpha","linear","notion","solo","solo"]`, `["alpha","linear","notion","solo","zed"]`} {
+		cfg := exportConfig(t)
+		olderDaemon(t, order)
+		file := filepath.Join(t.TempDir(), "mcp.json")
+		content := `{"mcpServers": {"notion": ` + entry(cfg, "notion") + `}}`
+		writeJSON(t, file, content, 0o600)
+		for _, args := range [][]string{nil, {"--path", file, "--dry-run"}, {"--path", file}} {
+			out, err := runExport(t, args...)
+			if want := strings.Replace(otherVersionLine, "; restart", "; left everything unchanged; restart", 1); err == nil || errorLine(err) != want || out != "" {
+				t.Errorf("order %s, %v = %v %q", order, args, err, out)
+			}
+		}
+		if raw, _ := os.ReadFile(file); string(raw) != content {
+			t.Errorf("order %s: wrote %s", order, raw)
+		}
 	}
 }

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -95,7 +97,7 @@ func TestStopDuringRefreshKeepsTheSignIn(t *testing.T) {
 	}
 	free.Close()
 	cfg := &config.Config{Listen: free.Addr().String()}
-	if err := cfg.SetServer("work", "", up.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: up.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -120,6 +122,11 @@ func TestStopDuringRefreshKeepsTheSignIn(t *testing.T) {
 		return resp.StatusCode, nil
 	}
 
+	// The call waits for its refresh, so stopping gives up on its answer
+	// at once; what still waits is the refresh.
+	previous := answerWait
+	answerWait = 10 * time.Millisecond
+	t.Cleanup(func() { answerWait = previous })
 	address, stop := start(t)
 	go call(address)
 	<-up.refreshed
@@ -163,5 +170,97 @@ func TestServeOnEveryAddress(t *testing.T) {
 	}
 	if out, err := runCLI(t, "status", "--json"); err != nil || !strings.Contains(out, `"listen": "0.0.0.0:`+port+`"`) {
 		t.Fatalf("status: %v\n%s", err, out)
+	}
+}
+
+// A call in flight when the daemon stops gets an answer that says so, a
+// proxied call as a 503 and an admin call as a tool error, before the
+// daemon closes the connection.
+func TestStopAnswersCallsInFlight(t *testing.T) {
+	keyring.MockInit()
+	release := make(chan struct{})
+	arrived := make(chan string, 16)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		arrived <- r.Method + " " + r.URL.Path + " " + string(body)
+		<-release
+	}))
+	t.Cleanup(up.Close)
+	t.Cleanup(func() { close(release) })
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Close()
+	cfg := &config.Config{Listen: free.Addr().String()}
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: up.URL + "/mcp"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COATCHECK_CONFIG", path)
+	address, stop := start(t)
+	post := func(path, body string) (int, string) {
+		req, _ := http.NewRequest("POST", "http://"+address+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+	type answer struct {
+		status int
+		body   string
+	}
+	proxied, admin := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		status, body := post(strings.TrimPrefix(cfg.Endpoint(cfg.Servers[0]), "http://"+cfg.Listen), `{"jsonrpc":"2.0","id":7,"method":"ping"}`)
+		proxied <- answer{status, body}
+	}()
+	go func() {
+		status, body := post("/v1/admin/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sign_in","arguments":{"server":"work"}}}`)
+		admin <- answer{status, body}
+	}()
+	// The daemon's own check sends one initialize and the sign-in another,
+	// which waits on the upstream, so it never opens a browser.
+	for pinged, initializes := false, 0; !pinged || initializes < 2; {
+		select {
+		case got := <-arrived:
+			pinged = pinged || strings.Contains(got, `"method":"ping"`)
+			if strings.Contains(got, `"method":"initialize"`) {
+				initializes++
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the calls never reached the upstream")
+		}
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- stop() }()
+	const want = "shutting down; try again once it restarts"
+	if got := <-proxied; got.status != http.StatusServiceUnavailable || got.body != "coatcheck: "+want+"\n" {
+		t.Errorf("proxied call = %d %q", got.status, got.body)
+	}
+	var res struct {
+		Result struct {
+			IsError bool
+			Content []struct{ Text string }
+		}
+	}
+	if got := <-admin; got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &res) != nil || !res.Result.IsError || len(res.Result.Content) != 1 || res.Result.Content[0].Text != want {
+		t.Errorf("admin call = %d %s", got.status, got.body)
+	}
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(answerWait):
+		t.Fatal("serve still stopping")
 	}
 }

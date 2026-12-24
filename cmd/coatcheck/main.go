@@ -15,7 +15,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -33,7 +35,7 @@ import (
 
 var version = "dev"
 
-var errDaemonNotRunning = errors.New("CoatCheck isn't running — start it with: coatcheck serve  (or: brew services start coatcheck)")
+var errDaemonNotRunning = errors.New("not running; next: coatcheck serve (or brew services start coatcheck)")
 
 const description = "Sign in to MCP servers once, use them from every harness."
 
@@ -69,18 +71,20 @@ type profileCmd struct {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		if errors.Is(err, errDaemonNotRunning) {
-			fmt.Fprintln(os.Stderr, err)
-		} else {
-			fmt.Fprintln(os.Stderr, "coatcheck:", err)
-		}
+		fmt.Fprintln(os.Stderr, errorLine(err))
 		os.Exit(1)
 	}
 }
 
+// errorLine is how the CLI prints err: with one coatcheck: prefix, even on a
+// message that came with its own.
+func errorLine(err error) string {
+	return "coatcheck: " + strings.TrimPrefix(err.Error(), "coatcheck: ")
+}
+
 func run(args []string, options ...kong.Option) error {
 	parser, err := kong.New(&cli{}, append([]kong.Option{kong.Name("coatcheck"), kong.Description(description),
-		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}), kong.NoDefaultHelp()}, options...)...)
+		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}), kong.NoDefaultHelp(), kong.TypeMapper(reflect.TypeFor[map[string]string](), kong.MapperFunc(envMapper))}, options...)...)
 	if err != nil {
 		return err
 	}
@@ -89,7 +93,7 @@ func run(args []string, options ...kong.Option) error {
 		return printed
 	}
 	if err != nil {
-		return err
+		return unprefixed(err)
 	}
 	d := &admin{}
 	if err := ctx.Run(d, parser); err != nil {
@@ -99,6 +103,23 @@ func run(args []string, options ...kong.Option) error {
 		fmt.Printf("  %s\n", warning)
 	}
 	return nil
+}
+
+// unprefixed is err without the command that Kong puts before a refusal
+// of a command's Validate, such as "server add: ": errors name only a server.
+func unprefixed(err error) error {
+	var parseErr *kong.ParseError
+	if !errors.As(err, &parseErr) {
+		return err
+	}
+	for _, p := range parseErr.Context.Path {
+		if p.Command != nil {
+			if problem, cut := strings.CutPrefix(err.Error(), p.Command.Path()+": "); cut {
+				return errors.New(problem)
+			}
+		}
+	}
+	return err
 }
 
 // helpFlag is --help. Options are only ever spelled out, so it has no -h.
@@ -165,31 +186,45 @@ func serve(ctx context.Context) error {
 	defer daemon.Truncate(0)
 	go stdio.ShellEnv() // read once, before the first command needs it
 	srv := server.New(path, cfg, web.Dist())
+	srv.ShowIcons()
 	if err := srv.Watch(ctx); err != nil {
 		return err
 	}
 	srv.CheckUpstreams()
 	slog.Info("coatcheck listening", "addr", "http://"+address, "version", version)
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		hs.Close()
-	}()
-	if err := hs.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+	served := make(chan error, 1)
+	go func() { served <- hs.Serve(l) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	// Answer the calls in flight before closing their connections.
+	closing, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	srv.Stop()
+	answering, stopAnswering := context.WithTimeout(closing, answerWait)
+	defer stopAnswering()
+	hs.Shutdown(answering)
+	hs.Close()
+	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	// Stop the stdio servers. A refresh in flight may have retired the old
 	// refresh token: save the new one.
-	saving, cancel := context.WithTimeout(context.Background(), closeWait)
-	defer cancel()
-	return srv.Close(saving)
+	return srv.Close(closing)
 }
 
-// closeWait bounds how long a stopping daemon waits for refreshes in flight
-// and for stdio servers to stop.
+// closeWait bounds how long a stopping daemon waits for the answers to the
+// calls in flight, refreshes in flight and stdio servers to stop.
 // launchd kills a service 20 seconds after asking it to stop, so the wait
 // ends well before that.
 var closeWait = 15 * time.Second
+
+// answerWait bounds the part of closeWait spent answering the calls in
+// flight; a stdio call's answer waits for its child to stop.
+var answerWait = 5 * time.Second
 
 // lock opens the daemon file and locks it for as long as this process runs,
 // so only one daemon uses a state. The running one's address is in the file.
@@ -220,6 +255,10 @@ type admin struct {
 	listen  string
 	session *mcp.ClientSession
 	checked bool // the daemon there serves this state
+	// What each tool of the session's daemon returns, as its output schema.
+	schemas map[string]any
+	// The version the session's daemon says it runs.
+	daemonVersion string
 	// What the changes made left undone, to print after the command's own lines.
 	warnings []string
 }
@@ -254,7 +293,7 @@ func (d *admin) check() error {
 		return err
 	}
 	if !sameDir(st.State, config.StateDir(path)) {
-		return fmt.Errorf("CoatCheck at http://%s uses the state in %s, not %s", d.listen, st.State, config.StateDir(path))
+		return fmt.Errorf("the daemon at http://%s uses the state in %s, not %s", d.listen, st.State, config.StateDir(path))
 	}
 	return nil
 }
@@ -284,21 +323,46 @@ func (d *admin) send(name string, in, out any) error {
 		}
 	case <-ctx.Done():
 	}
-	return fmt.Errorf("CoatCheck at http://%s didn't answer within %s", d.listen, wait)
+	return fmt.Errorf("the daemon at http://%s didn't answer within %s", d.listen, wait)
 }
 
 func (d *admin) run(ctx context.Context, name string, in, out any) error {
 	if d.session == nil {
-		var err error
 		client := mcp.NewClient(&mcp.Implementation{Name: "coatcheck", Version: version}, nil)
 		transport := &mcp.StreamableClientTransport{Endpoint: "http://" + d.listen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}
+		session, err := client.Connect(ctx, transport, nil)
 		// Whatever else answers there is not CoatCheck.
-		if d.session, err = client.Connect(ctx, transport, nil); err != nil && ctx.Err() == nil {
+		if err != nil && ctx.Err() == nil {
 			return errDaemonNotRunning
 		}
 		if err != nil {
 			return err
 		}
+		// Two releases of other versions are refused before any call. A
+		// development build says only dev: what it reads is checked instead.
+		theirs := session.InitializeResult().ServerInfo
+		if theirs != nil {
+			d.daemonVersion = theirs.Version
+		}
+		if theirs != nil && released(theirs.Version) && released(version) && theirs.Version != version {
+			session.Close()
+			return d.otherVersion("")
+		}
+		d.schemas = map[string]any{}
+		for tool, err := range session.Tools(ctx, nil) {
+			if err != nil {
+				session.Close()
+				return err
+			}
+			d.schemas[tool.Name] = tool.OutputSchema
+		}
+		d.session = session
+	}
+	// A daemon of another version may answer in another shape, which this
+	// CLI would misread: it is refused before the call, from what the daemon
+	// says the tool returns.
+	if out != nil && !publishes(d.schemas[name], reflect.TypeOf(out).Elem()) {
+		return d.otherVersion("")
 	}
 	res, err := d.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
 	if err != nil {
@@ -332,6 +396,77 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// otherVersion refuses the answer of a daemon of another version, which
+// this CLI may misread. It names both versions and updates the older side:
+// a newer daemon's CLI is upgraded, else the daemon is restarted, which runs
+// it on the version brew installed, this CLI's: by brew, or by hand when it
+// runs in a terminal. done says what the command did not do, before the
+// advice.
+func (d *admin) otherVersion(done string) error {
+	side, next := "restart the daemon", "brew services restart coatcheck (or stop and rerun coatcheck serve)"
+	if newer(d.daemonVersion, version) {
+		side, next = "upgrade this CLI", "brew upgrade coatcheck"
+	}
+	return fmt.Errorf("the daemon at http://%s runs coatcheck %s and this CLI %s; %s%s; next: %s",
+		d.listen, cmp.Or(d.daemonVersion, "(unknown version)"), version, done, side, next)
+}
+
+// newer reports whether release a is newer than release b, read as dotted
+// numbers; never for a development build.
+func newer(a, b string) bool {
+	numbers := func(v string) []int {
+		var n []int
+		for field := range strings.SplitSeq(v, ".") {
+			i, err := strconv.Atoi(field)
+			if err != nil {
+				return nil
+			}
+			n = append(n, i)
+		}
+		return n
+	}
+	ours, theirs := numbers(a), numbers(b)
+	return ours != nil && theirs != nil && slices.Compare(ours, theirs) > 0
+}
+
+func released(version string) bool { return version != "" && version != "dev" }
+
+// publishes reports whether schema, a tool's output schema, has the daemon
+// always send every field of t this CLI reads: those without omitempty, at
+// every depth. A daemon of another version publishes the fields it has.
+func publishes(schema any, t reflect.Type) bool {
+	if reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) {
+		return true
+	}
+	s, ok := schema.(map[string]any)
+	if !ok {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return publishes(schema, t.Elem())
+	case reflect.Slice:
+		return publishes(s["items"], t.Elem())
+	case reflect.Map:
+		return publishes(s["additionalProperties"], t.Elem())
+	case reflect.Struct:
+		properties, _ := s["properties"].(map[string]any)
+		required, _ := s["required"].([]any)
+		for _, f := range reflect.VisibleFields(t) {
+			name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "-" || f.Anonymous && name == "" {
+				continue
+			}
+			name = cmp.Or(name, f.Name)
+			property, found := properties[name]
+			if !strings.Contains(options, "omitempty") && !slices.Contains(required, any(name)) || found && !publishes(property, f.Type) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // listen is the running daemon's address, which it writes into its state,
@@ -380,10 +515,11 @@ func (c statusCmd) Run(d *admin) error {
 	if c.JSON {
 		return printJSON(os.Stdout, st)
 	}
-	for _, problem := range []string{st.ConfigError, restartNote(st)} {
-		if problem != "" {
-			fmt.Fprintln(os.Stderr, problem)
-		}
+	if st.ConfigError != "" {
+		fmt.Fprintln(os.Stderr, "coatcheck: "+st.ConfigError)
+	}
+	if note := restartNote(st); note != "" {
+		fmt.Fprintln(os.Stderr, note)
 	}
 	if len(st.Servers) == 0 {
 		fmt.Println("no servers")
@@ -492,12 +628,24 @@ func (c serverEditCmd) Validate() error {
 	return c.SetServerInput.Validate()
 }
 
-func (c serverEditCmd) Run(d *admin) error {
+func (c serverEditCmd) Run(d *admin, kctx *kong.Context) error {
+	// An empty --cwd goes back to the default folder, home; an empty --env clears the variables.
+	if flag(kctx, "cwd") && c.Cwd == "" {
+		c.Cwd = "~"
+	}
 	if err := c.ServerSpec.Canonical(); err != nil {
 		return err
 	}
+	in := any(c.SetServerInput)
+	if c.Env != nil && len(c.Env) == 0 {
+		// omitempty would drop an empty env; {} is what clears it.
+		in = struct {
+			server.SetServerInput
+			Env map[string]string `json:"env"`
+		}{c.SetServerInput, map[string]string{}}
+	}
 	var s server.ServerChange
-	if err := d.call("set_server", c.SetServerInput, &s); err != nil {
+	if err := d.call("set_server", in, &s); err != nil {
 		return err
 	}
 	if !s.Changed {
@@ -518,6 +666,11 @@ func (c serverEditCmd) Run(d *admin) error {
 		fmt.Printf("    %s\n", s.Unavailable)
 	}
 	return nil
+}
+
+// flag reports whether the command line gave the flag with this name, even empty.
+func flag(kctx *kong.Context, name string) bool {
+	return slices.ContainsFunc(kctx.Path, func(p *kong.Path) bool { return p.Flag != nil && p.Flag.Name == name })
 }
 
 // find is the server ref names, by name or ID, or nil.
@@ -567,14 +720,11 @@ type serverRemoveCmd struct {
 }
 
 func (c serverRemoveCmd) Run(d *admin) error {
-	name, _, err := d.names(c.Server, "")
-	if err != nil {
+	var out server.Removed
+	if err := d.call("remove_server", c.ServerInput, &out); err != nil {
 		return err
 	}
-	if err := d.call("remove_server", c.ServerInput, nil); err != nil {
-		return err
-	}
-	fmt.Printf("removed %s\n", name)
+	fmt.Printf("removed %s\n", out.Name)
 	return nil
 }
 
@@ -665,10 +815,11 @@ func (c profileAddCmd) Validate() error {
 }
 
 func (c profileAddCmd) Run(d *admin) error {
-	if err := d.call("set_profile", server.SetProfileInput{ProfileSpec: c.ProfileSpec}, nil); err != nil {
+	var p server.ProfileChange
+	if err := d.call("set_profile", server.SetProfileInput{ProfileSpec: c.ProfileSpec}, &p); err != nil {
 		return err
 	}
-	fmt.Printf("added %s\n", c.Name)
+	fmt.Printf("added %s\n", p.Name)
 	return nil
 }
 
@@ -684,15 +835,11 @@ func (c profileEditCmd) Validate() error {
 }
 
 func (c profileEditCmd) Run(d *admin) error {
-	var st server.Status
-	if err := d.call("status", server.StatusInput{}, &st); err != nil {
-		return err
-	}
-	var p config.Profile
+	var p server.ProfileChange
 	if err := d.call("set_profile", c.SetProfileInput, &p); err != nil {
 		return err
 	}
-	if i := slices.IndexFunc(st.Profiles, func(q config.Profile) bool { return q.ID == c.Profile || q.Name == c.Profile }); i >= 0 && st.Profiles[i].Name == p.Name && st.Profiles[i].Icon == p.Icon {
+	if !p.Changed {
 		fmt.Println("nothing to change")
 		return nil
 	}
@@ -705,14 +852,11 @@ type profileRemoveCmd struct {
 }
 
 func (c profileRemoveCmd) Run(d *admin) error {
-	_, name, err := d.names("", c.Profile)
-	if err != nil {
+	var out server.Removed
+	if err := d.call("remove_profile", c.ProfileInput, &out); err != nil {
 		return err
 	}
-	if err := d.call("remove_profile", c.ProfileInput, nil); err != nil {
-		return err
-	}
-	fmt.Printf("removed %s\n", name)
+	fmt.Printf("removed %s\n", out.Name)
 	return nil
 }
 
@@ -720,8 +864,12 @@ type settingsCmd struct {
 	server.SettingsInput `embed:""`
 }
 
-func (c settingsCmd) Run(d *admin) error {
-	if c.Listen != "" {
+func (c settingsCmd) Run(d *admin, kctx *kong.Context) error {
+	given := c.Listen != ""
+	if flag(kctx, "listen") && !given {
+		c.Listen, given = config.DefaultListen, true // an empty --listen goes back to the default
+	}
+	if given {
 		if err := d.call("set_settings", c.SettingsInput, nil); err != nil {
 			return err
 		}
@@ -754,4 +902,25 @@ func (uiCmd) Run(d *admin) error {
 		return err
 	}
 	return exec.Command("open", strings.TrimSuffix(st.Admin, "v1/admin/mcp")).Run()
+}
+
+// envMapper reads --env NAME=VALUE into the map, and an empty --env as an
+// empty map, which clears the server's variables.
+func envMapper(ctx *kong.DecodeContext, target reflect.Value) error {
+	var value string
+	if err := ctx.Scan.PopValueInto("env", &value); err != nil {
+		return err
+	}
+	if target.IsNil() {
+		target.Set(reflect.MakeMap(target.Type()))
+	}
+	if value == "" {
+		return nil
+	}
+	name, val, ok := strings.Cut(value, "=")
+	if !ok {
+		return fmt.Errorf("expected \"<key>=<value>\" but got %q", value)
+	}
+	target.SetMapIndex(reflect.ValueOf(name), reflect.ValueOf(val))
+	return nil
 }

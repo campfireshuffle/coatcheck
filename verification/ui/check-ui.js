@@ -183,7 +183,7 @@
     return rows()
   }
 
-  // Page: nothing may need sideways scrolling, so row actions stay reachable at 390px.
+  // The page never scrolls sideways; the table may, keeping each row's name and actions in view (check-sticky.js).
   const table = document.querySelector('[data-slot="table-container"]')
   const overflow = {
     page: document.scrollingElement.scrollWidth - innerWidth,

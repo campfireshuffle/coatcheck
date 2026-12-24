@@ -24,8 +24,9 @@ Working folder is optional.
 - The process gets your login shell's environment, read when the daemon
   starts, plus `--env`. That covers `.zprofile`, not `.zshrc`, so set PATH
   in `.zprofile`. Repeat `--env` for more; on `server edit` it replaces
-  the server's env.
-- It runs in your home folder unless `--cwd` says otherwise.
+  the server's env, and `--env=""` clears it.
+- It runs in your home folder unless `--cwd` says otherwise; `--cwd=""`
+  goes back to home.
 - Its stderr goes to the daemon log, prefixed with the server's name.
 
 ## Secrets

@@ -1,4 +1,4 @@
-import { createContext, startTransition, use, useEffect, useState, type ReactNode } from 'react'
+import { createContext, startTransition, use, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { useDraggable } from '@dnd-kit/react'
 import {
@@ -115,6 +115,17 @@ const columns = helper.columns([
       sortDescFirst: false,
       cell: ({ row: { original: r } }) => <StatusCell server={r} />,
     }),
+    helper.accessor((r) => typeOf(r).label, {
+      id: 'type',
+      header: 'Type',
+      sortFn: 'alphanumeric',
+      cell: ({ row: { original: r } }) => <TypeCell server={r} />,
+    }),
+    helper.display({
+      id: 'profiles',
+      header: () => <span className="text-muted-foreground text-[0.8rem] font-medium">Profiles</span>,
+      cell: ({ row: { original: r } }) => <ProfilesCell server={r} />,
+    }),
     helper.display({
       id: 'actions',
       header: () => <span className="sr-only">Actions</span>,
@@ -127,11 +138,20 @@ const Profiles = createContext<Profile[]>([])
 /** A checkbox's target reaches the 40 px floor, 44 px on touch. */
 const hit = 'after:-inset-3 pointer-coarse:after:-inset-3.5'
 
+/**
+ * Too narrow for every column, the table scrolls sideways. What says which row it is (the checkbox and
+ * the name) stays on the left and its actions on the right; a line marks an edge with more behind it.
+ * Sticky cells paint the row's own colour (--row-bg), so a hovered or selected row stays one colour.
+ * On a phone the actions cell is narrow, so its padding is too: its ⋯ (44 px on touch) stays inside it.
+ */
+const sticky = 'sticky z-[1] bg-(--row-bg)'
 const cellClass: Record<string, string> = {
-  select: 'w-10 pr-0 pl-3 sm:pl-4',
-  name: 'min-w-0',
+  select: `w-10 pr-0 pl-3 sm:pl-4 left-0 ${sticky}`,
+  name: `w-36 max-[24rem]:w-28 sm:w-56 lg:w-auto left-10 ${sticky} in-data-scrolled-start:shadow-[inset_-1px_0_0_var(--border)]`,
+  type: 'w-24',
+  profiles: 'lg:w-[28%]',
   status: 'w-28 sm:w-36',
-  actions: 'w-14 text-right sm:w-24',
+  actions: `w-12 text-right max-sm:px-0.5 sm:w-24 right-0 ${sticky} in-data-scrolled-end:shadow-[inset_1px_0_0_var(--border)]`,
 }
 
 /** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
@@ -163,13 +183,14 @@ export function Grid({
     enableSortingRemoval: false,
   })
   const rows = table.getRowModel().rows
+  const edges = useEdges()
   return (
     <Profiles value={profiles}>
-    <div className="overflow-hidden rounded-xl border [--row-height:3.5rem]">
+    <div ref={edges} className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:@container">
       {/* Borders sit on cells, not collapsed between rows, so every row starts on a whole pixel. */}
-      <Table className="table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
+      <Table className="min-w-200 table-fixed border-separate border-spacing-0 [&_td]:border-b [&_th]:border-b [&_tbody>tr:last-child>td]:border-b-0">
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
+          <TableRow className="[--row-bg:var(--background)] hover:bg-transparent">
             {table.getHeaderGroups()[0]!.headers.map((h) => {
               const sorted = h.column.getIsSorted()
               return (
@@ -198,8 +219,9 @@ export function Grid({
           </Arrivals>
           {rows.length === 0 && (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={columns.length} className="text-muted-foreground h-(--row-height) text-center">
-                {empty}
+              {/* The message spans what the scroller shows, not the whole table, so a phone sees it. */}
+              <TableCell colSpan={columns.length} className="p-0">
+                <div className="text-muted-foreground sticky left-0 grid h-(--row-height) w-[100cqw] place-items-center px-2">{empty}</div>
               </TableCell>
             </TableRow>
           )}
@@ -212,7 +234,11 @@ export function Grid({
 
 /** The server's type, as an icon and its name. */
 const typeOf = (server: Server | undefined) =>
-  server?.command ? { Icon: SquareTerminalIcon, label: 'stdio' } : server?.dir ? { Icon: FolderIcon, label: 'Skills folder' } : { Icon: GlobeIcon, label: 'HTTP' }
+  server?.command
+    ? { Icon: SquareTerminalIcon, label: 'stdio', short: 'stdio' }
+    : server?.dir
+      ? { Icon: FolderIcon, label: 'Skills folder', short: 'Skills' }
+      : { Icon: GlobeIcon, label: 'HTTP', short: 'HTTP' }
 
 /** What follows the pointer: the first server's name on a raised card, with how many are dragged. */
 export function Lifted({ servers }: { servers: Server[] }) {
@@ -308,6 +334,59 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
   )
 }
 
+/** A row's colour as one opaque value, for its sticky cells: muted/50 is mixed over the page. */
+const rowBg =
+  'h-(--row-height) [--row-bg:var(--background)] hover:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] has-aria-expanded:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] data-[state=selected]:[--row-bg:var(--muted)]'
+
+/**
+ * Marks the table's scroll container with which edges have columns behind them. For as long as the container
+ * keeps its size, its scroll padding is as wide as the sticky cells on each side and --room is what they leave
+ * between them. What takes focus is scrolled into that room: the browser's own focus scroll ignores the padding
+ * for a control it already shows in part.
+ */
+function useEdges() {
+  return useCallback((wrapper: HTMLDivElement | null) => {
+    const box = wrapper?.querySelector<HTMLElement>('[data-slot="table-container"]')
+    if (!box) return
+    const mark = () => {
+      box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)
+      box.toggleAttribute('data-scrolled-end', box.scrollLeft + box.clientWidth < box.scrollWidth - 1)
+    }
+    const measure = () => {
+      const head = box.querySelector('thead tr') as HTMLTableRowElement
+      let start = 0
+      let end = 0
+      for (const cell of head.cells) {
+        const style = getComputedStyle(cell)
+        if (style.position !== 'sticky') continue
+        if (style.left !== 'auto') start += cell.offsetWidth
+        else end += cell.offsetWidth
+      }
+      box.style.scrollPaddingInline = `${start}px ${end}px`
+      box.style.setProperty('--room', `${box.clientWidth - start - end}px`)
+    }
+    const reveal = (e: FocusEvent) => {
+      const target = e.target as HTMLElement
+      const cell = target.closest('td, th')
+      if (cell && getComputedStyle(cell).position !== 'sticky') target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+    mark()
+    measure()
+    box.addEventListener('scroll', mark, { passive: true })
+    box.addEventListener('focusin', reveal)
+    const resized = new ResizeObserver(() => {
+      mark()
+      measure()
+    })
+    resized.observe(box)
+    return () => {
+      box.removeEventListener('scroll', mark)
+      box.removeEventListener('focusin', reveal)
+      resized.disconnect()
+    }
+  }, [])
+}
+
 type Flex = ReturnType<typeof useTable<typeof features, Server>>['FlexRender']
 
 /** A server row: one height whatever it shows, so a changing status never moves a neighbour. It can be dragged onto a profile. */
@@ -323,7 +402,7 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
       data-row={row.id}
       data-dragging={drag.isDragging || undefined}
       data-state={row.getIsSelected() ? 'selected' : undefined}
-      className="h-(--row-height)"
+      className={rowBg}
     >
       {row.getAllCells().map((cell) => (
         <TableCell key={cell.id} className={`py-0 ${cellClass[cell.column.id]}`}>
@@ -334,14 +413,99 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
   )
 }
 
-/** The server's icon, or its type's glyph without one, then its name over where it points. */
+/** The server's type, as its glyph and a short name. */
+function TypeCell({ server }: { server: Server }) {
+  const { Icon, short } = typeOf(server)
+  return (
+    <span data-type-cell className="text-muted-foreground inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      {short}
+    </span>
+  )
+}
+
+/**
+ * The server's profiles as pills, in the sidebar's order, on one line. More than fit scroll
+ * sideways, so a row keeps its height however many profiles it is in. The list is never wider than the
+ * room between the sticky cells, so focused it shows whole. An edge with pills hidden past it fades out; the
+ * focus ring sits on a wrapper, outside the fade.
+ */
+function ProfilesCell({ server }: { server: Server }) {
+  const tagged = use(Profiles).filter((p) => server.profiles.includes(p.id))
+  if (tagged.length === 0)
+    return (
+      <span className="text-muted-foreground/60 text-sm">
+        <span aria-hidden>—</span>
+        <span className="sr-only">No profile</span>
+      </span>
+    )
+  return (
+    <div className="max-w-(--room) rounded-md has-focus-visible:ring-2 has-focus-visible:ring-ring/50">
+      <ul
+        ref={markMore}
+        data-profiles
+        aria-label={`Profiles of ${server.name}`}
+        tabIndex={0}
+        className={`flex [scrollbar-width:thin] gap-1 overflow-x-auto rounded-md py-1 outline-none ${fade}`}
+      >
+        {tagged.map((p) => (
+          <li key={p.id} className="bg-muted text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap">
+            <span aria-hidden className="max-w-5 overflow-hidden whitespace-pre">{p.icon}</span>
+            <span className="max-w-32 truncate">{p.name}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Fades the edge of a list with more pills past it: the end, the start, or both. */
+const fade =
+  'data-more-end:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),#0000)] data-more-start:[mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),#0000)] data-more-start:data-more-end:[mask-image:linear-gradient(to_right,#0000,#000_1.5rem,#000_calc(100%-1.5rem),#0000)]'
+
+/**
+ * Marks a scrolling list with which edges have more past them, from when it mounts until it unmounts: as it
+ * scrolls, as it or a pill resizes, and as pills come and go. Marks are read after layout, in the resize
+ * observer's callback (it reports every target once when first observed, and a pill again when it leaves) or on
+ * scroll, never while React commits, which would force a layout per list as a long view mounts.
+ */
+function markMore(list: HTMLElement | null) {
+  if (!list) return
+  const mark = () => {
+    list.toggleAttribute('data-more-start', list.scrollLeft > 0)
+    list.toggleAttribute('data-more-end', list.scrollLeft + list.clientWidth < list.scrollWidth - 1)
+  }
+  const resized = new ResizeObserver(mark)
+  const observe = () => {
+    for (const item of list.children) resized.observe(item)
+  }
+  const changed = new MutationObserver(observe)
+  resized.observe(list)
+  changed.observe(list, { childList: true })
+  observe()
+  list.addEventListener('scroll', mark, { passive: true })
+  return () => {
+    list.removeEventListener('scroll', mark)
+    changed.disconnect()
+    resized.disconnect()
+  }
+}
+
+/** The server's icon, else its site's icon, else its type's glyph, then its name over where it points. */
 function NameCell({ server }: { server: Server }) {
   const { Icon, label } = typeOf(server)
+  // An icon that fails to load shows the type's glyph instead, until it changes.
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [server.favicon])
   return (
     <div className="flex min-w-0 items-center gap-3">
       <span role="img" aria-label={label} data-type className="text-muted-foreground shrink-0">
         {server.icon && server.icon !== 'auto' ? (
           <ProfileIcon profile={server} />
+        ) : server.favicon && !broken ? (
+          <span aria-hidden className="bg-muted grid size-8 place-items-center overflow-hidden rounded-lg">
+            <img data-favicon src={server.favicon} alt="" width={20} height={20} className="size-5 object-contain" onError={() => setBroken(true)} />
+          </span>
         ) : (
           <span aria-hidden className="bg-muted grid size-8 place-items-center rounded-lg">
             <Icon className="size-4" />

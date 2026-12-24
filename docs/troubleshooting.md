@@ -36,6 +36,11 @@ Stdio servers write their stderr there too, prefixed with the server's name.
 
 ## FAQ
 
+**The CLI says the daemon is another version.**
+You upgraded, but the daemon still runs the old binary. The CLI refuses it
+and names both versions. Run `brew services restart coatcheck`, or stop and
+rerun `coatcheck serve` if it runs in a terminal.
+
 **Port 7777 is taken.**
 Put `listen = "127.0.0.1:7778"` in `~/.config/coatcheck/config.toml`, then
 start CoatCheck. See [the listen address](config.md#the-listen-address).

@@ -47,7 +47,7 @@ elif case == 'glide':
     mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals>')
 elif case == 'status-shift':
     # A ready row's status is taller than a Sign in button, so signing in pushes the rows below.
-    mutate('shared.tsx', 'inline-flex h-10 max-w-full', 'inline-flex h-16 max-w-full')
+    mutate('shared.tsx', 'inline-flex h-10 max-w-[min(100%,var(--room,100%))]', 'inline-flex h-16 max-w-[min(100%,var(--room,100%))]')
 elif case == 'filter':
     # Rows come into focus from a blur.
     mutate('Grid.tsx', "animate={{ opacity: drag.isDragging ? 0.4 : 1 }}", "animate={{ opacity: drag.isDragging ? 0.4 : 1, filter: drag.isDragging ? 'blur(1px)' : 'blur(0px)' }}")
@@ -59,7 +59,7 @@ elif case == 'load-jank':
     # The first status blocks the page for 120 ms.
     mutate('App.tsx', '  const reduced = useReducedMotion()\n',
            '  const reduced = useReducedMotion()\n'
-           '  useEffect(() => { for (const end = performance.now() + 120; data && performance.now() < end; ); }, [data])\n')
+           '  useMemo(() => { for (const end = performance.now() + 120; data && performance.now() < end; ); }, [data])\n')
 elif case == 'bar-height':
     # The action bar grows open instead of rising into place.
     mutate('App.tsx', 'initial={{ opacity: 0, y: 8 }}', 'initial={{ opacity: 0, height: 0 }}')

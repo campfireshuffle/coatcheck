@@ -45,7 +45,9 @@ node --experimental-strip-types "$checks/check-api.mjs" "$scratch/source"
 printf 'listen = "127.0.0.1:%s"\n' "$port" > "$scratch/config.toml"
 python3 - "$port" <<'PY'
 import socket, sys
+# Only a listener makes the port busy: the last run's closed connections may still linger.
 with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(('127.0.0.1', int(sys.argv[1])))
 PY
 COATCHECK_CONFIG="$scratch/config.toml" "$scratch/coatcheck" serve >"$scratch/daemon.log" 2>&1 &
@@ -81,15 +83,16 @@ did=01900000-0000-7000-8000-00000000b002
 oid=01900000-0000-7000-8000-00000000b003
 lid=01900000-0000-7000-8000-00000000b004
 # demo is signed out in example; docs is a missing folder and relay is signed in, both in work;
-# solo is in no profile; research is empty.
+# solo is in no profile; research is empty. relay has a site icon; demo's fails to load (the daemon serves no such host).
 fixture=$(python3 -c 'import json, sys
 url = sys.argv[1]
+png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 ids = dict(zip("pid wid rid sid did oid lid".split(), sys.argv[2:]))
 def server(key, name, **rest):
     return {"id": ids[key], "name": name, "icon": "auto", "endpoint": "%s/v1/mcp/%s-%s" % (url, name, ids[key][-12:]), **rest}
-servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False),
+servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False, favicon="/v1/icons/missing.example.com?v=1"),
            server("did", "docs", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
-           server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True),
+           server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True, favicon=png),
            {**server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True), "icon": "🐙"}]
 profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
             {"id": ids["rid"], "name": "research", "icon": "🧪", "servers": []},
@@ -109,7 +112,7 @@ def server(n, name, **rest):
     return {"id": sid, "name": name, "icon": "auto", "transport": "stdio", "profiles": [], "signedIn": False,
             "endpoint": "%s/v1/mcp/%s-%s" % (sys.argv[2], name, sid[-12:]), **rest}
 status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/server-memory", env={"DEBUG": "1", "TOKEN": "x"}, cwd="~/work", available=True),
-                      server(2, "broken", command="uvx broken-mcp", unavailable="keeps exiting: exit status 1: Error: TOKEN is not set",
+                      server(2, "broken", command="uvx broken-mcp --config /Users/someone/.config/broken.toml", unavailable="keeps exiting: exit status 1: Error: TOKEN is not set",
                              stderr=["Starting", "Error: TOKEN is not set"]),
                       server(3, "slow", command="uvx slow-mcp", checking=True),
                       server(4, "team", dir="~/team", transport="skills", available=True,
@@ -176,6 +179,19 @@ for mode in normal reduced; do
   # Each reading waits for the menu's and dialog's animations, then for a closed one to unmount.
   settle='await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
     for (let i = 0; i < 60 && document.querySelector(":is([data-slot=popover-content], [data-slot=dialog-content])[data-state=closed]"); i++) await new Promise(requestAnimationFrame)'
+  # Marks the grid's scroller so check-focus.js tells a grid resized in place from a new one; window.__resized
+  # resolves on the scroller's first resize after this. keep returns only once the observer has seen the old size,
+  # so the resize that follows is always a later observation, and keeps that size.
+  keep='(async () => { const box = document.querySelector("[data-slot=table-container]"); box.__kept = true
+    await new Promise(observed => { window.__resized = new Promise(resolve => { let seen = 0; new ResizeObserver(([entry]) => {
+      if (seen++) resolve(); else { box.__size = `${entry.contentRect.width}x${entry.contentRect.height}`; observed() } }).observe(box) }) }) })()'
+  # After the step, a new observer's first observation reports the scroller's size now. Only when it differs from the
+  # kept size is a resize on its way to window.__resized; else the step left the grid as it was (a sidebar toggle that
+  # does nothing) and this says so rather than waiting for a resize that never comes.
+  resized='(async () => { const box = document.querySelector("[data-slot=table-container]")
+    const size = await new Promise(seen => { const now = new ResizeObserver(([entry]) => { now.disconnect(); seen(`${entry.contentRect.width}x${entry.contentRect.height}`) }); now.observe(box) })
+    if (size === box.__size) return false
+    await window.__resized'
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab click 'header [aria-label="Add server"]' >/dev/null
@@ -192,6 +208,51 @@ for mode in normal reduced; do
   ab eval --stdin < "$checks/check-bar.js" > "$scratch/$mode-bar.json"
   ab a11y --json > "$scratch/$mode-bar-axe.json"
   if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/$mode-bar.png" >/dev/null; fi
+  # The action bar over a list taller than the window, and an empty list's message (check-cover.js);
+  # then focus through the grid, never under its sticky cells.
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval --stdin < "$checks/check-cover.js" > "$scratch/$mode-cover.json"
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval --stdin < "$checks/check-focus.js" > "$scratch/$mode-focus.json"
+  # Focus again once the grid has resized in place: on the laptop a narrower window within one breakpoint, then
+  # the sidebar hidden where the table still scrolls; on the phone, 320 px wide.
+  if [[ $mode == normal ]]; then resizes='1050 sidebar'; else resizes=320; fi
+  for resize in $resizes; do
+    [[ $resize != sidebar ]] || ab set viewport 800 850 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval "$keep" >/dev/null
+    case $resize in
+      sidebar) ab click 'header [data-sidebar="trigger"]' >/dev/null ;;
+      320) ab set viewport 320 700 >/dev/null ;;
+      *) ab set viewport "$resize" 850 >/dev/null ;;
+    esac
+    ab eval "$resized; $settle; return true })()" > "$scratch/resized-$resize.json"
+    ab eval --stdin < "$checks/check-focus.js" > "$scratch/resize-focus-$resize.json"
+  done
+  if [[ $mode == reduced ]]; then ab set device 'iPhone 14' >/dev/null; else ab set viewport 1100 850 >/dev/null; fi
+  # On the phone, the table scrolled sideways: what names a row and its actions stay put.
+  if [[ $mode == reduced ]]; then
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-sticky.js" > "$scratch/sticky.json"
+    # 320 px wide, as 1280 px at 400 % zoom.
+    ab set viewport 320 700 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-focus.js" > "$scratch/320-focus.json"
+    # With the stdio servers too, every status word is whole.
+    ab network unroute "$url/fixture/status" >/dev/null
+    ab network route "$url/fixture/status" --body "$stdio" >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-words.js" > "$scratch/320-words.json"
+    ab network unroute "$url/fixture/status" >/dev/null
+    ab network route "$url/fixture/status" --body "$fixture" >/dev/null
+    ab set device 'iPhone 14' >/dev/null
+  fi
   if [[ $mode == normal ]]; then
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -209,6 +270,18 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-select.js" > "$scratch/select.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-grid.js" > "$scratch/grid.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/grid.png" >/dev/null; fi
+    # How far the grid scrolls sideways beside the sidebar on a laptop and a wider screen.
+    for width in 1280 1500; do
+      ab set viewport "$width" 850 >/dev/null
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      ab eval 'JSON.stringify((box => box && box.scrollWidth - box.clientWidth)(document.querySelector("[data-slot=table-container]")))' > "$scratch/fits-$width.json"
+    done
+    ab set viewport 1100 850 >/dev/null
     # Real pointer drags of relay: onto research adds the tag, from All and from work alike;
     # with demo selected too, both go.
     for drag in add profile multi; do
@@ -251,10 +324,13 @@ for mode in normal reduced; do
     ab eval '(async () => { const loaded = () => performance.getEntriesByType("resource").some(e => /emoji-picker/.test(e.name))
       for (let i = 0; i < 120 && !loaded(); i++) await new Promise(requestAnimationFrame)
       return JSON.stringify(loaded()) })()' > "$scratch/emoji-preload.json"
+    # Keys typed while the picker loads land in the field standing in for its search. Once the picker has
+    # replaced that field, its own search has focus, so keys typed then reach it too.
     ab click '#profile-icon' >/dev/null || true
-    for key in p i z z a; do ab press "$key" >/dev/null; done
-    ab eval '(async () => { for (let i = 0; i < 180 && !document.querySelector("[frimousse-root]"); i++) await new Promise(requestAnimationFrame)
-      return JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[frimousse-root] [aria-label=\"Search emoji\"]")?.value ?? null}) })()' > "$scratch/emoji.json"
+    for key in p i z; do ab press "$key" >/dev/null; done
+    ab wait '[frimousse-root] [aria-label="Search emoji"]' >/dev/null || true
+    for key in z a; do ab press "$key" >/dev/null; done
+    ab eval 'JSON.stringify({name: document.querySelector("#profile-name")?.value ?? null, search: document.querySelector("[frimousse-root] [aria-label=\"Search emoji\"]")?.value ?? null})' > "$scratch/emoji.json"
     # Delete research, then hold the pointer on its toast for 8 s: nothing is sent. Off the toast, the undo window runs out.
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
@@ -378,6 +454,75 @@ for mode in normal reduced; do
       if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/stdio-fit-${size// /x}.png" >/dev/null; fi
     done
     ab set viewport 1100 850 >/dev/null
+    # A real Tab from broken's checkbox, then from team's, lands on its status dot and opens its tooltip.
+    for name in broken team; do
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      ab mouse move 2 2 >/dev/null
+      ab eval "document.querySelector('[aria-label=\"Select $name\"]')?.focus()" >/dev/null
+      ab press Tab >/dev/null
+      ab eval --stdin < "$checks/check-status.js" > "$scratch/status-$name.json"
+    done
+    # The reason a real Tab opens on broken's dot stays until the user moves on: a new reason shows in it, focus kept;
+    # Escape, a press outside it and Tab away close it; a dot that loses its reason loses the bubble too. demo's
+    # Sign in, after a failed try, shows that reason the same way. A press on team's dot closes the reason hover opened.
+    tab() { ab eval "document.querySelector('[aria-label=\"Select $1\"]')?.focus()" >/dev/null; ab press Tab >/dev/null; }
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-reason.js" >/dev/null
+    tab broken
+    ab eval '__reason.read(true)' > "$scratch/reason-open.json"
+    ab eval "__reason.change('broken', {unavailable: 'keeps exiting: exit status 5: zap'},
+      row => row.querySelector('[data-status]')?.getAttribute('aria-description')?.includes('zap'))" >/dev/null
+    ab eval '__reason.read(true)' > "$scratch/reason-change.json"
+    ab press Escape >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-escape.json"
+    tab broken
+    ab eval '__reason.read(true)' >/dev/null
+    # A press beside the grid that keeps focus where it is: only the press closes the reason.
+    ab eval "document.addEventListener('mousedown', (event) => event.preventDefault(), {once: true, capture: true})" >/dev/null
+    ab mouse move 1050 820 >/dev/null
+    ab mouse down >/dev/null
+    ab mouse up >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-outside.json"
+    tab broken
+    ab eval '__reason.read(true)' >/dev/null
+    ab press Tab >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-blur.json"
+    tab broken
+    ab eval '__reason.read(true)' >/dev/null
+    ab eval "__reason.change('broken', {unavailable: '', available: true}, row => row.querySelector('[data-status]')?.dataset.status === 'available')" >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-ready.json"
+    ab eval "__reason.change('demo', {signInError: {cause: 'the browser closed', detail: 'no answer'}}, row => row.querySelector('[aria-description]'))" >/dev/null
+    tab demo
+    ab eval '__reason.read(true)' > "$scratch/reason-signin.json"
+    ab press Escape >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-signin-escape.json"
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-reason.js" >/dev/null
+    ab hover 'tr:has([aria-label="Actions for team"]) [data-status]' >/dev/null
+    ab eval '__reason.read(true)' > "$scratch/reason-hover.json"
+    ab mouse down >/dev/null
+    ab mouse up >/dev/null
+    ab eval '__reason.read()' > "$scratch/reason-press.json"
+    # At 320 px the Tab to broken's dot scrolls the grid sideways, from its start and from its end: the reason stays.
+    ab set viewport 320 568 >/dev/null
+    for at in start end; do
+      ab open "$url" >/dev/null
+      ab wait --text 'Sign in' >/dev/null
+      ab mouse move 2 2 >/dev/null
+      ab eval --stdin < "$checks/check-reason.js" >/dev/null
+      ab eval "__reason.arm('broken', '$at' === 'end')" >/dev/null
+      ab press Tab >/dev/null
+      ab eval '__reason.held()' > "$scratch/status-held-$at.json"
+    done
+    ab set viewport 1100 850 >/dev/null
+    # A slow save keeps every dialog's buttons where they are while it shows its spinner.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab eval --stdin < "$checks/check-pending.js" > "$scratch/pending.json"
     # A config file that does not load: its reason shows and no control offers a change.
     ab network unroute "$url/fixture/status" >/dev/null
     ab network route "$url/fixture/status" --body "$locked" >/dev/null

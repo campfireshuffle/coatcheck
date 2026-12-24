@@ -43,7 +43,7 @@ func TestAcceptedURLsParseInWHATWG(t *testing.T) {
 	}
 	accepted := 0
 	for i, raw := range corpus {
-		if err := (&Config{}).SetServer("work", "echo", raw); err == nil {
+		if err := setServer(&Config{}, "work", "echo", raw); err == nil {
 			accepted++
 			if !valid[i] {
 				t.Errorf("accepted URL rejected by WHATWG: %s", raw)

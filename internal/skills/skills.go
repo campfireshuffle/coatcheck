@@ -24,6 +24,8 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
+
+	"github.com/campfireshuffle/coatcheck/internal/files"
 )
 
 // Spec limits per skill, SKILL.md included.
@@ -122,12 +124,9 @@ func Load(dir string) (*Set, error) {
 func (s *Set) Skipped() []string { return s.skipped }
 
 func expand(dir string) (string, error) {
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, dir[1:])
+	dir, err := files.ExpandHome(dir)
+	if err != nil {
+		return "", err
 	}
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("folder %s must be absolute or start with ~/", dir)

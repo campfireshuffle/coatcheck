@@ -104,14 +104,15 @@ func TestAddChecksUpstream(t *testing.T) {
 		url         string
 		ready       bool
 		unavailable string
+		state       string
 	}{
-		{missing.URL + "/mcp", false, "server returned 404"},
-		{open.URL + "/mcp", true, ""},
-		{oauth.URL + "/mcp", false, ""},
-		{open.URL + "/mcp", true, ""},
+		{missing.URL + "/mcp", false, "server returned 404", "unavailable"},
+		{open.URL + "/mcp", true, "", "available"},
+		{oauth.URL + "/mcp", false, "", "signedOut"},
+		{open.URL + "/mcp", true, "", "available"},
 	} {
 		mustTool(t, h, "set_server", `{"server":"work","url":"`+tc.url+`","profiles":["x"]}`)
-		if got := workServer(t, s); got.Available != tc.ready || got.Unavailable != tc.unavailable || got.SignedIn {
+		if got := workServer(t, s); got.Available != tc.ready || got.Unavailable != tc.unavailable || got.SignedIn || got.State != tc.state {
 			t.Fatalf("%s: membership = %+v", tc.url, got)
 		}
 	}
@@ -133,7 +134,7 @@ func TestAddToHungUpstreamReplies(t *testing.T) {
 	out := mustTool(t, s.Handler(), "set_server", `{"name":"slow","url":"`+hung.URL+`/mcp"}`)
 	var got ServerStatus
 	json.Unmarshal(out, &got)
-	if got.Name != "slow" || !got.Checking || got.Unavailable != "" {
+	if got.Name != "slow" || !got.Checking || got.Unavailable != "" || got.State != "checking" {
 		t.Fatalf("set_server = %s", out)
 	}
 
