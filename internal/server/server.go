@@ -577,7 +577,9 @@ func oauthChecked(srv *config.Server) bool {
 	return srv.URL != "" && srv.APIKey == ""
 }
 
-// swap switches to cfg and checks the upstreams it adds.
+// swap switches to cfg and checks the URL of each server it adds, moves or
+// stops sending an API key, whether or not another server is on that URL:
+// a URL has one check result, which all its servers show.
 func (s *Server) swap(cfg *config.Config) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -589,8 +591,7 @@ func (s *Server) swap(cfg *config.Config) {
 		}
 	}
 	for _, srv := range cfg.Servers {
-		// A new URL, or one whose server just stopped sending an API key.
-		if was := previous.Server(srv.ID); oauthChecked(srv) && (!proxied(previous, srv.URL) || was != nil && !oauthChecked(was)) {
+		if was := previous.Server(srv.ID); oauthChecked(srv) && (was == nil || was.URL != srv.URL || !oauthChecked(was)) {
 			s.check(srv.URL)
 		}
 	}
@@ -678,8 +679,9 @@ func (s *Server) check(rawURL string) <-chan struct{} {
 }
 
 // refused takes rawURL's answer of 401 to a call made without a token. A
-// server that offered a sign-in needs one now, until its URL is checked
-// again: when it is added or its URL changes, or at a restart.
+// URL that offered a sign-in needs one now, on every server on it, until
+// it is checked again: when a server is added on it or moved to it, or at
+// a restart.
 func (s *Server) refused(rawURL string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
