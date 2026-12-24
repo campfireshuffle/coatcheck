@@ -572,9 +572,9 @@ func TestAuthorizationServerWithoutMetadata(t *testing.T) {
 	}
 }
 
-// A client secret is bound to its authorization server only once a code
-// exchange with it succeeded: a sign-in that failed to read the metadata,
-// or that the user refused, binds nothing, and the next sign-in works.
+// A client secret is bound to its authorization server only once it is
+// sent there: a sign-in that failed to read the metadata, or that the user
+// refused, binds nothing, and the next sign-in works.
 func TestIssuerBoundOnlyAfterExchange(t *testing.T) {
 	mine := Client{ID: "mine"}
 	p := newProvider(t, &provider{failures: 1})

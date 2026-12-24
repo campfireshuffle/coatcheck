@@ -17,20 +17,24 @@ import (
 
 const service = "coatcheck"
 
-// Session is everything needed to refresh a token without signing in again.
+// Session is everything needed to refresh a token without signing in again,
+// but the client secret: a refresh reads that from the secret store, so a
+// secret cleared or changed there is never sent from here.
 type Session struct {
 	ResourceOrigin string `json:"resource_origin"`
 	// Resource is the server URL the token was issued for, sent again when
 	// the token is refreshed (RFC 8707).
-	Resource     string           `json:"resource"`
-	ClientID     string           `json:"client_id"`
-	ClientSecret string           `json:"client_secret,omitempty"`
-	AuthURL      string           `json:"auth_url"`
-	TokenURL     string           `json:"token_url"`
-	AuthStyle    oauth2.AuthStyle `json:"auth_style"`
-	RedirectURL  string           `json:"redirect_url"`
-	Scopes       []string         `json:"scopes,omitempty"`
-	Token        *oauth2.Token    `json:"token"`
+	Resource string `json:"resource"`
+	ClientID string `json:"client_id"`
+	// Issuer is the authorization server the sign-in is with: a client
+	// secret bound to another one is not sent on a refresh.
+	Issuer      string           `json:"issuer,omitempty"`
+	AuthURL     string           `json:"auth_url"`
+	TokenURL    string           `json:"token_url"`
+	AuthStyle   oauth2.AuthStyle `json:"auth_style"`
+	RedirectURL string           `json:"redirect_url"`
+	Scopes      []string         `json:"scopes,omitempty"`
+	Token       *oauth2.Token    `json:"token"`
 	// Refused says why the sign-in ended, as when its refresh was refused.
 	// The token is not used again until a sign-in replaces the file.
 	Refused *Refusal `json:"refused,omitempty"`
@@ -44,8 +48,7 @@ type Refusal struct {
 
 func (s *Session) Config() *oauth2.Config {
 	return &oauth2.Config{
-		ClientID:     s.ClientID,
-		ClientSecret: s.ClientSecret,
+		ClientID: s.ClientID,
 		Endpoint: oauth2.Endpoint{
 			AuthURL:   s.AuthURL,
 			TokenURL:  s.TokenURL,
@@ -58,14 +61,13 @@ func (s *Session) Config() *oauth2.Config {
 
 func NewSession(cfg *oauth2.Config, tok *oauth2.Token) *Session {
 	return &Session{
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.ClientSecret,
-		AuthURL:      cfg.Endpoint.AuthURL,
-		TokenURL:     cfg.Endpoint.TokenURL,
-		AuthStyle:    cfg.Endpoint.AuthStyle,
-		RedirectURL:  cfg.RedirectURL,
-		Scopes:       cfg.Scopes,
-		Token:        tok,
+		ClientID:    cfg.ClientID,
+		AuthURL:     cfg.Endpoint.AuthURL,
+		TokenURL:    cfg.Endpoint.TokenURL,
+		AuthStyle:   cfg.Endpoint.AuthStyle,
+		RedirectURL: cfg.RedirectURL,
+		Scopes:      cfg.Scopes,
+		Token:       tok,
 	}
 }
 

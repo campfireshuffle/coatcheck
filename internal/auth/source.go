@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,9 +21,46 @@ func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx 
 	cfg := session.Config()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
 	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
-	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, cfg: cfg, ctx: ctx, src: cfg.TokenSource(ctx, session.Token), tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
+	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, issuer: session.Issuer, cfg: cfg, ctx: ctx, tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
+	s.src = s.reuse(session.Token)
 	s.working.Store(a.health.phase == working)
 	return s
+}
+
+// reuse hands out tok until it expires, then refreshes it.
+func (s *savingSource) reuse(tok *oauth2.Token) oauth2.TokenSource {
+	return oauth2.ReuseTokenSource(tok, refresher{s})
+}
+
+// refresher refreshes s's newest token as s's client, with the client
+// secret the secret store holds for it now: none when it was cleared, or
+// is for another client or origin, or is bound to another authorization
+// server. A secret not bound yet is bound to s's issuer before it is sent.
+// The caller holds s.mu.
+type refresher struct{ s *savingSource }
+
+func (r refresher) Token() (*oauth2.Token, error) {
+	s := r.s
+	cfg := *s.cfg
+	o := vault.Owner{Origin: s.account.origin, ClientID: cfg.ClientID}
+	secret, bound, err := s.manager.store.ClientSecret(s.id, o)
+	switch {
+	case err != nil:
+		return nil, storeUnavailable(err)
+	case secret == "" || bound != "" && !sameIssuer(bound, s.issuer):
+	default:
+		if err := s.manager.store.BindIssuer(s.id, o, secret, s.issuer); err != nil {
+			return nil, storeUnavailable(err)
+		}
+		cfg.ClientSecret = secret
+	}
+	return cfg.TokenSource(s.ctx, &oauth2.Token{RefreshToken: s.tok.RefreshToken}).Token()
+}
+
+// sameIssuer reports whether a and b name the same authorization server:
+// an issuer's trailing slash is no other (RFC 8414 §3).
+func sameIssuer(a, b string) bool {
+	return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")
 }
 
 type savingSource struct {
@@ -31,7 +69,8 @@ type savingSource struct {
 	account  *account
 	gen      int
 	resource string
-	cfg      *oauth2.Config
+	issuer   string
+	cfg      *oauth2.Config  // with no client secret: refresher reads it
 	ctx      context.Context // refreshes run in it
 	mu       sync.Mutex
 	src      oauth2.TokenSource
@@ -70,11 +109,11 @@ func (s *savingSource) Renew(stale *oauth2.Token) (*oauth2.Token, error) {
 	s.on(renewing, nil)
 	expired := *tok
 	expired.Expiry = time.Unix(1, 0)
-	s.src = s.cfg.TokenSource(s.ctx, &expired)
+	s.src = s.reuse(&expired)
 	next, err := s.token(renewed)
 	if err != nil && s.tok.AccessToken == tok.AccessToken {
 		// Nothing was issued: keep the token, so the next call does not refresh.
-		s.src = s.cfg.TokenSource(s.ctx, tok)
+		s.src = s.reuse(tok)
 	}
 	return next, err
 }
@@ -111,7 +150,7 @@ func (s *savingSource) saveEnded(why *Error) {
 		return
 	}
 	session := vault.NewSession(s.cfg, s.tok)
-	session.ResourceOrigin, session.Resource = a.origin, s.resource
+	session.ResourceOrigin, session.Resource, session.Issuer = a.origin, s.resource, s.issuer
 	session.Refused = &vault.Refusal{Cause: why.Cause, Detail: why.Detail}
 	if err := m.store.Save(s.id, session); err != nil {
 		slog.Warn("credential store failed", "error", err)
@@ -164,6 +203,7 @@ func (s *savingSource) token(issued event) (*oauth2.Token, error) {
 	}
 	session.ResourceOrigin = a.origin
 	session.Resource = s.resource
+	session.Issuer = s.issuer
 	err = m.store.Save(s.id, session)
 	m.mu.Lock()
 	defer m.mu.Unlock()
