@@ -6,16 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 )
 
-// pollEvery is how often the config file and its symlink chain are checked.
+// pollEvery is how often the config file is read.
 var pollEvery = 250 * time.Millisecond
 
 // quietFor is how long a change must hold before it is applied, so a save in
@@ -23,86 +20,46 @@ var pollEvery = 250 * time.Millisecond
 var quietFor = 100 * time.Millisecond
 
 // Watch applies edits to the config file made outside CoatCheck, by hand, by
-// an editor or by a pull, until ctx ends. It polls each link on the way to
-// the file and the file itself, so a save that renames a new file over the
-// old one and a link pointed somewhere else are both seen. On first run, with
-// nothing at the path, it writes the running config there, so every change
-// has a file to read.
+// an editor or by a pull, until ctx ends. It compares what the path reads
+// as, so a save that renames a new file over the old one and a link pointed
+// somewhere else are both seen. On first run, with nothing at the path, it
+// writes the running config there, so every change has a file to read.
 func (s *Server) Watch(ctx context.Context) error {
 	if _, err := os.Lstat(s.configPath); errors.Is(err, os.ErrNotExist) {
 		if err := s.config().Save(s.configPath); err != nil {
 			return err
 		}
 	}
-	applied := snapshot(s.configPath)
+	read := func() string {
+		data, err := os.ReadFile(s.configPath)
+		return fmt.Sprint(string(data), err)
+	}
+	applied := read()
 	go func() {
-		tick := time.NewTicker(pollEvery)
-		defer tick.Stop()
-		var seen string
-		var quiet <-chan time.Time
-		for {
+		wait := pollEvery
+		for seen := applied; ; {
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick.C:
-				if now := snapshot(s.configPath); now != applied && quiet == nil {
-					seen, quiet = now, time.After(quietFor)
-				}
-			case <-quiet:
-				quiet = nil
-				now := snapshot(s.configPath)
-				if now != seen {
-					seen, quiet = now, time.After(quietFor)
-					continue
-				}
-				applied = now
+			case <-time.After(wait):
+			}
+			now := read()
+			switch {
+			case now == applied:
+				wait = pollEvery
+			case now != seen:
+				wait = quietFor
+			default: // it held for quietFor
+				applied, wait = now, pollEvery
 				s.reload()
 				if s.reloaded != nil {
 					s.reloaded()
 				}
 			}
+			seen = now
 		}
 	}()
 	return nil
-}
-
-// snapshot describes each link on the way from path to the config file and
-// the file itself, so that any change to them gives a different string. Each
-// link is read in the real folder it sits in, the way the kernel follows it,
-// so a relative link inside a linked folder points where the kernel goes.
-func snapshot(path string) string {
-	var b strings.Builder
-	for range 40 { // the kernel's own limit on links followed
-		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-		if err != nil {
-			fmt.Fprintln(&b, path, "missing")
-			return b.String()
-		}
-		path = filepath.Join(dir, filepath.Base(path))
-		info, err := os.Lstat(path)
-		if err != nil {
-			fmt.Fprintln(&b, path, "missing")
-			return b.String()
-		}
-		fmt.Fprintln(&b, path, identity(info))
-		if info.Mode()&os.ModeSymlink == 0 {
-			return b.String()
-		}
-		link, err := os.Readlink(path)
-		if err != nil {
-			return b.String()
-		}
-		if !filepath.IsAbs(link) {
-			link = filepath.Join(dir, link)
-		}
-		path = filepath.Clean(link)
-	}
-	return b.String()
-}
-
-func identity(info os.FileInfo) string {
-	st := info.Sys().(*syscall.Stat_t)
-	return fmt.Sprint(st.Dev, st.Ino, info.Size(), info.ModTime().UnixNano())
 }
 
 // wantListen records that the file sets listen while the daemon runs on

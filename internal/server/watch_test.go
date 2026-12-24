@@ -87,8 +87,8 @@ func TestWatchKeepsConfigOnBadEdit(t *testing.T) {
 	_, path := credentialConfig(t, "https://example.com/mcp")
 	original := string(must(os.ReadFile(path)))
 	s, reloads := watched(t, path)
-	for range 2 {
-		save(t, path, original+"\n[[servers]]\nname = 'Bad'\n")
+	for _, more := range []string{"", "# still bad\n"} {
+		save(t, path, original+"\n[[servers]]\nname = 'Bad'\n"+more)
 		reload(t, reloads)
 	}
 	if s.config().Server("work") == nil || s.statusData().ConfigError == "" {
