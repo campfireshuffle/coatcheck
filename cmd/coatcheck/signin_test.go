@@ -229,13 +229,17 @@ func TestStatusNotes(t *testing.T) {
 	if out := s.must(t, "", "server", "duplicate", "--server", "keyed"); !strings.HasSuffix(out, "\n    next: coatcheck server edit --server keyed-2 --api-key\n") {
 		t.Fatalf("duplicate:\n%s", out)
 	}
+	if out := s.must(t, "", "server", "add", "--name", "offered", "--url", offering(t)); !strings.HasSuffix(out, "\n    next: coatcheck sign-in --server offered\n") {
+		t.Fatalf("add a server that offers a sign-in:\n%s", out)
+	}
 	// Columns are as wide as their widest cell: compare words.
 	out := strings.Join(strings.Fields(s.must(t, "", "status")), " ")
 	for _, want := range []string{
 		"keyed http - key set http",
 		"keyed-2 http - needs an API key http",
 		"work http - signed in (registered) http",
-		" keyed-2: needs an API key; next: coatcheck server edit --server keyed-2 --api-key work: the sign-in lasts until its access token expires",
+		"offered http - ready http",
+		" keyed-2: needs an API key; next: coatcheck server edit --server keyed-2 --api-key offered: sign-in offered; next: coatcheck sign-in --server offered work: the sign-in lasts until its access token expires",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -293,6 +297,22 @@ func challenging(t *testing.T) string {
 		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream.URL + "/mcp"
+}
+
+// offering is a loopback server that answers without a token but
+// publishes protected resource metadata: it offers a sign-in.
+func offering(t *testing.T) string {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/.well-known/oauth-protected-resource/mcp" {
+			json.NewEncoder(w).Encode(map[string]any{"resource": "http://" + r.Host + "/mcp", "authorization_servers": []string{"http://" + r.Host}})
+			return
+		}
+		w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
 	}))
 	t.Cleanup(upstream.Close)
 	return upstream.URL + "/mcp"
