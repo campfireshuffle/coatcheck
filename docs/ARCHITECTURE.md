@@ -879,7 +879,7 @@ changes when the icon does.
 Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
 stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 `httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
-(frontmatter), go-shellwords (stdio command lines), gjson/sjson
+(frontmatter), go-keyring (the Keychain), go-shellwords (stdio command lines), gjson/sjson
 (`export --path`) and besticon (site icons). What stays ours, and why:
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
@@ -893,6 +893,11 @@ stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 - **The sign-in probe** (`probe` in `internal/auth`). It reads the first answer
   to a bare `initialize`, including a 401 challenge that the SDK client would
   hide by starting its own flow.
+- **The encrypted files** (`internal/vault`). The standard library's
+  AES-GCM seals them and go-keyring holds their key. `99designs/keyring`
+  has its own file store, but its writes aren't atomic, it doesn't bind a
+  file to its name, and its Keychain backend needs cgo, which releases are
+  built without.
 - **The stdio pump and session table** (`internal/stdio`). The SDK has both
   transports but no handler that serves a transport per session without an
   `mcp.Server`, and no process groups.

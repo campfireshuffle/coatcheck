@@ -1,9 +1,16 @@
 package vault
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/zalando/go-keyring"
 )
 
 func TestOrigin(t *testing.T) {
@@ -25,18 +32,25 @@ func TestOrigin(t *testing.T) {
 	}
 }
 
+// A file that CoatCheck 0.4 wrote still loads: the nonce, then AES-256-GCM
+// under the Keychain's hex key, bound to the server ID. What decrypts to no
+// session is damaged.
 func TestLoadRejectsInvalidSession(t *testing.T) {
-	for _, raw := range []string{`{`, `{}`, `{"token":{}}`, `{"token":null}`} {
+	for raw, valid := range map[string]bool{
+		`{"resource_origin":"https://example.com:443","client_id":"c","client_secret":"s","token":{"access_token":"a","refresh_token":"r"}}`: true,
+		`{`: false, `{}`: false, `{"token":{}}`: false, `{"token":null}`: false,
+	} {
 		s, sessions := newStore(t)
-		a, err := s.cipher()
-		if err != nil {
-			t.Fatal(err)
-		}
-		nonce := make([]byte, a.NonceSize())
+		key := bytes.Repeat([]byte{7}, 32)
+		keyring.Set("coatcheck", "key", hex.EncodeToString(key))
+		block, _ := aes.NewCipher(key)
+		gcm, _ := cipher.NewGCM(block)
+		nonce := []byte("twelve bytes")
 		os.MkdirAll(sessions, 0o700)
-		os.WriteFile(filepath.Join(sessions, serverID), a.Seal(nonce, nonce, []byte(raw), []byte(serverID)), 0o600)
-		if session, err := s.Load(serverID); err == nil || session != nil {
-			t.Errorf("Load(%q)=%+v,%v; want error", raw, session, err)
+		os.WriteFile(filepath.Join(sessions, serverID), gcm.Seal(nonce, nonce, []byte(raw), []byte(serverID)), 0o600)
+		session, err := s.Load(serverID)
+		if valid && (err != nil || session.ClientID != "c" || session.Token.RefreshToken != "r") || !valid && (session != nil || !errors.Is(err, ErrDamaged)) {
+			t.Errorf("Load(%q)=%+v,%v", raw, session, err)
 		}
 	}
 }
