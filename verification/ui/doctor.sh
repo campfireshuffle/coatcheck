@@ -538,7 +538,7 @@ elif case == 'return-standin':
     mutate('dialogs.ts', 'const to = from?.isConnected ? from : standIn(cell)', 'const to = from?.isConnected ? from : standIn(cell && null)')
 elif case == 'return-handoff':
     # A status control that goes while it has focus leaves it on the page.
-    mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || el) return')
+    mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || Boolean(el)) return')
 elif case == 'config-signin-reason':
     # Off, Sign in is disabled: no pointer or focus reaches it, so it never says why.
     mutate('shared.tsx', 'aria-disabled={off || undefined}', 'disabled={off}')
