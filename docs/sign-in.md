@@ -230,7 +230,8 @@ table.
 
 A server that answers without a token but publishes sign-in metadata
 (RFC 9728 protected resource metadata) is `ready`, with `sign-in offered`
-and its command under the table: its calls may still need one. Once it
+and its command under the table: its calls may still need one. In the
+web UI its row keeps the green dot, with Sign in beside it. Once it
 answers a call 401 Unauthorized, it's `not signed in`, until a restart or
 its URL changes. A sign-in to it that failed or that the sign-in service
 ended shows as on any server, never as `ready`: `needs client ID`, or

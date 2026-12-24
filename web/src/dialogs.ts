@@ -38,16 +38,38 @@ export function standIn(cell: Element | null): HTMLElement | null {
 }
 
 /**
+ * Where focus goes when the row of `cell` may leave the list: the same cell of the next row that is still listed, else
+ * of the previous one, as standIn finds a control there; else the list's Select all. The rows are read now, while
+ * the row is still listed.
+ */
+function besides(cell: Element | null) {
+  const row = cell?.closest('tr')
+  const rows = [...(row?.parentElement?.querySelectorAll<HTMLElement>(':scope > tr[data-row]') ?? [])]
+  const at = row ? rows.indexOf(row as HTMLElement) : -1
+  const ids = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()].map((r) => r.dataset.row)
+  const column = cell instanceof HTMLTableCellElement ? cell.cellIndex : -1
+  return () => {
+    for (const id of ids) {
+      const other = document.querySelector<HTMLTableRowElement>(`tr[data-row="${CSS.escape(id ?? '')}"]`)
+      const to = other && standIn(other.cells[column] ?? null)
+      if (to) return to
+    }
+    return document.querySelector<HTMLElement>('[data-select-all]')
+  }
+}
+
+/**
  * One open request per dialog, so any page or menu can open the shared dialogs.
  * A request lives from open() until the dialog closes; `seq` tells requests apart.
  * The opener and its grid cell are kept from the first open until close, so focus can go back to it, or to its
- * stand-in when the row has replaced it.
+ * stand-in when the row has replaced it, or to a neighbouring row's when the row has left the list: never the page.
  */
 function slot<T>() {
   let value: (T & { seq: number }) | null = null
   let seq = 0
   let from: HTMLElement | null = null
   let cell: Element | null = null
+  let beside: (() => HTMLElement | null) | null = null
   const listeners = new Set<() => void>()
   const set = (next: (T & { seq: number }) | null) => {
     value = next
@@ -62,6 +84,7 @@ function slot<T>() {
       if (!value) {
         from = opener()
         cell = from?.closest('td') ?? null
+        beside = cell ? besides(cell) : null
       }
       set({ ...next, seq: ++seq })
     },
@@ -72,13 +95,14 @@ function slot<T>() {
     focus: {
       onOpenAutoFocus: focusContent,
       onCloseAutoFocus: (e: Event) => {
-        const to = from?.isConnected ? from : standIn(cell)
+        const to = from?.isConnected ? from : (standIn(cell) ?? beside?.())
         if (to) {
           e.preventDefault()
           to.focus()
         }
         from = null
         cell = null
+        beside = null
       },
     },
   }
