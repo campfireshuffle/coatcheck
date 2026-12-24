@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/google/renameio/v2"
 )
 
 // Replace swaps path for data in one rename, so readers see the old file or
@@ -23,42 +25,24 @@ func Replace(path string, mode fs.FileMode, data []byte) error {
 // path as it was and no new file. The error is a *fs.PathError on path, so
 // it never names the temporary file.
 func ReplaceWith(path string, mode fs.FileMode, write func(*os.File) error) error {
-	err := replace(path, mode, write)
+	tmp, err := renameio.NewPendingFile(path, renameio.WithTempDir(filepath.Dir(path)), renameio.WithStaticPermissions(mode))
+	if err == nil {
+		defer tmp.Cleanup()
+		if err = write(tmp.File); err == nil {
+			err = tmp.CloseAtomicallyReplace()
+		}
+	}
+	if err == nil {
+		return nil
+	}
 	var failed *fs.PathError
 	var renamed *os.LinkError
-	switch {
-	case err == nil:
-		return nil
-	case errors.As(err, &failed):
+	if errors.As(err, &failed) {
 		err = failed.Err
-	case errors.As(err, &renamed):
+	} else if errors.As(err, &renamed) {
 		err = renamed.Err
 	}
 	return &fs.PathError{Op: "replace", Path: path, Err: err}
-}
-
-func replace(path string, mode fs.FileMode, write func(*os.File) error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := write(tmp); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // ExpandHome turns ~ and a leading ~/ into the home folder. Any other path,
@@ -68,8 +52,5 @@ func ExpandHome(path string) (string, error) {
 		return path, nil
 	}
 	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, path[1:]), nil
+	return filepath.Join(home, path[1:]), err
 }

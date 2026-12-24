@@ -880,7 +880,7 @@ Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
 stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 `httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
 (frontmatter), go-shellwords (stdio command lines), gjson/sjson
-(`export --path`) and besticon (site icons). What stays ours, and why:
+(`export --path`), renameio (atomic file writes) and besticon (site icons). What stays ours, and why:
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
