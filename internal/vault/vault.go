@@ -7,6 +7,7 @@
 package vault
 
 import (
+	"cmp"
 	"net"
 	"net/url"
 	"strconv"
@@ -81,19 +82,12 @@ func NewSession(cfg *oauth2.Config, tok *oauth2.Token) *Session {
 // Origin identifies the only resource origin allowed to receive a session's token.
 func Origin(rawURL string) string {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.Hostname() == "" {
 		return ""
 	}
-	port := u.Port()
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	number, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || number == 0 {
+	port, ok := map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	number, err := strconv.ParseUint(cmp.Or(u.Port(), port), 10, 16)
+	if !ok || err != nil || number == 0 {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
