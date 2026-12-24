@@ -468,18 +468,25 @@ to 45 seconds, for the code exchange and the saved session, then says
   differing only by a trailing slash is the same): a server whose metadata
   later names another fails its sign-in, before a browser opens, with
   "authorization server changed", until the secret is set again.
-- A client secret lives in `secrets/<id>` only. A session keeps the
-  client_id and issuer it signed in with, never the secret: each refresh
-  reads the secret the store holds now for that client and origin, and
-  sends it only if it is not bound to another authorization server. A
+- A client secret the user sets lives in `secrets/<id>` only. A session
+  keeps the client_id and issuer it signed in with, never that secret: each
+  refresh reads the secret the store holds now for that client and origin,
+  and sends it only if it is not bound to another authorization server. A
   secret that was cleared, changed, or deleted by a config change is never
   sent again, after a restart too; a refresh without it that the
-  authorization server refuses ends the sign-in.
+  authorization server refuses ends the sign-in. A client secret that
+  dynamic registration issued (RFC 7591) is the sign-in's, not the
+  store's: the session file keeps it, encrypted, with the client_id it came
+  with, each refresh sends it, and it goes with the file. A session saved
+  by an earlier build loses the client secret it stored on its first
+  refresh, and needs one new sign-in.
 - Each server has one lock, held while its file is written or removed, and a
   generation that each sign-in and sign-out bumps. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh
   that started before a sign-out never writes the file back. A sign-out also
-  cancels a sign-in in progress.
+  cancels a sign-in in progress, and a sign-in saves its file only if no
+  other sign-in or sign-out came since it started, so adding `api_key`
+  ends one waiting on the browser too.
 - A session is bound to the upstream origin (scheme and host) it was issued
   for. A token is never sent to a different origin, even after a hand edit.
   A URL that moves to another path at the same origin keeps the sign-in,

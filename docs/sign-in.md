@@ -38,7 +38,8 @@ redirect URL uses `127.0.0.1`. A daemon at any other address, such as
 sign-in service takes registrations, else it stops at `needs client ID`.
 
 A server with an `api_key` skips all of this: it sends the key, and never
-signs in. Adding `api_key` to a signed-in server ends its sign-in.
+signs in. Adding `api_key` to a server ends its sign-in, even one still
+waiting on the browser.
 
 ## The fields
 
@@ -156,7 +157,11 @@ error, and nothing is saved.
   `clientSecretSet` and `apiKeySet` in `status --json`.
 - **How it's used**: each sign-in and each token refresh reads the client
   secret as it is now, so a cleared or changed secret is never sent again.
-  It goes only to the sign-in service it was first sent to.
+  It goes only to the sign-in service it was first sent to. A client
+  secret the sign-in service issues when CoatCheck registers belongs to
+  that sign-in instead: it's saved, encrypted, with the sign-in, and goes
+  when you sign out. A sign-in saved by an earlier build loses its stored
+  client secret on its first refresh, and needs one new sign-in.
 - **When it's deleted**: when you clear it or remove the server. Signing
   out keeps it: it belongs to the app, not the account. A change that the
   secret no longer fits deletes it too:
