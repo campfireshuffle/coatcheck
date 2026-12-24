@@ -10,15 +10,19 @@
 - It holds only what you declare. CoatCheck rewrites it only when you change
   something, without comments or default values.
 - Edit it by hand or `git pull` it, and the running daemon applies it at once.
+- CoatCheck keeps a server's `url` with its scheme and host in lowercase,
+  the form its sign-in metadata names; the path stays as you typed it.
 - Each server and profile has an `id` that CoatCheck assigns, so add new ones
   with the CLI or the UI, not by hand.
 - If the file goes missing or doesn't load, the daemon keeps the last good
   config, shows why, and refuses changes until you fix it.
 - Removing a server from the file by hand doesn't delete its sign-in or
   its secrets, so undoing the edit brings them back. Only signing out,
-  removing the server with CoatCheck, moving it to another origin or
-  adding `api_key` deletes a sign-in. Its secrets stay until the server is
-  removed with CoatCheck (`coatcheck server remove`, or the admin MCP).
+  removing the server or moving it to another origin with CoatCheck, or
+  adding `api_key` by hand or with CoatCheck, deletes a sign-in. A hand
+  edit that moves a server to another origin keeps its sign-in, unread and
+  unsent, until an edit moves it back. Its secrets stay until the server
+  is removed with CoatCheck (`coatcheck server remove`, or the admin MCP).
 - A hand edit that a secret no longer fits deletes it at once: changing
   or removing `client_id` deletes the client secret for good, and undoing
   the edit doesn't bring it back. See
