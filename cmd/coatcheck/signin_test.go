@@ -248,6 +248,16 @@ func TestStatusNotes(t *testing.T) {
 	if row := s.jsonStatus(t, "work"); row.SignInMethod != server.MethodRegistered || !row.NoRefreshToken {
 		t.Fatalf("status --json: %+v", row)
 	}
+	// A sign-in to a server that offers one says it is signing in; one that
+	// fails shows as it would on any server, not as ready.
+	const next = "next: coatcheck server edit --server offered --client-id ID"
+	if out, err := s.run(t, "", "sign-in", "--server", "offered"); out != "Signing in to offered…\n" || err == nil || err.Error() != "offered: server needs a client ID; "+next {
+		t.Fatalf("sign-in to a server that offers one = %q %v", out, err)
+	}
+	out = strings.Join(strings.Fields(s.must(t, "", "status")), " ")
+	if !strings.Contains(out, "offered http - needs client ID http") || !strings.Contains(out, " offered: needs client ID; "+next+" ") || strings.Contains(out, "sign-in offered") {
+		t.Errorf("status after a failed sign-in to a server that offers one:\n%s", out)
+	}
 }
 
 // A secret given as a flag value, as --client-secret=S, --api-key S or
@@ -303,16 +313,25 @@ func challenging(t *testing.T) string {
 }
 
 // offering is a loopback server that answers without a token but
-// publishes protected resource metadata: it offers a sign-in.
+// publishes protected resource metadata: it offers a sign-in. Its
+// authorization server takes neither a client ID metadata document nor a
+// registration: a sign-in to it needs a client ID.
 func offering(t *testing.T) string {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/.well-known/oauth-protected-resource/mcp" {
-			json.NewEncoder(w).Encode(map[string]any{"resource": "http://" + r.Host + "/mcp", "authorization_servers": []string{"http://" + r.Host}})
-			return
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource/mcp":
+			json.NewEncoder(w).Encode(map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base}})
+		case "/.well-known/oauth-authorization-server":
+			json.NewEncoder(w).Encode(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+				"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}})
+		case "/mcp":
+			w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
+		default:
+			http.NotFound(w, r)
 		}
-		w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
 	}))
 	t.Cleanup(upstream.Close)
 	return upstream.URL + "/mcp"
