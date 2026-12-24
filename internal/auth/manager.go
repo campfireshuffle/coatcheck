@@ -922,7 +922,7 @@ func (m *Manager) fetchCode(ctx context.Context, args *mcpauth.AuthorizationArgs
 // sign-in yields ErrSignedOut with the request and its challenge, which
 // starts discovery; one that answers as MCP yields the request and nil.
 func probe(ctx context.Context, client *http.Client, serverURL string) (*http.Request, *http.Response, error) {
-	body := []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"coatcheck","version":"0"}}}`)
+	body := []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"coatcheck","version":"0"}}}`)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, &Error{Cause: "invalid server URL"}

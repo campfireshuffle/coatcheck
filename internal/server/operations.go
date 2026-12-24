@@ -31,10 +31,10 @@ func (e signInError) Error() string { return "sign-in failed: " + e.why.Cause }
 // fields, failed. Its next step names the server, so it lasts only while
 // the server keeps that name.
 type failedSignIn struct {
-	name   string
-	url    string
-	signIn config.SignIn
-	err    *auth.Error
+	Name   string        `json:"name"`
+	URL    string        `json:"url"`
+	SignIn config.SignIn `json:"signIn"`
+	Err    *auth.Error   `json:"error"`
 }
 
 func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
@@ -128,6 +128,9 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 	if err != nil {
 		return ServerChange{}, err
 	}
+	if in.ClientSecret != nil {
+		s.secretSet(id)
+	}
 	// Status right after an add, a new URL or a new command says whether the
 	// server needs a sign-in or starts, unless the server is slow to say; the
 	// change is saved either way. Other changes have nothing to wait for.
@@ -169,17 +172,32 @@ func (s *Server) setSecrets(id, rawURL, clientID string, in SignInSpec) (unsaved
 // needsField refuses a secret for srv that no field of its config uses:
 // a client secret needs a client_id, and an API key needs api_key, the
 // header that carries it. Its next step is a change that can go through:
-// none for a server without a URL, which takes no sign-in field, or for
-// an add, which leaves no server to change.
+// it also clears the fields that field cannot go with (api_key excludes
+// the OAuth fields). There is none for a server without a URL, which
+// takes no sign-in field, or for an add, which leaves no server to change.
 func needsField(srv *config.Server, in SignInSpec, add bool) error {
+	var keyClears, clientClears string // the flags that clear what each field excludes
+	for _, oauth := range []struct {
+		flag string
+		set  bool
+	}{{"--client-id", srv.ClientID != ""}, {"--scope", srv.Scopes != nil}, {"--authorization-server", srv.AuthorizationServer != ""}} {
+		if oauth.set {
+			keyClears += oauth.flag + " '' "
+		}
+	}
+	if srv.APIKey != "" {
+		clientClears = "--api-key-header '' "
+	}
 	for _, need := range []struct {
 		field, uses   string
 		secret        *string
 		missing       bool
 		problem, next string
 	}{
-		{"client_secret", "client_id", in.ClientSecret, srv.ClientID == "", "a client secret needs a client ID", "--client-id ID --client-secret"},
-		{"api_key_value", "api_key", in.APIKeyValue, srv.APIKey == "", "an API key needs the header that carries it", "--api-key"},
+		{"client_secret", "client_id", in.ClientSecret, srv.ClientID == "", "a client secret needs a client ID",
+			clientClears + "--client-id ID --client-secret"},
+		{"api_key_value", "api_key", in.APIKeyValue, srv.APIKey == "", "an API key needs the header that carries it",
+			keyClears + "--api-key"},
 	} {
 		if need.secret == nil || *need.secret == "" || !need.missing {
 			continue
@@ -424,6 +442,7 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 		failed := &auth.Error{Cause: err.Error()}
 		errors.As(err, &failed)
 		slog.Warn("sign-in failed", "server", srv.Name, "cause", failed.Cause, "detail", failed.Detail)
+		failed = explained(srv, failed)
 		if ctx.Err() == nil {
 			s.fail(srv, failed) // a canceled sign-in is no failure to show
 		}
@@ -438,9 +457,21 @@ func (s *Server) fail(srv *config.Server, err *auth.Error) {
 	defer s.mu.Unlock()
 	if err == nil {
 		delete(s.failed, srv.ID)
+		s.saveNeeds()
 		return
 	}
 	s.failed[srv.ID] = failedSignIn{srv.Name, srv.URL, srv.SignIn, err}
+	s.saveNeeds()
+}
+
+// secretSet ends the failure of server id's sign-in when it is one a
+// client secret set again may fix. No such failure is in needs.json.
+func (s *Server) secretSet(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if failed, ok := s.failed[id]; ok && secretFixes(failed.SignIn.ClientID, failed.Err) {
+		delete(s.failed, id)
+	}
 }
 
 // signingIn records a sign-in in progress until the returned function runs, so

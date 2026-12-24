@@ -254,7 +254,7 @@ func (c *Config) Save(path string) error {
 	if !rewrite {
 		return nil
 	}
-	return writeFile(path, declared)
+	return WriteFile(path, declared)
 }
 
 // encode is the config file for c, without the values that are defaults.
@@ -569,39 +569,45 @@ var (
 
 // notForKeys are the headers an api_key cannot name: the ones HTTP sets
 // from the message itself (Host, RFC 9110 §7.2; Content-Length, §8.6;
-// Trailer, §6.6.2), the connection-specific ones (RFC 9110 §7.6.1), and
-// the ones a proxy consumes (§11.7).
-var notForKeys = []string{"Host", "Content-Length", "Transfer-Encoding", "Trailer", "Connection", "Te", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Proxy-Authenticate"}
+// Trailer, §6.6.2), the connection-specific ones (RFC 9110 §7.6.1), the
+// ones a proxy consumes (§11.7), and the ones the MCP transport sets
+// itself (MCP 2025-11-25, Transports: Mcp-Session-Id, MCP-Protocol-Version).
+var notForKeys = []string{"Host", "Content-Length", "Transfer-Encoding", "Trailer", "Connection", "Te", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Proxy-Authenticate", "Mcp-Session-Id", "MCP-Protocol-Version"}
 
-// validate checks s for a server that has a URL, or not.
 // ErrNeedsURL refuses a sign-in field for a server without a URL.
 var ErrNeedsURL = errors.New("client_id, scopes, authorization_server and api_key need a url")
 
-func (s SignIn) validate(hasURL bool) error {
-	var oauth []string // the OAuth fields set
+// validate checks s for a server that has a URL, or not. Each refusal
+// names the field it is about; scopes = [] is no scopes, as an empty
+// value is everywhere else.
+func (s *SignIn) validate(hasURL bool) error {
+	if len(s.Scopes) == 0 {
+		s.Scopes = nil
+	}
+	var set []string // the fields set, the OAuth ones first
 	for _, field := range []struct {
 		name string
 		set  bool
-	}{{"client_id", s.ClientID != ""}, {"scopes", s.Scopes != nil}, {"authorization_server", s.AuthorizationServer != ""}} {
+	}{{"client_id", s.ClientID != ""}, {"scopes", s.Scopes != nil}, {"authorization_server", s.AuthorizationServer != ""}, {"api_key", s.APIKey != ""}} {
 		if field.set {
-			oauth = append(oauth, field.name)
+			set = append(set, field.name)
 		}
 	}
 	switch {
-	case !hasURL && (oauth != nil || s.APIKey != ""):
-		return ErrNeedsURL
-	case s.APIKey != "" && oauth != nil:
-		return fmt.Errorf("api_key cannot be combined with %s", oauth[0])
+	case !hasURL && set != nil:
+		return FieldError{set[0], ErrNeedsURL}
+	case s.APIKey != "" && set[0] != "api_key":
+		return FieldError{"api_key", fmt.Errorf("api_key cannot be combined with %s", set[0])}
 	case s.APIKey != "" && !headerName.MatchString(s.APIKey):
-		return errors.New("api_key must be an HTTP header name")
+		return FieldError{"api_key", errors.New("api_key must be an HTTP header name")}
 	case slices.ContainsFunc(notForKeys, func(name string) bool { return strings.EqualFold(name, s.APIKey) }):
-		return fmt.Errorf("api_key cannot be %s, a header HTTP sets itself or drops at the next hop", s.APIKey)
+		return FieldError{"api_key", fmt.Errorf("api_key cannot be %s, a header that HTTP or MCP sets itself or that is dropped at the next hop", s.APIKey)}
 	case s.ClientID != "" && !clientID.MatchString(s.ClientID):
-		return errors.New("client_id must be printable ASCII")
-	case s.Scopes != nil && (len(s.Scopes) == 0 || slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) })):
-		return errors.New("scopes must list one or more scopes, each without spaces, quotes or backslashes")
+		return FieldError{"client_id", errors.New("client_id must be printable ASCII")}
+	case slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) }):
+		return FieldError{"scopes", errors.New("scopes must each be without spaces, quotes or backslashes")}
 	case s.AuthorizationServer != "" && !issuer(s.AuthorizationServer):
-		return errors.New("authorization_server must be an https URL without a query or fragment")
+		return FieldError{"authorization_server", errors.New("authorization_server must be an https URL without a query or fragment")}
 	}
 	return nil
 }

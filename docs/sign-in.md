@@ -127,8 +127,9 @@ api_key = "X-API-Key"
 `--api-key` alone uses the header the server has, or `Authorization`.
 `api_key` can't be combined with `client_id`, `scopes` or
 `authorization_server`; the error names both fields. It can't name a
-header HTTP sets itself, such as `Host` or `Content-Length`, or one it
-drops at the next hop, such as `Connection` or `Proxy-Authorization`.
+header HTTP sets itself, such as `Host` or `Content-Length`, one it
+drops at the next hop, such as `Connection` or `Proxy-Authorization`, or
+one the MCP transport sets, `Mcp-Session-Id` or `MCP-Protocol-Version`.
 
 ## Secrets
 
@@ -139,7 +140,6 @@ The client secret and the API key are secrets. They never go in
 |---|---|
 | CLI | `--client-secret` or `--api-key` take no value. On a terminal they prompt without echo; otherwise they read stdin |
 | Admin MCP | The write-only `set_server` fields `client_secret` and `api_key_value` |
-| Web UI | A password field |
 
 Pipe a secret from a password manager:
 
@@ -210,7 +210,11 @@ change prints the command under the table.
 | `needs sign-in metadata` | The server publishes no sign-in metadata | `coatcheck server edit --server NAME --authorization-server URL` |
 | `needs an API key` | The server has `api_key` but no key | `coatcheck server edit --server NAME --api-key` |
 | `key set` | The server sends its API key | Nothing |
-| `sign-in failed: …` | The sign-in service refused, or the sign-in ended | Sign in again; see [Troubleshooting](troubleshooting.md) |
+| `sign-in failed: …` | The sign-in service refused, or the sign-in ended | Sign in again, or the change status prints; see [Troubleshooting](troubleshooting.md) |
+
+`needs client ID` and `needs sign-in metadata` last across a restart,
+until the server signs in or out, or its name, URL or sign-in fields
+change.
 
 ## Examples
 

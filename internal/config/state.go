@@ -39,10 +39,10 @@ func DaemonFile(path string) string {
 	return filepath.Join(StateDir(path), "daemon")
 }
 
-// writeFile replaces path atomically, through a symlink to its target, keeping
+// WriteFile replaces path atomically, through a symlink to its target, keeping
 // the file's mode. Unchanged contents are not written. A symlink to nothing is
 // refused, never replaced. An error names path, never the temporary file.
-func writeFile(path string, data []byte) error {
+func WriteFile(path string, data []byte) error {
 	if err := replace(path, data); err != nil {
 		var failed *fs.PathError
 		if errors.As(err, &failed) {
