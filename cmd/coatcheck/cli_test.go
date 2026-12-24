@@ -382,13 +382,15 @@ Flags:
                                 Repeat for more.
   --client-id=ID                A pre-registered OAuth client to sign in as, for
                                 a server whose authorization server registers no
-                                clients. Empty clears it.
+                                clients. An empty --client-id="" clears it.
   --scope=SCOPE                 A scope to ask for instead of the ones the
                                 server names. Repeat for more; replaces the
-                                server's scopes. Empty clears them.
+                                server's scopes. An empty --scope="" clears
+                                them.
   --authorization-server=URL    The authorization server to sign in at,
-                                for a server that publishes no sign-in metadata;
-                                not used when it does. Empty clears it.
+                                for a server that publishes no sign-in
+                                metadata; not used when it does. An empty
+                                --authorization-server="" clears it.
   --client-secret               Type the client secret of the server's client
                                 ID at a prompt, or pipe it in. Nothing: a public
                                 client. --client-id asks for it on a terminal
@@ -398,9 +400,9 @@ Flags:
                                 --api-key-header, or the header the server has,
                                 or Authorization.
   --api-key-header=HEADER       The header that carries the API key:
-                                Authorization sends Bearer and the key; any
-                                other header, the key as it is. Empty clears it,
-                                and the key.
+                                Authorization sends Bearer and the key;
+                                any other header, the key as it is. An empty
+                                --api-key-header="" clears it, and the key.
 `
 	if out != want {
 		t.Errorf("server edit --help:\n%s", out)

@@ -39,7 +39,7 @@ Flags for `server add` and `server edit`:
 | `--profile` | Profiles to put the server in, in place of the ones it has. Repeat for more |
 
 Sign-in flags, for URL servers whose sign-in needs more than discovery. An
-empty value, such as `--client-id ''`, clears a field. See
+empty value, such as `--client-id=""`, clears a field. See
 [Sign-in methods](sign-in.md) for when each one helps, with examples:
 
 | Flag | `set_server` field | Meaning |
@@ -49,7 +49,7 @@ empty value, such as `--client-id ''`, clears a field. See
 | `--authorization-server URL` | `authorization_server` | Where to sign in, for a server that publishes no sign-in metadata. Not used when it does; status then notes it |
 | `--client-secret` | `client_secret` | Reads the client secret: typed at a prompt that doesn't echo, or piped in. It takes no value |
 | `--api-key` | `api_key_value` | Signs in with an API key instead of OAuth, read like the client secret: `op read … \| coatcheck server edit --server NAME --api-key`. It takes no value. The key goes in `--api-key-header`, or the header the server has, or `Authorization` |
-| `--api-key-header HEADER` | `api_key` | The header that carries the API key. `Authorization` sends `Bearer <key>`; another header sends the key as it is. `--api-key-header ''` clears it and its key |
+| `--api-key-header HEADER` | `api_key` | The header that carries the API key. `Authorization` sends `Bearer <key>`; another header sends the key as it is. `--api-key-header=""` clears it and its key |
 
 A secret is never a flag value: `--client-secret=S`, `--api-key S` and the
 like are refused, without the value in the error, and nothing is saved.

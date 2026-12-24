@@ -647,7 +647,7 @@ func printServer(verb string, s server.ServerStatus) {
 type secretFlags struct {
 	ClientSecret secretFlag `help:"Type the client secret of the server's client ID at a prompt, or pipe it in. Nothing: a public client. --client-id asks for it on a terminal too."`
 	APIKey       secretFlag `name:"api-key" help:"Sign in with an API key instead of OAuth, typed at a prompt or piped in. It goes in --api-key-header, or the header the server has, or Authorization."`
-	APIKeyHeader *string    `name:"api-key-header" placeholder:"HEADER" help:"The header that carries the API key: Authorization sends Bearer and the key; any other header, the key as it is. Empty clears it, and the key."`
+	APIKeyHeader *string    `name:"api-key-header" placeholder:"HEADER" help:"The header that carries the API key: Authorization sends Bearer and the key; any other header, the key as it is. An empty --api-key-header=\"\" clears it, and the key."`
 }
 
 // secretFlag asks for a secret. It takes no value, so a secret typed after

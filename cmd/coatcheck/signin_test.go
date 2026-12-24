@@ -95,9 +95,13 @@ func TestSignInFlags(t *testing.T) {
 	if out := s.must(t, "", "status"); !strings.Contains(out, "work  http  -  not signed in (pre-registered)  http") {
 		t.Fatalf("status:\n%s", out)
 	}
-	s.must(t, "", "server", "edit", "--server", "work", "--client-id", "", "--scope", "", "--authorization-server", "")
-	if saved, _ = config.Load(path); saved.Server("work").ClientID != "" || saved.Server("work").Scopes != nil || saved.Server("work").AuthorizationServer != "" {
-		t.Fatalf("cleared %+v", saved.Server("work").SignIn)
+	// An empty value clears each, in either spelling, as an empty --env does.
+	for _, clear := range [][]string{{"--client-id", "", "--scope", "", "--authorization-server", ""}, {"--client-id=", "--scope=", "--authorization-server="}} {
+		s.must(t, "", "server", "edit", "--server", "work", "--client-id", "app", "--scope", "read", "--authorization-server", "https://as.example.com")
+		s.must(t, "", append([]string{"server", "edit", "--server", "work"}, clear...)...)
+		if saved, _ = config.Load(path); saved.Server("work").ClientID != "" || saved.Server("work").Scopes != nil || saved.Server("work").AuthorizationServer != "" {
+			t.Fatalf("%v left %+v", clear, saved.Server("work").SignIn)
+		}
 	}
 	// A new server takes them too.
 	s.must(t, "", "server", "add", "--name", "other", "--url", "https://example.com/other", "--scope", "files")

@@ -44,7 +44,7 @@ signs in.
 
 Each field is optional and applies to URL servers only. Set them with
 `coatcheck server add` or `server edit`, the admin MCP's `set_server`, or
-by hand in `config.toml`. An empty value, such as `--client-id ''`, clears
+by hand in `config.toml`. An empty value, such as `--client-id=""`, clears
 one.
 
 ### `client_id`
@@ -165,7 +165,7 @@ error, and nothing is saved.
     `printf '' | coatcheck server edit --server NAME --client-secret`, or
     press Enter at its prompt. The admin MCP's `client_secret: ""` does the
     same.
-  - The API key: `coatcheck server edit --server NAME --api-key-header ''`
+  - The API key: `coatcheck server edit --server NAME --api-key-header=""`
     clears `api_key` and the key with it. The admin MCP's `api_key: ""`
     does the same, and `api_key_value: ""` clears only the key.
 - **Duplicates**: `server duplicate` copies the client secret, which
