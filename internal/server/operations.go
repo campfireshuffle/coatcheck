@@ -268,8 +268,15 @@ func (s *Server) duplicateServer(in DuplicateServerInput) (ServerChange, error) 
 	if err != nil {
 		return ServerChange{}, err
 	}
-	// A copy of a command starts its own check; a URL's is already done.
-	awaitCheck(s.stdio.Checked(id))
+	// A copy starts its own check, of its command or its URL.
+	if from.URL == "" {
+		awaitCheck(s.stdio.Checked(id))
+	} else {
+		s.mu.RLock()
+		done := s.checking[from.URL]
+		s.mu.RUnlock()
+		awaitCheck(done)
+	}
 	out.ServerStatus = s.view(id)
 	return out, nil
 }

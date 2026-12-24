@@ -13,6 +13,7 @@ flowchart TD
   state -->|not signed in| signin[Run sign-in]
   state -->|needs client ID / sign-in metadata / an API key| next[Run the command status prints]
   state -->|sign-in failed| again[Sign in again]
+  state -->|credential store unavailable| unlock[Unlock the Keychain, or set a damaged key or secret again]
   state -->|keeps exiting / exit status| cmd[Fix the command, then save it again]
   state -->|server unreachable| net[Check the server's URL or that the app is running]
 ```
@@ -26,6 +27,7 @@ flowchart TD
 | `needs sign-in metadata` | The server publishes no sign-in metadata | `coatcheck server edit --server NAME --authorization-server URL`; see [Sign-in methods](sign-in.md#a-server-with-no-sign-in-metadata) |
 | `needs an API key` | The server has `api_key` but no key is set | `coatcheck server edit --server NAME --api-key` |
 | `key set` | The server sends its API key | Nothing |
+| `credential store unavailable` | The Keychain key that unlocks the server's sign-in, client secret or API key can't be read, for example while the Keychain is locked. Or the file that holds the client secret or API key is damaged: the log says `stored session is damaged` | If the Keychain is locked, unlock it. Status reads it again, so no restart is needed. Don't type the key again: it's still stored. If the file is damaged, set the key or secret again: `coatcheck server edit --server NAME --api-key`, or `--client-secret` |
 | `sign-in failed: …` | The server's sign-in service refused a refresh, for example `sign-in expired` | Sign in again |
 | `exit status N: …` | A stdio command failed its check; the last stderr line follows | Fix the command, see [Stdio servers](stdio-servers.md#when-a-command-fails) |
 | `keeps exiting` | A stdio command exited within 10 seconds three times in a row | As above; new sessions wait up to 5 minutes between tries |

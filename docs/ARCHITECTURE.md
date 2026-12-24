@@ -174,18 +174,22 @@ flowchart LR
   L -->|no| E[keep running config, show configError]
 ```
 
-Whether a server needs a sign-in is never stored. At startup, and when a
-server is added or its URL changes, coatcheck sends it an `initialize` without
-credentials: an MCP answer means Ready, with a sign-in offered when the
+Whether a server needs a sign-in is never stored. It is the answer of the
+server's URL, kept once per URL in memory, so every server on a URL shows
+the same. At startup, and when a server is added, copied or moved to a URL,
+or stops sending an API key, coatcheck sends the URL an `initialize` without
+credentials, even when another server already uses it: an MCP answer means Ready, with a sign-in offered when the
 server also publishes protected resource metadata (RFC 9728) at its
 well-known URL; an OAuth challenge means it needs a sign-in, and anything
 else marks it unavailable with the reason. A server that offered a sign-in
-needs one once it answers a call proxied without a token with 401, until
-it is checked again; a sign-in to it that failed or was ended shows as on
+needs one once its URL answers a call proxied without a token with 401,
+through any server on it, until the URL is checked again; a sign-in to it that failed or was ended shows as on
 any server, never as Ready. Reading the
 status checks unavailable servers again. A `set_server` that adds a server or
-sets its URL waits up to 3 seconds for the check, then answers with `checking`
-set; the change is saved either way. Other changes don't wait.
+sets its URL, and a `duplicate_server` of a URL server, wait up to 3 seconds
+for the check, then answer with the URL's last result, or `checking` set when
+it has none; the change is saved either way. Other changes don't wait. An
+API-key server is never checked, and never shows `checking`.
 
 Each server has one endpoint:
 
@@ -533,11 +537,24 @@ to 45 seconds, for the code exchange and the saved session, then says
   for. A token is never sent to a different origin, even after a hand edit.
   A URL that moves to another path at the same origin keeps the sign-in,
   whose refreshes still name the `resource` it was issued for.
-- The daemon reads every file once at startup. If the Keychain was
+- The daemon reads every sign-in file once at startup. If the Keychain was
   unavailable, it logs that once and reads the file again on the server's
   next call or `status`, so an unlocked Keychain needs no restart. Otherwise
-  `status` answers from what it read and touches no file or Keychain item
-  per request.
+  `status` answers sign-ins from what it read. Whether a client secret or
+  API key is set is read from the server's secrets file on each `status`,
+  with the Keychain key read once.
+- A URL server whose sign-in, client secret or API key can't be read is
+  unavailable, `credential store unavailable`, whatever its method: that
+  comes before any sign-in state, and no set flag comes from a failed read.
+  The proxy answers a call with the same words only when it can't read the
+  sign-in or API key that the call needs. It reads a client secret only to
+  refresh a token, so an unreadable one alone fails open: a server with a
+  `client_id` whose upstream needs no sign-in shows unavailable, and the
+  proxy still forwards its calls. A refresh that needs the unreadable
+  secret fails the call with `refresh upstream token failed`. `sign_in`
+  refuses with `credential store unavailable` when it can't read an API-key
+  server's key or, on any other URL server, the Keychain key or a client
+  secret the sign-in needs.
 
 ## Skills folders
 
