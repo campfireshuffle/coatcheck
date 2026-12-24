@@ -853,8 +853,8 @@ changes when the icon does.
   tried again after a day. A check that finds no icon while any request (the
   page, a redirect, an icon) got no answer (offline, DNS, a refused or
   timed-out connection, a 5xx, a body cut off, even a 404's) changes nothing
-  kept: an old icon is still served, and the daemon asks again after an hour. besticon
-  reports what it couldn't reach as no icon, so the fetch watches its
+  kept: an old icon is still served, and the daemon asks again after an hour.
+  besticon reports what it couldn't reach as no icon, so the fetch watches its
   requests to tell. It can't see a request besticon drops before asking:
   besticon looks up an icon URL's host first and silently skips the URL if
   the name doesn't resolve or is private, so an icon on a host that fails
