@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,8 +29,9 @@ import (
 // "lines" for one that starts a chatter outside its group, writes 100
 // notifications, prints the chatter's pid on stderr and exits, "detach" for
 // one that starts a sleep in a session of its own, holding the FIFO, writes
-// the sleep's pid and its own to it and waits, "leave" for one that starts
-// a detach in its group and exits once its stdin ends, "late" for one that
+// the sleep's pid and its own to it and waits (with LINGER, only until that
+// long after its stdin ends), "leave" for one that starts a detach in its
+// group, whose stdin ends when it exits, once its own ends, "late" for one that
 // starts it once its stdin ends and waits for it, "term" for one that
 // ignores SIGTERM and starts a "trap" in a session of its own, and "trap"
 // for one that, holding the FIFO, writes its pid to it and on SIGTERM
@@ -49,14 +51,21 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintln(fifo, sleep.Process.Pid, os.Getpid())
 		fifo.Close()
+		if linger, err := time.ParseDuration(os.Getenv("LINGER")); err == nil {
+			io.Copy(io.Discard, os.Stdin)
+			time.Sleep(linger)
+			os.Exit(0)
+		}
 		time.Sleep(time.Hour)
 	case "leave":
 		helper := exec.Command(os.Args[0])
 		helper.Env = append(os.Environ(), "TEST_CHILD=detach")
-		if err := helper.Start(); err != nil {
+		held, err := helper.StdinPipe()
+		if err != nil || helper.Start() != nil {
 			os.Exit(1)
 		}
 		io.Copy(io.Discard, os.Stdin)
+		runtime.KeepAlive(held) // collected, it would close early
 		os.Exit(0)
 	case "late":
 		io.Copy(io.Discard, os.Stdin)

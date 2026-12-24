@@ -33,7 +33,6 @@ import (
 	"github.com/mattn/go-shellwords"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/campfireshuffle/coatcheck/internal/files"
 )
@@ -392,8 +391,8 @@ type child struct {
 
 	exited   chan struct{} // the child has exited and its output is drained
 	stopping sync.Once
-	byItself bool                       // the child exited before it was signalled; set by stop
-	tree     map[int32]*process.Process // what it started outside its group, by pid
+	byItself bool          // the child exited before it was signalled; set by stop
+	tree     map[int]int64 // start times of what it started outside its group, by pid
 }
 
 // spawn starts p's command. Stderr goes to the log and to p's last lines.
@@ -413,7 +412,7 @@ func (h *Host) spawn(p *program) (*child, error) {
 	}
 	c := &child{
 		cmd: cmd, stdin: stdin, stdout: newOutput(stdout), stderr: newOutput(stderr),
-		exited: make(chan struct{}), tree: map[int32]*process.Process{},
+		exited: make(chan struct{}), tree: map[int]int64{},
 	}
 	c.last = h.logStderr(p, c.stderr)
 	// No cap on a message's size, as over HTTP.
@@ -492,35 +491,42 @@ func (o *output) drain() {
 
 func (o *output) Close() error { return o.file.Close() }
 
+// process is an entry of the process table.
+type process struct {
+	parent, group int
+	start         int64 // tells it from a later process with the same pid
+}
+
 // trace adds to the tree every descendant of the child's group that left
-// it. One whose parent had exited before it was traced can't be found.
-func (c *child) trace() {
-	all, _ := process.Processes()
-	found := map[int32]bool{}
+// it, and returns the process table it read, one snapshot. One whose
+// parent had exited before it was traced can't be found.
+func (c *child) trace() map[int]process {
+	all := processes()
+	found := map[int]bool{}
 	for more := true; more; {
 		more = false
-		for _, p := range all {
-			group, _ := syscall.Getpgid(int(p.Pid))
-			inGroup := group == c.cmd.Process.Pid
-			if parent, _ := p.Ppid(); found[p.Pid] || !inGroup && !found[parent] {
+		for pid, p := range all {
+			inGroup := p.group == c.cmd.Process.Pid
+			if found[pid] || !inGroup && !found[p.parent] {
 				continue
 			}
-			found[p.Pid], more = true, true
+			found[pid], more = true, true
 			if !inGroup {
-				c.tree[p.Pid] = p
+				c.tree[pid] = p.start
 			}
 		}
 	}
+	return all
 }
 
 // signal sends sig to the child's group, and by pid to each process that
 // left it and still runs.
 func (c *child) signal(sig syscall.Signal) {
-	c.trace()
+	all := c.trace()
 	syscall.Kill(-c.cmd.Process.Pid, sig)
-	for _, p := range c.tree {
-		if same, _ := p.IsRunning(); same { // not a later process with its pid
-			p.SendSignal(sig)
+	for pid, start := range c.tree {
+		if p, ok := all[pid]; ok && p.start == start { // not a later process with its pid
+			syscall.Kill(pid, sig)
 		}
 	}
 }

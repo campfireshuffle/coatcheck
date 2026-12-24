@@ -24,7 +24,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/shirou/gopsutil/v4/process"
 )
 
 const serverID = "server-1"
@@ -662,6 +661,30 @@ func TestExitStopsDetached(t *testing.T) {
 	}
 }
 
+// One whose parent exits just after the child is still found: the host
+// reads the process table at once and in one go. The parent races the host,
+// so a busy machine may lose some of the runs.
+func TestExitStopsBrieflyTraceable(t *testing.T) {
+	const runs = 5
+	left := 0
+	for range runs {
+		_, fifo := fifoSpec(t)
+		c := spawn(t, childSpec("leave", map[string]string{"FIFO": fifo, "LINGER": "10ms"}))
+		gone := sleeper(t, fifo)
+		c.stdin.Close()
+		<-c.exited
+		c.stop()
+		select {
+		case <-gone:
+		case <-time.After(time.Second):
+			left++
+		}
+	}
+	if left > runs/2 {
+		t.Fatalf("the detached process outlived the child in %d of %d runs", left, runs)
+	}
+}
+
 // What a child starts in a session of its own after the stop began is
 // stopped too.
 func TestStopFindsLateDetached(t *testing.T) {
@@ -679,12 +702,7 @@ func TestReusedPidSpared(t *testing.T) {
 	}
 	spec := childSpec("serve", nil)
 	c := spawn(t, spec)
-	old, err := process.NewProcess(int32(os.Getpid())) // started at another time
-	if err != nil {
-		t.Fatal(err)
-	}
-	old.Pid = int32(stranger.Process.Pid)
-	c.tree[old.Pid] = old
+	c.tree[stranger.Process.Pid] = 1 // started at another time
 	c.stop()
 	stranger.Process.Signal(syscall.SIGTERM)
 	stranger.Wait()
