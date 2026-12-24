@@ -70,4 +70,14 @@ func TestServerState(t *testing.T) {
 			t.Errorf("%+v: %s, want %s", view, got, want)
 		}
 	}
+	// An API key server needs no sign-in once its key is set; until then
+	// it is signed out, and the sign-in names the key.
+	for want, view := range map[string]ServerStatus{
+		"available": {SignInView: SignInView{SignInMethod: MethodAPIKey, SignInState: StateKeySet, APIKeySet: true}},
+		"signedOut": {SignInView: SignInView{SignInMethod: MethodAPIKey, SignInState: StateNeedsAPIKey}},
+	} {
+		if got := view.state(); got != want {
+			t.Errorf("%+v: %s, want %s", view.SignInView, got, want)
+		}
+	}
 }

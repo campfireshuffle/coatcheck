@@ -244,7 +244,8 @@ type ServerStatus struct {
 	// Signed in with no refresh token: a sign-in is needed once the token expires.
 	NoRefreshToken bool `json:"noRefreshToken,omitempty"`
 	// What the server's row shows: available, unavailable, signedIn,
-	// checking or signedOut, the first that holds.
+	// checking or signedOut, the first that holds. An API key server with
+	// its key set is available: it needs no sign-in.
 	State string `json:"state"`
 	SignInView
 }
@@ -255,6 +256,8 @@ func (v ServerStatus) state() string {
 		return "available"
 	case v.Unavailable != "":
 		return "unavailable"
+	case v.SignInState == StateKeySet:
+		return "available"
 	case v.SignedIn:
 		return "signedIn"
 	case v.Checking:
