@@ -310,15 +310,17 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
         otherwise ─► path-aware well-known URL, then the root
      ► each URL read
            ├─ found ──────────► its first authorization server
-           ├─ 404 ────────────► next URL, if any
-           └─ any other failure ─► refuse with that cause
-     ► every URL read answered 404 (not found)
+           ├─ path-aware fails, any way ─► the root
+           ├─ last URL: 404 ──► not found
+           └─ last URL: any other failure ─► refuse with that cause
+     ► not found (the challenged URL, or the root, answered 404)
            ├─ authorization_server in config ─► that one
            └─ none ─► refuse: "publishes no sign-in metadata"
      ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
        or appended), else refuse
   └► SDK flow, reading only those documents (a sealed per-sign-in snapshot)
-  └► code exchange succeeded ─► bind the client secret to that issuer ─► save
+  └► code back from the browser ─► bind the client secret to that issuer
+       ─► code exchange (sends it) ─► save, with the issuer, no secret
 ```
 
 - **Discovery**: CoatCheck reads the metadata once, before the SDK, and
@@ -329,10 +331,11 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   fallback refused" rather than reach a document CoatCheck did not choose.
   A challenge's `resource_metadata` URL is the only one read (the spec:
   that URL "when present; otherwise" the well-known URLs). Without one, the
-  path-aware well-known URL is read, then the root only if it answered 404
-  Not Found. A server whose challenged URL, or both well-known URLs, answer
-  404 publishes none, and uses the config's `authorization_server` (the
-  spec's "Abort or use pre-configured values"); any other failure to read them (a 5xx, the
+  path-aware well-known URL is read, then the root, in the spec's order:
+  the path-aware URL moves on to the root however it fails. A server whose
+  challenged URL, or root well-known URL, answers 404 publishes none, and
+  uses the config's `authorization_server` (the spec's "Abort or use
+  pre-configured values"); any other failure to read that URL (a 5xx, the
   network, a document that is not this server's metadata) ends the sign-in
   with that cause, and nothing is sent or bound. Without an
   `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in
@@ -432,7 +435,10 @@ to 45 seconds, for the code exchange and the saved session, then says
   `warning` says "the old sign-in could not be removed"; the CLI prints it.
   That file is never read or sent: its server is gone or on another origin.
 - CoatCheck never deletes a sign-in on its own: only `sign_out`,
-  `remove_server` and that `set_server` do. A file whose server the config no longer has, or has at
+  `remove_server`, that `set_server`, and a config edit, by hand or not,
+  that adds `api_key` do. A server with an `api_key` sends its key instead
+  of OAuth, so its sign-in ends, and removing `api_key` again does not
+  bring it back. A file whose server the config no longer has, or has at
   another origin, is never read or sent. It stays, so a server that comes
   back with the same id and origin (say, after a `git revert`) is signed in
   again.
@@ -445,7 +451,8 @@ to 45 seconds, for the code exchange and the saved session, then says
   config edit, through CoatCheck or by hand, makes it a folder or command
   server, moves it to another origin, changes or removes its `client_id`,
   or adds `api_key` (the client secret) or removes it (the API key, so
-  adding `api_key` back needs a new one); a sign-out keeps it. A `duplicate_server` copy gets the client
+  adding `api_key` back needs a new one); a sign-out keeps it, since a
+  client secret is the app's, not the account's. A `duplicate_server` copy gets the client
   secret, bound as the original's is, since it is the app's, but not the
   API key, which is an account's. A change writes, copies and deletes its
   secrets in its own commit, once `config.toml` is saved and before any
@@ -453,14 +460,21 @@ to 45 seconds, for the code exchange and the saved session, then says
   gone or under an owner it no longer has; a secret that could not be
   written is the change's `warning`. As with sign-ins, a server removed by hand from
   `config.toml` keeps its file, never read, until it comes back.
-- A client secret is bound to the authorization server it was sent to, and
-  only once a code exchange with it succeeded: a sign-in that failed or was
-  refused binds nothing. A bound secret goes to that server only (an issuer
+- A client secret is bound to the authorization server it is sent to,
+  just before it is first sent: by a code exchange, once the browser hands
+  back the code, whatever the exchange's answer, or by a refresh. A
+  sign-in that failed before its code exchange, or that the user refused,
+  binds nothing. A bound secret goes to that server only (an issuer
   differing only by a trailing slash is the same): a server whose metadata
   later names another fails its sign-in, before a browser opens, with
-  "authorization server changed", until the secret is set again. A sign-in
-  keeps the client secret it signed in with in its session, for its
-  refreshes.
+  "authorization server changed", until the secret is set again.
+- A client secret lives in `secrets/<id>` only. A session keeps the
+  client_id and issuer it signed in with, never the secret: each refresh
+  reads the secret the store holds now for that client and origin, and
+  sends it only if it is not bound to another authorization server. A
+  secret that was cleared, changed, or deleted by a config change is never
+  sent again, after a restart too; a refresh without it that the
+  authorization server refuses ends the sign-in.
 - Each server has one lock, held while its file is written or removed, and a
   generation that each sign-in and sign-out bumps. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh
@@ -468,6 +482,8 @@ to 45 seconds, for the code exchange and the saved session, then says
   cancels a sign-in in progress.
 - A session is bound to the upstream origin (scheme and host) it was issued
   for. A token is never sent to a different origin, even after a hand edit.
+  A URL that moves to another path at the same origin keeps the sign-in,
+  whose refreshes still name the `resource` it was issued for.
 - The daemon reads every file once at startup. If the Keychain was
   unavailable, it logs that once and reads the file again on the server's
   next call or `status`, so an unlocked Keychain needs no restart. Otherwise

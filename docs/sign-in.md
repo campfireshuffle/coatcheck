@@ -38,7 +38,7 @@ redirect URL uses `127.0.0.1`. A daemon at any other address, such as
 sign-in service takes registrations, else it stops at `needs client ID`.
 
 A server with an `api_key` skips all of this: it sends the key, and never
-signs in.
+signs in. Adding `api_key` to a signed-in server ends its sign-in.
 
 ## The fields
 
@@ -103,9 +103,9 @@ authorization_server = "https://auth.example.com"
 ```
 
 It's used only when the server publishes no metadata: the metadata URL its
-challenge names answers 404 Not Found, or, when it names none, both
-well-known metadata URLs do. Any other failure to read them stops the
-sign-in with why. When a
+challenge names answers 404 Not Found, or, when it names none, the root
+well-known metadata URL does, whatever the path-aware one answered first.
+Any other failure to read that URL stops the sign-in with why. When a
 sign-in finds that the server publishes its own, status notes
 `authorization_server is not used: the server publishes its own sign-in metadata`.
 
@@ -154,8 +154,12 @@ error, and nothing is saved.
   [Config, state and settings](config.md).
 - **What you see**: status says only whether each one is set:
   `clientSecretSet` and `apiKeySet` in `status --json`.
+- **How it's used**: each sign-in and each token refresh reads the client
+  secret as it is now, so a cleared or changed secret is never sent again.
+  It goes only to the sign-in service it was first sent to.
 - **When it's deleted**: when you clear it or remove the server. Signing
-  out keeps it. A change that the secret no longer fits deletes it too:
+  out keeps it: it belongs to the app, not the account. A change that the
+  secret no longer fits deletes it too:
   - a URL on another origin;
   - a folder or command instead of a URL;
   - another `client_id`, or none (the client secret);
