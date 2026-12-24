@@ -20,7 +20,7 @@ flowchart TD
 | State | What it means | What to do |
 |---|---|---|
 | `signed in` | CoatCheck holds a working sign-in | Nothing |
-| `ready` | The server needs no sign-in: a folder, a stdio server, or an HTTP server that asks for none | Nothing |
+| `ready` | The server needs no sign-in: a folder, a stdio server, or an HTTP server that asks for none | Nothing. If status adds `sign-in offered`, the server publishes sign-in metadata: sign in if its calls need it |
 | `not signed in` | No sign-in yet | `coatcheck sign-in --server NAME` |
 | `needs client ID` | The server's sign-in service registers no clients | Register your own OAuth client, then `coatcheck server edit --server NAME --client-id ID`; see [Sign-in methods](sign-in.md#a-server-that-needs-your-own-oauth-client-google-workspace) |
 | `needs sign-in metadata` | The server publishes no sign-in metadata | `coatcheck server edit --server NAME --authorization-server URL`; see [Sign-in methods](sign-in.md#a-server-with-no-sign-in-metadata) |

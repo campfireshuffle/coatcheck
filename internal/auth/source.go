@@ -21,7 +21,7 @@ func (m *Manager) refreshing(id string, a *account, session *vault.Session, ctx 
 	cfg := session.Config()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, withResource(client, session.Resource))
 	last, _ := json.Marshal(vault.NewSession(cfg, session.Token))
-	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, issuer: session.Issuer, registered: session.RegisteredClientSecret, cfg: cfg, ctx: ctx, tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
+	s := &savingSource{manager: m, id: id, account: a, gen: a.gen, resource: session.Resource, issuer: session.Issuer, registered: session.RegisteredClientSecret, preregistered: session.Preregistered, cfg: cfg, ctx: ctx, tok: session.Token, last: string(last), health: a.health, renewable: session.Token.RefreshToken != ""}
 	s.src = s.reuse(session.Token)
 	s.working.Store(a.health.phase == working)
 	return s
@@ -91,7 +91,17 @@ type savingSource struct {
 	wait      time.Duration
 	// registered is the client secret registration issued, saved with the
 	// sign-in; a typed one is never kept here.
-	registered string
+	registered    string
+	preregistered bool // the sign-in used the configured client_id
+}
+
+// session is what s saves with tok: the sign-in it was loaded or saved as,
+// with tok.
+func (s *savingSource) session(tok *oauth2.Token) *vault.Session {
+	session := vault.NewSession(s.cfg, tok)
+	session.ResourceOrigin, session.Resource, session.Issuer = s.account.origin, s.resource, s.issuer
+	session.RegisteredClientSecret, session.Preregistered = s.registered, s.preregistered
+	return session
 }
 
 func (s *savingSource) Token() (*oauth2.Token, error) {
@@ -157,9 +167,7 @@ func (s *savingSource) saveEnded(why *Error) {
 	if !kept {
 		return
 	}
-	session := vault.NewSession(s.cfg, s.tok)
-	session.ResourceOrigin, session.Resource, session.Issuer = a.origin, s.resource, s.issuer
-	session.RegisteredClientSecret = s.registered
+	session := s.session(s.tok)
 	session.Refused = &vault.Refusal{Cause: why.Cause, Detail: why.Detail}
 	if err := m.store.Save(s.id, session); err != nil {
 		slog.Warn("credential store failed", "error", err)
@@ -210,11 +218,7 @@ func (s *savingSource) token(issued event) (*oauth2.Token, error) {
 		// A request already in flight may finish, but cannot restore a session.
 		return tok, nil
 	}
-	session.ResourceOrigin = a.origin
-	session.Resource = s.resource
-	session.Issuer = s.issuer
-	session.RegisteredClientSecret = s.registered
-	err = m.store.Save(s.id, session)
+	err = m.store.Save(s.id, s.session(tok))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {

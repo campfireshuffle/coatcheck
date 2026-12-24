@@ -367,7 +367,7 @@ func TestOpenIDProviderAsksForConsent(t *testing.T) {
 func TestSignInWithoutChallenge(t *testing.T) {
 	p := newProvider(t, &provider{open: true, dcr: true, resourceScopes: []string{"r"}})
 	m, _ := newManager(t, "http://127.0.0.1/oauth/callback")
-	if err := m.Check(context.Background(), p.URL+"/mcp"); err != ErrSignedOut {
+	if err := m.Check(context.Background(), p.URL+"/mcp"); err != ErrSignInOffered || errors.Is(err, ErrSignedOut) {
 		t.Fatalf("Check = %v, want a sign-in offered", err)
 	}
 	m, err := p.signIn(t, Client{}, "")
@@ -897,5 +897,39 @@ func TestAuthorizationServerMetadataReadOnce(t *testing.T) {
 	m.SetSecret(serverID, srv.URL, "mine", "client_secret", "s")
 	if err := p.login(t, m, Client{ID: "mine"}); err != nil || tokenAt != "/token" || reads != 1 {
 		t.Fatalf("Login = %v, token sent to %q after %d metadata reads", err, tokenAt, reads)
+	}
+}
+
+// A sign-in's file says whether it used the configured client, even when a
+// registration could have issued the same client ID; a refresh keeps it.
+func TestSignInRecordsItsMethod(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		cimd, dcr     bool
+		client        Client
+		preregistered bool
+	}{
+		{"pre-registered", false, false, Client{ID: "registered"}, true},
+		{"metadata document", true, false, Client{}, false},
+		{"registration", false, true, Client{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProvider(t, &provider{cimd: tc.cimd, dcr: tc.dcr})
+			m, err := p.signIn(t, tc.client, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session, err := m.store.Load(serverID); err != nil || session.Preregistered != tc.preregistered {
+				t.Fatalf("saved: preregistered %v, err %v", session != nil && session.Preregistered, err)
+			}
+			src, _ := m.TokenSource(context.Background(), serverID, p.URL+"/mcp")
+			tok, _ := src.Token()
+			if _, err := src.Renew(tok); err != nil {
+				t.Fatal(err)
+			}
+			if session, err := m.store.Load(serverID); err != nil || session.Token.AccessToken != "refreshed" || session.Preregistered != tc.preregistered {
+				t.Fatalf("refreshed: preregistered %v, err %v", session != nil && session.Preregistered, err)
+			}
+		})
 	}
 }

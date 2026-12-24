@@ -176,10 +176,13 @@ flowchart LR
 
 Whether a server needs a sign-in is never stored. At startup, and when a
 server is added or its URL changes, coatcheck sends it an `initialize` without
-credentials: an MCP answer means Ready, unless the server also publishes
-protected resource metadata (RFC 9728) at its well-known URL; that, or an
-OAuth challenge, means it needs a sign-in, and anything else marks it
-unavailable with the reason. Reading the
+credentials: an MCP answer means Ready, with a sign-in offered when the
+server also publishes protected resource metadata (RFC 9728) at its
+well-known URL; an OAuth challenge means it needs a sign-in, and anything
+else marks it unavailable with the reason. A server that offered a sign-in
+needs one once it answers a call proxied without a token with 401, until
+it is checked again; a sign-in to it that failed or was ended shows as on
+any server, never as Ready. Reading the
 status checks unavailable servers again. A `set_server` that adds a server or
 sets its URL waits up to 3 seconds for the check, then answers with `checking`
 set; the change is saved either way. Other changes don't wait.
@@ -413,8 +416,9 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   in `status`: it needs a new sign-in once the access token expires.
 - **No challenge**: a server that answers `initialize` without asking for
   a token but publishes protected resource metadata at its well-known URL
-  (path-aware first, then the root) is offered a sign-in, which runs from
-  that metadata. One that publishes none needs no sign-in.
+  (path-aware first, then the root) is ready, and offered a sign-in, which
+  runs from that metadata. A call it answers with 401 makes it need one,
+  as for a challenge. One that publishes none needs no sign-in.
 - An `iss` in the authorization response that the server doesn't advertise
   is accepted if it matches exactly (`AcceptUnadvertisedIss`, local policy
   that RFC 9207 §2.4 allows).
@@ -514,7 +518,10 @@ to 45 seconds, for the code exchange and the saved session, then says
   store's: the session file keeps it, encrypted, with the client_id it came
   with, each refresh sends it, and it goes with the file. A session saved
   by an earlier build loses the client secret it stored on its first
-  refresh, and needs one new sign-in.
+  refresh, and needs one new sign-in. The file also says whether the
+  sign-in used the configured client_id, which status labels
+  `pre-registered`; otherwise its client_id says which: the client ID
+  metadata document's URL, or one registration issued. Every save keeps it.
 - Each server has one lock, held while its file is written or removed, and a
   generation that each sign-in and sign-out bumps. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh

@@ -146,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /oauth/callback", s.auth.Callback)
 	mux.HandleFunc("GET /v1/icons/{host}", s.icon)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
-	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
+	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth, Refused: s.refused}))
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "coatcheck: no such endpoint; next: coatcheck status", http.StatusNotFound)
 	})
@@ -282,6 +282,9 @@ type SignInView struct {
 	SignInMethod string `json:"signInMethod,omitempty"`
 	// One of the state constants; none for a server that needs no sign-in.
 	SignInState string `json:"signInState,omitempty"`
+	// The server is ready without a sign-in, and publishes protected
+	// resource metadata: a sign-in is offered, not needed.
+	SignInOffered bool `json:"signInOffered,omitempty"`
 	// The command that gives the server what its state says it needs.
 	Next string `json:"next,omitempty"`
 	// A sign-in field that is set but not used.
@@ -330,14 +333,18 @@ func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
 	switch why := view.SignInError; {
 	case view.SignedIn:
 		out.SignInState = StateSignedIn
-		switch client := s.auth.ClientID(srv.ID); {
-		case srv.ClientID != "" && client == srv.ClientID:
-			out.SignInMethod = MethodPreregistered
+		// The method its file records. A pre-registered sign-in whose
+		// client_id changed or went since shows the next sign-in's, as a
+		// signed-out server does: none until discovery says which.
+		switch client, preregistered := s.auth.SignedInAs(srv.ID); {
+		case preregistered:
 		case client == auth.ClientMetadataURL:
 			out.SignInMethod = MethodDocument
 		case client != "":
 			out.SignInMethod = MethodRegistered
 		}
+	case view.SignInOffered:
+		out.SignInOffered = true
 	case view.Available:
 		out.SignInMethod = MethodNone
 	case view.Unavailable != "" || view.Checking:
@@ -496,6 +503,11 @@ func (s *Server) statusData() Status {
 			view.NoRefreshToken = s.auth.NoRefreshToken(srv.ID)
 		case checked && upstream == nil:
 			view.Available = true
+		case checked && upstream == auth.ErrSignInOffered:
+			// A sign-in that failed or was ended is a fact, not an
+			// inference: it shows as on any server.
+			view.Available = view.SignInError == nil
+			view.SignInOffered = view.Available
 		case checked && !errors.Is(upstream, auth.ErrSignedOut):
 			view.Unavailable = upstream.Error()
 			recheck = append(recheck, srv.URL)
@@ -630,6 +642,17 @@ func (s *Server) check(rawURL string) <-chan struct{} {
 		close(done)
 	}()
 	return done
+}
+
+// refused takes rawURL's answer of 401 to a call made without a token. A
+// server that offered a sign-in needs one now, until its URL is checked
+// again: when it is added or its URL changes, or at a restart.
+func (s *Server) refused(rawURL string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.upstreams[rawURL] == auth.ErrSignInOffered {
+		s.upstreams[rawURL] = auth.ErrSignedOut
+	}
 }
 
 func proxied(cfg *config.Config, rawURL string) bool {

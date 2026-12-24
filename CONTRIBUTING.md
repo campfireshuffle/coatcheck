@@ -133,7 +133,8 @@ shows in `status` or the config; an OpenID provider that issues a refresh
 token only for `offline_access` with `prompt=consent`, and one whose
 sign-in gets none, which `status` must show; a server that answers
 `initialize` without a challenge but publishes RFC 9728 metadata, which
-must not show ready and must sign in from that metadata; servers with no
+must show ready with a sign-in offered, need a sign-in once a call gets
+401, and sign in from that metadata; servers with no
 scopes in their protected resource metadata, where the sign-in must leave
 `scope` out, whatever the authorization server lists, or only
 `offline_access`, which it must ask for as given; and a server that
@@ -164,8 +165,11 @@ refuses, the API key deleted when `api_key` is removed, the
 sign-in states (what ends a sign-in, renewal and its wait), persistence (what
 deletes or rewrites a session file, and when), the config watcher and writes,
 how the CLI finds its daemon, skills folders and the registration metadata,
-and the sign-in methods: registration order, scope selection,
-`offline_access` and `prompt=consent`, servers without a challenge,
+and the sign-in methods: registration order, the method a sign-in saves
+and status labels, scope selection,
+`offline_access` and `prompt=consent`, servers without a challenge
+(ready with a sign-in offered until a call gets 401, and never ready
+once a sign-in to it failed or ended),
 discovery without the origin or default-endpoint fallbacks (a challenged
 metadata URL is the only one read, and only a 404 moves on or lets the
 configured `authorization_server` stand in),
@@ -225,7 +229,8 @@ when a secret could not be saved or copied, writes a change's secrets
 before its save, after it goes live or after its commit ends, or lets
 arguments that are not a JSON object, a body that is not JSON-RPC, params
 that are not an object or `tools/call` params that do not decode reach the
-SDK's quoting; each must fail. The last nine run in-package tests; those about a change's window
+SDK's quoting, or refuses a valid batch, null params, a client's response,
+or lets a body over the limit through; each must fail. The last thirteen run in-package tests; those about a change's window
 force it with the `afterCommit` or `afterSwap` hook. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 

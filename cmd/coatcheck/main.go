@@ -623,6 +623,9 @@ func notes(s server.ServerStatus) []string {
 	if s.Next != "" {
 		lines = append(lines, s.SignInState+"; next: "+s.Next)
 	}
+	if s.SignInOffered {
+		lines = append(lines, "sign-in offered; next: coatcheck sign-in --server "+s.Name)
+	}
 	if s.SignedIn && s.NoRefreshToken {
 		lines = append(lines, "the sign-in lasts until its access token expires")
 	}
@@ -643,7 +646,7 @@ func printServer(verb string, s server.ServerStatus) {
 	case s.Next != "":
 		fmt.Printf("    next: %s\n", s.Next)
 	case s.SignInMethod == server.MethodAPIKey:
-	case !s.Available && !s.SignedIn:
+	case s.SignInOffered || !s.Available && !s.SignedIn:
 		fmt.Printf("    next: coatcheck sign-in --server %s\n", s.Name)
 	}
 }
@@ -947,7 +950,7 @@ func (c signInCmd) Run(d *admin) error {
 	name := c.Server
 	if s := find(st, c.Server); s != nil {
 		name = s.Name
-		if s.URL != "" && !s.Available && s.SignInMethod != server.MethodAPIKey {
+		if s.URL != "" && (!s.Available || s.SignInOffered) && s.SignInMethod != server.MethodAPIKey {
 			fmt.Printf("Signing in to %s…\n", s.Name)
 		}
 	}
