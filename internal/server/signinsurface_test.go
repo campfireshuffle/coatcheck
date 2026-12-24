@@ -439,7 +439,7 @@ func TestAPIKeyServerHidesAnUndeletedSignIn(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	s := New(path, cfg, nil)
 	if saved, _ := store(path).Load(workSrvID); saved == nil {
-		t.Skip("the file was deleted: a read-only folder does not hold for this user")
+		t.Fatal("setup: the file was deleted, so the read-only folder did not hold")
 	}
 	r := &recorder{t: t, h: s.Handler()}
 	if got := r.server("work"); got.SignInError != nil {
