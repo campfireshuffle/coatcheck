@@ -544,7 +544,7 @@ elif case == 'return-leave':
     mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell) ?? (beside && null))')
 elif case == 'return-leave-late':
     # A status control whose row leaves the list while it has focus, after its dialog has closed, hands focus to the page.
-    mutate('shared.tsx', '(standIn(cell) ?? beside())?.focus()', 'standIn(cell)?.focus()')
+    mutate('shared.tsx', '(standIn(cell) ?? beside())?.focus()', '(standIn(cell) ?? (beside() && null))?.focus()')
 elif case == 'offered-hidden':
     # Status loses whether a sign-in is offered.
     mutate('api.ts', 'signInOffered: s.signInOffered === true,', 'signInOffered: false,')
@@ -605,7 +605,7 @@ elif case == 'signin-words':
 elif case == 'signin-need':
     # Sign in starts a sign-in that can only fail, instead of opening the field it needs.
     mutate('shared.tsx', 'need ? () => serverDialog.open({ server: server.id, profiles: server.profiles, need }) : signIn.start}', 'signIn.start}')
-    mutate('shared.tsx', "import { serverDialog, standIn } from '@/dialogs'", "import { standIn } from '@/dialogs'")
+    mutate('shared.tsx', "import { besides, serverDialog, standIn } from '@/dialogs'", "import { besides, standIn } from '@/dialogs'")
 elif case == 'signin-need-focus':
     # The dialog opens at the address, as any edit does, instead of the client ID or authorization server.
     mutate('ServerDialog.tsx', 'autoFocus: !touch(),', 'autoFocus: false,')

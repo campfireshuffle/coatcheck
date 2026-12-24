@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { serverDialog, standIn } from '@/dialogs'
+import { besides, serverDialog, standIn } from '@/dialogs'
 import { isSigningOut, keepSignedIn, refreshStatus, usePending } from '@/store'
 
 /** Whether the config file fails to load: no control offers a change to it. */
@@ -140,16 +140,19 @@ export function useShown(server: Server): Shown {
 
 /**
  * A ref for a status control the row swaps for another (Sign in for Waiting…, either for a dot): when it goes while
- * it has focus, focus moves to its stand-in once the row shows what replaced it, never to the page.
+ * it has focus, focus moves to its stand-in once the row shows what replaced it, or to a neighbouring row's when the
+ * whole row has left the list; never to the page.
  */
 function handsOnFocus(el: HTMLElement | null) {
   if (!el) return
   return () => {
     if (document.activeElement !== el) return
     const cell = el.closest('td')
-    // React removes the control after this; the microtask runs once the row has rendered its replacement.
+    // React removes the control, and the row with it if the row is leaving, after this: the neighbours are read now.
+    const beside = besides(cell)
+    // The microtask runs once the row has rendered its replacement, or has gone.
     queueMicrotask(() => {
-      if (!document.activeElement || document.activeElement === document.body) standIn(cell)?.focus()
+      if (!document.activeElement || document.activeElement === document.body) (standIn(cell) ?? beside())?.focus()
     })
   }
 }

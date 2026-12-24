@@ -42,7 +42,7 @@ export function standIn(cell: Element | null): HTMLElement | null {
  * of the previous one, as standIn finds a control there; else the list's Select all. The rows are read now, while
  * the row is still listed.
  */
-function besides(cell: Element | null) {
+export function besides(cell: Element | null) {
   const row = cell?.closest('tr')
   const rows = [...(row?.parentElement?.querySelectorAll<HTMLElement>(':scope > tr[data-row]') ?? [])]
   const at = row ? rows.indexOf(row as HTMLElement) : -1
