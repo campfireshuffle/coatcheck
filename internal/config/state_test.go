@@ -46,7 +46,7 @@ func TestStateDir(t *testing.T) {
 func TestConfigWrites(t *testing.T) {
 	repo := t.TempDir()
 	target := filepath.Join(repo, "coatcheck.toml")
-	os.WriteFile(target, []byte(alpha("")), 0o640)
+	os.WriteFile(target, []byte(team(exampleURL)), 0o640)
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)

@@ -73,11 +73,11 @@ Each message the table produces is checked against all of these
 | `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go:874`), `Validate` (`main.go:591,797`) |
 | `server add/duplicate`, `profile add/edit` refusals | `ServerSpec.Validate`, `SetServerInput.Validate`, `SetProfileInput.Validate` (`internal/server/tools.go:42,103,148`) |
 | `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
-| `--url` cases, `--listen` cases | `config.ValidateURL` (`internal/config/config.go:614`), listen rule (`config.go:608`) |
+| `--url` cases, `--listen` cases | `config.ValidateURL`, `config.ValidateListen` (`internal/config/config.go`) |
 | Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
 | Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `main.go:38,246,296,326`, `otherVersion` (`main.go:407`) |
-| A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Read` (`config.go:173`) via the daemon |
-| A hand-edited config that breaks a rule (19 cases) | `validateServer`, `validateCommand`, `checkID`, `IconError`, profile rules (`config.go:440-545,655`) |
+| A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Reread` (`internal/config/config.go`) via the daemon |
+| A hand-edited config that breaks a rule (19 cases) | `Config.validate`, `validateEntity`, `Server.validate`, `IconError` (`internal/config/config.go`) |
 | `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
 | Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |

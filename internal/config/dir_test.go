@@ -13,17 +13,14 @@ func TestDirServers(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "skills", "review"), 0o755)
 	os.WriteFile(filepath.Join(home, "skills", "review", "SKILL.md"), []byte("---\nname: review\ndescription: d\n---\n"), 0o644)
 	os.MkdirAll(filepath.Join(home, "empty"), 0o755)
-	path := filepath.Join(t.TempDir(), "config.toml")
-
-	team := "[[servers]]\nid = '" + serverID + "'\nname = 'team'\n"
-	os.WriteFile(path, []byte(fixture(team+"dir = \"~/skills\"\n")), 0o600)
-	cfg, err := Load(path)
+	cfg, path, err := load(t, team("dir = '~/skills'"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Server("team").Skills == nil {
 		t.Fatal("dir server has no skills snapshot")
 	}
+	cfg.Server("team").Icon = "x" // a change, so Save writes
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -36,8 +33,7 @@ func TestDirServers(t *testing.T) {
 		"~/missing": "folder ~/missing not found",
 		"~/empty":   "no valid skill in ~/empty",
 	} {
-		os.WriteFile(path, []byte(fixture(team+"dir = \""+dir+"\"\n")), 0o600)
-		cfg, err := Load(path)
+		cfg, path, err := load(t, team("dir = '"+dir+"'"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,14 +50,9 @@ func TestDirServers(t *testing.T) {
 		}
 	}
 
-	for body, want := range map[string]string{
-		"dir = \"~/skills\"\nurl = \"https://example.com/mcp\"": "team: set exactly one of url, dir or command",
-		"": "team: set exactly one of url, dir or command",
-	} {
-		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
-		_, err := Load(path)
-		if err == nil || err.Error() != path+": "+want || strings.Contains(err.Error(), "\n") {
-			t.Errorf("%q: Load = %v, want one line ending %q", body, err, want)
+	for _, body := range []string{"dir = '~/skills'\n" + exampleURL, ""} {
+		if _, path, err := load(t, team(body)); err == nil || err.Error() != path+": team: set exactly one of url, dir or command" {
+			t.Errorf("%q: Load = %v", body, err)
 		}
 	}
 }
@@ -94,10 +85,8 @@ func TestCanonicalDir(t *testing.T) {
 
 // Server icons follow the profile icon rule when the file is read.
 func TestServerIconRule(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[servers]]\nid = '" + serverID + "'\nname = 'team'\nurl = 'https://example.com/mcp'\nicon = '" + strings.Repeat("x", 300) + "'\n"
-	os.WriteFile(path, []byte(fixture(body)), 0o600)
-	if _, err := Load(path); err == nil || err.Error() != path+": team: icon must be at most 64 bytes of text without control characters" {
+	_, path, err := load(t, team(exampleURL+"icon = '"+strings.Repeat("x", 300)+"'"))
+	if err == nil || err.Error() != path+": team: icon must be at most 64 bytes of text without control characters" {
 		t.Fatalf("Load = %v", err)
 	}
 }

@@ -452,7 +452,7 @@ mutants=[
 ('every-failure-persisted','internal/server/server.go','if failed.Err.Cause == auth.NeedsClientID || failed.Err.Cause == auth.NoSignInMetadata {','if true {','./internal/server','TestOtherSignInFailuresEndWithARestart'),
 ('stale-needs-loaded','internal/server/server.go','json.Unmarshal(data, &s.failed) == nil {\n\t\ts.keepFailures(cfg)','json.Unmarshal(data, &s.failed) == nil {\n\t\t_ = cfg','./internal/server','TestSignInNeedsEndWithAHandEdit'),
 ('needs-without-error-kept','internal/server/server.go','if failed.Err == nil || !signsIn(cfg, key, failed) {','if !signsIn(cfg, key, failed) {','./internal/server','TestNeedsWithoutAnErrorAreDropped'),
-('sign-in-refusal-unnamed','internal/config/config.go','return FieldError{"api_key", fmt.Errorf("api_key cannot be combined with %s", rule.field)}','return fmt.Errorf("api_key cannot be combined with %s", rule.field)','./internal/config','TestSignInRefusalsNameTheirField'),
+('sign-in-refusal-unnamed','internal/config/config.go','return FieldError{"api_key", fmt.Errorf("api_key cannot be combined with %s", rule.field)}','return fmt.Errorf("api_key cannot be combined with %s", rule.field)','./internal/config','TestSignInFieldsValidation'),
 ('mcp-header-as-key','internal/config/config.go','|Mcp-Session-Id|MCP-Protocol-Version)',')','./internal/config','TestSignInFieldsValidation'),
 ('key-row-store-error-hidden','internal/server/server.go','\t\tcase held.err != nil:\n\t\t\tview.Unavailable = "credential store unavailable"\n','','./internal/server','TestALockedStoreIsUnavailableOnEveryMethod'),
 ('key-read-error-dropped','internal/server/server.go','out.keySet, errs[0] = s.auth.HasSecret','out.keySet, _ = s.auth.HasSecret','./internal/server','TestALockedStoreIsUnavailableOnEveryMethod'),
