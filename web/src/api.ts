@@ -32,6 +32,17 @@ export type Server = {
   signInError: SignInError | null
   /** What its row shows, as the daemon decides it from the fields above. */
   state: ServerState
+  /** A URL server's sign-in fields, as config.toml has them. */
+  clientId: string
+  scopes: string[]
+  authorizationServer: string
+  /** The header that carries an API key: set when the server signs in with one instead of OAuth. */
+  apiKeyHeader: string
+  /** Whether each secret is stored; the secret itself is never sent back. */
+  clientSecretSet: boolean
+  apiKeySet: boolean
+  /** The sign-in state in the daemon's words, such as "needs client ID"; empty for a server that needs no sign-in. */
+  signInState: string
 }
 
 export type ServerState = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
@@ -158,6 +169,13 @@ export function parseStatus(raw: unknown): Status {
         signInError: signInError(s.signInError),
         // The daemon always sends one; a row without it shows as unusable.
         state: states.includes(state) ? (state as ServerState) : 'unavailable',
+        clientId: text(s.clientId),
+        scopes: strings(s.scopes),
+        authorizationServer: text(s.authorizationServer),
+        apiKeyHeader: text(s.apiKeyHeader),
+        clientSecretSet: s.clientSecretSet === true,
+        apiKeySet: s.apiKeySet === true,
+        signInState: text(s.signInState),
       },
     ]
   })
@@ -187,6 +205,14 @@ export type ServerSpec = {
   cwd?: string
   icon?: string
   profiles?: string[]
+  /** A URL server's sign-in fields, as set_server names them; an empty value clears one. */
+  client_id?: string
+  scopes?: string[]
+  authorization_server?: string
+  api_key?: string
+  /** Write-only secrets: sent once, never read back. */
+  client_secret?: string
+  api_key_value?: string
 }
 export type ProfileSpec = { name?: string; icon?: string }
 /** What a server change did: the name it has now, and whether it lost its sign-in. */
@@ -239,6 +265,70 @@ export function source(server: Server) {
   }
 }
 
+/**
+ * How the server form signs a URL server in. A secret is what was typed, null to clear the stored
+ * one, or left out to keep it.
+ */
+export type SignInForm = {
+  method: 'oauth' | 'apiKey'
+  clientId: string
+  /** Separated by spaces. */
+  scopes: string
+  authorizationServer: string
+  clientSecret?: string | null
+  header: string
+  apiKey?: string | null
+}
+
+/** The header an API key goes in when the form leaves it empty, as the CLI does. */
+export const defaultHeader = 'Authorization'
+
+/** What a sign-in needs that only a change to the server gives, by the form field that gives it. */
+const needs: Record<string, 'client-id' | 'authorization-server' | 'api-key'> = {
+  'needs client ID': 'client-id',
+  'needs sign-in metadata': 'authorization-server',
+  'needs an API key': 'api-key',
+}
+
+/** The field a sign-in of this server needs filled in, and why in the daemon's words; null when Sign in can start. */
+export function signInNeed(server: Server) {
+  const field = needs[server.signInState]
+  return field ? { field, why: `${server.name}: ${server.signInError?.cause || server.signInState}.` } : null
+}
+
+/** The sign-in fields a save sends: only those changed, and those the method in use excludes cleared. */
+function signInSpec(editing: Server | undefined, kind: 'url' | 'command' | 'dir', form: SignInForm | undefined): ServerSpec {
+  const was = editing ?? { clientId: '', scopes: [], authorizationServer: '', apiKeyHeader: '' }
+  const method = kind !== 'url' ? 'none' : form?.method
+  const spec: ServerSpec = {}
+  // A command or a folder takes no sign-in field; an API key goes with no OAuth field, and OAuth with no API key.
+  if (method === 'none' || method === 'apiKey') {
+    if (was.clientId) spec.client_id = ''
+    if (was.scopes.length) spec.scopes = []
+    if (was.authorizationServer) spec.authorization_server = ''
+  }
+  if ((method === 'none' || method === 'oauth') && was.apiKeyHeader) spec.api_key = ''
+  // A URL saved without the sign-in form keeps what the server has.
+  if (!form || method === 'none') return spec
+  const secret = (value: string | null | undefined) => (value === null ? '' : value || undefined)
+  if (method === 'apiKey') {
+    const header = form.header.trim() || defaultHeader
+    if (header !== was.apiKeyHeader) spec.api_key = header
+    const key = secret(form.apiKey)
+    if (key !== undefined) spec.api_key_value = key
+    return spec
+  }
+  const clientId = form.clientId.trim()
+  if (clientId !== was.clientId) spec.client_id = clientId
+  const scopes = form.scopes.split(/\s+/).filter(Boolean)
+  if (scopes.join(' ') !== was.scopes.join(' ')) spec.scopes = scopes
+  const issuer = form.authorizationServer.trim()
+  if (issuer !== was.authorizationServer) spec.authorization_server = issuer
+  const clientSecret = secret(form.clientSecret)
+  if (clientSecret !== undefined) spec.client_secret = clientSecret
+  return spec
+}
+
 export type Plan =
   // link, unlink: the profiles ticked and unticked in the form, sent one by one so a tag made elsewhere stays.
   | { kind: 'save'; target: string | undefined; spec: ServerSpec; link: string[]; unlink: string[] }
@@ -255,7 +345,7 @@ export function planServer(
   status: Status,
   editing: Server | undefined,
   // before: the profiles the form opened with; icon: empty for the type's glyph.
-  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; icon?: string; profiles: string[]; before?: string[] },
+  form: { name: string; kind: 'url' | 'command' | 'dir'; address: string; env?: [string, string][]; cwd?: string; icon?: string; profiles: string[]; before?: string[]; signIn?: SignInForm },
 ): Plan {
   // Each empty field says so under itself, before anything is sent.
   if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }
@@ -281,6 +371,7 @@ export function planServer(
   const name = !editing || renamed ? { name: form.name } : {}
   const icon = form.icon || 'auto'
   if (icon !== (editing?.icon || 'auto')) upstream = { ...upstream, icon }
+  upstream = { ...upstream, ...signInSpec(editing, form.kind, form.signIn) }
   if (!editing) return { kind: 'save', target: undefined, spec: { ...name, ...upstream, profiles: form.profiles }, link: [], unlink: [] }
   const before = form.before ?? []
   return {

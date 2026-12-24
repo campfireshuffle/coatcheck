@@ -44,9 +44,15 @@ waiting on the browser.
 ## The fields
 
 Each field is optional and applies to URL servers only. Set them with
-`coatcheck server add` or `server edit`, the admin MCP's `set_server`, or
-by hand in `config.toml`. An empty value, such as `--client-id=""`, clears
-one.
+`coatcheck server add` or `server edit`, the admin MCP's `set_server`, the
+web UI, or by hand in `config.toml`. An empty value, such as
+`--client-id=""`, clears one.
+
+In the web UI, the server dialog of a URL server has a folded **Sign-in**
+section: **Automatic** (OAuth) keeps `client_id`, `scopes` and
+`authorization_server` under **Advanced**, with the client secret; **API
+key** takes the header and the key. When a sign-in needs one of these
+first, the row's **Sign in** opens the dialog at that field and says why.
 
 ### `client_id`
 
@@ -140,6 +146,7 @@ The client secret and the API key are secrets. They never go in
 |---|---|
 | CLI | `--client-secret` or `--api-key` take no value. On a terminal they prompt without echo; otherwise they read stdin |
 | Admin MCP | The write-only `set_server` fields `client_secret` and `api_key_value` |
+| Web UI | A password field. Once saved, it shows only that a secret is set, with **Clear** |
 
 Pipe a secret from a password manager:
 

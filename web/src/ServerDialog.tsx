@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronsUpDownIcon, FolderIcon, GlobeIcon, MinusIcon, PlusIcon, SquareTerminalIcon } from 'lucide-react'
 import { toast } from '@/toast'
 
-import { ApiError, describe, gone, planServer, saveServer, type Plan, type Profile, type Server, type Status } from '@/api'
+import { ApiError, defaultHeader, describe, gone, planServer, saveServer, type Plan, type Profile, type Server, type SignInForm, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
   DialogClose,
@@ -15,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Pending } from '@/components/ui/spinner'
@@ -27,10 +28,15 @@ import { isDeleting, usePending } from '@/store'
 
 type Kind = 'url' | 'command' | 'dir'
 /** The form's fields that can be wrong. */
-type ServerField = 'name' | 'icon' | 'address' | 'env' | 'cwd' | 'profiles'
+type ServerField = 'name' | 'icon' | 'address' | 'env' | 'cwd' | 'profiles' | SignInField
+/** The sign-in fields, by their inputs' IDs; the OAuth ones sit under Advanced. */
+type SignInField = 'client-id' | 'client-secret' | 'scopes' | 'authorization-server' | 'api-key-header' | 'api-key'
+const advancedFields: ServerField[] = ['client-id', 'client-secret', 'scopes', 'authorization-server']
+const signInFields: ServerField[] = [...advancedFields, 'api-key-header', 'api-key']
 type Problem = { field: ServerField; message: string; rows?: number[] } | { field: 'exists'; server: Server } | null
 /** The form field for each input the daemon can refuse; the rest show under the address. */
-const fields: Record<string, ServerField> = { name: 'name', icon: 'icon', url: 'address', dir: 'address', command: 'address', env: 'env', cwd: 'cwd', profiles: 'profiles' }
+const fields: Record<string, ServerField> = { name: 'name', icon: 'icon', url: 'address', dir: 'address', command: 'address', env: 'env', cwd: 'cwd', profiles: 'profiles',
+  client_id: 'client-id', client_secret: 'client-secret', scopes: 'scopes', authorization_server: 'authorization-server', api_key: 'api-key-header', api_key_value: 'api-key' }
 type EnvRow = { key: number; name: string; value: string }
 const kinds = {
   url: { label: 'Server URL', Icon: GlobeIcon, placeholder: 'https://mcp.linear.app/mcp' },
@@ -74,6 +80,18 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
   const [icon, setIcon] = useState(editing?.icon === 'auto' ? '' : (editing?.icon ?? ''))
   const [chosen, setChosen] = useState(request.profiles)
   const [problem, setProblem] = useState<Problem>(null)
+  const need = request.need
+  const [method, setMethod] = useState<SignInForm['method']>(need?.field === 'api-key' || editing?.apiKeyHeader ? 'apiKey' : 'oauth')
+  const [clientId, setClientId] = useState(editing?.clientId ?? '')
+  const [scopes, setScopes] = useState(editing?.scopes.join(' ') ?? '')
+  const [issuer, setIssuer] = useState(editing?.authorizationServer ?? '')
+  const [header, setHeader] = useState(editing?.apiKeyHeader || defaultHeader)
+  // Secrets stay in their fields only: never in state, so never in a value attribute either.
+  const clientSecret = useRef<HTMLInputElement>(null)
+  const apiKey = useRef<HTMLInputElement>(null)
+  const [cleared, setCleared] = useState({ clientSecret: false, apiKey: false })
+  const [signInOpen, setSignInOpen] = useState(need !== undefined)
+  const [advanced, setAdvanced] = useState(need !== undefined && need.field !== 'api-key' || Boolean(editing?.clientId || editing?.scopes.length || editing?.authorizationServer))
   const profiles = status.profiles.filter((p) => !isDeleting(pending, p.id))
   const verb = editing ? 'save' : 'add'
   const { Icon } = kinds[kind]
@@ -83,6 +101,10 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     if (touch() && !form.current?.contains(document.activeElement)) form.current?.closest<HTMLElement>('[role="dialog"]')?.focus()
   }, [])
   useEffect(() => void loadPicker(), [])
+  // Opened at the field a sign-in waits for: its reason, under it, shows too.
+  useEffect(() => {
+    if (need) form.current?.querySelector(`#${need.field}-why`)?.scrollIntoView({ block: 'nearest' })
+  }, [need])
   // A rejected save focuses the first wrong field, then brings its reason into the scrolling fields.
   useEffect(() => {
     const wrong = form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
@@ -100,6 +122,10 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
     onError: (e) => {
       // The daemon's reason, under the field it names; describe() words a server that has gone.
       const refused = e instanceof ApiError && e.kind === 'tool' && !gone(e)
+      const field = refused ? fields[e.field] : undefined
+      // A refused sign-in field shows, whatever was folded.
+      if (field && signInFields.includes(field)) setSignInOpen(true)
+      if (field && advancedFields.includes(field)) setAdvanced(true)
       setProblem(refused ? { field: fields[e.field] ?? 'address', message: e.message } : { field: 'address', message: describe(e, `${verb} ${editing?.name ?? name}`) })
     },
   })
@@ -125,6 +151,16 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
           icon,
           profiles: chosen.filter((id) => profiles.some((p) => p.id === id)),
           before: request.profiles.filter((id) => profiles.some((p) => p.id === id)),
+          signIn: {
+            method,
+            clientId,
+            scopes,
+            authorizationServer: issuer,
+            header,
+            // Typed in wins; else a cleared secret is cleared, and one left alone kept.
+            clientSecret: clientSecret.current?.value || (cleared.clientSecret ? null : undefined),
+            apiKey: apiKey.current?.value || (cleared.apiKey ? null : undefined),
+          },
         })
         if (plan.kind === 'save') save.mutate(plan)
         else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)
@@ -221,6 +257,92 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
             </InputGroup>
             {errorFor('address')}
           </Field>
+          {kind === 'url' && (
+            <Collapsible open={signInOpen} onOpenChange={setSignInOpen} data-signin>
+              <CollapsibleTrigger asChild>
+                <Button type="button" variant="ghost" className="-mx-2 w-[calc(100%+1rem)] justify-between px-2 aria-expanded:bg-transparent">
+                  Sign-in
+                  <span className="text-muted-foreground flex items-center gap-1.5 font-normal">
+                    {method === 'apiKey' ? 'API key' : 'Automatic'}
+                    <ChevronDownIcon aria-hidden className="in-aria-expanded:rotate-180" />
+                  </span>
+                </Button>
+              </CollapsibleTrigger>
+              {/* Folded fields stay mounted, so a secret typed in survives a fold. */}
+              <CollapsibleContent forceMount className="pt-3 data-[state=closed]:hidden">
+                <FieldGroup>
+                  <SegmentedControl
+                    value={method}
+                    onValueChange={(v) => {
+                      setMethod(v as SignInForm['method'])
+                      setProblem(null)
+                    }}
+                    aria-label="Sign-in method"
+                  >
+                    <SegmentedControlItem value="oauth">Automatic</SegmentedControlItem>
+                    <SegmentedControlItem value="apiKey">API key</SegmentedControlItem>
+                  </SegmentedControl>
+                  {method === 'oauth' ? (
+                    <Collapsible open={advanced} onOpenChange={setAdvanced}>
+                      <CollapsibleTrigger asChild>
+                        <Button type="button" variant="ghost" className="-mx-2 self-start px-2 font-normal text-muted-foreground aria-expanded:bg-transparent">
+                          Advanced
+                          <ChevronDownIcon aria-hidden className="in-aria-expanded:rotate-180" />
+                        </Button>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent forceMount className="pt-3 data-[state=closed]:hidden">
+                        <FieldGroup>
+                          <TextField id="client-id" label="Client ID" value={clientId} onChange={setClientId} placeholder="Your OAuth client's ID" need={need} problem={problem} />
+                          <SecretField
+                            id="client-secret"
+                            label="Client secret"
+                            input={clientSecret}
+                            set={editing?.clientSecretSet === true}
+                            cleared={cleared.clientSecret}
+                            onClear={() => setCleared({ ...cleared, clientSecret: true })}
+                            placeholder="None, for a public client"
+                            problem={problem}
+                          />
+                          <TextField id="scopes" label="Scopes" value={scopes} onChange={setScopes} placeholder="The server's" problem={problem}>
+                            <FieldDescription>Separated by spaces.</FieldDescription>
+                          </TextField>
+                          <TextField
+                            id="authorization-server"
+                            label="Authorization server"
+                            type="url"
+                            value={issuer}
+                            onChange={setIssuer}
+                            placeholder="https://auth.example.com"
+                            need={need}
+                            problem={problem}
+                          >
+                            <FieldDescription>Only for a server that publishes no sign-in metadata.</FieldDescription>
+                          </TextField>
+                        </FieldGroup>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  ) : (
+                    <>
+                      <TextField id="api-key-header" label="Header" value={header} onChange={setHeader} placeholder={defaultHeader} problem={problem}>
+                        <FieldDescription>Authorization sends Bearer and the key; any other header, the key as it is.</FieldDescription>
+                      </TextField>
+                      <SecretField
+                        id="api-key"
+                        label="Key"
+                        input={apiKey}
+                        set={editing?.apiKeySet === true}
+                        cleared={cleared.apiKey}
+                        onClear={() => setCleared({ ...cleared, apiKey: true })}
+                        placeholder="Paste the key"
+                        need={need}
+                        problem={problem}
+                      />
+                    </>
+                  )}
+                </FieldGroup>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
           {kind === 'command' && (
             <>
               <EnvRows
@@ -268,6 +390,86 @@ function ServerForm({ status, request }: { status: Status; request: ServerReques
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+type Need = ServerRequest['need']
+
+/** The line under the field a sign-in waits for, saying why; the field reads it as its description. */
+const why = (id: string, need: Need) => (need?.field === id ? <FieldDescription id={`${id}-why`}>{need.why}</FieldDescription> : null)
+const describedBy = (id: string, need: Need) => (need?.field === id ? `${id}-why` : undefined)
+
+/** A sign-in field that holds a name or a URL. */
+function TextField({ id, label, value, onChange, placeholder, type = 'text', need, problem, children }: {
+  id: SignInField; label: string; value: string; onChange: (value: string) => void; placeholder: string; type?: string; need?: Need; problem: Problem; children?: ReactNode
+}) {
+  const invalid = problem?.field === id
+  return (
+    <Field data-invalid={invalid || undefined}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Input
+        id={id}
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        {...noAutofill}
+        autoCapitalize="none"
+        spellCheck={false}
+        autoFocus={need?.field === id}
+        aria-describedby={describedBy(id, need)}
+        aria-invalid={invalid || undefined}
+      />
+      {why(id, need)}
+      {children}
+      {invalid && <FieldError>{problem.message}</FieldError>}
+    </Field>
+  )
+}
+
+/**
+ * A write-only secret: typed in once and sent with the save, never shown again. A stored one shows only as
+ * set, with Clear; typing replaces it.
+ */
+function SecretField({ id, label, input, set, cleared, onClear, placeholder, need, problem }: {
+  id: SignInField; label: string; input: RefObject<HTMLInputElement | null>; set: boolean; cleared: boolean; onClear: () => void; placeholder: string; need?: Need; problem: Problem
+}) {
+  const invalid = problem?.field === id
+  const stored = set && !cleared
+  return (
+    <Field data-invalid={invalid || undefined}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex items-center gap-2">
+        <Input
+          ref={input}
+          id={id}
+          type="password"
+          placeholder={stored ? 'Set' : placeholder}
+          {...noAutofill}
+          autoCapitalize="none"
+          spellCheck={false}
+          autoFocus={need?.field === id}
+          aria-describedby={describedBy(id, need)}
+          aria-invalid={invalid || undefined}
+        />
+        {stored && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={`Clear ${label.toLowerCase()}`}
+            onClick={() => {
+              onClear()
+              input.current?.focus()
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </div>
+      {cleared && set && <FieldDescription>Cleared when you save.</FieldDescription>}
+      {why(id, need)}
+      {invalid && <FieldError>{problem.message}</FieldError>}
+    </Field>
   )
 }
 
