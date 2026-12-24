@@ -363,6 +363,10 @@ func TestNextStepsAreCommands(t *testing.T) {
 	s.run(t, "cs", "server", "edit", "--server", "tool", "--client-secret")
 	s.run(t, "ak", "server", "edit", "--server", "tool", "--api-key")
 	s.run(t, "cs", "server", "add", "--name", "nope", "--url", "https://example.com/nope", "--client-secret")
+	// A secret whose field conflicts with the server's: the next step clears it.
+	s.must(t, "", "server", "add", "--name", "oauth", "--url", "https://example.com/oauth", "--client-id", "app", "--scope", "a", "--authorization-server", "https://as.example.com")
+	s.run(t, "ak", "server", "edit", "--server", "oauth", "--api-key")
+	s.run(t, "cs", "server", "edit", "--server", "keyed", "--client-secret")
 	s.must(t, "", "status")
 	s.must(t, "", "status", "--json")
 
@@ -391,6 +395,8 @@ func TestNextStepsAreCommands(t *testing.T) {
 		"coatcheck server edit --server keyed-2 --api-key",
 		"coatcheck sign-in --server plain",
 		"coatcheck server edit --server plain --client-id ID --client-secret",
+		"coatcheck server edit --server oauth --client-id '' --scope '' --authorization-server '' --api-key",
+		"coatcheck server edit --server keyed --api-key-header '' --client-id ID --client-secret",
 	} {
 		if !slices.Contains(commands, want) {
 			t.Errorf("no next step %q in %q", want, commands)
@@ -403,8 +409,8 @@ func TestNextStepsAreCommands(t *testing.T) {
 	for _, command := range commands {
 		args := strings.Fields(command)
 		for i, arg := range args {
-			args[i] = map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg]
-			if args[i] == "" {
+			args[i] = map[string]string{"ID": "app", "URL": "https://as.example.com", "''": ""}[arg]
+			if args[i] == "" && arg != "''" {
 				args[i] = arg
 			}
 		}
@@ -432,6 +438,9 @@ func TestNextStepsAreCommands(t *testing.T) {
 		}
 		for i, arg := range args {
 			args[i] = cmp.Or(map[string]string{"ID": "app", "URL": "https://as.example.com"}[arg], arg)
+			if arg == "''" { // the shell's empty value
+				args[i] = ""
+			}
 		}
 		if out, err := runPiped(t, "next-step-secret", args...); err != nil {
 			t.Errorf("%q: %v\n%s", command, err, out)

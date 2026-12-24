@@ -1,0 +1,187 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/campfireshuffle/coatcheck/internal/auth"
+	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
+)
+
+// A secret refused for a field the server lacks names a next step that
+// also clears the fields its own field cannot go with, so the step goes
+// through: an API key's header excludes the OAuth fields, and a client ID
+// excludes api_key.
+func TestConflictingSecretNamesAWayThrough(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	r.must("set_server", `{"server":"work","client_id":"app","scopes":["a"]}`)
+	r.must("set_server", `{"name":"keyed","url":"https://example.com/keyed","api_key":"X-Key"}`)
+	for _, tc := range []struct{ refused, want, next string }{
+		{`{"server":"work","api_key_value":"ak-1"}`,
+			"work: an API key needs the header that carries it; next: coatcheck server edit --server work --client-id '' --scope '' --api-key",
+			`{"server":"work","client_id":"","scopes":[],"api_key":"Authorization","api_key_value":"ak-1"}`},
+		{`{"server":"keyed","client_secret":"cs-1"}`,
+			"keyed: a client secret needs a client ID; next: coatcheck server edit --server keyed --api-key-header '' --client-id ID --client-secret",
+			`{"server":"keyed","api_key":"","client_id":"app","client_secret":"cs-1"}`},
+	} {
+		if _, err := r.call("set_server", tc.refused); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: %v, want %q", tc.refused, err, tc.want)
+		}
+		r.must("set_server", tc.next) // the next step, as the admin MCP takes it
+	}
+	r.leaks(path, "ak-1", "cs-1")
+}
+
+// A refusal of a sign-in field names the field, as structured content.
+func TestSignInFieldRefusalsNameTheField(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	for _, tc := range []struct{ args, field string }{
+		{`{"server":"work","client_id":"c","api_key":"Authorization"}`, "api_key"},
+		{`{"server":"work","api_key":"Mcp-Session-Id"}`, "api_key"},
+		{`{"server":"work","client_id":"a\u0001"}`, "client_id"},
+		{`{"server":"work","scopes":["a b"]}`, "scopes"},
+		{`{"server":"work","authorization_server":"http://as.example.com"}`, "authorization_server"},
+	} {
+		out, err := r.call("set_server", tc.args)
+		if err == nil || !strings.Contains(string(out), `"field":"`+tc.field+`"`) {
+			t.Errorf("%s: %v %s, want field %s", tc.args, err, out, tc.field)
+		}
+	}
+}
+
+// metadataAS is a loopback authorization server that publishes its
+// metadata (RFC 8414) and nothing else.
+func metadataAS(t *testing.T) string {
+	t.Helper()
+	var as *httptest.Server
+	as = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/oauth-authorization-server" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"issuer": as.URL, "authorization_endpoint": as.URL + "/authorize", "token_endpoint": as.URL + "/token",
+			"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
+		})
+	}))
+	t.Cleanup(as.Close)
+	return as.URL
+}
+
+// A client secret bound to another authorization server stops a sign-in
+// with a next step that sets it again, which unbinds it: the step ends the
+// failure, so following it does not lead back to it.
+func TestChangedAuthorizationServerNamesTheSecret(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	s := New(path, cfg, nil)
+	r := &recorder{t: t, h: s.Handler()}
+	r.must("set_server", `{"server":"work","client_id":"app","authorization_server":"`+metadataAS(t)+`","client_secret":"cs-old"}`)
+	url := s.config().Server("work").URL
+	if err := store(path).BindIssuer(workSrvID, vault.Owner{Origin: vault.Origin(url), ClientID: "app"}, "cs-old", "https://other.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	next := "coatcheck server edit --server work --client-secret"
+	out, err := r.call("sign_in", `{"server":"work"}`)
+	var failed auth.Error
+	json.Unmarshal(out, &failed)
+	if err == nil || failed.Cause != "authorization server changed" || !strings.HasSuffix(failed.Detail, "; next: "+next) {
+		t.Fatalf("sign_in: %v %+v", err, failed)
+	}
+	if got := r.server("work"); got.Next != next {
+		t.Fatalf("status: %+v", got.SignInView)
+	}
+	r.must("set_server", `{"server":"work","client_secret":"cs-new"}`)
+	if got := r.server("work"); got.Next != "" || got.SignInError != nil {
+		t.Fatalf("after the secret is set again: %+v %+v", got.SignInView, got.SignInError)
+	}
+	r.leaks(path, "cs-old", "cs-new")
+}
+
+// A pre-registered client the token endpoint refuses (invalid_client) may
+// lack its secret, as on a machine the config was synced to, or have a
+// wrong one: the failure says so and names the step that sets it. A
+// client CoatCheck registered gets no such hint.
+func TestRefusedClientNamesTheSecret(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	s := New(path, cfg, nil)
+	r := &recorder{t: t, h: s.Handler()}
+	refused := &auth.Error{Cause: "token request refused", Detail: "invalid_client"}
+	if got := explained(s.config().Server("work"), refused); got != refused {
+		t.Fatalf("a registered client: %+v", got)
+	}
+	r.must("set_server", `{"server":"work","client_id":"app"}`)
+	srv := s.config().Server("work")
+	s.fail(srv, explained(srv, refused))
+	got := r.server("work")
+	if got.Next != "coatcheck server edit --server work --client-secret" || got.SignInError == nil ||
+		got.SignInError.Detail != "invalid_client: the client secret may be missing or wrong; next: coatcheck server edit --server work --client-secret" {
+		t.Fatalf("status: %+v %+v", got.SignInView, got.SignInError)
+	}
+}
+
+// needs client ID and needs sign-in metadata survive a restart, for as
+// long as they would have lasted: a sign-out ends them.
+func TestSignInNeedsSurviveARestart(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+	if _, err := r.call("sign_in", `{"server":"work"}`); err == nil {
+		t.Fatal("signed in")
+	}
+	restart := func() *recorder {
+		loaded, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &recorder{t: t, h: New(path, loaded, nil).Handler()}
+	}
+	r = restart()
+	if got := r.server("work"); got.SignInState != StateNeedsMetadata || got.Next != "coatcheck server edit --server work --authorization-server URL" {
+		t.Fatalf("after a restart: %+v", got.SignInView)
+	}
+	r.must("sign_out", `{"server":"work"}`)
+	if got := restart().server("work"); got.SignInState != StateSignedOut || got.Next != "" {
+		t.Fatalf("after a sign-out and a restart: %+v", got.SignInView)
+	}
+}
+
+// The check of an upstream initializes as the MCP version CoatCheck
+// follows, 2025-11-25.
+func TestCheckSendsTheCurrentProtocolVersion(t *testing.T) {
+	keyring.MockInit()
+	var version atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			Params struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			} `json:"params"`
+		}
+		if json.NewDecoder(r.Body).Decode(&msg) == nil && msg.Params.ProtocolVersion != "" {
+			version.Store(msg.Params.ProtocolVersion)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	s := New(path, cfg, nil)
+	s.CheckUpstreams()
+	settle(s)
+	if got := version.Load(); got != "2025-11-25" {
+		t.Fatalf("protocolVersion %v", got)
+	}
+}
