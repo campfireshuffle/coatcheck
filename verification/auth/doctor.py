@@ -280,6 +280,11 @@ mutants=[
 # The challenged URL is the only one read; only a 404 moves on or is not found (gatekeeper r2 P3, review R1).
 # A 403 insufficient_scope steps up through CoatCheck's sign-in; configured scopes stay (P4).
 ('challenged-failure-continues','internal/auth/discovery.go','case last.err != nil || last.status != http.StatusNotFound:','case c.metadata != challenged && (last.err != nil || last.status != http.StatusNotFound):','./internal/auth','TestChallengedMetadataIsTheOnlySource'),
+('published-uppercase-refused','internal/auth/discovery.go','config.CanonicalURL(published) != config.CanonicalURL(resource)','config.CanonicalURL(published) != ""','./internal/auth','TestPublishedResourceInUppercase'),
+('published-any-resource','internal/auth/discovery.go','config.CanonicalURL(published) != config.CanonicalURL(resource)','config.CanonicalURL(published) == ""','./internal/auth','TestPublishedResourceInUppercase'),
+('published-path-any-case','internal/auth/discovery.go','config.CanonicalURL(published) != config.CanonicalURL(resource)','!strings.EqualFold(config.CanonicalURL(published), resource)','./internal/auth','TestPublishedResourceInUppercase'),
+('matched-metadata-not-pinned','internal/auth/discovery.go','\t\tread.set(metadataURL, resource)\n','\t\t_ = metadataURL\n','./internal/auth','TestPublishedResourceInUppercase'),
+('pinned-at-the-url-as-written','internal/auth/discovery.go','\t\tmetadataURL = u.String() // as RoundTrip keys it\n','\t\t_ = u\n','./internal/auth','TestPublishedResourceInUppercase'),
 ('challenged-404-refused','internal/auth/discovery.go','case last.err != nil || last.status != http.StatusNotFound:','case challenged != "" || last.err != nil || last.status != http.StatusNotFound:','./internal/auth','TestMetadataNotFoundUsesTheConfiguredServer'),
 ('path-aware-failure-ends','internal/auth/discovery.go','\t\tcase i < len(candidates)-1:\n','\t\tcase i < len(candidates)-1 && last.err == nil && last.status == http.StatusNotFound:\n','./internal/auth','TestRootMetadataAfterThePathAwareFails'),
 ('path-aware-failure-not-found','internal/auth/discovery.go','\t\tcase i < len(candidates)-1:\n','\t\tcase i < len(candidates)-1 && last.err == nil && last.status == http.StatusNotFound:\n','./internal/auth','TestConfiguredAuthorizationServerNeedsEveryNotFound'),

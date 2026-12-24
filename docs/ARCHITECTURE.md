@@ -449,7 +449,8 @@ to 45 seconds, for the code exchange and the saved session, then says
 - The session is saved only once the whole flow succeeds, with the
   `resource` that the authorization request and the code exchange named (the
   protected-resource metadata's, which may be the origin). Every refresh
-  names the same one.
+  names the same one. Metadata may publish its scheme and host in uppercase;
+  the sign-in names it with both in lowercase, the spec's canonical form.
 
 - A sign-in is the file `sessions/<server id>`. Sign-in writes a temporary
   file and renames it over that path; the rename is the commit. Renames and

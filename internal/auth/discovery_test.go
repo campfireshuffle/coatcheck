@@ -5,9 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/campfireshuffle/coatcheck/internal/config"
 )
 
 // hooked serves p behind hook, which answers first: true when it did.
@@ -184,6 +188,71 @@ func TestMetadataNotFoundUsesTheConfiguredServer(t *testing.T) {
 				t.Fatalf("authorized %v: want no browser", p.authorize)
 			}
 			check(t, read)
+		})
+	}
+}
+
+// A server's metadata names it whatever the case of the scheme and host it
+// publishes or the user typed (MCP 2025-11-25, "Canonical Server URI":
+// "implementations SHOULD accept uppercase scheme and host components"),
+// at a challenged or a well-known URL, and the sign-in asks for the
+// canonical resource. The path still counts as published.
+func TestPublishedResourceInUppercase(t *testing.T) {
+	for _, tc := range []struct {
+		name, typed, resource, challenged string // PORT stands for the server's
+		named                             string // the resource asked for, or "" when refused
+	}{
+		{"typed upper", "HTTP://localhost:PORT/mcp", "HTTP://LOCALHOST:PORT/mcp", "http://localhost:PORT/challenged", "http://localhost:PORT/mcp"},
+		{"typed lower", "http://localhost:PORT/mcp", "HTTP://LOCALHOST:PORT/mcp", "http://localhost:PORT/challenged", "http://localhost:PORT/mcp"},
+		{"challenged at an uppercase scheme", "http://localhost:PORT/mcp", "HTTP://LOCALHOST:PORT/mcp", "HTTP://localhost:PORT/challenged", "http://localhost:PORT/mcp"},
+		{"path-aware", "http://localhost:PORT/mcp", "HTTP://LOCALHOST:PORT/mcp", "", "http://localhost:PORT/mcp"},
+		{"root", "http://localhost:PORT/mcp", "HTTP://LOCALHOST:PORT", "", "http://localhost:PORT"},
+		{"another path", "http://localhost:PORT/mcp", "HTTP://LOCALHOST:PORT/MCP", "http://localhost:PORT/challenged", ""},
+		{"another host", "http://localhost:PORT/mcp", "HTTP://127.0.0.1:PORT/mcp", "http://localhost:PORT/challenged", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := func(s, host string) string {
+				return strings.ReplaceAll(s, "PORT", host[strings.LastIndex(host, ":")+1:])
+			}
+			p := hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+				switch path := r.URL.Path; {
+				case path == "/mcp":
+					challenge := "Bearer"
+					if tc.challenged != "" {
+						challenge += ` resource_metadata="` + at(tc.challenged, r.Host) + `"`
+					}
+					w.Header().Set("WWW-Authenticate", challenge)
+					w.WriteHeader(401)
+				case path == "/challenged", strings.HasPrefix(path, "/.well-known/oauth-protected-resource"):
+					w.Header().Set("Content-Type", "application/json")
+					json.NewEncoder(w).Encode(map[string]any{"resource": at(tc.resource, r.Host), "authorization_servers": []string{"http://" + r.Host}})
+				default:
+					return false
+				}
+				return true
+			})
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte("[[servers]]\nid = '"+serverID+"'\nname = 'work'\nurl = '"+at(tc.typed, p.URL)+"'\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.URL = strings.TrimSuffix(cfg.Server("work").URL, "/mcp")
+			_, err = p.signIn(t, Client{}, "")
+			if tc.named == "" {
+				if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata refused" || p.authorize != nil {
+					t.Fatalf("Login = %v, authorized %v, want it refused", err, p.authorize)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := at(tc.named, p.URL); p.authorize.Get("resource") != want || p.token.Get("resource") != want {
+				t.Fatalf("asked for %q, then %q, want %q", p.authorize.Get("resource"), p.token.Get("resource"), want)
+			}
 		})
 	}
 }
