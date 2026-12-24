@@ -162,21 +162,13 @@ func CanonicalDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dir, err = files.ExpandHome(dir); err != nil {
-		return "", err
+	if dir, err = files.ExpandHome(dir); err == nil {
+		dir, err = filepath.Abs(dir)
 	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		return "", err
+	if rel, relErr := filepath.Rel(home, dir); err == nil && relErr == nil && filepath.IsLocal(rel) {
+		dir = strings.TrimSuffix("~/"+rel, "/.") // home itself is "."
 	}
-	rel, err := filepath.Rel(home, dir)
-	switch {
-	case err != nil || rel == ".." || strings.HasPrefix(rel, "../"):
-		return dir, nil
-	case rel == ".":
-		return "~", nil
-	}
-	return "~/" + rel, nil
+	return dir, err
 }
 
 // Load reads the config and snapshots each skills folder.
@@ -188,8 +180,7 @@ func Load(path string) (*Config, error) {
 	}
 	for _, s := range cfg.Servers {
 		if s.Dir != "" {
-			s.Skills, err = skills.Load(s.Dir)
-			if err != nil {
+			if s.Skills, err = skills.Load(s.Dir); err != nil {
 				s.SkillsError = err.Error()
 			}
 		}
@@ -248,14 +239,10 @@ func (c *Config) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	rewrite := true
-	_, missing := os.Stat(path)
-	if current, err := Read(path); err == nil && missing == nil {
-		saved, err := current.encode()
-		rewrite = err != nil || !bytes.Equal(saved, declared)
-	}
-	if !rewrite {
-		return nil
+	if current, err := Reread(path); err == nil {
+		if saved, err := current.encode(); err == nil && bytes.Equal(saved, declared) {
+			return nil
+		}
 	}
 	return WriteFile(path, declared)
 }
@@ -263,27 +250,26 @@ func (c *Config) Save(path string) error {
 // encode is the config file for c, without the values that are defaults.
 // The same declarations always give the same bytes.
 func (c *Config) encode() ([]byte, error) {
-	file := Config{Listen: c.Listen}
-	if file.Listen == DefaultListen {
-		file.Listen = ""
-	}
+	file := Config{Listen: declared(c.Listen, DefaultListen)}
 	for _, s := range c.Servers {
 		s := *s
-		if s.Icon == defaultServerIcon {
-			s.Icon = ""
-		}
+		s.Icon = declared(s.Icon, defaultServerIcon)
 		file.Servers = append(file.Servers, &s)
 	}
 	for _, p := range c.Profiles {
 		p := *p
-		if p.Icon == defaultProfileIcon {
-			p.Icon = ""
-		}
+		p.Icon = declared(p.Icon, defaultProfileIcon)
 		file.Profiles = append(file.Profiles, &p)
 	}
-	var b bytes.Buffer
-	err := toml.NewEncoder(&b).Encode(file)
-	return b.Bytes(), err
+	return toml.Marshal(file)
+}
+
+// declared is value as the file has it: nothing when it is the default.
+func declared(value, standard string) string {
+	if value == standard {
+		return ""
+	}
+	return value
 }
 
 // Transport is how CoatCheck reaches the server: http, stdio or skills.
@@ -602,10 +588,7 @@ func (c *Config) Self(rawURL string) bool {
 
 // Port is u's port, or its scheme's default.
 func Port(u *url.URL) string {
-	if port := u.Port(); port != "" {
-		return port
-	}
-	return map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	return cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
 }
 
 // Self reports whether address, a host and port, may reach the listener at
@@ -626,12 +609,10 @@ func Self(listen, address string) bool {
 // Own reports whether ip is one of this machine's interface addresses.
 func Own(ip netip.Addr) bool {
 	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if prefix, err := netip.ParsePrefix(a.String()); err == nil && prefix.Addr().Unmap() == ip.Unmap() {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(addrs, func(a net.Addr) bool {
+		prefix, err := netip.ParsePrefix(a.String())
+		return err == nil && prefix.Addr().Unmap() == ip.Unmap()
+	})
 }
 
 // Loopback reports whether listen binds only this machine's loopback.
