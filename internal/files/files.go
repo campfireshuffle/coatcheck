@@ -25,10 +25,13 @@ func Replace(path string, mode fs.FileMode, data []byte) error {
 // path as it was and no new file. The error is a *fs.PathError on path, so
 // it never names the temporary file.
 func ReplaceWith(path string, mode fs.FileMode, write func(*os.File) error) error {
-	tmp, err := renameio.NewPendingFile(path, renameio.WithTempDir(filepath.Dir(path)), renameio.WithStaticPermissions(mode))
+	tmp, err := renameio.TempFile(filepath.Dir(path), path)
 	if err == nil {
 		defer tmp.Cleanup()
-		if err = write(tmp.File); err == nil {
+		if err = tmp.Chmod(mode); err == nil {
+			err = write(tmp.File)
+		}
+		if err == nil {
 			err = tmp.CloseAtomicallyReplace()
 		}
 	}
