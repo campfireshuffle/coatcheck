@@ -504,7 +504,10 @@ func (s *Server) statusData() Status {
 		case checked && upstream == nil:
 			view.Available = true
 		case checked && upstream == auth.ErrSignInOffered:
-			view.Available, view.SignInOffered = true, true
+			// A sign-in that failed or was ended is a fact, not an
+			// inference: it shows as on any server.
+			view.Available = view.SignInError == nil
+			view.SignInOffered = view.Available
 		case checked && !errors.Is(upstream, auth.ErrSignedOut):
 			view.Unavailable = upstream.Error()
 			recheck = append(recheck, srv.URL)

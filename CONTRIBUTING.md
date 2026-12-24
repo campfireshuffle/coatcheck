@@ -168,7 +168,8 @@ how the CLI finds its daemon, skills folders and the registration metadata,
 and the sign-in methods: registration order, the method a sign-in saves
 and status labels, scope selection,
 `offline_access` and `prompt=consent`, servers without a challenge
-(ready with a sign-in offered until a call gets 401),
+(ready with a sign-in offered until a call gets 401, and never ready
+once a sign-in to it failed or ended),
 discovery without the origin or default-endpoint fallbacks (a challenged
 metadata URL is the only one read, and only a 404 moves on or lets the
 configured `authorization_server` stand in),

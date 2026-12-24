@@ -181,7 +181,8 @@ server also publishes protected resource metadata (RFC 9728) at its
 well-known URL; an OAuth challenge means it needs a sign-in, and anything
 else marks it unavailable with the reason. A server that offered a sign-in
 needs one once it answers a call proxied without a token with 401, until
-it is checked again. Reading the
+it is checked again; a sign-in to it that failed or was ended shows as on
+any server, never as Ready. Reading the
 status checks unavailable servers again. A `set_server` that adds a server or
 sets its URL waits up to 3 seconds for the check, then answers with `checking`
 set; the change is saved either way. Other changes don't wait.

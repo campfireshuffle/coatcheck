@@ -232,7 +232,9 @@ A server that answers without a token but publishes sign-in metadata
 (RFC 9728 protected resource metadata) is `ready`, with `sign-in offered`
 and its command under the table: its calls may still need one. Once it
 answers a call 401 Unauthorized, it's `not signed in`, until a restart or
-its URL changes.
+its URL changes. A sign-in to it that failed or that the sign-in service
+ended shows as on any server, never as `ready`: `needs client ID`, or
+`sign-in failed: …`, with its next step.
 
 `needs client ID` and `needs sign-in metadata` last across a restart,
 until the server signs in or out, or its name, URL or sign-in fields

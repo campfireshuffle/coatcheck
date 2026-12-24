@@ -239,7 +239,12 @@ mutants=[
 ('unchallenged-ready','internal/auth/manager.go','if err == nil && unchallenged(ctx, m.client, serverURL) != "" {','if false {','./internal/auth','TestSignInWithoutChallenge'),
 # Ready with a sign-in offered until a call gets 401 (r3 Q1, owner's option b).
 ('offered-as-signed-out','internal/auth/manager.go','\t\treturn ErrSignInOffered\n','\t\treturn ErrSignedOut\n','./internal/auth','TestSignInWithoutChallenge'),
-('offered-not-shown','internal/server/server.go','view.Available, view.SignInOffered = true, true','view.Available = true','./internal/server','TestSignInOfferedUntilACallIsRefused'),
+('offered-not-shown','internal/server/server.go','view.SignInOffered = view.Available','view.SignInOffered = false','./internal/server','TestSignInOfferedUntilACallIsRefused'),
+# A failed or ended sign-in on a server that offers one shows as on any server (r3 follow-up R1, R2).
+('offered-hides-failed-sign-in','internal/server/server.go','view.Available = view.SignInError == nil','view.Available = true','./internal/server','TestOfferedServerShowsAFailedSignIn'),
+('offered-hides-ended-sign-in','internal/server/server.go','view.Available = view.SignInError == nil','view.Available = true','./internal/server','TestOfferedServerShowsAnEndedSignIn'),
+('offered-hides-failed-sign-in-cli','internal/server/server.go','view.Available = view.SignInError == nil','view.Available = true','./cmd/coatcheck','TestStatusNotes'),
+('offered-sign-in-unsaid','cmd/coatcheck/main.go','(!s.Available || s.SignInOffered)','!s.Available','./cmd/coatcheck','TestStatusNotes'),
 ('offered-needs-none','internal/server/server.go','\tcase view.SignInOffered:\n','\tcase false:\n','./internal/server','TestSignInOfferedUntilACallIsRefused'),
 ('refused-call-ignored','internal/proxy/proxy.go','\t\t\t\tt.proxy.Refused(t.url)\n','','./internal/server','TestSignInOfferedUntilACallIsRefused'),
 ('refused-call-ends-any-ready','internal/server/server.go','if s.upstreams[rawURL] == auth.ErrSignInOffered {','if proxied(s.cfg, rawURL) {','./internal/server','TestSignInOfferedUntilACallIsRefused'),

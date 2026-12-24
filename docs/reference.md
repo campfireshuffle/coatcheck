@@ -67,7 +67,8 @@ The command names the server as it is now: renaming a server ends a failed
 sign-in's state, and the next sign-in says what it needs.
 A server that answers without a sign-in but publishes sign-in metadata is
 `ready`, with `sign-in offered` under the table, until a call it gets
-answers 401 Unauthorized; then it's `not signed in`.
+answers 401 Unauthorized; then it's `not signed in`. A sign-in to it that
+failed or ended shows as on any server, with its next step.
 `status --json` has the same in `signInState`, `signInMethod`,
 `signInOffered`, `next`, `note`, `clientSecretSet` and `apiKeySet`.
 
