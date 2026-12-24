@@ -311,7 +311,8 @@ sign-in keeping its green dot with Sign in beside it, which signs in as on any s
 `needs client ID`, `needs sign-in metadata` and `needs an API key` opening the server dialog focused on the
 field that gives it (on touch the dialog keeps focus and the field is marked), with one line saying why, and sending nothing; focus,
 by real keys, back on Sign in after a save there, or on the row's next control once the row has none, or on the next
-row's once the save takes the row out of the list (No profile, the row given a profile), held by Waiting… and
+row's once the save takes the row out of the list (No profile, the row given a profile; the status answering before
+the dialog has gone or after), held by Waiting… and
 back on Sign in after a failed try, never on the page; a failure's toast and reason without the CLI's `next:` step; the folded Sign-in section and its fields, what Add and
 Edit send to `set_server`, a secret shown only as set and Clear, a typed secret never in the page, URL, storage
 or console, a refused field unfolding with focus, real keys through the section, and axe and the fit at 1100,

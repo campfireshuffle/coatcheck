@@ -5,6 +5,7 @@
 //   focus(name): focus name's Sign in, for a real Enter to press it.
 //   fill(name, field, fields): in the dialog Sign in opened, type a value into field (by id), and answer status from
 //     then on with name's fields changed, as the daemon would after the save. A real Enter then saves.
+//   late(): hold status answers until the dialog has gone, as a daemon slower than the dialog's fade would.
 //   hold(): hold sign_in's answer until done() releases it, failing as fail says (window.__mcp.fail), with name's
 //     fields changed as given.
 //   read(name, done): once the dialog has gone and done(row) holds (row is null once name has left the list), where
@@ -56,6 +57,12 @@
       el.dispatchEvent(new Event('input', { bubbles: true }))
       changed[name] = { ...changed[name], ...fields }
       return focus()
+    },
+    late() {
+      window.__mcp.gates.status = (async () => {
+        await until(() => !dialog())
+        delete window.__mcp.gates.status
+      })()
     },
     hold(name, fields) {
       window.__mcp.gates.sign_in = new Promise(resolve => {

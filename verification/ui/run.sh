@@ -252,6 +252,19 @@ for mode in normal reduced; do
     ab eval "__return.fill('gmail', 'client-id', {clientId: 'typed-value', signInState: 'not signed in', signInError: null, profiles: ['$pid']})" >/dev/null
     ab press Enter >/dev/null
     ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"
+    # The same with the status answering only once the dialog has gone: focus is back on gmail's Sign in when the row
+    # leaves, and goes on to keyed's.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-return.js" >/dev/null
+    ab eval "__return.view('No profile')" >> "$scratch/return-$width.txt"
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.fill('gmail', 'client-id', {clientId: 'typed-value', signInState: 'not signed in', signInError: null, profiles: ['$pid']})" >/dev/null
+    ab eval '__return.late()' >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"
   done
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null

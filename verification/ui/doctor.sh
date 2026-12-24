@@ -32,7 +32,7 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
     reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason \
-    signin-next return-standin return-handoff return-leave offered-hidden offered-unshown offered-demanded offered-start config-signin-reason \
+    signin-next return-standin return-handoff return-leave return-leave-late offered-hidden offered-unshown offered-demanded offered-start config-signin-reason \
     signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-need-touch signin-why signin-collapsed \
     signin-secret-attr signin-secret-storage signin-secret-console signin-secret-fold signin-clear signin-refusal \
     signin-refusal-field signin-keyboard signin-fit signin-contrast; do
@@ -535,13 +535,16 @@ elif case == 'signin-next':
     mutate('api.ts', "message.replace(/(?:^|;\\s*)next: [\\s\\S]*$/, '').trim()", 'message.trim()')
 elif case == 'return-standin':
     # A dialog whose opener has gone hands focus to the page.
-    mutate('dialogs.ts', 'const to = from?.isConnected ? from : standIn(cell)', 'const to = from?.isConnected ? from : standIn(cell && null)')
+    mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell && null) ?? beside?.())')
 elif case == 'return-handoff':
     # A status control that goes while it has focus leaves it on the page.
     mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || Boolean(el)) return')
 elif case == 'return-leave':
     # A dialog whose opener's row has left the list hands focus to the page.
     mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell) ?? (beside && null))')
+elif case == 'return-leave-late':
+    # A status control whose row leaves the list while it has focus, after its dialog has closed, hands focus to the page.
+    mutate('shared.tsx', '(standIn(cell) ?? beside())?.focus()', 'standIn(cell)?.focus()')
 elif case == 'offered-hidden':
     # Status loses whether a sign-in is offered.
     mutate('api.ts', 'signInOffered: s.signInOffered === true,', 'signInOffered: false,')

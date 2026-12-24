@@ -5,7 +5,7 @@
 // window.__mcp.answer, when set, is added to every answer that succeeds; set_server answers with the server's name.
 // A listen saved with set_settings shows in the status as waiting for a restart.
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
-// other tool answers; a promise in window.__mcp.gates[name] holds that tool's answers until it settles; window.__mcp.edit(status)
+// other tool answers; a promise in window.__mcp.gates[name] holds that tool's answers (status's too) until it settles; window.__mcp.edit(status)
 // returns the status to answer, as if it changed elsewhere.
 // Each server's state is derived from its other fields as the daemon does (ServerStatus.state in internal/server/server.go).
 ;(() => {
@@ -25,6 +25,7 @@
     if (name === 'status') {
       const delay = window.__mcp.statusDelay()
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      await window.__mcp.gates.status
       const status = await (await fetch('/fixture/status')).json()
       if (window.__mcp.listen && window.__mcp.listen !== status.listen) status.restart = window.__mcp.listen
       const answer = window.__mcp.edit(status)
