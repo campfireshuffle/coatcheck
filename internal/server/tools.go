@@ -23,7 +23,7 @@ import (
 // Validate also checks what a schema cannot say.
 //
 // An icon's pattern rules out control characters and line separators; its
-// maxLength counts characters, ValidIcon the 64 bytes.
+// maxLength counts characters, IconError the 64 bytes.
 
 type StatusInput struct{}
 

@@ -71,11 +71,10 @@ func TestEndpointIsTheServers(t *testing.T) {
 
 // Only the suffix routes: any name, or none, before it.
 func TestRoute(t *testing.T) {
-	_, _, err := load(t, fixture("[[servers]]\nid = '"+serverID+"'\nname = 'linear'\nurl = 'https://example.com/mcp'\n"))
+	cfg, _, err := load(t, team(exampleURL))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, _ := load(t, fixture("[[servers]]\nid = '"+serverID+"'\nname = 'linear'\nurl = 'https://example.com/mcp'\n"))
 	for segment, ok := range map[string]bool{
 		"linear-" + Suffix(serverID):  true,
 		"renamed-" + Suffix(serverID): true,

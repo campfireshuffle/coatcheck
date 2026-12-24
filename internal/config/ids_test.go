@@ -1,8 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -50,35 +48,13 @@ func TestNamesCannotShadowIDs(t *testing.T) {
 }
 
 func TestLoadRejectsIDShapedNames(t *testing.T) {
-	c := &Config{}
-	if err := setServer(c, "one", "", "https://example.com/mcp"); err != nil {
+	body := team(exampleURL)
+	if _, _, err := load(t, body); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := c.Save(path); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.SetProfile("work", Profile{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Save(path); err != nil {
-		t.Fatal(err)
-	}
-	raw, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{c.Profiles[0].ID, "0123456789ab"} {
-		for _, old := range []string{`name = "work"`, `name = "one"`} {
-			edited := strings.Replace(string(raw), old, `name = "`+name+`"`, 1)
-			if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Load(path); err == nil {
+	for _, name := range []string{workID, "0123456789ab"} {
+		for _, old := range []string{"'work'", "'team'"} {
+			if _, _, err := load(t, strings.Replace(body, old, "'"+name+"'", 1)); err == nil {
 				t.Errorf("Load accepted %s renamed to %q", old, name)
 			}
 		}

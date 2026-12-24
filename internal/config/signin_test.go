@@ -3,51 +3,34 @@ package config
 import (
 	"errors"
 	"os"
-	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 )
 
 // The sign-in fields round-trip through config.toml, flat in the server's table.
 func TestSignInFieldsRoundTrip(t *testing.T) {
-	for _, tc := range []struct{ name, fields, want string }{
-		{"client", "client_id = 'my-client'\nscopes = ['read', 'write']\n", "client_id = \"my-client\"\nscopes = [\"read\", \"write\"]\n"},
-		{"authorization server", "authorization_server = 'https://login.example.com/tenant'\n", "authorization_server = \"https://login.example.com/tenant\"\n"},
-		{"key", "api_key = 'Authorization'\n", "api_key = \"Authorization\"\n"},
-		{"raw key", "api_key = 'X-Api-Key'\n", "api_key = \"X-Api-Key\"\n"},
+	for _, fields := range []string{
+		"client_id = \"my-client\"\nscopes = [\"read\", \"write\"]\n",
+		"authorization_server = \"https://login.example.com/tenant\"\n",
+		"api_key = \"Authorization\"\n",
+		"api_key = \"X-Api-Key\"\n",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.toml")
-			raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'gmail'\nurl = 'https://example.com/mcp'\n" + tc.fields)
-			if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := Load(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Servers[0].Icon = "x" // a change, so Save writes
-			if err := cfg.Save(path); err != nil {
-				t.Fatal(err)
-			}
-			saved, _ := os.ReadFile(path)
-			lines := strings.Split(string(saved), "\n")
-			for i := range lines {
-				lines[i] = strings.TrimSpace(lines[i])
-			}
-			if text := strings.Join(lines, "\n"); !strings.Contains(text, tc.want) || strings.Contains(text, "[servers.") {
-				t.Fatalf("saved:\n%s\nwant it to hold, flat:\n%s", saved, tc.want)
-			}
-			again, err := Load(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, want := again.Servers[0].SignIn, cfg.Servers[0].SignIn
-			if got.ClientID != want.ClientID || !slices.Equal(got.Scopes, want.Scopes) || got.AuthorizationServer != want.AuthorizationServer || got.APIKey != want.APIKey {
-				t.Fatalf("round trip: got %+v, want %+v", got, want)
-			}
-		})
+		cfg, path, err := load(t, team(exampleURL+fields))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Servers[0].Icon = "x" // a change, so Save writes
+		if err := cfg.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		saved, _ := os.ReadFile(path)
+		if text := strings.ReplaceAll(string(saved), "\n  ", "\n"); !strings.Contains(text, fields) || strings.Contains(text, "[servers.") {
+			t.Fatalf("saved:\n%s\nwant it to hold, flat:\n%s", saved, fields)
+		}
+		if again, err := Load(path); err != nil || !reflect.DeepEqual(again.Servers[0].SignIn, cfg.Servers[0].SignIn) {
+			t.Fatalf("round trip: got %+v, %v, want %+v", again, err, cfg.Servers[0].SignIn)
+		}
 	}
 }
 
@@ -65,125 +48,72 @@ func TestAPIKeyDefaults(t *testing.T) {
 	}
 }
 
+// Each refusal names the server and carries the field it is about, as a form
+// shows it: api_key for one of api_key with an OAuth field.
 func TestSignInFieldsValidation(t *testing.T) {
-	url := "url = 'https://example.com/mcp'\n"
-	for _, tc := range []struct{ name, fields, refusal string }{
-		{"client on a folder", "dir = '/tmp'\nclient_id = 'c'\n", "client_id, scopes, authorization_server and api_key need a url"},
-		{"scopes on a command", "command = 'echo'\nscopes = ['a']\n", "client_id, scopes, authorization_server and api_key need a url"},
-		{"authorization server on a folder", "dir = '/tmp'\nauthorization_server = 'https://as.example.com'\n", "need a url"},
-		{"key on a folder", "dir = '/tmp'\napi_key = 'Authorization'\n", "need a url"},
-		{"key and client", url + "client_id = 'c'\napi_key = 'Authorization'\n", "api_key cannot be combined with client_id"},
-		{"key and scopes", url + "scopes = ['a']\napi_key = 'Authorization'\n", "api_key cannot be combined with scopes"},
-		{"key and authorization server", url + "authorization_server = 'https://as.example.com'\napi_key = 'X-Key'\n", "api_key cannot be combined with authorization_server"},
-		{"client with a control", url + "client_id = \"a\\u0001\"\n", "client_id"},
-		{"empty scope", url + "scopes = ['a', '']\n", "scopes"},
-		{"scope with a space", url + "scopes = ['a b']\n", "scopes"},
-		{"scope with a quote", url + "scopes = ['a\"']\n", "scopes"},
-		{"header with a space", url + "api_key = 'X Key'\n", "api_key"},
-		{"header with a colon", url + "api_key = 'X-Key:'\n", "api_key"},
-		{"authorization server over http", url + "authorization_server = 'http://as.example.com'\n", "authorization_server"},
-		{"authorization server with a query", url + "authorization_server = 'https://as.example.com/?tenant=a'\n", "authorization_server"},
-		{"authorization server with a fragment", url + "authorization_server = 'https://as.example.com/#a'\n", "authorization_server"},
-		{"authorization server without a host", url + "authorization_server = 'https:///a'\n", "authorization_server"},
-		{"authorization server relative", url + "authorization_server = 'as.example.com'\n", "authorization_server"},
+	const needsURL = "client_id, scopes, authorization_server and api_key need a url"
+	for _, tc := range []struct{ fields, field, refusal string }{
+		{"dir = '/tmp'\nclient_id = 'c'", "client_id", needsURL},
+		{"command = 'echo'\nscopes = ['a']", "scopes", needsURL},
+		{"dir = '/tmp'\nauthorization_server = 'https://as.example.com'", "authorization_server", needsURL},
+		{"dir = '/tmp'\napi_key = 'Authorization'", "api_key", needsURL},
+		{exampleURL + "client_id = 'c'\napi_key = 'Authorization'", "api_key", "api_key cannot be combined with client_id"},
+		{exampleURL + "scopes = ['a']\napi_key = 'Authorization'", "api_key", "api_key cannot be combined with scopes"},
+		{exampleURL + "authorization_server = 'https://as.example.com'\napi_key = 'X-Key'", "api_key", "api_key cannot be combined with authorization_server"},
+		{exampleURL + "client_id = \"a\\u0001\"", "client_id", "client_id must"},
+		{exampleURL + "scopes = ['a', '']", "scopes", "scopes must"},
+		{exampleURL + "scopes = ['a b']", "scopes", "scopes must"},
+		{exampleURL + "scopes = ['a\"']", "scopes", "scopes must"},
+		{exampleURL + "api_key = 'X Key'", "api_key", "api_key must"},
+		{exampleURL + "api_key = 'X-Key:'", "api_key", "api_key must"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.toml")
-			raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + tc.fields)
-			if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Read(path); err == nil || !strings.HasPrefix(err.Error(), path+": work: ") || !strings.Contains(err.Error(), tc.refusal) {
-				t.Fatalf("Read = %v, want a refusal naming %q", err, tc.refusal)
-			}
-		})
+		refused(t, tc.fields, tc.field, tc.refusal)
+	}
+	for _, server := range []string{"http://as.example.com", "https://as.example.com/?tenant=a", "https://as.example.com/#a", "https:///a", "as.example.com"} {
+		refused(t, exampleURL+"authorization_server = '"+server+"'", "authorization_server", "authorization_server must")
+	}
+	for _, server := range []string{"https://as.example.com", "https://as.example.com/tenant/", "http://127.0.0.1:8080", "http://localhost:8080/as"} {
+		if _, _, err := load(t, team(exampleURL+"authorization_server = '"+server+"'")); err != nil {
+			t.Errorf("authorization_server %s: %v", server, err)
+		}
 	}
 	// Every proxied request carries the api_key header, so it can't be one
 	// the transport sets itself or drops at the next hop (RFC 9110 §7.6.1,
-	// RFC 9112 §6, §9.6).
-	// Nor one the MCP transport sets itself (MCP 2025-11-25, Transports).
+	// RFC 9112 §6, §9.6), nor one the MCP transport sets itself (MCP
+	// 2025-11-25, Transports).
 	for _, header := range []string{"Host", "content-length", "Transfer-Encoding", "Trailer", "Connection", "TE", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "proxy-authenticate", "Mcp-Session-Id", "mcp-protocol-version"} {
-		path := filepath.Join(t.TempDir(), "config.toml")
-		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + url + "api_key = '" + header + "'\n")
-		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Read(path); err == nil || !strings.HasPrefix(err.Error(), path+": work: api_key") {
-			t.Errorf("api_key = %q: Read = %v, want a refusal naming api_key", header, err)
-		}
+		refused(t, exampleURL+"api_key = '"+header+"'", "api_key", "api_key cannot be "+header)
 	}
-	for _, server := range []string{"https://as.example.com", "https://as.example.com/tenant/", "http://127.0.0.1:8080", "http://localhost:8080/as"} {
-		path := filepath.Join(t.TempDir(), "config.toml")
-		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + url + "authorization_server = '" + server + "'\n")
-		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Read(path); err != nil {
-			t.Errorf("authorization_server %s: %v", server, err)
-		}
+}
+
+// refused loads a server with these fields and wants a refusal about field.
+func refused(t *testing.T, fields, field, refusal string) {
+	t.Helper()
+	_, path, err := load(t, team(fields))
+	var named FieldError
+	if !errors.As(err, &named) || named.Field != field || !strings.HasPrefix(err.Error(), path+": team: "+refusal) {
+		t.Errorf("%s: Load = %v (field %q), want %q about %s", fields, err, named.Field, refusal, field)
 	}
 }
 
 // Replacing a server sets its sign-in fields with the rest of its definition.
 func TestServerKeepsSignInFields(t *testing.T) {
 	cfg := &Config{}
-	if _, err := cfg.ReplaceServer("work", &Server{URL: "https://example.com/mcp"}, nil); err != nil {
+	if err := setServer(cfg, "work", "", "https://example.com/mcp"); err != nil {
 		t.Fatal(err)
 	}
 	fields := SignIn{ClientID: "c", Scopes: []string{"a"}, AuthorizationServer: "https://as.example.com"}
-	if _, err := cfg.ReplaceServer("work", &Server{URL: "https://example.com/mcp", SignIn: fields}, nil); err != nil {
-		t.Fatal(err)
-	}
-	same := func(s *Server) bool {
-		return s.ClientID == fields.ClientID && slices.Equal(s.Scopes, fields.Scopes) && s.AuthorizationServer == fields.AuthorizationServer
-	}
-	if s := cfg.Server("work"); !same(s) {
-		t.Fatalf("replace lost the fields: %+v", s)
-	}
-}
-
-// Each refusal of a sign-in field names that field, as a form shows it;
-// one of api_key with an OAuth field names api_key, and one of a field on
-// a server without a URL names the field.
-func TestSignInRefusalsNameTheirField(t *testing.T) {
-	url := "url = 'https://example.com/mcp'\n"
-	for _, tc := range []struct{ fields, field string }{
-		{"dir = '/tmp'\nclient_id = 'c'\n", "client_id"},
-		{"command = 'echo'\nscopes = ['a']\n", "scopes"},
-		{"dir = '/tmp'\nauthorization_server = 'https://as.example.com'\n", "authorization_server"},
-		{"dir = '/tmp'\napi_key = 'Authorization'\n", "api_key"},
-		{url + "client_id = 'c'\napi_key = 'Authorization'\n", "api_key"},
-		{url + "api_key = 'X Key'\n", "api_key"},
-		{url + "api_key = 'Host'\n", "api_key"},
-		{url + "client_id = \"a\\u0001\"\n", "client_id"},
-		{url + "scopes = ['a b']\n", "scopes"},
-		{url + "authorization_server = 'http://as.example.com'\n", "authorization_server"},
-	} {
-		path := filepath.Join(t.TempDir(), "config.toml")
-		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + tc.fields)
-		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var field FieldError
-		if _, err := Read(path); !errors.As(err, &field) || field.Field != tc.field {
-			t.Errorf("%s: Read = %v (field %q), want a refusal naming %s", tc.fields, err, field.Field, tc.field)
-		}
+	s, err := cfg.ReplaceServer("work", &Server{URL: "https://example.com/mcp", SignIn: fields}, nil)
+	if err != nil || !reflect.DeepEqual(s.SignIn, fields) {
+		t.Fatalf("replace lost the fields: %+v, %v", s, err)
 	}
 }
 
 // By hand, scopes = [] is no scopes, as an empty value is on the other
 // surfaces: the field is unset, so api_key may go with it.
 func TestEmptyScopesAreUnset(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\nurl = 'https://example.com/mcp'\nscopes = []\napi_key = 'X-Key'\n")
-	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Read(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if scopes := cfg.Servers[0].Scopes; scopes != nil {
-		t.Fatalf("scopes = %q, want unset", scopes)
+	cfg, _, err := load(t, team(exampleURL+"scopes = []\napi_key = 'X-Key'"))
+	if err != nil || cfg.Servers[0].Scopes != nil {
+		t.Fatalf("Load = %+v, %v, want scopes unset", cfg, err)
 	}
 }
