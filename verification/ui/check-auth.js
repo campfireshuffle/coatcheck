@@ -99,7 +99,7 @@
 
   // 2. Sign in where a change is needed: the dialog opens at that field, its reason under it, and nothing is sent.
   const needs = {}
-  for (const [name, field] of [['gmail', 'client-id'], ['legacy', 'authorization-server'], ['keyed', 'api-key']]) {
+  for (const [name, field] of [['gmail', 'client_id'], ['legacy', 'authorization_server'], ['keyed', 'api_key_value']]) {
     rowOf(name)?.querySelector(`[aria-label="Sign in to ${name}"]`)?.click()
     await until(() => dialog()?.querySelector('#address'))
     await settle()
@@ -124,12 +124,12 @@
   await edit('acme')
   const folded = {sectionOpen: trigger()?.getAttribute('aria-expanded') ?? null, summary: trigger()?.textContent.trim() ?? null}
   await unfold(trigger())
-  const secretField = () => dialog()?.querySelector('#client-secret')
+  const secretField = () => dialog()?.querySelector('#client_secret')
   const fields = {
     advancedOpen: advanced()?.getAttribute('aria-expanded') ?? null,
-    clientId: dialog()?.querySelector('#client-id')?.value ?? null,
+    clientId: dialog()?.querySelector('#client_id')?.value ?? null,
     scopes: dialog()?.querySelector('#scopes')?.value ?? null,
-    issuer: dialog()?.querySelector('#authorization-server')?.value ?? null,
+    issuer: dialog()?.querySelector('#authorization_server')?.value ?? null,
     secret: secretField() && `${secretField().type} | ${secretField().value} | ${secretField().placeholder}`,
     clear: Boolean(dialog()?.querySelector('[aria-label="Clear client secret"]')),
   }
@@ -158,9 +158,9 @@
   await edit('acme')
   await unfold(trigger())
   radio('API key')?.click()
-  await until(() => dialog()?.querySelector('#api-key'))
-  const header = dialog()?.querySelector('#api-key-header')?.value ?? null
-  type(dialog()?.querySelector('#api-key'), secret)
+  await until(() => dialog()?.querySelector('#api_key_value'))
+  const header = dialog()?.querySelector('#api_key')?.value ?? null
+  type(dialog()?.querySelector('#api_key_value'), secret)
   await submit()
   const saveKey = last()
 
@@ -172,9 +172,9 @@
   type(dialog()?.querySelector('#address'), 'https://fresh.example.com/mcp')
   await unfold(trigger())
   radio('API key')?.click()
-  await until(() => dialog()?.querySelector('#api-key'))
-  type(dialog()?.querySelector('#api-key-header'), 'X-API-Key')
-  type(dialog()?.querySelector('#api-key'), secret)
+  await until(() => dialog()?.querySelector('#api_key_value'))
+  type(dialog()?.querySelector('#api_key'), 'X-API-Key')
+  type(dialog()?.querySelector('#api_key_value'), secret)
   await submit()
   const saveAdd = last()
   const addLeaks = leaks()
@@ -182,10 +182,10 @@
   // 7. A refused sign-in field, folded away, unfolds and takes focus with its reason.
   await edit('acme')
   window.__mcp.fail = {text: 'client_id must be printable ASCII', field: 'client_id'}
-  type(dialog()?.querySelector('#client-id'), 'bad id')
+  type(dialog()?.querySelector('#client_id'), 'bad id')
   await submit()
   window.__mcp.fail = null
-  const refusedError = dialog()?.querySelector('#client-id')?.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"]')
+  const refusedError = dialog()?.querySelector('#client_id')?.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"]')
   const refused = {
     sectionOpen: trigger()?.getAttribute('aria-expanded') ?? null,
     focus: document.activeElement?.id ?? null,

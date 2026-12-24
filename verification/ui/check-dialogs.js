@@ -105,8 +105,7 @@
   // 4. Add server: no name, no folder, then a folder the daemon refuses with words that mention a name.
   document.querySelector('header [aria-label="Add server"]')?.click()
   await settle()
-  // Empty fields say so under themselves and send nothing.
-  const sentBefore = window.__mcp.sent.length
+  // Without a name, then without a folder: the daemon's words.
   await submit()
   const emptyName = errorOf('name')
   type(dialog()?.querySelector('#name'), 'q1')
@@ -114,7 +113,6 @@
   await rendered()
   await submit()
   const emptyAddress = errorOf('address')
-  const emptySent = window.__mcp.sent.slice(sentBefore)
   type(dialog()?.querySelector('#address'), '~/hello')
   window.__mcp.fail = {text: 'server names: use lowercase letters, digits and dashes', field: 'name'}
   await submit()
@@ -152,5 +150,5 @@
   if (menu) press(menu, 'Escape')
   await settle()
 
-  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, emptyAddress, emptySent, refusedName, refused, gone, signedOut, statusSort, emptyCopy})
+  return JSON.stringify({editFocus, closedOnGone, offeredAdd, toast, renamed, emptyName, emptyAddress, refusedName, refused, gone, signedOut, statusSort, emptyCopy})
 })()

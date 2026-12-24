@@ -1,6 +1,6 @@
 import { Component, useMemo, useState, type ReactNode } from 'react'
 import { useIsMutating, useQuery } from '@tanstack/react-query'
-import { FileWarningIcon, PlusIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react'
+import { FileWarningIcon, PlusIcon, TriangleAlertIcon, UnplugIcon, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Modifier, type DragOperation } from '@dnd-kit/abstract'
 import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
@@ -8,8 +8,8 @@ import { type RowSelectionState } from '@tanstack/react-table'
 import { usePanelRef } from 'react-resizable-panels'
 import { Accessibility, PointerSensor } from '@dnd-kit/dom'
 
-import { ApiError, mcpJSON, type Server, type Status } from '@/api'
-import { AppSidebar, type Drag, type Selection } from '@/AppSidebar'
+import { ApiError, mcpJSON, type Profile, type Server, type Status } from '@/api'
+import { AppSidebar, listedIn, lists, type Selection } from '@/AppSidebar'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -23,7 +23,7 @@ import { ProfileDialog } from '@/ProfileDialog'
 import { ServerDialog } from '@/ServerDialog'
 import { SettingsDialog } from '@/SettingsDialog'
 import { CopyButton, Locked } from '@/shared'
-import { changeKey, isDeleting, isRemoving, refreshStatus, statusQuery, tag, usePending } from '@/store'
+import { changeKey, isDeleting, isRemoving, link, refreshStatus, statusQuery, usePending } from '@/store'
 
 const ease = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const
 /**
@@ -42,15 +42,24 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user" transition={reduced ? { duration: 0 } : transition}>
       {data ? (
-        <Workspace status={data} />
+        <>
+          <Workspace status={data} />
+          <ServerDialog status={data} />
+          <ProfileDialog status={data} />
+          <SettingsDialog status={data} />
+        </>
       ) : (
         <main className="flex min-h-svh w-full flex-col gap-3 p-6">
-          {status.isError ? <Offline error={status.error} retrying={status.isFetching} /> : <Loading />}
+          {status.isError ? (
+            <Offline error={status.error} retrying={status.isFetching} />
+          ) : (
+            <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          )}
         </main>
       )}
-      {data && <ServerDialog status={data} />}
-      {data && <ProfileDialog status={data} />}
-      {data && <SettingsDialog status={data} />}
     </MotionConfig>
   )
 }
@@ -83,13 +92,12 @@ const widthKey = 'coatcheck-sidebar'
  * across visits and hides for the visit, by the trigger or a drag to its edge. On a phone it is a sheet.
  */
 function Shell({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
-  const isMobile = useIsMobile()
   const panel = usePanelRef()
   const [open, setOpen] = useState(true)
   const [width] = useState(() => Number(localStorage.getItem(widthKey)) || 256)
   return (
     <SidebarProvider open={open} onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}>
-      {isMobile ? (
+      {useIsMobile() ? (
         <>
           {sidebar}
           {children}
@@ -103,7 +111,15 @@ function Shell({ sidebar, children }: { sidebar: ReactNode; children: ReactNode 
             if (isUserInteraction && px > 0) localStorage.setItem(widthKey, String(px))
           }}
         >
-          <ResizablePanel id="sidebar" panelRef={panel} collapsible minSize="12rem" maxSize="24rem" defaultSize={`${width}px`} groupResizeBehavior="preserve-pixel-size" onResize={(size) => setOpen(size.inPixels > 0)}
+          <ResizablePanel
+            id="sidebar"
+            panelRef={panel}
+            collapsible
+            minSize="12rem"
+            maxSize="24rem"
+            defaultSize={`${width}px`}
+            groupResizeBehavior="preserve-pixel-size"
+            onResize={(size) => setOpen(size.inPixels > 0)}
             // A hidden sidebar takes no focus and draws nothing past its edge.
             inert={!open}
             className="overflow-hidden"
@@ -136,14 +152,14 @@ function Workspace({ status }: { status: Status }) {
     [status, pending, known],
   )
   const profile = profiles.find((p) => p.id === selected)
-  const shown = selected === 'all' || (selected !== 'none' && !profile) ? 'all' : selected
-  const listed = useMemo(
-    () => servers.filter((s) => (shown === 'all' ? true : shown === 'none' ? s.profiles.length === 0 : s.profiles.includes(shown))),
-    [servers, shown],
-  )
-  const title = shown === 'all' ? 'All servers' : shown === 'none' ? 'No profile' : profile!.name
+  const shown = profile || selected === 'none' ? selected : 'all'
+  const listed = useMemo(() => servers.filter(listedIn(shown)), [servers, shown])
   const chosen = useMemo(() => listed.filter((s) => picked[s.id]), [listed, picked])
-  const [drag, setDrag] = useState<Drag>({})
+  const [drag, setDrag] = useState<Server[]>()
+  const [over, setOver] = useState<Profile>()
+  // The dragged servers a drop on the profile adds to it.
+  const added = (to: Profile | undefined) => (drag ?? []).filter((s) => to && !s.profiles.includes(to.id))
+  const target = ({ target }: DragOperation) => profiles.find((p) => p.id === target?.data.profile)
   const locked = status.configError !== ''
 
   return (
@@ -155,15 +171,14 @@ function Workspace({ status }: { status: Status }) {
       // A selected row carries the whole selection with it, itself first.
       onDragStart={({ operation }) => {
         const server = operation.source?.data.server as Server
-        setDrag({ servers: picked[server.id] ? [...chosen].sort((a, b) => Number(b.id === server.id) - Number(a.id === server.id)) : [server] })
+        setDrag(picked[server.id] ? [...chosen].sort((a, b) => Number(b.id === server.id) - Number(a.id === server.id)) : [server])
       }}
-      onDragOver={({ operation }) => setDrag((d) => ({ ...d, over: operation.target?.data.profile as string | undefined }))}
+      onDragOver={({ operation }) => setOver(target(operation))}
       onDragEnd={({ operation, canceled }) => {
-        setDrag({})
-        const to = profiles.find((p) => p.id === operation.target?.data.profile)
-        if (canceled || !drag.servers || !to) return
-        const changed = drag.servers.filter((s) => !s.profiles.includes(to.id))
-        if (changed.length > 0) void tag(changed, to)
+        setDrag(undefined)
+        setOver(undefined)
+        const to = target(operation)
+        if (to && !canceled && added(to).length > 0) link(added(to), to, true)
       }}
     >
       <Locked value={locked}>
@@ -177,7 +192,7 @@ function Workspace({ status }: { status: Status }) {
               setSelected(s)
               setPicked({})
             }}
-            drag={drag}
+            over={added(over).length > 0 ? over?.id : undefined}
           />
         }
       >
@@ -185,7 +200,7 @@ function Workspace({ status }: { status: Status }) {
         <header className="flex h-14 shrink-0 items-center gap-2 px-3 md:px-6">
           <SidebarTrigger />
           <h1 className="font-name mr-auto truncate font-semibold" data-title>
-            {title}
+            {profile?.name ?? lists.find((list) => list.id === shown)?.name}
           </h1>
           <CopyButton text={listed.length > 0 ? () => mcpJSON(listed) : ''} what="MCP JSON" />
           <Button aria-label="Add server" disabled={locked} onClick={() => serverDialog.open({ profiles: profile ? [profile.id] : [] })}>
@@ -194,7 +209,14 @@ function Workspace({ status }: { status: Status }) {
           </Button>
         </header>
         <div className="min-w-0 flex-1 px-3 pb-6 md:px-6">
-          {status.configError && <ConfigError message={status.configError} />}
+          {/* The running config stays; changes wait until the file loads again. */}
+          {status.configError && (
+            <Alert role="status" className="mb-4" data-config-error>
+              <FileWarningIcon aria-hidden />
+              <AlertTitle>Changes are off until the config loads</AlertTitle>
+              <AlertDescription className="break-words">{status.configError}</AlertDescription>
+            </Alert>
+          )}
           <GridBoundary>
             <Grid
               list={shown}
@@ -222,28 +244,35 @@ function Workspace({ status }: { status: Status }) {
       </SidebarInset>
       </Shell>
       </Locked>
-      <DragOverlay dropAnimation={null}>{drag.servers && <Lifted servers={drag.servers} />}</DragOverlay>
+      <DragOverlay dropAnimation={null}>{drag && <Lifted servers={drag} />}</DragOverlay>
     </DragDropProvider>
   )
 }
 
-/** The running config stays; changes wait until the file loads again. */
-function ConfigError({ message }: { message: string }) {
+/** Something that did not load or show, with Retry. */
+function Failure({ Icon, title, children, retry, retrying, ...rest }: {
+  Icon: LucideIcon
+  title: string
+  children?: ReactNode
+  retry: () => void
+  retrying?: boolean
+  'data-error'?: string
+}) {
   return (
-    <Alert role="status" className="mb-4" data-config-error>
-      <FileWarningIcon aria-hidden />
-      <AlertTitle>Changes are off until the config loads</AlertTitle>
-      <AlertDescription className="break-words">{message}</AlertDescription>
-    </Alert>
-  )
-}
-
-function Loading() {
-  return (
-    <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading">
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-40 w-full" />
-    </div>
+    <Empty className="border" role="alert" {...rest}>
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        {children && <EmptyDescription>{children}</EmptyDescription>}
+      </EmptyHeader>
+      <EmptyContent>
+        <Button variant="outline" onClick={retry} disabled={retrying}>
+          Retry
+        </Button>
+      </EmptyContent>
+    </Empty>
   )
 }
 
@@ -251,53 +280,26 @@ function Loading() {
 class GridBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError = () => ({ failed: true })
+  retry = () => void refreshStatus().then(() => this.setState({ failed: false }))
   render() {
     if (!this.state.failed) return this.props.children
-    return (
-      <Empty className="border" role="alert" data-error="grid">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <TriangleAlertIcon />
-          </EmptyMedia>
-          <EmptyTitle>Couldn't show your servers</EmptyTitle>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" onClick={() => void refreshStatus().then(() => this.setState({ failed: false }))}>
-            Retry
-          </Button>
-        </EmptyContent>
-      </Empty>
-    )
+    return <Failure Icon={TriangleAlertIcon} title="Couldn't show your servers" retry={this.retry} data-error="grid" />
   }
 }
 
 function Offline({ error, retrying }: { error: unknown; retrying: boolean }) {
-  const offline = error instanceof ApiError && error.kind === 'offline'
-  const refused = error instanceof ApiError && error.kind === 'refused'
+  const { kind, message } = error instanceof ApiError ? error : new ApiError('shape')
   return (
-    <Empty className="border" role="alert">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <UnplugIcon />
-        </EmptyMedia>
-        <EmptyTitle>{offline ? "Can't reach CoatCheck" : "Couldn't read CoatCheck's status"}</EmptyTitle>
-        <EmptyDescription>
-          {offline ? (
-            <>
-              Start it with <code className="bg-muted rounded px-1 py-0.5 text-xs">coatcheck serve</code>, then retry.
-            </>
-          ) : refused ? (
-            error.message
-          ) : (
-            'This page and the running CoatCheck may be different versions. Reload the page, or restart it.'
-          )}
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button variant="outline" onClick={() => void refreshStatus()} disabled={retrying}>
-          Retry
-        </Button>
-      </EmptyContent>
-    </Empty>
+    <Failure Icon={UnplugIcon} title={kind === 'offline' ? "Can't reach CoatCheck" : "Couldn't read CoatCheck's status"} retry={() => void refreshStatus()} retrying={retrying}>
+      {kind === 'offline' ? (
+        <>
+          Start it with <code className="bg-muted rounded px-1 py-0.5 text-xs">coatcheck serve</code>, then retry.
+        </>
+      ) : kind === 'refused' ? (
+        message
+      ) : (
+        'This page and the running CoatCheck may be different versions. Reload the page, or restart it.'
+      )}
+    </Failure>
   )
 }

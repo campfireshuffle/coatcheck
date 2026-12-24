@@ -91,7 +91,7 @@ ids = dict(zip("pid wid rid sid did oid lid".split(), sys.argv[2:]))
 def server(key, name, **rest):
     return {"id": ids[key], "name": name, "icon": "auto", "endpoint": "%s/v1/mcp/%s-%s" % (url, name, ids[key][-12:]), **rest}
 servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False, favicon="/v1/icons/missing.example.com?v=1"),
-           server("did", "docs", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
+           server("did", "docs", transport="skills", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
            server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True, favicon=png),
            {**server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True), "icon": "🐙"}]
 profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
@@ -124,9 +124,9 @@ def server(n, name, **rest):
             "endpoint": "%s/v1/mcp/%s-%s" % (sys.argv[2], name, sid[-12:]), **rest}
 def failed(cause, name, flag):
     return {"cause": cause, "detail": "next: coatcheck server edit --server %s %s" % (name, flag)}
-status["servers"] += [server(1, "gmail", signInState="needs client ID", signInError=failed("server needs a client ID", "gmail", "--client-id ID")),
-                      server(2, "legacy", signInState="needs sign-in metadata", signInError=failed("publishes no sign-in metadata", "legacy", "--authorization-server URL")),
-                      server(3, "keyed", apiKeyHeader="Authorization", signInMethod="API key", signInState="needs an API key", next="coatcheck server edit --server keyed --api-key"),
+status["servers"] += [server(1, "gmail", signInState="needs client ID", signInNeeds="client_id", signInError=failed("server needs a client ID", "gmail", "--client-id ID")),
+                      server(2, "legacy", signInState="needs sign-in metadata", signInNeeds="authorization_server", signInError=failed("publishes no sign-in metadata", "legacy", "--authorization-server URL")),
+                      server(3, "keyed", apiKeyHeader="Authorization", signInMethod="API key", signInState="needs an API key", signInNeeds="api_key_value", next="coatcheck server edit --server keyed --api-key"),
                       server(4, "vault", apiKeyHeader="X-API-Key", apiKeySet=True, signInMethod="API key", signInState="key set"),
                       server(5, "acme", clientId="acme-client", clientSecretSet=True, scopes=["files.read"], signedIn=True, signInMethod="pre-registered", signInState="signed in"),
                       server(6, "drive", available=True, signInOffered=True)]
@@ -211,9 +211,9 @@ for mode in normal reduced; do
     ab mouse move 2 2 >/dev/null
     ab eval --stdin < "$checks/check-return.js" >/dev/null
     : > "$scratch/return-$width.txt"
-    for need in "gmail client-id {clientId: 'typed-value', signInState: 'not signed in', signInError: null}" \
-        "legacy authorization-server {authorizationServer: 'typed-value', signInState: 'not signed in', signInError: null}" \
-        "keyed api-key {apiKeySet: true, signInState: 'key set'}"; do
+    for need in "gmail client_id {clientId: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null}" \
+        "legacy authorization_server {authorizationServer: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null}" \
+        "keyed api_key_value {apiKeySet: true, signInNeeds: '', signInState: 'key set'}"; do
       read -r name field fields <<< "$need"
       ab eval "__return.focus('$name')" >/dev/null
       ab press Enter >/dev/null
@@ -249,7 +249,7 @@ for mode in normal reduced; do
     ab eval "__return.view('No profile')" >> "$scratch/return-$width.txt"
     ab eval "__return.focus('gmail')" >/dev/null
     ab press Enter >/dev/null
-    ab eval "__return.fill('gmail', 'client-id', {clientId: 'typed-value', signInState: 'not signed in', signInError: null, profiles: ['$pid']})" >/dev/null
+    ab eval "__return.fill('gmail', 'client_id', {clientId: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null, profiles: ['$pid']})" >/dev/null
     ab press Enter >/dev/null
     ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"
     # The same with the status answering only once the dialog has gone: focus is back on gmail's Sign in when the row
@@ -261,7 +261,7 @@ for mode in normal reduced; do
     ab eval "__return.view('No profile')" >> "$scratch/return-$width.txt"
     ab eval "__return.focus('gmail')" >/dev/null
     ab press Enter >/dev/null
-    ab eval "__return.fill('gmail', 'client-id', {clientId: 'typed-value', signInState: 'not signed in', signInError: null, profiles: ['$pid']})" >/dev/null
+    ab eval "__return.fill('gmail', 'client_id', {clientId: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null, profiles: ['$pid']})" >/dev/null
     ab eval '__return.late()' >/dev/null
     ab press Enter >/dev/null
     ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"

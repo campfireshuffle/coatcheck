@@ -323,13 +323,13 @@ check(dialogs["editFocus"] == 'address', f"edit-focus: Edit from a row focused {
 check(dialogs["closedOnGone"] and not dialogs["offeredAdd"] and dialogs["toast"] == 'relay was deleted',
       f"edit-gone: closed {dialogs['closedOnGone']}, offered Add {dialogs['offeredAdd']}, toast {dialogs['toast']!r}")
 check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed elsewhere left {dialogs['renamed']!r}")
-check(dialogs["emptyName"] == 'Enter a name.' and dialogs["emptyAddress"] == 'Enter a folder.' and dialogs["emptySent"] == [],
-      f"server-empty: an empty name says {dialogs['emptyName']!r}, an empty folder {dialogs['emptyAddress']!r}, sent {dialogs['emptySent']}")
+check(dialogs["emptyName"] == dialogs["emptyAddress"] == 'a new server needs a name and a url, dir or command',
+      f"server-empty: an empty name says {dialogs['emptyName']!r}, an empty folder {dialogs['emptyAddress']!r}")
 check(dialogs["refusedName"] == {'name': 'server names: use lowercase letters, digits and dashes', 'address': None},
       f"server-error: a refused name shows {dialogs['refusedName']}")
 check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
       f"server-error: a refused folder shows {dialogs['refused']}")
-check(dialogs["gone"] == "Couldn't add q1: it no longer exists.", f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
+check(dialogs["gone"] == 'not found', f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
 check(dialogs["signedOut"] == 'Saved relay. It\'s signed out now.', f"signed-out: a save that cost the sign-in said {dialogs['signedOut']!r}")
 check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
 check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")
@@ -377,9 +377,9 @@ check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatt
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
+check(stdio["noCommand"] == {**none, 'address': 'a new server needs a name and a url, dir or command'} and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
       and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
-      f"stdio-invalid: {stdio['noCommand']} (sent {stdio['noCommandSent']}), {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
+      f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
 check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
@@ -387,7 +387,7 @@ check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env'
       f"stdio-add: sent {stdio['added']}")
 check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextprotocol/server-memory', 'env': ['DEBUG=1', 'TOKEN=x'], 'cwd': '~/work'}
       and stdio["edited"] == {'server': '01900000-0000-7000-8000-00000000c001', 'command': 'npx -y @modelcontextprotocol/server-memory',
-                              'env': {'TOKEN': 'y'}, 'cwd': '~/work'} and stdio["editCalls"] == 1,
+                              'env': {'TOKEN': 'y'}} and stdio["editCalls"] == 1,
       f"stdio-edit: opened {stdio['opened']}, sent {stdio['edited']} in {stdio['editCalls']} calls")
 check(stdio["duplicated"] == ['duplicate_server {"server":"01900000-0000-7000-8000-00000000c001"}'], f"stdio-duplicate: sent {stdio['duplicated']}")
 small = {name: size for name, size in stdio["sizes"].items() if size < 40}
@@ -426,9 +426,9 @@ for width in (1100, 390, 320):
     check(touch == (width == 390), f"signin-need {at}: touch {touch}")
     def need(field, why, method):
         return {'focus': 'dialog' if touch else field, 'marked': touch, 'why': why, 'lines': [why], 'shows': True, 'method': method}
-    check(auth["needs"] == {'gmail': need('client-id', 'Server needs a client ID.', 'Automatic'),
-                            'legacy': need('authorization-server', 'Publishes no sign-in metadata.', 'Automatic'),
-                            'keyed': need('api-key', 'Needs an API key.', 'API key')}
+    check(auth["needs"] == {'gmail': need('client_id', 'Server needs a client ID.', 'Automatic'),
+                            'legacy': need('authorization_server', 'Publishes no sign-in metadata.', 'Automatic'),
+                            'keyed': need('api_key_value', 'Needs an API key.', 'API key')}
           and auth["needSent"] == [],
           f"signin-need {at}: {auth['needs']}, sent {auth['needSent']}")
     check(auth["folded"] == {'sectionOpen': 'false', 'summary': 'Sign-inAutomatic'}
@@ -442,10 +442,10 @@ for width in (1100, 390, 320):
                                   'api_key': 'Authorization', 'api_key_value': '<typed>'} and auth["header"] == 'Authorization'
           and auth["saveAdd"] == {'name': 'fresh', 'url': 'https://fresh.example.com/mcp', 'profiles': [], 'api_key': 'X-API-Key', 'api_key_value': '<typed>'},
           f"signin-spec {at}: secret {auth['saveSecret']}, API key {auth['saveKey']} (header {auth['header']!r}), add {auth['saveAdd']}")
-    check(auth["cleared"] == {'focus': 'client-secret', 'placeholder': 'None, for a public client', 'clear': False}
+    check(auth["cleared"] == {'focus': 'client_secret', 'placeholder': 'None, for a public client', 'clear': False}
           and auth["saveClear"] == {'server': acme, 'url': 'https://acme.example.com/mcp', 'client_secret': ''},
           f"signin-clear {at}: {auth['cleared']}, sent {auth['saveClear']}")
-    check(auth["refused"] == {'sectionOpen': 'true', 'focus': 'client-id', 'error': 'client_id must be printable ASCII', 'shows': True},
+    check(auth["refused"] == {'sectionOpen': 'true', 'focus': 'client_id', 'error': 'client_id must be printable ASCII', 'shows': True},
           f"signin-refusal {at}: {auth['refused']}")
     fit = auth["fit"]
     check(fit["dialog"] and fit["sideways"] is not None and fit["sideways"] <= 0 and fit["outside"] == [] and fit["small"] == []
@@ -480,9 +480,9 @@ for mode in ("normal", "reduced"):
     steps = [json.loads(json.loads(line)) for line in (scratch / f"auth-keys-{mode}.txt").read_text().splitlines()]
     trigger = 'BUTTON Sign-inAutomatic'
     want = [(trigger, 'true', 'Automatic'), ('radio Automatic', 'true', 'Automatic'), ('radio API key', 'true', 'API key'),
-            ('api-key-header', 'true', 'API key'), ('api-key', 'true', 'API key'), ('api-key-header', 'true', 'API key'),
+            ('api_key', 'true', 'API key'), ('api_key_value', 'true', 'API key'), ('api_key', 'true', 'API key'),
             ('radio API key', 'true', 'API key'), ('radio Automatic', 'true', 'Automatic'), ('BUTTON Advanced', 'true', 'Automatic'),
-            ('BUTTON Advanced', 'true', 'Automatic'), ('client-id', 'true', 'Automatic')]
+            ('BUTTON Advanced', 'true', 'Automatic'), ('client_id', 'true', 'Automatic')]
     check([(s["focus"], s["open"], s["method"]) for s in steps] == want, f"signin-keyboard {mode}: {[(s['focus'], s['open'], s['method']) for s in steps]}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

@@ -286,7 +286,7 @@ hover that covers the ⋯ and stays lighter than the chosen row, a resized
 sidebar that keeps its width in pixels after a reload in a wider window, the
 sidebar hidden and shown, Duplicate, the profile picker in the dialog, the
 single icon control, Settings and its Listen field (the daemon's reason on a
-refusal, a restart note on a save, the address trimmed), the taken-name stop, the origin-change
+refusal, a restart note on a save, the address trimmed), a taken name's refusal with Edit beside it, the origin-change
 warning, undoable deletes of servers and profiles with focus moving to a
 neighbour, an undo window that holds while the pointer is on its toast and
 runs out once Tab leaves it after ⌥T, a sign-in during a sign-out's undo window
@@ -301,8 +301,8 @@ Settings, skipped skills listed one per line in the status's reason, a status re
 through the grid's sideways scroll at 320 px and a new reason, and closes on Escape, a press outside, Tab away or the
 reason going (Sign in's last failure too), a press on a dot closing the reason hover opened, a config file that does not load (its reason in a banner, every change to the
 config off while Copy and sign-in stay, Sign in that would open Edit off as Edit is, yet still showing why), stdio servers (their command as the
-subtitle, the checking, ready and trouble states, the form's errors for the command,
-a variable name, a repeated one and the folder, refusals without their field's name,
+subtitle, the checking, ready and trouble states, the daemon's refusals of the command,
+a variable name and the folder under their fields, a repeated variable,
 what Add and Edit send, Duplicate, axe on the open form, and at 1280x800, 390x844
 and 390x500 a long variable name that shows, twelve variables that scroll under
 Cancel and Add, and a repeated name or a refusal that focuses its field, shows

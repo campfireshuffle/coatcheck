@@ -818,8 +818,9 @@ calls for all their targets go at once, and the list is read again whether or
 not they all succeed. Starting a sign-in takes the server out of a sign-out
 still waiting, as Undo does. A Delete from a menu moves focus to the next item. An
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
-says so; a refusal whose `field` is a missing target reads "it no longer exists"; the server dialog shows a refusal in the daemon's words under its
-field, without the field's name. A rejected save focuses the first wrong field and
+says so. The page has no rules of its own: the server dialog sends what changed and shows a refusal in the daemon's words under its
+field, or under the address when it names none, with Edit beside a taken name. Only a variable set twice stops in the
+form, since `set_server` takes variables by name. Sign in opens the dialog at the field `signInNeeds` names. A rejected save focuses the first wrong field and
 scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) copies the admin `export` tool's
 entries for the servers in view, in the profile, or selected. Settings show the address, the config and state paths and
 the admin MCP endpoint (`127.0.0.1` for an unspecified host), and a Listen

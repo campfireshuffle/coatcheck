@@ -2,36 +2,18 @@ import { useEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { toast } from '@/toast'
 
-import { api, ApiError, describe, type Profile, type Status } from '@/api'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Pending } from '@/components/ui/spinner'
+import { ApiError, call, describe, type Status } from '@/api'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FieldGroup } from '@/components/ui/field'
 import { profileDialog, saveKey, useEditing, type ProfileRequest } from '@/dialogs'
-import { IconPicker, loadPicker } from '@/IconPicker'
-import { noAutofill } from '@/shared'
+import { FormFooter, Refusal } from '@/form'
+import { loadPicker, NameAndIcon } from '@/IconPicker'
 
-type Problem = { message: string; field?: 'icon' | 'name'; profile?: Profile } | null
-
-/** Creates and edits profiles; it can open on top of the server dialog. */
 export function ProfileDialog({ status }: { status: Status }) {
-  const request = profileDialog.use()
-  const [last, setLast] = useState(request)
-  if (request && request !== last) setLast(request)
+  const { open, seq, request } = profileDialog.use()
   return (
-    <Dialog open={request !== null} onOpenChange={(open) => !open && profileDialog.close()}>
-      <DialogContent {...profileDialog.focus}>
-        {last && <ProfileForm key={last.seq} status={status} request={last} />}
-      </DialogContent>
+    <Dialog open={open} onOpenChange={profileDialog.close}>
+      <DialogContent {...profileDialog.focus}>{request && <ProfileForm key={seq} status={status} request={request} />}</DialogContent>
     </Dialog>
   )
 }
@@ -40,19 +22,21 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
   const editing = useEditing(status.profiles, request.profile, profileDialog)
   const [name, setName] = useState(editing?.name ?? '')
   const [icon, setIcon] = useState(editing?.icon ?? '')
-  const [problem, setProblem] = useState<Problem>(null)
+  const [problem, setProblem] = useState<{ message: string; field: string } | null>(null)
+  const next = name.trim()
+  const taken = problem?.field === 'name' && status.profiles.find((p) => p.name === next && p.id !== editing?.id)
   useEffect(() => void loadPicker(), [])
 
   const save = useMutation({
     mutationKey: saveKey(request.profile),
-    mutationFn: (next: string) => api.setProfile(editing?.id, !editing || next !== editing.name ? { icon, name: next } : { icon }),
-    onSuccess: (_, next) => {
+    mutationFn: (name: string) => call('set_profile', { ...(editing && { profile: editing.id }), icon, ...(name !== editing?.name && { name }) }),
+    onSuccess: (_, name) => {
       profileDialog.close()
-      toast.success(editing ? `Saved ${next}` : `Created ${next}`)
+      toast.success(editing ? `Saved ${name}` : `Created ${name}`)
     },
-    onError: (e, next) => {
-      const field = e instanceof ApiError && (e.field === 'icon' || e.field === 'name') ? e.field : undefined
-      setProblem({ field, message: field ? e.message : describe(e, `save ${next}`) })
+    onError: (e) => {
+      const field = e instanceof ApiError && ['icon', 'name'].includes(e.field) ? e.field : 'save'
+      setProblem({ field, message: field === 'save' ? describe(e, `save ${next}`) : e.message })
     },
   })
 
@@ -63,11 +47,7 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
       onChange={() => setProblem(null)}
       onSubmit={(e) => {
         e.preventDefault()
-        // The PUT both creates and updates, so a taken name must never reach it.
-        const next = name.trim()
-        const taken = status.profiles.find((p) => p.name === next && p.id !== editing?.id)
-        if (taken) setProblem({ field: 'name', message: `${next} already exists.`, profile: taken })
-        else save.mutate(next)
+        save.mutate(next)
       }}
     >
       <DialogHeader>
@@ -75,60 +55,25 @@ function ProfileForm({ status, request }: { status: Status; request: ProfileRequ
         <DialogDescription className="sr-only">Name and icon of the profile.</DialogDescription>
       </DialogHeader>
       <FieldGroup className="gap-2">
-        <div className="grid grid-cols-[1fr_auto] gap-3">
-          <Field data-invalid={problem?.field === 'name' || undefined}>
-            <FieldLabel htmlFor="profile-name">Name</FieldLabel>
-            <Input
-              id="profile-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="work"
-              {...noAutofill}
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-invalid={problem?.field === 'name' || undefined}
-            />
-          </Field>
-          <Field data-invalid={problem?.field === 'icon' || undefined}>
-            <FieldLabel htmlFor="profile-icon">Icon</FieldLabel>
-            <IconPicker
-              id="profile-icon"
-              icon={icon}
-              invalid={problem?.field === 'icon'}
-              onPick={(next) => {
-                setIcon(next)
-                setProblem(null)
-              }}
-            />
-          </Field>
-        </div>
+        <NameAndIcon
+          name={{ id: 'profile-name', value: name, onChange: (e) => setName(e.target.value), placeholder: 'work', invalid: problem?.field === 'name' }}
+          icon={{
+            id: 'profile-icon',
+            icon,
+            invalid: problem?.field === 'icon',
+            onPick: (next) => {
+              setIcon(next)
+              setProblem(null)
+            },
+          }}
+        />
         {problem && (
-          <div role="alert" data-error={problem.profile ? 'exists' : problem.field ?? 'save'} className="flex items-center justify-between gap-3">
-            <FieldError role={undefined}>{problem.message}</FieldError>
-            {problem.profile && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="text-foreground"
-                onClick={() => profileDialog.open({ profile: problem.profile!.id })}
-              >
-                Edit
-              </Button>
-            )}
-          </div>
+          <Refusal data-error={problem.field} onEdit={taken ? () => profileDialog.open({ profile: taken.id }) : undefined}>
+            {problem.message}
+          </Refusal>
         )}
       </FieldGroup>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button type="button" variant="outline">
-            Cancel
-          </Button>
-        </DialogClose>
-        <Button type="submit" disabled={save.isPending}>
-          <Pending pending={save.isPending}>{editing ? 'Save' : 'Create'}</Pending>
-        </Button>
-      </DialogFooter>
+      <FormFooter pending={save.isPending}>{editing ? 'Save' : 'Create'}</FormFooter>
     </form>
   )
 }
