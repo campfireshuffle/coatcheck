@@ -85,7 +85,7 @@ mutants = [
     ("no-shell-basic", env, '"SHELL": shell, ', "", "TestBasicsWithoutEnv"),
     ("no-tmpdir-basic", env, ', "TMPDIR": os.TempDir()', "", "TestBasicsWithoutEnv"),
     ("no-standard-path", env, 'env := []string{"PATH=" + StandardPath}', "env := []string(nil)", "TestReadEnv"),
-    ("stdio-proxied", "internal/server/server.go", 'if srv != nil && srv.Command != "" {', "if false {", "TestStdioServer"),
+    ("stdio-proxied", "internal/server/server.go", 'case srv != nil && srv.Command != "":', "case false:", "TestStdioServer"),
     ("change-not-applied", "internal/server/server.go", "\ts.stdio.Configure(commands(cfg))\n", "", "TestStdioServer"),
     ("shutdown-keeps", "internal/server/server.go", "stopped <- s.stdio.Close(ctx)", "stopped <- nil", "TestStdioServer"),
     ("check-not-awaited", "internal/server/operations.go", "done := s.stdio.Checked(srv.ID)", "done := (<-chan struct{})(nil)", "TestStdioCheckReportsBadCommand"),

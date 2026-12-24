@@ -38,8 +38,8 @@ type Server struct {
 	cfg    *config.Config
 	// Why the config file could not be applied, until it can.
 	configError string
-	// Why the listen address the file sets is not in use yet.
-	restart  string
+	// The listen address the file sets, in use after a restart.
+	listen   string
 	reloaded func() // runs after each reload by Watch; tests wait on it
 	// By URL of a server in cfg: what an unauthenticated initialize got, as
 	// auth.Manager.Check returns it, and the checks still running.
@@ -70,6 +70,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		configPath: configPath,
 		ui:         ui,
 		cfg:        cfg,
+		listen:     cfg.Listen,
 		upstreams:  map[string]error{},
 		checking:   map[string]chan struct{}{},
 		failed:     map[string]failedSignIn{},
@@ -161,21 +162,18 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) mcp(upstream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.config().Route(r.PathValue("server"))
-		if srv != nil && srv.Command != "" {
+		switch {
+		case srv != nil && srv.Command != "":
 			s.stdio.ServeHTTP(w, r, srv.ID)
-			return
-		}
-		if srv == nil || srv.Dir == "" {
+		case srv == nil || srv.Dir == "":
 			ctx, done := s.untilStop(r.Context())
 			defer done()
 			upstream.ServeHTTP(w, r.WithContext(ctx))
-			return
-		}
-		if srv.Skills == nil {
+		case srv.Skills == nil:
 			http.Error(w, "coatcheck: "+srv.Name+": "+srv.SkillsError, http.StatusServiceUnavailable)
-			return
+		default:
+			srv.Skills.ServeHTTP(w, r)
 		}
-		srv.Skills.ServeHTTP(w, r)
 	})
 }
 
@@ -370,7 +368,7 @@ func (s *Server) mutate(change func(c *config.Config, listen *string) error, sav
 	if err != nil {
 		return false, err
 	}
-	s.wantListen(listen, current.Listen)
+	s.wantListen(listen)
 	after := proxiedURLs(cfg)
 	for id, was := range before {
 		// A folder server may have a sign-in file left by a hand edit.

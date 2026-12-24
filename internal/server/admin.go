@@ -105,7 +105,8 @@ func (s *Server) adminMCP() http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
-		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" && (err != nil || callsTool(body)) {
+		calls, quoted := inspect(body)
+		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" && (err != nil || calls) {
 			http.Error(w, "coatcheck: missing "+BrowserHeader+" header", http.StatusForbidden)
 			return
 		}
@@ -113,7 +114,7 @@ func (s *Server) adminMCP() http.Handler {
 			http.Error(w, "coatcheck: the request could not be read", http.StatusRequestEntityTooLarge)
 			return
 		}
-		if quoted(body) {
+		if quoted {
 			http.Error(w, "coatcheck: not a JSON-RPC message the admin MCP takes", http.StatusBadRequest)
 			return
 		}
@@ -122,62 +123,49 @@ func (s *Server) adminMCP() http.Handler {
 	})
 }
 
-// quoted reports a body whose refusal go-sdk would quote: one it cannot
-// decode as JSON-RPC, a message whose params are not an object, or a
-// tools/call whose params do not decode. The SDK's error quotes the input,
-// which may hold a client_secret or api_key_value, so such a body is
-// refused first, with a message that quotes nothing. Only tools/call
-// carries secrets, so other methods' params are left to the SDK.
+// inspect says whether body may call a tool, as a tools/call, a batch or
+// anything that is not JSON-RPC may, and whether its refusal quotes it: the
+// SDK's error for one it cannot decode, for params that are not an object
+// and for a tools/call whose params do not decode quotes the input, which
+// may hold a client_secret or api_key_value. Only tools/call carries
+// secrets, so other methods' params are left to the SDK. It decodes as the
+// SDK does, with case-sensitive keys, so "METHOD" never hides a "method".
 // https://github.com/campfireshuffle/coatcheck/issues/44
-func quoted(body []byte) bool {
+func inspect(body []byte) (calls, quoted bool) {
 	if len(bytes.TrimSpace(body)) == 0 {
-		return false // the SDK's refusal of an empty body quotes nothing
+		return false, false // the SDK's refusal of an empty body quotes nothing
 	}
 	var batch []json.RawMessage
+	calls = true
 	if json.Unmarshal(body, &batch) != nil {
-		batch = []json.RawMessage{body}
+		batch, calls = []json.RawMessage{body}, !json.Valid(body)
 	}
 	for _, raw := range batch {
 		msg, err := jsonrpc.DecodeMessage(raw)
 		if err != nil {
-			return true
+			return true, true
 		}
 		req, ok := msg.(*jsonrpc.Request)
 		if !ok {
 			continue
 		}
 		params := bytes.TrimSpace(req.Params)
+		if req.Method == "tools/call" {
+			calls = true
+		}
 		if len(params) == 0 || string(params) == "null" {
 			continue
 		}
 		if params[0] != '{' {
-			return true
+			return calls, true
 		}
 		if req.Method == "tools/call" {
-			if _, err := parse(params, &mcp.CallToolParamsRaw{}); err != nil {
-				return true
+			if _, err := json.Parse(params, &mcp.CallToolParamsRaw{}, json.DontMatchCaseInsensitiveStructFields); err != nil {
+				return calls, true
 			}
 		}
 	}
-	return false
-}
-
-// parse reads the JSON value at the start of raw into v as the SDK does,
-// with case-sensitive keys, and returns what follows it.
-func parse(raw []byte, v any) (rest []byte, err error) {
-	return json.Parse(raw, v, json.DontMatchCaseInsensitiveStructFields)
-}
-
-// callsTool reports a body that may call a tool: a tools/call, a batch, or
-// anything that is not one JSON-RPC message. It decodes as the SDK does,
-// with case-sensitive keys, so "METHOD" never hides a "method".
-func callsTool(body []byte) bool {
-	var msg struct {
-		Method string `json:"method"`
-	}
-	body = bytes.TrimSpace(body)
-	rest, err := parse(body, &msg)
-	return len(body) > 0 && (body[0] == '[' || err != nil || len(bytes.TrimSpace(rest)) > 0 || msg.Method == "tools/call")
+	return calls, false
 }
 
 // tool adds a tool whose schema comes from In's tags. Its input is checked
@@ -200,7 +188,7 @@ func tool[In, Out any](server *mcp.Server, checks map[string]func(json.RawMessag
 		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 			out, err := run(ctx, in)
 			if err != nil {
-				return refusal(err), out, nil
+				return refusal(err), *new(Out), nil
 			}
 			return nil, out, nil
 		})

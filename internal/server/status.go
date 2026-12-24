@@ -122,8 +122,11 @@ func byName[T any](entities []T, name func(T) string) {
 func (s *Server) statusData() Status {
 	cfg := s.config()
 	s.mu.RLock()
-	out := Status{Listen: cfg.Listen, Admin: cfg.Base() + "/v1/admin/mcp", Config: s.configPath, ConfigError: s.configError, Restart: s.restart,
+	out := Status{Listen: cfg.Listen, Admin: cfg.Base() + "/v1/admin/mcp", Config: s.configPath, ConfigError: s.configError,
 		State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
+	if s.listen != cfg.Listen {
+		out.Restart = s.listen
+	}
 	s.mu.RUnlock()
 	for _, profile := range cfg.Profiles {
 		out.Profiles = append(out.Profiles, *profile)

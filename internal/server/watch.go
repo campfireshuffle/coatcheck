@@ -62,19 +62,15 @@ func (s *Server) Watch(ctx context.Context) error {
 	return nil
 }
 
-// wantListen records that the file sets listen while the daemon runs on
-// running, and logs it once, since only a restart can move the listener.
-func (s *Server) wantListen(listen, running string) {
-	restart := ""
-	if listen != running {
-		restart = listen
-	}
+// wantListen records the listen address the file sets, and logs one that
+// needs a restart once, since only a restart can move the listener.
+func (s *Server) wantListen(listen string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if restart != "" && restart != s.restart {
+	if listen != s.listen && listen != s.cfg.Listen {
 		slog.Warn("restart to apply", "listen", listen)
 	}
-	s.restart = restart
+	s.listen = listen
 }
 
 // reload applies the config file. One that is missing or does not load leaves
@@ -93,7 +89,7 @@ func (s *Server) reload() {
 		}
 		return
 	}
-	s.wantListen(cfg.Listen, current.Listen)
+	s.wantListen(cfg.Listen)
 	cfg.Listen = current.Listen // the listener cannot move
 	for _, srv := range keepSkills(cfg, current) {
 		srv.Skills, err = skills.Load(srv.Dir)

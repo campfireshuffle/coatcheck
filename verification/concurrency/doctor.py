@@ -59,13 +59,13 @@ mutants = [
     # Arguments that are not an object never reach go-sdk's quoting (#44).
     ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),
     # Nor does a message around them that the SDK would refuse quoting it.
-    ("malformed-message-passed", [(admin, "\tif quoted(body) {", "\tif false && quoted(body) {")], messages),
-    ("undecodable-message-passed", [(admin, "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true", "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn false")], messages),
+    ("malformed-message-passed", [(admin, "\tif quoted {", "\tif false && quoted {")], messages),
+    ("undecodable-message-passed", [(admin, "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true, true", "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true, false")], messages),
     ("non-object-params-passed", [(admin, "\t\tif params[0] != '{' {", "\t\tif false {")], messages),
-    ("tool-call-params-unchecked", [(admin, "\t\tif req.Method == \"tools/call\" {", "\t\tif false {")], messages),
+    ("tool-call-params-unchecked", [(admin, "\t\tif req.Method == \"tools/call\" {\n\t\t\tif _, err", "\t\tif false {\n\t\t\tif _, err")], messages),
     # The check refuses nothing else: well-formed messages reach the SDK.
-    ("batch-refused", [(admin, "if json.Unmarshal(body, &batch) != nil {\n\t\tbatch = []json.RawMessage{body}\n\t}", "batch = []json.RawMessage{body}")], wellformed),
-    ("response-refused", [(admin, "if !ok {\n\t\t\tcontinue", "if !ok {\n\t\t\treturn true")], wellformed),
+    ("batch-refused", [(admin, "if json.Unmarshal(body, &batch) != nil {", "if true {")], wellformed),
+    ("response-refused", [(admin, "if !ok {\n\t\t\tcontinue", "if !ok {\n\t\t\treturn true, true")], wellformed),
     ("null-params-refused", [(admin, "if len(params) == 0 || string(params) == \"null\" {", "if len(params) == 0 {")], wellformed),
     ("unread-body-passed", [(admin, "if err != nil {\n\t\t\thttp.Error(w, \"coatcheck: the request could not be read\"", "if false {\n\t\t\thttp.Error(w, \"coatcheck: the request could not be read\"")], wellformed),
 ]
