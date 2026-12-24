@@ -612,7 +612,8 @@ for mode in normal reduced; do
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-locked.js" > "$scratch/locked.json"
     # Off, gmail's Sign in still says why: under the pointer, and it takes focus.
-    ab hover '[aria-label="Sign in to gmail"]' >/dev/null
+    # A variant whose Sign in opened a dialog over it fails on the reading below, not here.
+    ab hover '[aria-label="Sign in to gmail"]' >/dev/null || true
     ab eval '(async () => { for (let i = 0; i < 120 && !document.querySelector("[data-reason]"); i++) await new Promise(requestAnimationFrame)
       const el = document.querySelector("[aria-label=\"Sign in to gmail\"]"); el?.focus()
       return JSON.stringify({reason: document.querySelector("[data-reason]")?.textContent ?? null, focus: document.activeElement === el}) })()' > "$scratch/locked-reason.json"
