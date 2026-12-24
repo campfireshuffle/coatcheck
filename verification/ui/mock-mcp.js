@@ -1,18 +1,18 @@
 // The admin MCP in the page, before the app loads. The status tool answers with the
 // fixture served at /fixture/status, and export with its servers' endpoints; every other tool call is recorded in
-// window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail: a message, or
-// {text, field} for a refusal that names the input at fault.
+// window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail: a message,
+// {text, field} for a refusal that names the input at fault, or {text, cause, detail} for a sign-in that failed.
 // window.__mcp.answer, when set, is added to every answer that succeeds; set_server answers with the server's name.
 // A listen saved with set_settings shows in the status as waiting for a restart.
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
-// other tool answers; window.__mcp.edit(status)
+// other tool answers; a promise in window.__mcp.gates[name] holds that tool's answers until it settles; window.__mcp.edit(status)
 // returns the status to answer, as if it changed elsewhere.
 // Each server's state is derived from its other fields as the daemon does (ServerStatus.state in internal/server/server.go).
 ;(() => {
   const stateOf = (s) =>
     s.available ? 'available' : s.unavailable ? 'unavailable' : s.signInState === 'key set' ? 'available' : s.signedIn ? 'signedIn' : s.checking ? 'checking' : 'signedOut'
   const fetch = window.fetch.bind(window)
-  window.__mcp = { sent: [], fail: null, statusDelay: () => 0, toolDelay: () => 0, edit: (status) => status }
+  window.__mcp = { sent: [], fail: null, statusDelay: () => 0, toolDelay: () => 0, gates: {}, edit: (status) => status }
   const reply = (id, result) =>
     new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   window.fetch = async (input, init = {}) => {
@@ -38,10 +38,12 @@
     window.__mcp.sent.push(`${name} ${JSON.stringify(args)}`)
     const delay = window.__mcp.toolDelay(name)
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+    await window.__mcp.gates[name]
     const fail = window.__mcp.fail
     if (fail) {
-      const { text, field } = typeof fail === 'string' ? { text: fail } : fail
-      return reply(message.id, { isError: true, content: [{ type: 'text', text }], ...(field ? { structuredContent: { field } } : {}) })
+      const { text, field, cause, detail } = typeof fail === 'string' ? { text: fail } : fail
+      const structured = field ? { field } : cause ? { cause, detail } : null
+      return reply(message.id, { isError: true, content: [{ type: 'text', text }], ...(structured ? { structuredContent: structured } : {}) })
     }
     if (name === 'set_settings') window.__mcp.listen = args.listen
     let answer = { result: 'ok' }

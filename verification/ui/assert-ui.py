@@ -453,6 +453,25 @@ for width in (1100, 390, 320):
     axe = json.loads((scratch / f"auth-{width}-axe.json").read_text())["data"]
     rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
     check(axe["counts"]["passes"] > 0 and not rules, f"axe signin {at}: violations {rules}")
+# Focus after Sign in has done its work, by real keys: a save in the dialog Sign in opened brings it back to Sign in,
+# or to the row's next control where the row has none left; a sign-in's Waiting… holds it, then Sign in again after
+# a failure, the next control after a success. Never the page. The failure's toast and reason say what is wrong
+# without the CLI's next step.
+for width in (1100, 390, 320):
+    lines = [json.loads(line) for line in (scratch / f"return-{width}.txt").read_text().splitlines()]
+    steps = [json.loads(line) if line.startswith('{') else line for line in lines]
+    reads = [s for s in steps if isinstance(s, dict)]
+    # The row's next control after its status: Copy URL where it shows, else the row's actions menu.
+    after = (lambda name: f'Copy {name} URL in {name}') if width == 1100 else (lambda name: f'Actions for {name} in {name}')
+    check(len(steps) == 7 and all(s["reached"] for s in reads)
+          and [s["focus"] if isinstance(s, dict) else s for s in steps] == [
+              'Sign in to gmail in gmail', 'Sign in to legacy in legacy', after('keyed'),
+              'status in gmail', 'Sign in to gmail in gmail', 'status in gmail', after('gmail')]
+          and steps[4]["toast"] == ["Couldn't sign in to gmail: token request refused.", 'invalid_client: bad secret']
+          and steps[4]["reason"] == 'Last try failed: token request refused: invalid_client: bad secret',
+          f"signin-return at {width}: {steps}")
+locked_reason = json.loads(json.loads((scratch / "locked-reason.json").read_text()))
+check(locked_reason == {'reason': 'Needs client ID', 'focus': True}, f"config-error: off, gmail's Sign in {locked_reason}")
 for mode in ("normal", "reduced"):
     steps = [json.loads(json.loads(line)) for line in (scratch / f"auth-keys-{mode}.txt").read_text().splitlines()]
     trigger = 'BUTTON Sign-inAutomatic'
