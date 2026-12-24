@@ -2,7 +2,6 @@ package icons
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"image"
 	"image/png"
@@ -11,8 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -38,106 +37,127 @@ func TestHost(t *testing.T) {
 	}
 }
 
-// stub is a Cache whose sites are a map, with a way to wait for fetches. A
-// host mapped to nil answers with no icon; a host not in the map is
-// unreachable, like every host while offline.
-func stub(t *testing.T, sites map[string][]byte) (*Cache, *[]string, func()) {
-	t.Helper()
-	var mu sync.Mutex
-	var asked []string
-	fetched := make(chan struct{}, 16)
-	c := With(t.TempDir(), func(_ context.Context, host string) ([]byte, string, error) {
-		mu.Lock()
-		asked = append(asked, host)
-		mu.Unlock()
+// stub is a Cache whose sites are a map. A host mapped to nil answers with
+// no icon; a host not in the map is unreachable, like every host while
+// offline. check reads host's version and waits for the fetch that starts,
+// if any; asked is every host asked so far.
+type stub struct {
+	*Cache
+	t     *testing.T
+	asked []string
+}
+
+func newStub(t *testing.T, sites map[string]string) *stub {
+	s := &stub{t: t}
+	s.Cache = With(t.TempDir(), func(host string) ([]byte, string, error) {
+		s.asked = append(s.asked, host)
 		if data, ok := sites[host]; ok {
-			return data, "png", nil
+			return []byte(data), "png", nil
 		}
 		return nil, "", errors.New("unreachable")
 	})
-	c.done = func() { fetched <- struct{}{} }
-	wait := func() {
-		select {
-		case <-fetched:
-		case <-time.After(5 * time.Second):
-			t.Fatal("fetch never ended")
-		}
+	return s
+}
+
+func (s *stub) check(host string) string {
+	v := s.Version(host)
+	<-s.going.DoChan(host, func() (any, error) { return nil, nil })
+	return v
+}
+
+// later moves the cache's clock to d from now.
+func (s *stub) later(d time.Duration) { s.now = func() time.Time { return time.Now().Add(d) } }
+
+func (s *stub) wantAsked(hosts ...string) {
+	s.t.Helper()
+	if !slices.Equal(s.asked, hosts) {
+		s.t.Fatalf("asked %q, want %q", s.asked, hosts)
 	}
-	return c, &asked, wait
+}
+
+func (s *stub) get(host string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	s.Serve(w, httptest.NewRequest("GET", "/", nil), host)
+	return w
+}
+
+func (s *stub) markedMissing(host string) bool {
+	_, err := os.Stat(s.path(host, "none"))
+	return err == nil
 }
 
 func TestIconIsFetchedOnceThenServed(t *testing.T) {
-	c, asked, wait := stub(t, map[string][]byte{"mcp.example.com": []byte("\x89PNG one")})
-	if v := c.Version("mcp.example.com"); v != "" {
+	c := newStub(t, map[string]string{"mcp.example.com": "\x89PNG one"})
+	if v := c.check("mcp.example.com"); v != "" {
 		t.Fatalf("version before the fetch = %q", v)
 	}
-	wait()
-	v := c.Version("mcp.example.com")
-	if v == "" || len(*asked) != 1 {
-		t.Fatalf("version %q after asking %q", v, *asked)
+	if c.check("mcp.example.com") == "" {
+		t.Fatal("no version after the fetch")
 	}
-	w := httptest.NewRecorder()
-	c.Serve(w, httptest.NewRequest("GET", "/", nil), "mcp.example.com")
+	c.wantAsked("mcp.example.com")
+	w := c.get("mcp.example.com")
 	if w.Code != 200 || w.Body.String() != "\x89PNG one" || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("served %d %q %v", w.Code, w.Body, w.Header())
 	}
 }
 
 func TestParentDomainIsTheFallback(t *testing.T) {
-	c, asked, wait := stub(t, map[string][]byte{"example.com": []byte("parent")})
-	c.Version("mcp.example.com")
-	wait()
-	if c.Version("mcp.example.com") == "" || len(*asked) != 2 || (*asked)[1] != "example.com" {
-		t.Fatalf("asked %q", *asked)
+	c := newStub(t, map[string]string{"example.com": "parent"})
+	c.check("mcp.example.com")
+	if c.check("mcp.example.com") == "" {
+		t.Fatal("no icon from the parent")
+	}
+	c.wantAsked("mcp.example.com", "example.com")
+}
+
+// A new icon in another format replaces the old one, or the mark for none.
+func TestOneFilePerHost(t *testing.T) {
+	c := newStub(t, nil)
+	for _, format := range []string{"png", "", "ico"} {
+		c.save("example.com", []byte(format), format)
+		if files, _ := os.ReadDir(c.dir); len(files) != 1 {
+			t.Fatalf("after %q: %v", format, files)
+		}
+	}
+	if w := c.get("example.com"); w.Body.String() != "ico" || w.Header().Get("Content-Type") != "image/x-icon" {
+		t.Fatalf("served %q %v", w.Body, w.Header())
 	}
 }
 
 // A site with no icon is not asked again until a day has passed.
 func TestMissingIconIsRememberedForADay(t *testing.T) {
-	c, asked, wait := stub(t, map[string][]byte{"example.com": nil})
-	c.Version("example.com")
-	wait()
-	if v := c.Version("example.com"); v != "" {
+	c := newStub(t, map[string]string{"example.com": ""})
+	c.check("example.com")
+	c.later(23 * time.Hour)
+	if v := c.check("example.com"); v != "" {
 		t.Fatalf("version of a missing icon = %q", v)
 	}
-	if len(*asked) != 1 {
-		t.Fatalf("asked again at once: %q", *asked)
-	}
-	c.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
-	c.Version("example.com")
-	wait()
-	if len(*asked) != 2 {
-		t.Fatalf("not asked again after a day: %q", *asked)
-	}
-	w := httptest.NewRecorder()
-	c.Serve(w, httptest.NewRequest("GET", "/", nil), "example.com")
-	if w.Code != 404 {
+	c.wantAsked("example.com")
+	c.later(25 * time.Hour)
+	c.check("example.com")
+	c.wantAsked("example.com", "example.com")
+	if w := c.get("example.com"); w.Code != 404 {
 		t.Fatalf("served a missing icon: %d", w.Code)
 	}
 }
 
 // Too large, or in a format an <img> could run, is kept as no icon.
 func TestUnsafeIconsAreNotKept(t *testing.T) {
-	c, _, _ := stub(t, nil)
+	c := newStub(t, nil)
 	c.save("big.example.com", make([]byte, maxBytes+1), "png")
 	c.save("svg.example.com", []byte("<svg onload=alert(1)>"), "svg")
 	for _, host := range []string{"big.example.com", "svg.example.com"} {
-		if v := c.Version(host); v != "" {
-			t.Errorf("%s: version %q", host, v)
-		}
-		if _, err := os.Stat(filepath.Join(c.dir, host+".none")); err != nil {
-			t.Errorf("%s: not marked as having none: %v", host, err)
+		if v := c.Version(host); v != "" || !c.markedMissing(host) {
+			t.Errorf("%s: version %q, marked missing %v", host, v, c.markedMissing(host))
 		}
 	}
 }
 
 func TestServeRefusesOddHosts(t *testing.T) {
-	c, _, _ := stub(t, nil)
+	c := newStub(t, nil)
 	os.WriteFile(filepath.Join(filepath.Dir(c.dir), "secret.png"), []byte("x"), 0o600)
 	for _, host := range []string{"../secret", "..", ".png", "a/b"} {
-		w := httptest.NewRecorder()
-		c.Serve(w, httptest.NewRequest("GET", "/", nil), host)
-		if w.Code != 404 {
+		if w := c.get(host); w.Code != 404 {
 			t.Errorf("Serve(%q) = %d", host, w.Code)
 		}
 	}
@@ -146,69 +166,40 @@ func TestServeRefusesOddHosts(t *testing.T) {
 // A kept icon past its month, re-checked while its site can't be reached,
 // stays and is served; the check is tried again after an hour, not a month.
 func TestExpiredIconIsKeptWhileTheSiteIsUnreachable(t *testing.T) {
-	c, asked, wait := stub(t, nil)
-	png := filepath.Join(c.dir, "mcp.example.com.png")
+	c := newStub(t, nil)
+	png, old := c.path("mcp.example.com", "png"), time.Now().Add(-31*24*time.Hour)
 	os.WriteFile(png, []byte("\x89PNG old"), 0o600)
-	old := time.Now().Add(-31 * 24 * time.Hour)
 	os.Chtimes(png, old, old)
-	before := c.Version("mcp.example.com")
-	wait()
-	if v := c.Version("mcp.example.com"); v == "" || v != before {
+	before := c.check("mcp.example.com")
+	if v := c.check("mcp.example.com"); v == "" || v != before {
 		t.Fatalf("version %q after a failed re-check, was %q", v, before)
 	}
-	if _, err := os.Stat(png); err != nil {
-		t.Fatalf("a failed re-check deleted the icon: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(c.dir, "mcp.example.com.none")); err == nil {
+	if c.markedMissing("mcp.example.com") {
 		t.Fatal("a failed re-check marked the icon missing")
 	}
-	w := httptest.NewRecorder()
-	c.Serve(w, httptest.NewRequest("GET", "/", nil), "mcp.example.com")
-	if w.Code != 200 || w.Body.String() != "\x89PNG old" {
+	if w := c.get("mcp.example.com"); w.Code != 200 || w.Body.String() != "\x89PNG old" {
 		t.Fatalf("served %d %q", w.Code, w.Body)
 	}
-	if len(*asked) != 2 {
-		t.Fatalf("asked again at once: %q", *asked)
-	}
-	c.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
-	c.Version("mcp.example.com")
-	wait()
-	if len(*asked) != 4 {
-		t.Fatalf("not asked again after an hour: %q", *asked)
-	}
+	c.wantAsked("mcp.example.com", "example.com")
+	c.later(61 * time.Minute)
+	c.check("mcp.example.com")
+	c.wantAsked("mcp.example.com", "example.com", "mcp.example.com", "example.com")
 }
 
-// A host never seen whose site can't be reached is not marked missing: it
-// is tried again after an hour, not a day.
+// A host never seen whose site, or its parent's, can't be reached is not
+// marked missing: it is tried again after an hour, not a day.
 func TestUnreachableSiteIsTriedAgainSooner(t *testing.T) {
-	c, asked, wait := stub(t, nil)
-	c.Version("example.com")
-	wait()
-	if _, err := os.Stat(filepath.Join(c.dir, "example.com.none")); err == nil {
-		t.Fatal("an unreachable site was marked as having no icon")
-	}
-	c.Version("example.com")
-	if len(*asked) != 1 {
-		t.Fatalf("asked again at once: %q", *asked)
-	}
-	c.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
-	c.Version("example.com")
-	wait()
-	if len(*asked) != 2 {
-		t.Fatalf("not asked again after an hour: %q", *asked)
-	}
-}
-
-// One unreachable site of the two asked leaves the cache as it was: the
-// other might have had the icon.
-func TestHalfAnsweredCheckKeepsTheCache(t *testing.T) {
-	for _, answered := range []string{"mcp.example.com", "example.com"} {
-		c, _, wait := stub(t, map[string][]byte{answered: nil})
-		c.Version("mcp.example.com")
-		wait()
-		if _, err := os.Stat(filepath.Join(c.dir, "mcp.example.com.none")); err == nil {
-			t.Errorf("marked missing when only %s answered", answered)
+	for _, answered := range []string{"", "mcp.example.com", "example.com"} {
+		c := newStub(t, map[string]string{answered: ""})
+		c.check("mcp.example.com")
+		c.check("mcp.example.com")
+		if c.markedMissing("mcp.example.com") {
+			t.Errorf("marked missing when only %q answered", answered)
 		}
+		c.wantAsked("mcp.example.com", "example.com")
+		c.later(61 * time.Minute)
+		c.check("mcp.example.com")
+		c.wantAsked("mcp.example.com", "example.com", "mcp.example.com", "example.com")
 	}
 }
 
