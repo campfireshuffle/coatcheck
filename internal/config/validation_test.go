@@ -69,6 +69,44 @@ func TestUpstreamURLValidation(t *testing.T) {
 	}
 }
 
+// TestUpstreamURLIsCanonical pins N1: the URL a server keeps, the one sign-in
+// expects as protected-resource metadata's resource (RFC 9728 §3.3) and sends
+// as resource (RFC 8707), has its scheme and host in lowercase (MCP
+// 2025-11-25, "Canonical Server URI"; RFC 3986 §6.2.2.1), and its path as
+// typed. A file loaded and a server set agree, and the id stays.
+func TestUpstreamURLIsCanonical(t *testing.T) {
+	for typed, want := range map[string]string{
+		"https://EXAMPLE.COM/MCP/Path":         "https://example.com/MCP/Path",
+		"HTTPS://Example.Com:8443/mcp?":        "https://example.com:8443/mcp?",
+		"https://[::ABCD]/Mcp":                 "https://[::abcd]/Mcp",
+		"https://EXAMPLE.COM.":                 "https://example.com.",
+		"HTTP://127.0.0.1:7778/Mcp%2Fx":        "http://127.0.0.1:7778/Mcp%2Fx",
+		"https://example.com/mcp":              "https://example.com/mcp",
+		"https://example.com/A%2fB/../EXAMPLE": "https://example.com/A%2fB/../EXAMPLE",
+	} {
+		t.Run(typed, func(t *testing.T) {
+			c := &Config{}
+			if err := setServer(c, "work", "", typed); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Server("work").URL; got != want {
+				t.Fatalf("set %q: URL = %q, want %q", typed, got, want)
+			}
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(fixture(fmt.Sprintf("[[servers]]\nid = %q\nname = 'work'\nurl = %q\n", serverID, typed))), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := cfg.Server("work"); s.URL != want || s.ID != serverID {
+				t.Fatalf("load %q: URL = %q, id = %q; want %q, %q", typed, s.URL, s.ID, want, serverID)
+			}
+		})
+	}
+}
+
 func TestLoadInvalidEntry(t *testing.T) {
 	for _, raw := range []string{"http://10.0.0.5/mcp", "https://example.com:65536/mcp", "https://example.0x/mcp"} {
 		t.Run(raw, func(t *testing.T) {
