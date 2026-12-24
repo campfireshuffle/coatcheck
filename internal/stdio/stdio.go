@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -390,14 +391,11 @@ func (h *Host) command(spec Spec) (*exec.Cmd, error) {
 	if words[0], err = files.ExpandHome(words[0]); err != nil {
 		return nil, err
 	}
-	env := merge(h.env(), spec.Env)
-	path := ""
-	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
-			path = value
-		}
+	env := slices.Clone(h.env())
+	for name, value := range spec.Env {
+		env = append(env, name+"="+value)
 	}
-	program, err := lookPath(words[0], path)
+	program, err := lookPath(words[0], lookup(env, "PATH"))
 	if err != nil {
 		return nil, err
 	}

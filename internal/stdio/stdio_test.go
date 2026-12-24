@@ -1032,7 +1032,11 @@ func TestEnvironment(t *testing.T) {
 	for _, e := range got["env"].([]any) {
 		env = append(env, e.(string))
 	}
-	want := merge(baseEnv, spec.Env)
+	want := []string{baseEnv[0]}
+	for name, value := range spec.Env {
+		want = append(want, name+"="+value)
+	}
+	slices.Sort(want)
 	slices.Sort(env)
 	if !slices.Equal(env, want) {
 		t.Fatalf("env %v, want %v", env, want)
@@ -1042,24 +1046,25 @@ func TestEnvironment(t *testing.T) {
 	}
 }
 
+// script is an executable sh script.
+func script(t *testing.T, body string) string {
+	path := filepath.Join(t.TempDir(), "script")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestReadEnv(t *testing.T) {
-	dir := t.TempDir()
-	shell := filepath.Join(dir, "shell")
-	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'motd\\nJUNK=1\\0PATH=/login/bin\\0PWD=/somewhere\\0EMPTY=\\0'\n"), 0o755)
-	if got := readEnv(shell, 10*time.Second); !slices.Equal(got, []string{"EMPTY=", "PATH=/login/bin"}) {
+	shell := script(t, `printf 'motd\nJUNK=1\0PATH=/login/bin\0PWD=/somewhere\0EMPTY=\0'`)
+	if got := readEnv(shell, 10*time.Second); !slices.Equal(got, []string{"PATH=/login/bin", "EMPTY="}) {
 		t.Fatalf("login env %v", got)
 	}
 	t.Setenv("DAEMON_ONLY", "1")
-	clean := filepath.Join(dir, "clean")
-	os.WriteFile(clean, []byte("#!/bin/sh\nexec /usr/bin/env -0\n"), 0o755)
-	if got := readEnv(clean, 10*time.Second); !slices.Contains(got, "PATH="+StandardPath) || slices.Contains(got, "DAEMON_ONLY=1") {
+	if got := readEnv(script(t, "exec /usr/bin/env -0"), 10*time.Second); !slices.Contains(got, "PATH="+StandardPath) || slices.Contains(got, "DAEMON_ONLY=1") {
 		t.Fatalf("the login shell started from %v", got)
 	}
-	broken := filepath.Join(dir, "broken")
-	os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0o755)
-	slow := filepath.Join(dir, "slow")
-	os.WriteFile(slow, []byte("#!/bin/sh\nexec sleep 100\n"), 0o755)
-	for _, shell := range []string{"", broken, slow} {
+	for _, shell := range []string{"", script(t, "exit 1"), script(t, "exec sleep 100")} {
 		got := readEnv(shell, 100*time.Millisecond)
 		if !slices.Contains(got, "PATH="+StandardPath) || !slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "HOME=/") }) {
 			t.Fatalf("fallback from %q: %v", shell, got)
@@ -1073,8 +1078,7 @@ func TestBasicsWithoutEnv(t *testing.T) {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
 	}
-	broken := filepath.Join(t.TempDir(), "broken")
-	os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	broken := script(t, "exit 1")
 	got := readEnv(broken, 10*time.Second)
 	if !slices.Contains(got, "SHELL="+broken) || !slices.Contains(got, "TMPDIR="+os.TempDir()) {
 		t.Fatalf("basics %v", got)
@@ -1082,8 +1086,7 @@ func TestBasicsWithoutEnv(t *testing.T) {
 }
 
 func TestLoginShell(t *testing.T) {
-	shell := filepath.Join(t.TempDir(), "shell")
-	os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'PATH=/login/bin\\0'\n"), 0o755)
+	shell := script(t, `printf 'PATH=/login/bin\0'`)
 	fromUsers := func() (string, error) { return shell, nil }
 	t.Setenv("SHELL", "")
 	if got := readEnv(loginShell(fromUsers), 10*time.Second); !slices.Equal(got, []string{"PATH=/login/bin"}) {
