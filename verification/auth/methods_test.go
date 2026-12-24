@@ -462,15 +462,18 @@ func TestUnchallengedServerSignsIn(t *testing.T) {
 	r.calls(cfg, p)
 }
 
-// With no scopes in the protected resource's metadata but offline_access,
-// the sign-in has no scope (MCP 2025-11-25, "Scope Selection Strategy"):
-// not the authorization server's, and not offline_access alone.
+// With no scopes in the protected resource's metadata, the sign-in has no
+// scope (MCP 2025-11-25, "Scope Selection Strategy"), not the authorization
+// server's; with only offline_access, it asks for that, as discovered.
 func TestScopeOmittedWithoutResourceScopes(t *testing.T) {
-	for _, resourceScopes := range [][]string{nil, {"offline_access"}} {
-		p := &provider{dcr: true, resourceScopes: resourceScopes, serverScopes: []string{"offline_access", "files"}}
+	for _, tc := range []struct {
+		resourceScopes []string
+		want           string
+	}{{nil, ""}, {[]string{"offline_access"}, "offline_access"}} {
+		p := &provider{dcr: true, resourceScopes: tc.resourceScopes, serverScopes: []string{"offline_access", "files"}}
 		r, cfg, _ := daemon(t, p, nil)
-		if q := r.signIn(p); q.Has("scope") {
-			t.Fatalf("resource scopes %q: asked for %q, want no scope", resourceScopes, q.Get("scope"))
+		if q := r.signIn(p); q.Get("scope") != tc.want || q.Has("scope") != (tc.want != "") {
+			t.Fatalf("resource scopes %q: asked for %q, want %q", tc.resourceScopes, q.Get("scope"), tc.want)
 		}
 		r.calls(cfg, p)
 	}

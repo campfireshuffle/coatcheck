@@ -282,7 +282,10 @@ func TestScopeSelection(t *testing.T) {
 		{"configured refresh", &provider{serverScopes: []string{"offline_access"}}, Client{Scopes: []string{"mine"}}, "mine offline_access"},
 		{"not the authorization server's with refresh", &provider{serverScopes: []string{"offline_access", "s"}}, Client{}, ""},
 		{"never offline_access alone", &provider{serverScopes: []string{"offline_access"}}, Client{}, ""},
-		{"never offline_access alone from the resource", &provider{resourceScopes: []string{"offline_access"}, serverScopes: []string{"s", "offline_access"}}, Client{}, ""},
+		// Discovered scopes are asked for as they are, offline_access alone too (challenge scopes are authoritative).
+		{"resource offline_access alone", &provider{resourceScopes: []string{"offline_access"}, serverScopes: []string{"s", "offline_access"}}, Client{}, "offline_access"},
+		{"resource offline_access alone, not listed by the authorization server", &provider{resourceScopes: []string{"offline_access"}}, Client{}, "offline_access"},
+		{"challenged offline_access alone", &provider{challengeScope: "offline_access", resourceScopes: []string{"r"}}, Client{}, "offline_access"},
 		{"configured offline_access kept", &provider{}, Client{Scopes: []string{"mine", "offline_access"}}, "mine offline_access"},
 		{"configured offline_access alone", &provider{challengeScope: "c", resourceScopes: []string{"r"}}, Client{Scopes: []string{"offline_access"}}, "offline_access"},
 		{"challenged offline_access kept", &provider{challengeScope: "c offline_access"}, Client{}, "c offline_access"},
@@ -315,6 +318,7 @@ func TestOpenIDProviderAsksForConsent(t *testing.T) {
 		{"openid", "r offline_access", "consent", &provider{openID: true, resourceScopes: []string{"r"}, serverScopes: []string{"openid", "email"}}},
 		{"openid with offline_access", "r offline_access", "consent", &provider{openID: true, resourceScopes: []string{"r"}, serverScopes: []string{"offline_access"}}},
 		{"openid and no scope", "", "", &provider{openID: true}},
+		{"openid and offline_access alone from the resource", "offline_access", "consent", &provider{openID: true, resourceScopes: []string{"offline_access"}}},
 		// An issuer with a path publishes its metadata appended to the path, or inserted before it.
 		{"openid appended to the issuer's path", "r offline_access", "consent", &provider{openID: true, openIDAppended: true, issuerPath: "/tenant", resourceScopes: []string{"r"}}},
 		{"openid inserted before the issuer's path", "r offline_access", "consent", &provider{openID: true, issuerPath: "/tenant", resourceScopes: []string{"r"}}},
