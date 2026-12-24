@@ -363,7 +363,9 @@ func TestNextStepsAreCommands(t *testing.T) {
 	s.run(t, "cs", "server", "edit", "--server", "tool", "--client-secret")
 	s.run(t, "ak", "server", "edit", "--server", "tool", "--api-key")
 	s.run(t, "cs", "server", "add", "--name", "nope", "--url", "https://example.com/nope", "--client-secret")
-	// A secret whose field conflicts with the server's: the next step clears it.
+	// A secret whose field conflicts with the server's: a next step clears
+	// it. --api-key sets api_key too, so its refusal names both fields and
+	// no next step.
 	s.must(t, "", "server", "add", "--name", "oauth", "--url", "https://example.com/oauth", "--client-id", "app", "--scope", "a", "--authorization-server", "https://as.example.com")
 	s.run(t, "ak", "server", "edit", "--server", "oauth", "--api-key")
 	s.run(t, "cs", "server", "edit", "--server", "keyed", "--client-secret")
@@ -395,7 +397,6 @@ func TestNextStepsAreCommands(t *testing.T) {
 		"coatcheck server edit --server keyed-2 --api-key",
 		"coatcheck sign-in --server plain",
 		"coatcheck server edit --server plain --client-id ID --client-secret",
-		"coatcheck server edit --server oauth --client-id '' --scope '' --authorization-server '' --api-key",
 		"coatcheck server edit --server keyed --api-key-header '' --client-id ID --client-secret",
 	} {
 		if !slices.Contains(commands, want) {
