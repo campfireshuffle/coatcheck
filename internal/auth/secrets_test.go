@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -145,6 +148,87 @@ func TestAPIKeyEndsTheSignIn(t *testing.T) {
 	}
 	if saved, _ := m.store.Load(serverID); saved != nil {
 		t.Fatal("the sign-in's file outlived api_key")
+	}
+}
+
+// A client secret that registration issued (RFC 7591 §3.2.1) is the
+// sign-in's: it is sent on the code exchange and on every refresh, after a
+// restart too, and goes with the sign-in. The secret store never holds it.
+func TestRegisteredSecretIsTheSignIns(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			p := hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/register" {
+					return false
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				json.NewEncoder(w).Encode(map[string]any{"client_id": "registered", "client_secret": "DCR-S", "token_endpoint_auth_method": "client_secret_basic"})
+				return true
+			})
+			m, err := p.signIn(t, Client{}, "")
+			if err != nil || p.basic != "DCR-S" {
+				t.Fatalf("Login = %v, code exchange sent %q, want DCR-S", err, p.basic)
+			}
+			if set, _ := m.HasSecret(serverID, p.URL+"/mcp", "registered", vault.ClientSecret); set {
+				t.Fatal("the secret store holds the registered secret")
+			}
+			if restart {
+				store := m.store
+				m = NewManager(defaultRedirect, store)
+				m.Configure(map[string]string{serverID: p.URL + "/mcp"})
+			}
+			src, err := m.TokenSource(context.Background(), serverID, p.URL+"/mcp")
+			if src == nil || err != nil {
+				t.Fatalf("TokenSource = %v %v", src, err)
+			}
+			p.mu.Lock()
+			p.basic, p.token = "", nil
+			p.mu.Unlock()
+			tok, _ := src.Token()
+			src.Renew(tok)
+			if p.token == nil || p.token.Get("grant_type") != "refresh_token" {
+				t.Fatalf("no refresh: %v", p.token)
+			}
+			if got := cmp.Or(p.basic, p.token.Get("client_secret")); got != "DCR-S" {
+				t.Fatalf("refresh sent secret %q, want the registered DCR-S", got)
+			}
+			if saved, _ := m.store.Load(serverID); saved == nil || !strings.Contains(fmt.Sprint(*saved), "DCR-S") {
+				t.Fatal("the refreshed sign-in's file lost its registered secret")
+			}
+			m.SignOut(serverID)
+			if saved, _ := m.store.Load(serverID); saved != nil {
+				t.Fatal("the registered secret outlived its sign-in")
+			}
+		})
+	}
+}
+
+// Adding api_key while a sign-in waits on the browser ends that sign-in
+// too: it saves nothing, and removing api_key does not bring it back.
+func TestAPIKeyEndsASignInInFlight(t *testing.T) {
+	p := newProvider(t, &provider{dcr: true})
+	m, store := newManager(t, defaultRedirect, p.URL+"/mcp")
+	m.open = func(ctx context.Context, link string) error {
+		if err := m.KeepSecrets(serverID, p.URL+"/mcp", config.SignIn{APIKey: "Authorization"}); err != nil {
+			t.Fatal(err)
+		}
+		m.Configure(map[string]string{serverID: p.URL + "/mcp"})
+		u, _ := url.Parse(link)
+		q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
+		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+		return nil
+	}
+	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{}); err == nil {
+		t.Fatal("a sign-in begun before api_key was added succeeded")
+	}
+	if saved, _ := store.Load(serverID); saved != nil {
+		t.Fatal("a sign-in begun before api_key was added saved its file")
+	}
+	m.KeepSecrets(serverID, p.URL+"/mcp", config.SignIn{})
+	m.Configure(map[string]string{serverID: p.URL + "/mcp"})
+	if signedIn, _, _ := m.State(serverID); signedIn {
+		t.Fatal("signed in after api_key was added and removed")
 	}
 }
 
