@@ -189,6 +189,58 @@ func TestASecretKeepsWhatItCannotFix(t *testing.T) {
 	r.leaks(path, "cs-1")
 }
 
+// A pre-registered client the token endpoint refused (invalid_client)
+// signs in again once its secret is set, and once it is cleared, as for a
+// public client.
+func TestARefusedClientEndsWithItsSecret(t *testing.T) {
+	for _, secret := range []string{`"cs-1"`, `""`} {
+		keyring.MockInit()
+		cfg, path := credentialConfig(t, challenging(t))
+		s := New(path, cfg, nil)
+		r := &recorder{t: t, h: s.Handler()}
+		r.must("set_server", `{"server":"work","client_id":"app"}`)
+		srv := s.config().Server("work")
+		s.fail(srv, explained(srv, &auth.Error{Cause: "token request refused", Detail: "invalid_client"}))
+		r.must("set_server", `{"server":"work","client_secret":`+secret+`}`)
+		if got := r.server("work"); got.SignInError != nil {
+			t.Fatalf("after client_secret %s: %+v", secret, got.SignInError)
+		}
+		r.leaks(path, "cs-1")
+	}
+}
+
+// A cleared secret fixes neither needs client ID nor a changed
+// authorization server on a client CoatCheck registered (no client ID).
+func TestASecretClearKeepsWhatItCannotFix(t *testing.T) {
+	for _, cause := range []string{auth.NeedsClientID, "authorization server changed"} {
+		keyring.MockInit()
+		cfg, path := credentialConfig(t, challenging(t))
+		s := New(path, cfg, nil)
+		r := &recorder{t: t, h: s.Handler()}
+		s.fail(s.config().Server("work"), &auth.Error{Cause: cause})
+		r.must("set_server", `{"server":"work","client_secret":""}`)
+		if got := r.server("work"); got.SignInError == nil {
+			t.Fatalf("%s ended by a cleared secret: %+v", cause, got.SignInView)
+		}
+	}
+}
+
+// An edit that leaves the secret alone, such as a new icon, keeps an
+// invalid_client failure.
+func TestAnotherEditKeepsARefusedClient(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	s := New(path, cfg, nil)
+	r := &recorder{t: t, h: s.Handler()}
+	r.must("set_server", `{"server":"work","client_id":"app"}`)
+	srv := s.config().Server("work")
+	s.fail(srv, explained(srv, &auth.Error{Cause: "token request refused", Detail: "invalid_client"}))
+	r.must("set_server", `{"server":"work","icon":"https://example.com/i.png"}`)
+	if got := r.server("work"); got.SignInError == nil {
+		t.Fatalf("an icon edit ended the failure: %+v", got.SignInView)
+	}
+}
+
 // A need saved before a stop ends at the next start when config.toml
 // changed the server's sign-in fields meanwhile.
 func TestSignInNeedsEndWithAHandEdit(t *testing.T) {
