@@ -41,6 +41,7 @@ type provider struct {
 	failures       int    // how many reads of its protected resource metadata fail first, with a 503
 	noAuthMetadata bool   // its authorization server publishes no metadata
 	issuerSlash    bool   // that metadata's issuer ends in a slash
+	refuseCode     bool   // its token endpoint refuses the code exchange
 
 	mu         sync.Mutex
 	reads      int // of its protected resource metadata
@@ -141,6 +142,10 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		p.token = r.PostForm
 		_, p.basic, _ = r.BasicAuth()
+		if p.refuseCode && r.PostForm.Get("grant_type") == "authorization_code" {
+			reply(400, map[string]any{"error": "invalid_grant"})
+			return
+		}
 		tok := map[string]any{"access_token": "access", "token_type": "Bearer", "expires_in": 3600}
 		// A refresh's answer has no refresh token: the client keeps its own (RFC 6749 §6).
 		if r.PostForm.Get("grant_type") == "refresh_token" {
@@ -567,9 +572,9 @@ func TestAuthorizationServerWithoutMetadata(t *testing.T) {
 	}
 }
 
-// A client secret is bound to its authorization server only once a code
-// exchange with it succeeded: a sign-in that failed to read the metadata,
-// or that the user refused, binds nothing, and the next sign-in works.
+// A client secret is bound to its authorization server only once it is
+// sent there: a sign-in that failed to read the metadata, or that the user
+// refused, binds nothing, and the next sign-in works.
 func TestIssuerBoundOnlyAfterExchange(t *testing.T) {
 	mine := Client{ID: "mine"}
 	p := newProvider(t, &provider{failures: 1})
@@ -721,34 +726,38 @@ func TestConfiguredAuthorizationServerOnlyWhenNotFound(t *testing.T) {
 	}
 }
 
-// Only a 404 at every protected resource metadata URL lets a configured
-// authorization_server stand in. A 401 or 403, a connection reset at every
-// try, or a 503 at the path-aware URL with a 404 at the root (under a
-// challenge that names no metadata) ends the sign-in: no browser opens,
-// nothing reaches the configured server, and nothing is bound.
+// Only metadata not found, a 404 at the root well-known URL after any
+// answer at the path-aware one (under a challenge that names no
+// metadata), lets a configured authorization_server stand in. A 401, 403
+// or 503, or a connection reset, at the root ends the sign-in: no browser
+// opens, nothing reaches the configured server, and nothing is bound.
 func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 	reset := func(w http.ResponseWriter) {
 		c, _, _ := w.(http.Hijacker).Hijack()
 		c.(*net.TCPConn).SetLinger(0)
 		c.Close()
 	}
+	notFound := func(w http.ResponseWriter) { w.WriteHeader(404) }
 	for _, tc := range []struct {
-		name, cause string
-		pathAware   func(w http.ResponseWriter)
+		name, cause     string // cause "" signs in at the configured server
+		pathAware, root func(w http.ResponseWriter)
 	}{
-		{"401", "sign-in metadata unavailable", func(w http.ResponseWriter) { w.WriteHeader(401) }},
-		{"403", "sign-in metadata unavailable", func(w http.ResponseWriter) { w.WriteHeader(403) }},
-		{"503", "sign-in metadata unavailable", func(w http.ResponseWriter) { w.WriteHeader(503) }},
-		{"reset", "server unreachable", reset},
+		{"401 at the root", "sign-in metadata unavailable", notFound, func(w http.ResponseWriter) { w.WriteHeader(401) }},
+		{"403 at the root", "sign-in metadata unavailable", notFound, func(w http.ResponseWriter) { w.WriteHeader(403) }},
+		{"503 at the root", "sign-in metadata unavailable", notFound, func(w http.ResponseWriter) { w.WriteHeader(503) }},
+		{"reset at the root", "server unreachable", notFound, reset},
+		{"503 at the path-aware", "", func(w http.ResponseWriter) { w.WriteHeader(503) }, notFound},
+		{"reset at the path-aware", "", reset, notFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			as := newProvider(t, &provider{})
 			var mu sync.Mutex
 			var reached []string
 			configured := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				reached = append(reached, r.Method+" "+r.URL.Path)
 				mu.Unlock()
-				http.NotFound(w, r)
+				as.Config.Handler.ServeHTTP(w, r)
 			}))
 			defer configured.Close()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -758,6 +767,8 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 					w.WriteHeader(401)
 				case "/.well-known/oauth-protected-resource/mcp":
 					tc.pathAware(w)
+				case "/.well-known/oauth-protected-resource":
+					tc.root(w)
 				default:
 					http.NotFound(w, r)
 				}
@@ -770,6 +781,12 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := p.login(t, m, mine)
+			if tc.cause == "" {
+				if err != nil || as.basic != "typed" {
+					t.Fatalf("Login = %v, configured server got secret %q", err, as.basic)
+				}
+				return
+			}
 			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != tc.cause {
 				t.Fatalf("Login = %#v, want %q", err, tc.cause)
 			}
@@ -782,26 +799,32 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 }
 
 // Why protected resource metadata could not be read names no query: the
-// server URL's query may hold a key.
+// server URL's query, or the challenged metadata URL's, may hold a key.
 func TestUnreadableMetadataNamesNoQuery(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/mcp":
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			w.WriteHeader(401)
-		case strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource"):
-			w.WriteHeader(503)
-		default:
-			http.NotFound(w, r)
+	for _, challenged := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/mcp":
+				challenge := "Bearer"
+				if challenged {
+					challenge += ` resource_metadata="http://` + r.Host + `/meta?key=sekrit"`
+				}
+				w.Header().Set("WWW-Authenticate", challenge)
+				w.WriteHeader(401)
+			case r.URL.Path == "/meta", strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource"):
+				w.WriteHeader(503)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		serverURL := srv.URL + "/mcp?key=sekrit"
+		m, _ := newManager(t, defaultRedirect, serverURL)
+		m.open = func(context.Context, string) error { return errors.New("opened a browser") }
+		err := m.Login(context.Background(), serverID, serverURL, Client{})
+		if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
+			t.Fatalf("challenged %v: Login = %#v", challenged, err)
 		}
-	}))
-	defer srv.Close()
-	serverURL := srv.URL + "/mcp?key=sekrit"
-	m, _ := newManager(t, defaultRedirect, serverURL)
-	m.open = func(context.Context, string) error { return errors.New("opened a browser") }
-	err := m.Login(context.Background(), serverID, serverURL, Client{})
-	if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
-		t.Fatalf("Login = %#v", err)
 	}
 }
 

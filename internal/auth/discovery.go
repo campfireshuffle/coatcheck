@@ -99,7 +99,7 @@ type metadata struct {
 // the challenge's resource_metadata URL when it names one, and otherwise
 // from the path-aware, then the root, well-known URL (RFC 9728); its first
 // authorization server, or, when the metadata was not found (404 Not Found
-// at the challenged URL, or at both well-known URLs), the configured one
+// at the challenged URL, or at the root well-known URL), the configured one
 // (the spec's "Root metadata not found → Abort or use pre-configured
 // values"); and that server's metadata, in the spec's order of RFC 8414
 // and OpenID Connect URLs. Metadata that failed to read any other way ends
@@ -168,19 +168,22 @@ func resourceMetadataURLs(serverURL, challenged string) []candidate {
 }
 
 // protectedResource reads serverURL's protected resource metadata from the
-// first of its URLs that has it, and returns that URL. Only a 404 Not
-// Found moves on to the next URL; any other failure ends discovery with
-// its cause. When every URL answered 404, the challenged one alone if the
-// challenge names one, the server publishes none, and the error is nil.
+// first of its URLs that has it, and returns that URL. The path-aware
+// well-known URL moves on to the root however it fails. The last URL, the
+// challenged one alone if the challenge names one, decides: a 404 Not
+// Found there means the server publishes none, and the error is nil; any
+// other failure ends discovery with its cause.
 func protectedResource(ctx context.Context, client *http.Client, serverURL, challenged string) (string, *oauthex.ProtectedResourceMetadata, error) {
 	last := &lastAnswer{base: cmp.Or[http.RoundTripper](client.Transport, http.DefaultTransport)}
 	reading := *client
 	reading.Transport = last
-	for _, c := range resourceMetadataURLs(serverURL, challenged) {
+	candidates := resourceMetadataURLs(serverURL, challenged)
+	for i, c := range candidates {
 		found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &reading)
 		switch {
 		case err == nil && found != nil:
 			return c.metadata, found, nil
+		case i < len(candidates)-1:
 		case last.err != nil || last.status != http.StatusNotFound:
 			return "", nil, unreadable(c.metadata, last)
 		}

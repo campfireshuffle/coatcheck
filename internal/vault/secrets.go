@@ -34,11 +34,12 @@ type Owner struct {
 //     API key) (any config apply, by hand or not) or the file is damaged, and
 //     by DeleteSecrets when the server is removed or stops being a URL. A
 //     sign-out keeps them.
-//   - Issuer: set by BindIssuer once a code exchange that sent the client
-//     secret succeeded, never on a read or a failed or refused sign-in.
-//     Invalidated by nothing: the client secret then goes to that
-//     authorization server only. Deleted when the client secret is set
-//     again, and with the values.
+//   - Issuer: set by BindIssuer just before the client secret is first
+//     sent to an authorization server, by a code exchange or a refresh,
+//     whatever the answer; never on a read, or a sign-in that ended before
+//     its code exchange. Invalidated by nothing: the client secret then
+//     goes to that authorization server only. Deleted when the client
+//     secret is set again, and with the values.
 type secrets struct {
 	Owner
 	Issuer string            `json:"issuer,omitempty"`
@@ -56,7 +57,7 @@ func (s *Store) ClientSecret(id string, owner Owner) (secret, issuer string, err
 }
 
 // BindIssuer binds id's client secret to issuer, the authorization server
-// a code exchange just sent it to, if it is still secret and not bound yet.
+// it is about to be sent to, if it is still secret and not bound yet.
 func (s *Store) BindIssuer(id string, owner Owner, secret, issuer string) error {
 	if secret == "" {
 		return nil // a public client's sign-in binds nothing

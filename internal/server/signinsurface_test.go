@@ -416,6 +416,37 @@ func TestAPIKeyServerSkipsTheOAuthCheck(t *testing.T) {
 	}
 }
 
+// An API key server whose old, refused sign-in file could not be deleted
+// (its folder is read-only) still shows no OAuth error.
+func TestAPIKeyServerHidesAnUndeletedSignIn(t *testing.T) {
+	keyring.MockInit()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(upstream.Close)
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	cfg.Server("work").APIKey = "X-Api-Key"
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	left := vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "a", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	left.ResourceOrigin, left.Refused = vault.Origin(upstream.URL+"/mcp"), &vault.Refusal{Cause: "refresh refused"}
+	if err := store(path).Save(workSrvID, left); err != nil {
+		t.Fatal(err)
+	}
+	dir := config.Sessions(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	s := New(path, cfg, nil)
+	if saved, _ := store(path).Load(workSrvID); saved == nil {
+		t.Fatal("setup: the file was deleted, so the read-only folder did not hold")
+	}
+	r := &recorder{t: t, h: s.Handler()}
+	if got := r.server("work"); got.SignInError != nil {
+		t.Fatalf("an api_key server shows an OAuth error: %+v", got.SignInError)
+	}
+}
+
 // A refused secret names no next step that would fail too: a server
 // without a URL takes no sign-in field, and a refused add leaves no server
 // to edit, so its refusal says what goes in the same call.

@@ -15,8 +15,8 @@
 - If the file goes missing or doesn't load, the daemon keeps the last good
   config, shows why, and refuses changes until you fix it.
 - Removing a server from the file by hand doesn't delete its sign-in, so
-  undoing the edit brings it back. Only signing out, removing the server or
-  moving it to another origin deletes one.
+  undoing the edit brings it back. Only signing out, removing the server,
+  moving it to another origin or adding `api_key` deletes one.
 
 ## Sign-ins
 
