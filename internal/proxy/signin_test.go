@@ -135,7 +135,7 @@ func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 	t.Helper()
 	keyring.MockInit()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", p.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: p.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	srv := cfg.Server("work")
@@ -280,12 +280,25 @@ func TestRedirectsAreFollowed(t *testing.T) {
 		{elsewhere.URL + "/moved?key=private", "502", "server moved to /moved; update its URL"},
 		{"//" + config.DefaultListen + "/v1/admin/mcp", "502", "server moved to /v1/admin/mcp; update its URL"},
 		{"/loop", "502", "redirects"},
-		{"http://[::1", "502", "upstream error"},
+		{"http://[::1", "502", "coatcheck: work: upstream error: "},
 	} {
 		w := s.call(`{"id":1}`, "?to="+tc.to)
 		if fmt.Sprint(w.Code) != tc.code || !strings.Contains(w.Body.String(), tc.body) || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), p.URL) || w.Header().Get("Location") != "" {
 			t.Errorf("redirect to %s = %d %q, Location %q", tc.to, w.Code, w.Body, w.Header().Get("Location"))
 		}
+	}
+}
+
+// A server signed out answers 503 with the next step, not 401, which would
+// start the harness's own sign-in.
+func TestSignedOutSaysSignIn(t *testing.T) {
+	p := newProvider(t, 3600, echo)
+	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	if err := s.auth.SignOut(s.id); err != nil {
+		t.Fatal(err)
+	}
+	if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable || w.Body.String() != "coatcheck: work: not signed in; next: coatcheck sign-in --server work\n" {
+		t.Fatalf("call = %d %q", w.Code, w.Body)
 	}
 }
 
@@ -304,7 +317,7 @@ func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
 func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
 	t.Helper()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", p.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: p.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Server("work").ID = s.id
@@ -322,7 +335,7 @@ func ended(t *testing.T, p *provider, s *signedIn, cause, detail string) {
 	refreshes := p.refreshed()
 	for _, s := range []*signedIn{s, s.restart(t, p)} {
 		for range 3 {
-			if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), cause) || !strings.Contains(w.Body.String(), detail) {
+			if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable || w.Body.String() != "coatcheck: work: "+cause+": "+detail+"; next: coatcheck sign-in --server work\n" {
 				t.Fatalf("call = %d %s", w.Code, w.Body)
 			}
 		}

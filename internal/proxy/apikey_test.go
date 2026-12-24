@@ -61,7 +61,10 @@ func keyedServer(t *testing.T, upstream, header, key string) *keyed {
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", upstream+"/mcp"); err != nil {
+	if _, err := cfg.SetProfile("x", config.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: upstream + "/mcp"}, []string{"x"}); err != nil {
 		t.Fatal(err)
 	}
 	srv := cfg.Server("work")

@@ -19,7 +19,7 @@ func TestEditsKeepSignInFields(t *testing.T) {
 	keyring.MockInit()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	fields := config.SignIn{ClientID: "client", Scopes: []string{"read"}, AuthorizationServer: "https://as.example.com"}

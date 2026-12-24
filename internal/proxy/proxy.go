@@ -7,6 +7,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -45,12 +46,12 @@ type Proxy struct {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	srv := p.Config().Route(r.PathValue("server"))
 	if srv == nil {
-		http.Error(w, "coatcheck: no such server", http.StatusNotFound)
+		http.Error(w, "coatcheck: no such server; next: coatcheck status", http.StatusNotFound)
 		return
 	}
 	upstream, err := url.Parse(srv.URL)
 	if err != nil {
-		http.Error(w, "coatcheck: bad upstream url", http.StatusInternalServerError)
+		http.Error(w, "coatcheck: "+srv.Name+": bad upstream url", http.StatusInternalServerError)
 		return
 	}
 
@@ -108,6 +109,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// A call the daemon ended, as when it stops, says why; a harness
+			// that hung up leaves the plain cancellation.
+			if ctx := r.Context(); ctx.Err() != nil && context.Cause(ctx) != ctx.Err() {
+				status = http.StatusServiceUnavailable
+				http.Error(w, "coatcheck: "+context.Cause(ctx).Error(), http.StatusServiceUnavailable)
+				return
+			}
 			// Not 401: that would make the harness start its own OAuth flow.
 			if errors.Is(err, errNoKey) {
 				status = http.StatusServiceUnavailable
@@ -116,11 +124,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, errSignIn) {
 				status = http.StatusServiceUnavailable
-				advice := "sign in first"
+				why := "not signed in"
 				if ended := (*auth.Ended)(nil); errors.As(err, &ended) {
-					advice = ended.Why.Line()
+					why = ended.Why.Line()
 				}
-				http.Error(w, fmt.Sprintf("coatcheck: %s: coatcheck sign-in --server %s", advice, srv.Name), http.StatusServiceUnavailable)
+				http.Error(w, fmt.Sprintf("coatcheck: %s: %s; next: coatcheck sign-in --server %s", srv.Name, why, srv.Name), http.StatusServiceUnavailable)
 				return
 			}
 			// The client's error names the request URL, and with it the harness's query.
@@ -128,7 +136,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				err = inner.Err
 			}
 			status = http.StatusBadGateway
-			http.Error(w, "coatcheck: upstream error: "+err.Error(), http.StatusBadGateway)
+			http.Error(w, "coatcheck: "+srv.Name+": upstream error: "+err.Error(), http.StatusBadGateway)
 		},
 	}
 	rp.ServeHTTP(w, r)

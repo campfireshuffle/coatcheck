@@ -19,23 +19,24 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     hover-active hover-shows action-hit resize resize-px hide duplicate icon-field icon-stays-open settings \
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order icon-label \
+    pending-box \
     nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
     emoji-focus server-error server-gone api-gone tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
-    warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin; do
+    warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
+    server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
+    profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus focus-resize status-keyboard status-stops skipped-dot status-column grid-fits \
+    bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
+    profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
+    reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
   mkdir "$scratch/$case_name"
   git -C "$root" archive HEAD | tar -x -C "$scratch/$case_name"
-  if [[ $case_name == baseline ]]; then
-    for component in button input dialog; do
-      git -C "$root" show "6567ea5:web/src/components/ui/$component.tsx" > "$scratch/$case_name/web/src/components/ui/$component.tsx"
-    done
-  fi
   python3 - "$scratch/$case_name" "$case_name" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1]) / 'web/src/components/ui'
@@ -271,8 +272,12 @@ elif case == 'touch-dialog':
 elif case == 'touch-edit':
     mutate('ServerDialog.tsx', 'autoFocus={editing !== undefined && !touch()}', 'autoFocus={editing !== undefined}')
 elif case == 'select-motion':
+    # Another list's rows fade in, slowly.
+    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals key={list && 0}>')
     mutate('App.tsx', '{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }', "{ type: 'spring', duration: 0.5, bounce: 0 }")
 elif case == 'select-reduced':
+    # Another list's rows fade in under reduced motion.
+    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals key={list && 0}>')
     mutate('App.tsx', 'transition={reduced ? { duration: 0 } :', 'transition={reduced ? { duration: 0.2 } :')
 elif case == 'phone-header':
     mutate('App.tsx', '            Server\n', '            <span className="max-sm:sr-only">Server</span>\n')
@@ -317,6 +322,12 @@ elif case == 'tool-error':
     # A refused change drops the daemon's reason.
     mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
 elif case == 'server-empty':
+    # An empty name goes to the daemon.
+    mutate('api.ts', "  if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }\n", '')
+elif case == 'address-empty':
+    # An empty address goes to the daemon.
+    mutate('api.ts', "  if (!form.address) return", "  if (!form.address && false) return")
+elif case == 'server-name':
     # A refused name shows under the address.
     mutate('ServerDialog.tsx', "{ name: 'name', icon:", "{ icon:")
 elif case == 'edit-focus':
@@ -380,7 +391,141 @@ elif case == 'source':
     mutate('api.ts', "(?:Users|home)", "(?:Nobody)")
 elif case == 'stdio-source':
     # A command server's subtitle is its empty URL.
-    mutate('api.ts', "  if (server.command) return server.command\n", '')
+    mutate('api.ts', "  if (server.command) return server.command.replace(home, '$1~')\n", '')
+elif case == 'stdio-home':
+    # A command keeps its home folders spelled out.
+    mutate('api.ts', "return server.command.replace(home, '$1~')", "return server.command")
+elif case == 'type-column':
+    # The Type column shows the type's long name.
+    mutate('Grid.tsx', "      {short}\n", "      {short === 'Skills' ? 'Skills folder' : short}\n")
+elif case == 'type-sort':
+    # The Type column does not sort.
+    mutate('Grid.tsx', "header: 'Type',\n      sortFn: 'alphanumeric',", "header: 'Type',\n      enableSorting: false,")
+elif case == 'favicon-shown':
+    # Site icons never show.
+    mutate('Grid.tsx', "server.favicon && !broken ? (", "server.favicon && broken ? (")
+elif case == 'favicon-fallback':
+    # A site icon that fails to load stays a broken image.
+    mutate('Grid.tsx', " onError={() => setBroken(true)}", "")
+elif case == 'profiles-none':
+    # No profile is only a dash, read as nothing.
+    mutate('Grid.tsx', '        <span className="sr-only">No profile</span>\n', '')
+elif case == 'profiles-scroll':
+    # Pills that do not fit spill out of their cell.
+    mutate('Grid.tsx', "gap-1 overflow-x-auto rounded-md", "gap-1 rounded-md")
+elif case == 'profiles-wrap':
+    # Pills that do not fit wrap onto more lines.
+    mutate('Grid.tsx', "gap-1 overflow-x-auto rounded-md", "flex-wrap gap-1 overflow-x-auto rounded-md")
+elif case == 'sticky-actions':
+    # Actions scroll away with the table.
+    mutate('Grid.tsx', "sm:w-24 right-0 ${sticky}", "sm:w-24")
+elif case == 'sticky-name':
+    # The name scrolls away with the table.
+    mutate('Grid.tsx', "lg:w-auto left-10 ${sticky}", "lg:w-auto")
+elif case == 'sticky-opaque':
+    # Sticky cells let the columns behind show through.
+    mutate('Grid.tsx', "const sticky = 'sticky z-[1] bg-(--row-bg)'", "const sticky = 'sticky z-[1]'")
+elif case == 'sticky-edges':
+    # No line marks the start edge.
+    mutate('Grid.tsx', "box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)", "box.toggleAttribute('data-scrolled-start', false)")
+elif case == 'sticky-focus':
+    # A control scrolled into view lands under the sticky cells.
+    mutate('Grid.tsx', "      box.style.scrollPaddingInline = `${start}px ${end}px`\n", '')
+elif case == 'bar-cover':
+    # The bar stacks with the rows, so the sticky cells paint over it.
+    mutate('App.tsx', "pointer-events-none sticky bottom-4 z-10 ", "pointer-events-none sticky bottom-4 ")
+elif case == 'empty-view':
+    # The empty-list message is centred across the whole table, off a phone's screen.
+    mutate('Grid.tsx', "sticky left-0 grid h-(--row-height) w-[100cqw]", "grid h-(--row-height)")
+elif case == 'focus-reveal':
+    # Focus is left where the browser puts it, partly under the sticky cells.
+    mutate('Grid.tsx', "box.addEventListener('focusin', reveal)", "box.addEventListener('focusin', () => {})")
+elif case == 'focus-room':
+    # A Profiles list is as wide as its cell, wider than the room the sticky cells leave.
+    mutate('Grid.tsx', '<div className="max-w-(--room) rounded-md', '<div className="rounded-md')
+elif case == 'profiles-more':
+    # A list with pills hidden past an edge looks the same as one that shows them all.
+    path = src / 'Grid.tsx'
+    text = path.read_text()
+    assert text.count('[mask-image:') == 3
+    path.write_text(text.replace('[mask-image:', '[--no-mask:'))
+elif case == 'profiles-more-scroll':
+    # The fade stays where it was as the pills scroll, at the end even once nothing is past it.
+    mutate('Grid.tsx', "  list.addEventListener('scroll', mark, { passive: true })\n", '')
+elif case == 'profiles-more-items':
+    # A pill added past the end of a full list leaves no fade there.
+    mutate('Grid.tsx', "  changed.observe(list, { childList: true })\n", '')
+elif case == 'profiles-more-resize':
+    # A list that narrows until it hides pills leaves no fade.
+    mutate('Grid.tsx', "  resized.observe(list)\n", '')
+elif case == 'focus-narrow':
+    # At 400 % zoom the Name column keeps its phone width.
+    mutate('Grid.tsx', "w-36 max-[24rem]:w-28 ", "w-36 ")
+elif case == 'focus-resize':
+    # The grid measures its sticky cells only when it mounts, so a resize in place leaves stale room for focus.
+    mutate('Grid.tsx', "    const resized = new ResizeObserver(() => {\n      mark()\n      measure()\n    })", "    const resized = new ResizeObserver(() => {\n      mark()\n    })")
+elif case == 'actions-narrow':
+    # On a phone the actions cell keeps its old width, so the room between the sticky cells is narrower than a status.
+    mutate('Grid.tsx', "actions: `w-12 text-right", "actions: `w-14 text-right")
+elif case == 'actions-inside':
+    # On a phone the actions cell keeps its padding, so a 44 px touch button sticks out of it into the room.
+    mutate('Grid.tsx', "text-right max-sm:px-0.5 sm:w-24", "text-right sm:w-24")
+elif case == 'status-room':
+    # A status may be wider than the room between the sticky cells.
+    mutate('shared.tsx', "max-w-[min(100%,var(--room,100%))]", "max-w-full")
+elif case == 'status-word':
+    # A two-word status stays on one line and is cut.
+    mutate('shared.tsx', "leading-tight whitespace-normal", "leading-tight")
+elif case == 'grid-fits':
+    # The grid is too wide for a laptop beside the sidebar, so it scrolls sideways there too.
+    mutate('Grid.tsx', '<Table className="min-w-200 ', '<Table className="min-w-280 ')
+elif case == 'status-keyboard':
+    # A status dot never takes focus, so its reason is for the pointer only.
+    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more && false ? 0 : undefined}")
+elif case == 'status-stops':
+    # Every status dot is a tab stop.
+    mutate('shared.tsx', "tabIndex={more ? 0 : undefined}", "tabIndex={more || true ? 0 : undefined}")
+elif case == 'status-column':
+    # Status goes back after Profiles, off a phone's first screen.
+    path = src / 'Grid.tsx'
+    text = path.read_text()
+    start = text.index("    helper.accessor((r) => statusRank[shownOf(r)], {")
+    end = text.index('    }),\n', start) + len('    }),\n')
+    block, text = text[start:end], text[:start] + text[end:]
+    at = text.index("    helper.display({\n      id: 'actions',")
+    path.write_text(text[:at] + block + text[at:])
+elif case == 'reason-tooltip':
+    # The reason is a tooltip again, which closes on any scroll around its control.
+    mutate('shared.tsx', "import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'\n", '')
+    path = src / 'shared.tsx'
+    text = path.read_text()
+    start = text.index('function Reason(')
+    path.write_text(text[:start] + text[start:].replace('HoverCard', 'Tooltip'))
+elif case == 'reason-key':
+    # The dot is keyed by its reason, so a new reason remounts it and focus falls to the page.
+    mutate('shared.tsx', "key={String(more)}", "key={`${more}${reason}`}")
+elif case == 'reason-lifetime':
+    # A dot that loses its reason keeps the bubble it had open.
+    mutate('shared.tsx', "      key={String(more)}\n", "")
+elif case == 'reason-press':
+    # The focus a mouse press gives opens the reason that press closed.
+    mutate('shared.tsx', "if (!event.currentTarget.matches(':focus-visible')) event.preventDefault()",
+           "if (!event.currentTarget.matches(':focus-visible')) void event")
+elif case == 'reason-escape':
+    # Escape leaves the reason open.
+    mutate('shared.tsx', "<HoverCardContent data-reason", "<HoverCardContent onEscapeKeyDown={(event) => event.preventDefault()} data-reason")
+elif case == 'reason-outside':
+    # A press outside the reason leaves it open.
+    mutate('shared.tsx', "<HoverCardContent data-reason", "<HoverCardContent onPointerDownOutside={(event) => event.preventDefault()} data-reason")
+elif case == 'reason-blur':
+    # Focus leaving the control leaves its reason open.
+    mutate('shared.tsx', "        asChild\n        onFocus=", "        asChild\n        onBlur={(event) => event.preventDefault()}\n        onFocus=")
+elif case == 'signin-reason':
+    # A failed sign-in's reason is for screen readers only.
+    mutate('shared.tsx', "return why ? <Reason content={why}>{button}</Reason> : button", "return button")
+elif case == 'skipped-dot':
+    # A folder that skipped skills looks ready.
+    mutate('shared.tsx', "reason || skipped.length ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
 elif case == 'stdio-env':
     # Variables never reach the daemon.
     mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])),", "upstream = { command: form.address,")
@@ -391,7 +536,7 @@ elif case == 'stdio-edit':
     # Edit opens a command server as HTTP.
     mutate('ServerDialog.tsx', "useState<Kind>(editing?.command ? 'command' : ", "useState<Kind>(")
 elif case == 'stdio-type':
-    mutate('Grid.tsx', "{ Icon: SquareTerminalIcon, label: 'stdio' }", "{ Icon: SquareTerminalIcon, label: 'HTTP' }")
+    mutate('Grid.tsx', "{ Icon: SquareTerminalIcon, label: 'stdio', short: 'stdio' }", "{ Icon: SquareTerminalIcon, label: 'HTTP', short: 'stdio' }")
 elif case == 'stdio-focus':
     # A new variable row leaves focus on Add variable.
     mutate('ServerDialog.tsx', "setAdded(key)", "setAdded(-1)")
@@ -419,6 +564,17 @@ elif case == 'stdio-group':
 elif case == 'export-tool':
     # The page builds the entries from its status instead of asking the export tool.
     mutate('api.ts', "const exported = await call('export')", "const exported = { mcpServers: Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }])) }")
+elif case == 'pending-box':
+    # The spinner sits beside the label instead of over it, so a pending save widens the button.
+    mutate('components/ui/spinner.tsx', 'className="inline-grid place-items-center *:[grid-area:1/1]"', 'className="contents"')
+if case == 'baseline':
+    # Stock controls, with neither the 40 px floor nor the 44 px one on touch.
+    for name in ('button.tsx', 'input.tsx'):
+        path = root / name
+        text = path.read_text()
+        old = 'min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 '
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, ''))
 if case == 'hit-area':
     for name in ('button.tsx', 'input.tsx'):
         path = root / name
@@ -528,6 +684,7 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != settings ]] || property=settings
     [[ $case_name != listen-* ]] || property=settings-listen
     [[ $case_name != listen-pending && $case_name != listen-admin ]] || property=settings-pending
+    [[ $case_name != pending-box ]] || property=pending-box
     [[ $case_name != focus-return ]] || property=focus-return
     [[ $case_name != sheet-focus ]] || property='sheet-focus reduced'
     [[ $case_name != autofill ]] || property='autofill autofill-profile'
@@ -547,7 +704,40 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
     [[ $case_name != emoji-cold ]] || property=emoji-focus
-    [[ $case_name != stdio-source ]] || property=source
+    [[ $case_name != stdio-source && $case_name != stdio-home ]] || property=source
+    [[ $case_name != server-name ]] || property=server-error
+    [[ $case_name != address-empty ]] || property=server-empty
+    [[ $case_name != type-column ]] || property=type-column
+    [[ $case_name != type-sort ]] || property=type-sort
+    [[ $case_name != favicon-* ]] || property=favicon
+    [[ $case_name != profiles-none ]] || property=profiles-column
+    [[ $case_name != profiles-scroll ]] || property=profiles-scroll
+    [[ $case_name != profiles-wrap ]] || property=profiles-height
+    [[ $case_name != sticky-actions && $case_name != sticky-name && $case_name != sticky-opaque ]] || property='sticky [a-z]*:'
+    [[ $case_name != sticky-edges ]] || property=sticky-edges
+    [[ $case_name != sticky-focus ]] || property='focus-cover reduced'
+    [[ $case_name != status-keyboard ]] || property=status-keyboard
+    [[ $case_name != status-stops ]] || property=status-stops
+    [[ $case_name != skipped-dot ]] || property=skipped-dot
+    [[ $case_name != status-column ]] || property=status-column
+    [[ $case_name != reason-tooltip ]] || property='status-held 320'
+    [[ $case_name != reason-key ]] || property=status-reason-change
+    [[ $case_name != reason-lifetime ]] || property=status-ready
+    [[ $case_name != reason-press ]] || property=status-press
+    [[ $case_name != reason-escape ]] || property=status-escape
+    [[ $case_name != reason-outside ]] || property=status-outside
+    [[ $case_name != reason-blur ]] || property=status-blur
+    [[ $case_name != signin-reason ]] || property=signin-reason
+    [[ $case_name != grid-fits ]] || property='grid-fits 1280'
+    [[ $case_name != bar-cover ]] || property=bar-cover
+    [[ $case_name != empty-view ]] || property='empty-view reduced'
+    [[ $case_name != focus-reveal && $case_name != focus-room ]] || property='focus-cover reduced'
+    [[ $case_name != focus-narrow ]] || property='focus-cover 320'
+    [[ $case_name != focus-resize ]] || property=focus-resize
+    [[ $case_name != profiles-more* ]] || property=profiles-more
+    [[ $case_name != actions-narrow && $case_name != status-word ]] || property='status-word 320'
+    [[ $case_name != status-room ]] || property='focus-cover 320'
+    [[ $case_name != actions-inside ]] || property='sticky-inside'
     [[ $case_name != stdio-env ]] || property='stdio '
     [[ $case_name != stdio-type && $case_name != server-icon ]] || property=stdio-rows
     [[ $case_name != server-icon-api ]] || property='icon '

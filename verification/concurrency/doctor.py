@@ -58,6 +58,7 @@ mutants = [
     ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
+assert any(line.startswith("|") and "verification/concurrency/doctor.py" in line and line.split("|")[2].strip().strip("`").split()[0] == run[0] for line in (root / "CONTRIBUTING.md").read_text().splitlines()), "CONTRIBUTING.md's row doesn't run " + run[0]
 for command in [run] + list({tuple(m[2]) for m in mutants if len(m) > 2}):
     reference = subprocess.run(list(command), cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (scratch / "reference.log").open("a").write(reference.stdout)

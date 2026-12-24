@@ -3,7 +3,7 @@
 | | Path | Holds | Sync it? |
 |---|---|---|---|
 | Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
-| State | `~/.local/state/coatcheck/` | Sign-ins, client secrets and API keys, encrypted, per server | Never |
+| State | `~/.local/state/coatcheck/` | Sign-ins, client secrets and API keys, encrypted, per server; site icons in `icons/` | Never |
 
 ## The config file
 
@@ -32,7 +32,7 @@ deleted.
 
 The daemon listens on `127.0.0.1:7777`. A new `listen` applies at the next
 restart. Set it with `coatcheck settings --listen ADDR`, the Settings dialog
-or by hand. `coatcheck settings` prints the address in use, then a saved one
+or by hand; `--listen=""` goes back to 127.0.0.1:7777. `coatcheck settings` prints the address in use, then a saved one
 with `restart to apply`.
 
 The command and the dialog need a running daemon. To start on another port,
@@ -40,6 +40,24 @@ such as when 7777 is taken, put `listen = "127.0.0.1:7778"` in the config
 first.
 
 To reach CoatCheck from other devices, see [Security](ARCHITECTURE.md#security).
+
+## Site icons
+
+A server's row shows the icon you picked; with `auto`, the default, its
+site's icon if it has one; else its type's glyph. To find site icons, the
+daemon contacts the site of each HTTPS server whose icon is `auto` itself,
+with no third-party service: it asks the server's host and, if that has
+none, its parent domain with one label dropped (`mcp.example.com`, then
+`example.com`).
+
+- It keeps a found icon for a month and a missing one for a day, and never
+  keeps SVG or anything over 256 KB.
+- When a site or its icon can't be reached, it keeps the icon it has and
+  tries again an hour later, unless the icon's host name doesn't resolve:
+  that counts as no icon.
+- It serves them at `/v1/icons/<host>`, only for hosts in your config and
+  only to its own UI: requests from other web pages get 403. Tests never
+  fetch icons.
 
 ## Other locations
 

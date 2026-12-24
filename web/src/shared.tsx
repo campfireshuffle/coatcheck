@@ -1,12 +1,13 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { createContext, useRef, useState } from 'react'
+import { createContext, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { toast } from '@/toast'
 
-import { api, describe, mcpJSON, SignInFailed, type Profile, type Server } from '@/api'
+import { api, describe, mcpJSON, SignInFailed, type Profile, type Server, type ServerState } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isSigningOut, keepSignedIn, refreshStatus, usePending } from '@/store'
 
@@ -122,14 +123,11 @@ export function useSignIn(server: Server) {
   }
 }
 
-export type Shown = 'available' | 'signedIn' | 'checking' | 'signedOut' | 'unavailable'
+export type Shown = ServerState
 
 /** What the daemon reports for the row. */
 export function shownOf(server: Server): Shown {
-  if (server.available) return 'available'
-  if (server.unavailable) return 'unavailable'
-  if (server.signedIn) return 'signedIn'
-  return server.checking ? 'checking' : 'signedOut'
+  return server.state
 }
 
 /** What the row shows, counting a sign-out that is still inside its undo window. */
@@ -169,13 +167,7 @@ export function StatusCell({ server }: { server: Server }) {
         Sign in
       </Button>
     )
-    if (!why) return button
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>{button}</TooltipTrigger>
-        <TooltipContent>{why}</TooltipContent>
-      </Tooltip>
-    )
+    return why ? <Reason content={why}>{button}</Reason> : button
   }
   // A sign-in that still works but is renewing or could not be saved shows its reason in amber.
   const trouble = shown === 'signedIn' ? server.signInError : undefined
@@ -184,29 +176,64 @@ export function StatusCell({ server }: { server: Server }) {
   const name =
     shown === 'unavailable' ? (server.dir ? 'Folder unavailable' : 'Unavailable') : { available: 'Ready', checking: 'Checking', signedIn: 'Signed in' }[shown]
   const skipped = shown === 'available' ? server.skipped.map((skip) => `Skipped ${skip}`) : []
+  // A reason or a skipped skill can be read from the keyboard too: the dot takes focus and shows it. In the grid it
+  // is never wider than the room between the sticky cells (--room), so focused it shows whole; its words wrap.
+  // The reason lives as long as the tab stop: a dot that gains or loses one starts closed.
+  const more = Boolean(reason) || skipped.length > 0
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <Reason
+      key={String(more)}
+      className="flex-col items-start"
+      content={
+        <>
+          <p>{reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : name}</p>
+          {skipped.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </>
+      }
+    >
+      <span
+        role="img"
+        aria-label={name}
+        aria-description={reason || skipped.join('. ') || undefined}
+        data-status={shown}
+        tabIndex={more ? 0 : undefined}
+        className="focus-visible:ring-ring/50 inline-flex h-10 max-w-[min(100%,var(--room,100%))] items-center gap-2 rounded-md text-sm outline-none focus-visible:ring-2"
+      >
         <span
-          role="img"
-          aria-label={name}
-          aria-description={reason || skipped.join('. ') || undefined}
-          data-status={shown}
-          className="inline-flex h-10 max-w-full items-center gap-2 text-sm"
-        >
-          <span
-            aria-hidden
-            className={cn('size-2 shrink-0 rounded-full', reason ? 'bg-amber-500' : shown === 'checking' ? 'bg-muted-foreground/40' : 'bg-emerald-500')}
-          />
-          {reason && <span className="text-muted-foreground truncate">{name}</span>}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="flex-col items-start">
-        <p>{reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : name}</p>
-        {skipped.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </TooltipContent>
-    </Tooltip>
+          aria-hidden
+          className={cn(
+            'size-2 shrink-0 rounded-full',
+            reason || skipped.length ? 'bg-amber-500' : shown === 'checking' ? 'bg-muted-foreground/40' : 'bg-emerald-500',
+          )}
+        />
+        {reason && <span className="text-muted-foreground leading-tight whitespace-normal">{name}</span>}
+        {!reason && skipped.length > 0 && <span className="text-muted-foreground truncate">{skipped.length} skipped</span>}
+      </span>
+    </Reason>
+  )
+}
+
+/**
+ * A control's reason in a bubble: under the pointer, and on keyboard focus for as long as the control keeps it, whatever
+ * scrolls (a tooltip closes on any scroll around its control). Radix alone opens and closes it: on hover, focus, blur,
+ * Escape and a press anywhere. The focus a mouse press gives does not reopen it.
+ */
+function Reason({ children, content, className }: { children: ReactElement; content: ReactNode; className?: string }) {
+  return (
+    <HoverCard>
+      <HoverCardTrigger
+        asChild
+        onFocus={(event) => {
+          if (!event.currentTarget.matches(':focus-visible')) event.preventDefault()
+        }}
+      >
+        {children}
+      </HoverCardTrigger>
+      <HoverCardContent data-reason className={className}>
+        {content}
+      </HoverCardContent>
+    </HoverCard>
   )
 }

@@ -40,7 +40,8 @@ How `--path` treats the file:
   is an error, and nothing is written.
 - In its entries it sets only `type` and `url`, so other settings you add stay.
 - It prints each change, such as `added linear` or `renamed one → uno`.
-  `--dry-run` shows the changes without writing.
+  `--dry-run` shows the changes without writing, and fails as the write would
+  if the folder is missing or read-only.
 
 Stdio and folder servers export as `type: http` like the rest: harnesses
 reach every server through its endpoint.

@@ -234,7 +234,7 @@ func daemonAs(t *testing.T, listen string, p *provider, edit func(path string, s
 	}
 	cfg := &config.Config{Listen: cmp.Or(listen, ln.Addr().String())}
 	browserVia(t, t.TempDir(), cfg.Listen, ln.Addr().String())
-	if err := cfg.SetServer("methods", "", upstream.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("methods", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")

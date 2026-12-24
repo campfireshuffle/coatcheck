@@ -1,6 +1,6 @@
 // stdio servers: memory runs, broken keeps exiting and slow is being checked. Each row shows its command and its state,
-// and team's tooltip stacks its skipped skills;
-// Add server takes a command, variables and a folder, and shows the daemon's reason under the field it names;
+// and team's reason stacks its skipped skills;
+// Add server takes a command, variables and a folder; an empty command and the daemon's reasons show under their fields;
 // Edit memory starts from what it has; Duplicate names it alone. It ends with Add server open
 // on stdio with one variable, for the accessibility rules and the screenshots.
 (async () => {
@@ -69,31 +69,33 @@
       status: status && `${status.dataset.status} | ${status.getAttribute('aria-label')} | ${status.getAttribute('aria-description') ?? ''}`}]
   }))
 
-  // The skipped skills' reasons under the pointer: one line each, stacked.
+  // The skipped skills' reasons under the pointer: one line each, stacked. The pointer comes from outside the page
+  // and goes back to the body: React's enter and leave events come from pointerover and pointerout.
   const team = document.querySelector('[aria-label="Actions for team"]')?.closest('tr')?.querySelector('[data-status]')
-  team?.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse'}))
-  const tip = await until(() => document.querySelector('[data-slot="tooltip-content"]'))
+  team?.dispatchEvent(new PointerEvent('pointerover', {bubbles: true, pointerType: 'mouse'}))
+  const tip = await until(() => document.querySelector('[data-reason]'))
   const lines = [...(tip?.querySelectorAll('p') ?? [])].map(p => ({text: p.textContent, left: Math.round(p.getBoundingClientRect().left), top: Math.round(p.getBoundingClientRect().top)}))
   const skipped = {lines: lines.map(l => l.text),
     stacked: lines.length > 1 && lines.every((l, i) => l.left === lines[0].left && (i === 0 || l.top > lines[i - 1].top))}
-  team?.dispatchEvent(new PointerEvent('pointerleave', {pointerType: 'mouse'}))
-  await until(() => !document.querySelector('[data-slot="tooltip-content"]'))
+  team?.dispatchEvent(new PointerEvent('pointerout', {bubbles: true, pointerType: 'mouse', relatedTarget: document.body}))
+  skipped.left = Boolean(await until(() => !document.querySelector('[data-reason]')))
 
   // 2. Add a command: each field says what is wrong with it, then one set_server.
   await openAdd()
   const types = [...dialog().querySelectorAll('[role="radio"]')].map(el => el.textContent.trim())
   const label = dialog().querySelector('label[for="address"]')?.textContent ?? null
   type(dialog()?.querySelector('#name'), 'time')
-  window.__mcp.fail = 'a new server needs a name and a url, dir or command'
+  // No command: the form says so itself and sends nothing.
   await submit()
   const noCommand = errors()
+  const noCommandSent = [...sent]
   type(dialog()?.querySelector('#address'), 'uvx mcp-server-time')
   button('Add variable')?.click()
   await until(() => envRows().length === 1)
   const newRowFocus = document.activeElement?.getAttribute('aria-label') ?? null
   type(envRows()[0]?.[0], '1X')
   type(envRows()[0]?.[1], 'UTC')
-  window.__mcp.fail = {text: 'env: "1X" is not a variable name', field: 'env'}
+  window.__mcp.fail = {text: '"1X" is not a variable name', field: 'env'}
   await submit()
   const badName = errors()
   window.__mcp.fail = null
@@ -123,10 +125,10 @@
   await openAdd()
   type(dialog()?.querySelector('#name'), 'q')
   type(dialog()?.querySelector('#address'), 'x')
-  window.__mcp.fail = {text: 'env: "X-Y" is not a variable name', field: 'env'}
+  window.__mcp.fail = {text: '"X-Y" is not a variable name', field: 'env'}
   await submit()
   const refused = errors()
-  window.__mcp.fail = {text: "command: unquoted |: run it with sh -c '…'", field: 'command'}
+  window.__mcp.fail = {text: "unquoted |: run it with sh -c '…'", field: 'command'}
   await submit()
   const refusedCommand = errors()
   window.__mcp.fail = null
@@ -176,5 +178,5 @@
   }))
   const overflow = dialog().scrollWidth - dialog().clientWidth
 
-  return JSON.stringify({rows, skipped, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
+  return JSON.stringify({rows, skipped, types, label, noCommand, noCommandSent, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
 })()

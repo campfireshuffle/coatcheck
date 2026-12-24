@@ -250,7 +250,10 @@ func newRig(t *testing.T, profiles int, reference bool) *rig {
 	r.a.base = r.up.URL
 	r.cfg = &config.Config{Listen: "127.0.0.1:18102"}
 	for i := 0; i < profiles; i++ {
-		if err := r.cfg.SetServer(serverName(profileName(i)), profileName(i), r.up.URL+"/shared/mcp"); err != nil {
+		if _, err := r.cfg.SetProfile(profileName(i), config.Profile{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.cfg.ReplaceServer(serverName(profileName(i)), &config.Server{URL: r.up.URL + "/shared/mcp"}, []string{profileName(i)}); err != nil {
 			t.Fatal(err)
 		}
 	}

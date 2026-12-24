@@ -21,7 +21,7 @@ func call(t *testing.T, h http.HandlerFunc, header http.Header) (*httptest.Respo
 	upstream := httptest.NewServer(h)
 	t.Cleanup(upstream.Close)
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "x", upstream.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest("POST", cfg.Endpoint(cfg.Server("work")), nil)

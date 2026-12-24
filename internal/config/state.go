@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/campfireshuffle/coatcheck/internal/files"
 )
 
 // StateDir is where CoatCheck keeps what it records for the config at path
@@ -43,12 +45,8 @@ func DaemonFile(path string) string {
 func writeFile(path string, data []byte) error {
 	if err := replace(path, data); err != nil {
 		var failed *fs.PathError
-		var renamed *os.LinkError
-		switch {
-		case errors.As(err, &failed):
+		if errors.As(err, &failed) {
 			err = failed.Err
-		case errors.As(err, &renamed):
-			err = renamed.Err
 		}
 		return fmt.Errorf("save %s: %w", path, err)
 	}
@@ -72,25 +70,5 @@ func replace(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return files.Replace(path, mode, data)
 }

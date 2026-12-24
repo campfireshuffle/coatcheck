@@ -105,6 +105,12 @@ for mode in ("normal", "reduced"):
     check(len(bar["dividers"]) == 2 and all(abs(d["height"] - bar["button"]["height"]) < .5 and abs(d["middle"] - bar["button"]["middle"]) < .5
                                             and abs(d["before"] - d["after"]) < .5 for d in bar["dividers"]),
           f"bar-dividers {mode}: {bar['dividers']}, buttons {bar['button']}")
+    # With 48 rows and one selected, the bar and its controls are on top of every row at each page and table scroll.
+    cover = json.loads(json.loads((scratch / f"{mode}-cover.json").read_text()))
+    check(cover["rows"] >= 48 and cover["bar"] and cover["tall"] > 0 and not cover["covered"],
+          f"bar-cover {mode}: {cover['rows']} rows, page scrolls {cover['tall']}, bar {cover['bar']}, covered {cover['covered']}")
+    # No servers: the message lies inside the part of the table on screen, at its start and its end.
+    check(len(cover["empty"]) == 2 and all(e and e["inside"] for e in cover["empty"]), f"empty-view {mode}: {cover['empty']}")
     axe = json.loads((scratch / f"{mode}-bar-axe.json").read_text())["data"]
     contrast = [n["html"] for v in axe["violations"] if v["id"] == "color-contrast" for n in v["nodes"]]
     check(axe["counts"]["passes"] > 0 and not contrast, f"axe {mode}/bar: color-contrast {contrast}")
@@ -133,8 +139,7 @@ for mode in ("normal", "reduced"):
     check(len(result["selectMs"]) == 5 and max(result["selectMs"]) <= limit,
           f"select-motion {mode}: rows rested after {result['selectMs']} ms, limit {limit}")
     check(not result["overlaps"], f"hit-area {mode}: overlapping targets {result['overlaps']}")
-    check(result["overflow"]["page"] <= 0 and result["overflow"]["table"] <= 0,
-          f"overflow {mode}: sideways scroll needed {result['overflow']}")
+    check(result["overflow"]["page"] <= 0, f"overflow {mode}: the page scrolls sideways {result['overflow']}")
     expected_scale = ["1", "1"] if coarse else [".95", ".95"]
     check(result["scale"] == expected_scale and all(value == "0" for value in result["motionTranslation"]),
           f"reduced-motion {mode}: animation scale={result['scale']}, translation={result['motionTranslation']}")
@@ -203,6 +208,84 @@ check(abs(wide["width"] - widths[1]) <= 1, f"resize-px: {widths[1]} px wide, the
 shown = [r['width'] > 0 and not r['inert'] for r in resize]
 check(widths[3] == widths[5] == 0 and resize[3]['inert'] and resize[5]['inert'] and abs(widths[4] - widths[1]) <= 1
       and abs(widths[6] - widths[1]) <= 1 and shown[4] and shown[6], f"hide: widths {widths}, inert {[r['inert'] for r in resize]}")
+# The grid's Type column sorts by type; relay shows its site icon and demo, whose icon fails, its type's glyph.
+grid = json.loads(json.loads((scratch / "grid.json").read_text()))
+check(grid["types"] == {'demo': 'HTTP', 'docs': 'Skills', 'relay': 'HTTP', 'solo': 'HTTP'}, f"type-column: {grid['types']}")
+check(grid["ascending"] == {'sort': 'ascending', 'rows': ['demo', 'relay', 'solo', 'docs']} and grid["descending"] == {'sort': 'descending', 'rows': ['docs', 'demo', 'relay', 'solo']},
+      f"type-sort: first click {grid['ascending']}, second {grid['descending']}")
+check(grid["icons"] == {'demo': 'glyph', 'relay': 'site', 'docs': 'glyph'}, f"favicon: {grid['icons']}")
+# Profiles as pills; none reads "No profile". In nine profiles, demo's pills scroll in their cell and no row grows.
+check(grid["one"] == ['work'] and grid["none"] == {'shown': '—', 'read': 'No profile', 'pills': 0}, f"profiles-column: relay {grid['one']}, solo {grid['none']}")
+several = grid["several"]
+check(len(several["pills"]) == 9 and several["pills"] == several["order"] and several["scrolls"] and several["oneLine"] and several["scrolled"]
+      and several["table"] and several["cell"] and several["inside"] and several["focusable"] and several["label"] == 'Profiles of demo',
+      f"profiles-scroll: {several}")
+check(grid["after"] == grid["before"] and len(set(grid["after"].values())) == 1, f"profiles-height: rows {grid['before']}, then {grid['after']}")
+# A list fades at an edge only while pills are hidden past it: as it scrolls, as pills come and go, as it narrows.
+check(grid["fit"] == {'relay': [], 'demo': [], 'squeezed': ['right']} and grid["edges"] == {'start': ['right'], 'middle': ['left', 'right'],
+      'end': ['left'], 'added': ['left', 'right'], 'gone': []}, f"profiles-more: fitting {grid['fit']}, overflowing {grid['edges']}")
+# At 1280 px and wider the grid fits beside the sidebar; only narrower windows scroll it sideways.
+for width in (1280, 1500):
+    fits = json.loads(json.loads((scratch / f"fits-{width}.json").read_text()))
+    check(fits is not None and fits <= 0, f"grid-fits {width}: the table scrolls sideways {fits}")
+# Focus on each control of the grid, forwards then back: none lies under its row's sticky cells,
+# on a laptop, a phone and at 320 px, where the table scrolls sideways.
+for size in ("normal", "reduced", "320"):
+    focus = json.loads(json.loads((scratch / f"{size}-focus.json").read_text()))
+    check(focus["stops"] >= 4 and (size == "normal" or focus["overflow"] > 0) and not focus["covered"],
+          f"focus-cover {size}: {focus['stops']} controls at {focus['width']} px, table scrolls {focus['overflow']}, covered {focus['covered']}, "
+          f"outside a cell {focus['outside']}")
+# The same once the grid has resized in place, never remounted: from 1100 to 1050 px, the sidebar hidden at 800 px,
+# and from a phone to 320 px.
+for step in ("1050", "sidebar", "320"):
+    focus = json.loads(json.loads((scratch / f"resize-focus-{step}.json").read_text()))
+    resized = json.loads((scratch / f"resized-{step}.json").read_text())
+    check(resized and focus["kept"] and focus["stops"] >= 4 and focus["overflow"] > 0 and not focus["covered"],
+          f"focus-resize {step}: grid resized {resized}, {focus['stops']} controls at {focus['width']} px, same grid {focus['kept']}, table scrolls {focus['overflow']}, "
+          f"covered {focus['covered']}, outside a cell {focus['outside']}")
+# At 320 px every status shows its whole word, the two longest among them.
+words = json.loads(json.loads((scratch / "320-words.json").read_text()))
+check({'Folder unavailable', 'Unavailable'} <= {text for text, _ in words} and not any(cut for _, cut in words), f"status-word 320: {words}")
+# On a phone the table scrolls, not the page; demo's checkbox, name and ⋯ stay in view, on top, opaque and in their cells;
+# a line marks each edge with columns behind it.
+sticky = json.loads(json.loads((scratch / "sticky.json").read_text()))
+check(sticky["overflow"]["page"] <= 0 and sticky["overflow"]["table"] > 0, f"sticky-scroll: {sticky['overflow']}")
+check(sticky["status"] == {'inView': True, 'onTop': True}, f"status-column: unscrolled, demo's Sign in {sticky['status']}")
+for step, edges in (('start', (False, True)), ('middle', (True, True)), ('end', (True, False))):
+    got = sticky["steps"][step]
+    check((got["start"], got["end"]) == edges and (got["nameLine"], got["actionsLine"]) == edges, f"sticky-edges {step}: {got}")
+    check(all(p and p["inView"] and p["onTop"] and p["opaque"] for p in got["parts"].values()), f"sticky {step}: {got['parts']}")
+    check(all(p and p["inCell"] for p in got["parts"].values()), f"sticky-inside {step}: {got['parts']}")
+# A real Tab reaches broken's and team's status dots, which show their reasons; a dot with nothing to add is no tab stop.
+# team, a folder that skipped two skills, says so beside an amber dot.
+for name, focus, tooltip in (('broken', 'broken unavailable', ['Keeps exiting: exit status 1: Error: TOKEN is not set']),
+                             ('team', 'team available', ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'])):
+    status = json.loads(json.loads((scratch / f"status-{name}.json").read_text()))
+    check(status["focus"] == focus and status["tooltip"] == tooltip, f"status-keyboard {name}: focus on {status['focus']!r}, tooltip {status['tooltip']}")
+check(status["stops"] == {'memory': -1, 'broken': 0, 'slow': -1, 'team': 0}, f"status-stops: {status['stops']}")
+check(status["team"] == {'text': '2 skipped', 'amber': True} and status["memory"] == {'text': '', 'amber': False},
+      f"skipped-dot: team {status['team']}, memory {status['memory']}")
+# The reason a real Tab opens stays until the user moves on. A new reason shows in it, focus kept; Escape (after that
+# change), a press outside it and Tab away close it; a dot that loses its reason loses the bubble with it. demo's Sign in
+# after a failed try shows that reason the same way; a press on the dot closes the reason hover opened, and keeps it closed.
+reason = {step: json.loads(json.loads((scratch / f"reason-{step}.json").read_text()))
+          for step in ('open', 'change', 'escape', 'outside', 'blur', 'ready', 'signin', 'signin-escape', 'hover', 'press')}
+broken = 'broken unavailable'
+check(reason['open'] == {'focus': broken, 'reason': ['Keeps exiting: exit status 1: Error: TOKEN is not set']} and
+      reason['change'] == {'focus': broken, 'reason': ['Keeps exiting: exit status 5: zap']}, f"status-reason-change: {reason['open']} then {reason['change']}")
+check(reason['escape'] == {'focus': broken, 'reason': []}, f"status-escape: after a new reason {reason['escape']}")
+check(reason['outside'] == {'focus': broken, 'reason': []}, f"status-outside: {reason['outside']}")
+check(reason['blur']['focus'] != broken and reason['blur']['reason'] == [], f"status-blur: {reason['blur']}")
+check(reason['ready']['focus'] != broken and reason['ready']['reason'] == [], f"status-ready: {reason['ready']}")
+check(reason['signin'] == {'focus': 'Sign in to demo', 'reason': ['the browser closed: no answer']} and
+      reason['signin-escape'] == {'focus': 'Sign in to demo', 'reason': []}, f"signin-reason: {reason['signin']} then {reason['signin-escape']}")
+check(reason['hover']['reason'] == ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'] and
+      reason['press'] == {'focus': 'team available', 'reason': []}, f"status-press: {reason['hover']} then {reason['press']}")
+# At 320 px that Tab scrolls the grid sideways, from its start and from its end: the reason stays open, never closing.
+for at in ('start', 'end'):
+    held = json.loads(json.loads((scratch / f"status-held-{at}.json").read_text()))
+    check(held["focus"] == broken and held["scrolls"] > 0 and 'closed' not in held["states"] and
+          held["reason"] == ['Keeps exiting: exit status 1: Error: TOKEN is not set'], f"status-held 320 {at}: {held}")
 # Icon in work's menu opens the picker, which stays open with focus inside; the pick shows on the one control and is saved.
 icon = json.loads(json.loads((scratch / "icon.json").read_text()))
 check(icon["opened"] and icon["held"] >= 1000 and icon["escaped"] is None and icon["pick"] and icon["shows"] == icon["pick"] and icon["fields"] == ['profile-name']
@@ -240,7 +323,10 @@ check(dialogs["editFocus"] == 'address', f"edit-focus: Edit from a row focused {
 check(dialogs["closedOnGone"] and not dialogs["offeredAdd"] and dialogs["toast"] == 'relay was deleted',
       f"edit-gone: closed {dialogs['closedOnGone']}, offered Add {dialogs['offeredAdd']}, toast {dialogs['toast']!r}")
 check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed elsewhere left {dialogs['renamed']!r}")
-check(dialogs["emptyName"] == 'a new server needs a name and a url, dir or command', f"server-empty: an empty name says {dialogs['emptyName']!r}")
+check(dialogs["emptyName"] == 'Enter a name.' and dialogs["emptyAddress"] == 'Enter a folder.' and dialogs["emptySent"] == [],
+      f"server-empty: an empty name says {dialogs['emptyName']!r}, an empty folder {dialogs['emptyAddress']!r}, sent {dialogs['emptySent']}")
+check(dialogs["refusedName"] == {'name': 'server names: use lowercase letters, digits and dashes', 'address': None},
+      f"server-error: a refused name shows {dialogs['refusedName']}")
 check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
       f"server-error: a refused folder shows {dialogs['refused']}")
 check(dialogs["gone"] == "Couldn't add q1: it no longer exists.", f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
@@ -276,24 +362,24 @@ check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not lo
 check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
-# stdio servers: rows show the command and the same states as any server; each refusal shows under its field
+# stdio servers: rows show the command, home folders as ~, and the same states as any server; each refusal shows under its field
 # and sends the command, its variables and folder; Edit starts from them; Duplicate names the server alone.
 stdio = json.loads(json.loads((scratch / "stdio.json").read_text()))
 check(stdio["rows"] == {'memory': {'type': 'stdio', 'icon': 'glyph', 'source': 'npx -y @modelcontextprotocol/server-memory', 'status': 'available | Ready | '},
-                        'broken': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx broken-mcp',
+                        'broken': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx broken-mcp --config ~/.config/broken.toml',
                                    'status': 'unavailable | Unavailable | keeps exiting: exit status 1: Error: TOKEN is not set'},
                         'slow': {'type': 'stdio', 'icon': 'glyph', 'source': 'uvx slow-mcp', 'status': 'checking | Checking | '},
                         'solo': {'type': 'HTTP', 'icon': '🐙', 'source': 'solo.example.com', 'status': 'signedIn | Signed in | '}},
       f"stdio-rows: {stdio['rows']}")
-check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'], 'stacked': True},
+check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatter field version', 'Skipped draft: no description'], 'stacked': True, 'left': True},
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'a new server needs a name and a url, dir or command'} and stdio["badName"] == {**none, 'env': 'env: "1X" is not a variable name'}
+check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
       and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
-      f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
+      f"stdio-invalid: {stdio['noCommand']} (sent {stdio['noCommandSent']}), {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
-check(stdio["refused"] == {**none, 'env': 'env: "X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "command: unquoted |: run it with sh -c '…'"},
+check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
 check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env': {'TZ': 'UTC'}, 'cwd': '~/work', 'profiles': []},
       f"stdio-add: sent {stdio['added']}")
@@ -311,11 +397,15 @@ for size, least in (('1280x800', 1), ('390x844', .75), ('390x500', .75)):
           f"stdio-footer at {size}: dialog on screen {fit['dialog']}, fields scroll {fit['scrolls']}, {fit['footer']}")
     # A rejected Add focuses the first wrong field and shows why, however far the fields scrolled.
     check(fit["twice"] == {'reason': 'V4 is set twice.', 'shows': True, 'red': [4, 11], 'focus': 4}
-          and fit["refused"] == {'reason': 'env: "X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
+          and fit["refused"] == {'reason': '"X-Y" is not a variable name', 'shows': True, 'red': list(range(12)), 'focus': 0},
           f"stdio-reject at {size}: repeated name {fit['twice']}, refusal {fit['refused']}")
     check(fit["removed"] == {'reason': None, 'red': []}, f"stdio-remove at {size}: after removing a row {fit['removed']}")
 axe = json.loads((scratch / "stdio-axe.json").read_text())["data"]
 rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
 check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}")
+# A pending save moves no button: the spinner shows inside the submit button, which keeps its box.
+for pending in json.loads(json.loads((scratch / "pending.json").read_text())):
+    check(pending["spinner"] and pending["named"] and pending["boxes"] == [pending["before"]],
+          f"pending-box {pending['name']}: spinner {pending['spinner']}, named {pending['named']}, boxes {pending['before']} then {pending['boxes']}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

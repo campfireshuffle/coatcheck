@@ -58,6 +58,10 @@ the token ends. See [Refresh tokens](sign-in.md#refresh-tokens).
 **Where do I put an API key or client secret?**
 Never in `config.toml` or a flag value: CoatCheck asks for it, or reads it
 from a pipe, and stores it encrypted. See [Secrets](sign-in.md#secrets).
+**The CLI says the daemon is another version.**
+You upgraded, but the daemon still runs the old binary. The CLI refuses it
+and names both versions. Run `brew services restart coatcheck`, or stop and
+rerun `coatcheck serve` if it runs in a terminal.
 
 **Port 7777 is taken.**
 Put `listen = "127.0.0.1:7778"` in `~/.config/coatcheck/config.toml`, then

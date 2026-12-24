@@ -77,7 +77,7 @@ func (s *transcript) jsonStatus(t *testing.T, name string) server.ServerStatus {
 // value clears one. Status shows them, and the method and state.
 func TestSignInFlags(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := daemon(t, cfg)
@@ -114,7 +114,7 @@ func TestSignInFlags(t *testing.T) {
 // output and no config shows a secret.
 func TestSecretFlags(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := daemon(t, cfg)
@@ -147,16 +147,16 @@ func TestSecretFlags(t *testing.T) {
 	}
 
 	for args, want := range map[string]string{
-		"--client-secret --api-key":              "server edit: --client-secret and --api-key cannot be combined",
-		"--api-key --client-id app":              "server edit: --api-key and --client-id cannot be combined",
-		"--api-key-header X-Key --client-id app": "server edit: --api-key-header and --client-id cannot be combined",
-		"--api-key --api-key-header=":            "server edit: --api-key and an empty --api-key-header cannot be combined",
+		"--client-secret --api-key":              "--client-secret and --api-key cannot be combined",
+		"--api-key --client-id app":              "--api-key and --client-id cannot be combined",
+		"--api-key-header X-Key --client-id app": "--api-key-header and --client-id cannot be combined",
+		"--api-key --api-key-header=":            "--api-key and an empty --api-key-header cannot be combined",
 	} {
 		if _, err := s.run(t, "x", append([]string{"server", "edit", "--server", "work"}, strings.Fields(args)...)...); err == nil || err.Error() != want {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
 	}
-	if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--client-secret"); err == nil || err.Error() != "server add: --client-secret needs --client-id" {
+	if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--client-secret"); err == nil || err.Error() != "--client-secret needs --client-id" {
 		t.Fatalf("add with a secret and no client: %v", err)
 	}
 	if _, err := s.run(t, "", "server", "edit", "--server", "work", "--client-id", "", "--api-key"); err == nil || !strings.Contains(err.Error(), "no API key") {
@@ -207,7 +207,7 @@ func TestSecretFlags(t *testing.T) {
 // add and duplicate say what a new server needs.
 func TestStatusNotes(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	id := cfg.Server("work").ID
@@ -247,7 +247,7 @@ func TestStatusNotes(t *testing.T) {
 // not quote it.
 func TestSecretFlagsTakeNoValue(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := daemon(t, cfg)
@@ -339,10 +339,10 @@ func nexts(out string) []string {
 // without a URL, or of an add, names no next step.
 func TestNextStepsAreCommands(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("bare", "", challenging(t)); err != nil {
+	if _, err := cfg.ReplaceServer("bare", &config.Server{URL: challenging(t)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.SetServer("unregistered", "", registrationless(t)); err != nil {
+	if _, err := cfg.ReplaceServer("unregistered", &config.Server{URL: registrationless(t)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	daemon(t, cfg)
@@ -443,7 +443,7 @@ func TestNextStepsAreCommands(t *testing.T) {
 // refusal quotes none of it.
 func TestLongPipedSecretIsRefused(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("keyed", "", "https://example.com/keyed"); err != nil {
+	if _, err := cfg.ReplaceServer("keyed", &config.Server{URL: "https://example.com/keyed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	daemon(t, cfg)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 )
@@ -158,8 +159,8 @@ func CanonicalDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		dir = filepath.Join(home, dir[1:])
+	if dir, err = files.ExpandHome(dir); err != nil {
+		return "", err
 	}
 	dir, err = filepath.Abs(dir)
 	if err != nil {
@@ -412,27 +413,6 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	return s, c.validate()
 }
 
-// SetServer points name at rawURL, creating the server if needed, and adds it
-// to profile, creating that too. An empty profile adds it to none.
-func (c *Config) SetServer(name, profile, rawURL string) error {
-	definition := &Server{URL: rawURL}
-	if old := c.Server(name); old != nil {
-		definition.Icon, definition.SignIn = old.Icon, old.SignIn
-	}
-	s, err := c.ReplaceServer(name, definition, nil)
-	if err != nil || profile == "" {
-		return err
-	}
-	p := c.Profile(profile)
-	if p == nil {
-		if p, err = c.SetProfile(profile, Profile{}); err != nil {
-			return err
-		}
-	}
-	c.Link(p, s, true)
-	return c.validate()
-}
-
 // RemoveServer deletes the server found by ref and takes it out of every profile.
 func (c *Config) RemoveServer(ref string) error {
 	s := c.Server(ref)
@@ -497,7 +477,7 @@ func (c *Config) validate() error {
 		if s.Icon == "" {
 			s.Icon = defaultServerIcon
 		}
-		if err := IconError("server", s.Name, s.Icon); err != nil {
+		if err := IconError(s.Name, s.Icon); err != nil {
 			return err
 		}
 		if err := c.validateServer(s); err != nil {
@@ -521,10 +501,10 @@ func (c *Config) validateLinks() error {
 		if p.Icon == "" {
 			p.Icon = defaultProfileIcon
 		}
-		if err := IconError("profile", p.Name, p.Icon); err != nil {
+		if err := IconError("profile "+p.Name, p.Icon); err != nil {
 			return err
 		}
-		if err := checkID(ids, "profile", p.Name, p.ID); err != nil {
+		if err := checkID(ids, "profile", "profile "+p.Name, p.ID); err != nil {
 			return err
 		}
 		if p.Servers == nil {
@@ -539,17 +519,18 @@ func (c *Config) validateLinks() error {
 	return nil
 }
 
-// checkID records id's suffix in ids, which is per kind of entity.
-func checkID(ids map[string]bool, kind, name, id string) error {
+// checkID records id's suffix in ids, which is per kind of entity. named is
+// a server's name, or "profile" and a profile's name.
+func checkID(ids map[string]bool, kind, named, id string) error {
 	if id == "" {
-		return fmt.Errorf("%s %s: id is missing", kind, name)
+		return fmt.Errorf("%s: id is missing", named)
 	}
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id || id[14] != '7' {
-		return fmt.Errorf("%s %s: id must be a lowercase UUIDv7", kind, name)
+		return fmt.Errorf("%s: id must be a lowercase UUIDv7", named)
 	}
 	if ids[kind+Suffix(id)] {
-		return fmt.Errorf("%s %s: id must end in a unique 12-hex suffix", kind, name)
+		return fmt.Errorf("%s: id must end in a unique 12-hex suffix", named)
 	}
 	ids[kind+Suffix(id)] = true
 	return nil
@@ -557,13 +538,13 @@ func checkID(ids map[string]bool, kind, name, id string) error {
 
 func (c *Config) validateServer(s *Server) error {
 	if set := len(slices.DeleteFunc([]string{s.URL, s.Dir, s.Command}, func(v string) bool { return v == "" })); set != 1 {
-		return fmt.Errorf("server %s: set exactly one of url, dir or command", s.Name)
+		return fmt.Errorf("%s: set exactly one of url, dir or command", s.Name)
 	}
 	if s.Command == "" && (s.Env != nil || s.Cwd != "") {
-		return fmt.Errorf("server %s: env and cwd need a command", s.Name)
+		return fmt.Errorf("%s: env and cwd need a command", s.Name)
 	}
 	if err := s.SignIn.validate(s.URL != ""); err != nil {
-		return fmt.Errorf("server %s: %w", s.Name, err)
+		return fmt.Errorf("%s: %w", s.Name, err)
 	}
 	switch {
 	case s.Dir != "":
@@ -572,7 +553,7 @@ func (c *Config) validateServer(s *Server) error {
 		return validateCommand(s)
 	}
 	if err := ValidateURL(s.URL); err != nil {
-		return fmt.Errorf("server %s: %w", s.Name, err)
+		return fmt.Errorf("%s: %w", s.Name, err)
 	}
 	return nil
 }
@@ -639,15 +620,15 @@ func issuer(raw string) bool {
 
 func validateCommand(s *Server) error {
 	if _, err := stdio.Words(s.Command); err != nil {
-		return fmt.Errorf("server %s: command: %w", s.Name, err)
+		return fmt.Errorf("%s: %w", s.Name, err)
 	}
 	for name, value := range s.Env {
 		if !stdio.ValidEnvName(name) || strings.ContainsRune(value, 0) {
-			return fmt.Errorf("server %s: env: %q is not a variable name with a value", s.Name, name)
+			return fmt.Errorf("%s: %q is not a variable name with a value", s.Name, name)
 		}
 	}
 	if s.Cwd != "" && s.Cwd != "~" && !strings.HasPrefix(s.Cwd, "~/") && !filepath.IsAbs(s.Cwd) {
-		return fmt.Errorf("server %s: cwd must be absolute or under ~/", s.Name)
+		return fmt.Errorf("%s: cwd must be absolute or under ~/", s.Name)
 	}
 	return nil
 }
@@ -759,12 +740,13 @@ func ValidateURL(raw string) error {
 // iconRule is what ValidIcon asks of an icon.
 const iconRule = "icon must be at most 64 bytes of text without control characters"
 
-// IconError is why icon is not valid for the server or profile named, or nil.
-func IconError(kind, name, icon string) error {
+// IconError is why icon is not valid for what is named, a server's name or
+// "profile" and a profile's name, or nil.
+func IconError(named, icon string) error {
 	if ValidIcon(icon) {
 		return nil
 	}
-	return fmt.Errorf("%s %s: %s", kind, name, iconRule)
+	return fmt.Errorf("%s: %s", named, iconRule)
 }
 
 // ValidIcon bounds the bytes, not the characters: the UI hints at 8 characters,

@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -31,8 +33,8 @@ type ServerSpec struct {
 	URL        string            `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
 	Dir        string            `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
 	Command    string            `json:"command,omitempty" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
-	Env        map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
-	Cwd        string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~."`
+	Env        map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env. An empty --env=\"\" clears it." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
+	Cwd        string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~, which an empty --cwd=\"\" restores." description:"Folder the command runs in. Default: ~."`
 	Icon       string            `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
 	Profiles   []string          `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more." description:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has."`
 	SignInSpec `embed:""`
@@ -90,12 +92,12 @@ func (in ServerSpec) Validate() error {
 	}
 	if in.Command != "" {
 		if _, err := stdio.Words(in.Command); err != nil {
-			return refuse("command", fmt.Errorf("command: %w", err))
+			return refuse("command", err)
 		}
 	}
 	for name := range in.Env {
 		if !stdio.ValidEnvName(name) {
-			return refuse("env", fmt.Errorf("env: %q is not a variable name", name))
+			return refuse("env", fmt.Errorf("%q is not a variable name", name))
 		}
 	}
 	if in.URL != "" {
@@ -120,7 +122,8 @@ func (in *ServerSpec) Canonical() error {
 // absolute refuses a relative Dir or Cwd, which the daemon cannot resolve.
 func (in ServerSpec) absolute() error {
 	for _, path := range [][2]string{{"dir", in.Dir}, {"cwd", in.Cwd}} {
-		if field, dir := path[0], path[1]; dir != "" && dir != "~" && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "/") {
+		field, dir := path[0], path[1]
+		if expanded, err := files.ExpandHome(dir); dir != "" && (err != nil || !filepath.IsAbs(expanded)) {
 			return refuse(field, fmt.Errorf("%s must be absolute or under ~/", field))
 		}
 	}
@@ -140,7 +143,7 @@ func (in SetServerInput) Validate() error {
 	if in.Server == "" && in.URL == "" && in.Dir == "" && in.Command == "" {
 		return errors.New("a new server needs a name and a url, dir or command")
 	}
-	if err := config.IconError("server", cmp.Or(in.Name, in.Server), in.Icon); err != nil {
+	if err := config.IconError(cmp.Or(in.Name, in.Server), in.Icon); err != nil {
 		return refuse("icon", err)
 	}
 	return in.ServerSpec.Validate()
@@ -185,7 +188,7 @@ func (in SetProfileInput) Validate() error {
 	if in.Name != "" && !config.ValidName(in.Name) {
 		return refuse("name", errors.New("profile names: use lowercase letters, digits and dashes, not an ID"))
 	}
-	return refuse("icon", config.IconError("profile", cmp.Or(in.Name, in.Profile), in.Icon))
+	return refuse("icon", config.IconError("profile "+cmp.Or(in.Name, in.Profile), in.Icon))
 }
 
 type ProfileInput struct {
@@ -194,7 +197,7 @@ type ProfileInput struct {
 
 // SettingsInput changes the daemon's settings. Fields left out stay as they are.
 type SettingsInput struct {
-	Listen string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Applies after a restart."`
+	Listen string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network; an empty --listen=\"\" restores the default. Applies after a restart." description:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Applies after a restart."`
 }
 
 func (in SettingsInput) Validate() error {
@@ -216,6 +219,9 @@ type ExportEntry struct {
 
 type ExportResult struct {
 	MCPServers map[string]ExportEntry `json:"mcpServers"`
+	// The keys of MCPServers in the order to list them, as status sorts
+	// names. A JSON object keeps no order of its own.
+	Order []string `json:"order"`
 }
 
 // Result is what a change did. Every changing tool's result has Warning

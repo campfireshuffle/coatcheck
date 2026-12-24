@@ -16,10 +16,10 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
-	"golang.org/x/text/collate"
-	"golang.org/x/text/language"
+	"golang.org/x/sys/unix"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/files"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 )
 
@@ -43,22 +43,39 @@ func (c exportCmd) Run(d *admin) error {
 	if err := d.call("export", c.ExportInput, &out); err != nil {
 		return err
 	}
-	var servers []member
-	for name, entry := range out.MCPServers {
-		value, err := json.Marshal(entry)
-		if err != nil {
-			return err
-		}
-		servers = append(servers, member{name, value})
+	servers, err := ordered(out, d)
+	if err != nil {
+		return err
 	}
-	// Names sort as status sorts them, numbers by value: svc-2 before svc-10.
-	order := collate.New(language.Und, collate.Numeric)
-	slices.SortFunc(servers, func(a, b member) int { return order.CompareString(a.name, b.name) })
 	if c.Path == "" {
 		_, err := os.Stdout.Write(document([]byte(`{"mcpServers": ` + string(object(servers)) + `}`)))
 		return err
 	}
 	return exportFile(c.Path, d.listen, servers, c.DryRun)
+}
+
+// ordered is the exported servers in out's order, which must list each once:
+// the file's CoatCheck entries left out of it would be removed. A daemon of
+// another version may send another order, or none.
+func ordered(out server.ExportResult, d *admin) ([]member, error) {
+	listed := map[string]bool{}
+	for _, name := range out.Order {
+		if _, found := out.MCPServers[name]; found {
+			listed[name] = true
+		}
+	}
+	if len(listed) != len(out.Order) || len(listed) != len(out.MCPServers) {
+		return nil, d.otherVersion("left everything unchanged; ")
+	}
+	var servers []member
+	for _, name := range out.Order {
+		value, err := json.Marshal(out.MCPServers[name])
+		if err != nil {
+			return nil, err
+		}
+		servers = append(servers, member{name, value})
+	}
+	return servers, nil
 }
 
 // member is one key of a JSON object, in file order, with its value as written.
@@ -92,7 +109,7 @@ func exportFile(path, address string, servers []member, dry bool) error {
 	}
 	merged, changes, err := merge(existing, servers, address)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	if raw, err = setRaw(raw, "mcpServers", object(merged)); err != nil {
 		return err
@@ -102,13 +119,19 @@ func exportFile(path, address string, servers []member, dry bool) error {
 		return nil
 	}
 	if dry {
+		// Fail as the write would, without writing.
+		if err := explain(target, unix.Access(filepath.Dir(target), unix.W_OK|unix.X_OK)); err != nil {
+			return err
+		}
 		for _, c := range changes {
 			fmt.Println("would", c)
 		}
 		return nil
 	}
-	// Report changes only once they are on disk.
-	if err := replace(target, mode, document(raw)); err != nil {
+	// Report changes only once they are on disk, in one rename, so readers
+	// see the old file or the new one.
+	data := document(raw)
+	if err := explain(target, files.ReplaceWith(target, mode, func(f *os.File) error { return writeTemp(f, data) })); err != nil {
 		return err
 	}
 	for _, c := range changes {
@@ -160,7 +183,7 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 			}
 		case exported:
 			// Never take over an entry someone else wrote.
-			return nil, nil, fmt.Errorf("%s in the file isn't CoatCheck's; rename or remove it", m.name)
+			return nil, nil, foreign(m, address)
 		case routed && ours && (present[name] || served[name]):
 			changes = append(changes, change{"remove", m.name, ""})
 			continue
@@ -191,6 +214,19 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 		}
 	}
 	return out, changes, nil
+}
+
+// foreign says why export refuses to replace m, an entry with an exported
+// server's name.
+func foreign(m member, address string) error {
+	why := "it has no url"
+	var entry struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(m.value, &entry) == nil && entry.URL != "" {
+		why = fmt.Sprintf("its url %s isn't on CoatCheck at %s", entry.URL, address)
+	}
+	return fmt.Errorf("mcpServers has a %q that isn't CoatCheck's (%s); rename or remove it to export %[1]s", m.name, why)
 }
 
 // object writes members as one JSON object.
@@ -293,43 +329,20 @@ var writeTemp = func(f *os.File, data []byte) error {
 	return err
 }
 
-// replace swaps target for data in one rename, so readers see the old file
-// or the new one. Its errors name target, never the temporary file.
-func replace(target string, mode fs.FileMode, data []byte) error {
-	err := swap(target, mode, data)
-	var pathErr *fs.PathError
-	var linkErr *os.LinkError
+// explain words a failure to write target. It names target, never the
+// temporary file.
+func explain(target string, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("folder %s not found", filepath.Dir(target))
-	case errors.As(err, &pathErr):
-		err = pathErr.Err
-	case errors.As(err, &linkErr):
-		err = linkErr.Err
+	}
+	var failed *fs.PathError
+	if errors.As(err, &failed) {
+		err = failed.Err
 	}
 	return fmt.Errorf("write %s: %w", target, err)
-}
-
-func swap(target string, mode fs.FileMode, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := writeTemp(tmp, data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), target)
 }
 
 // members reads a JSON object's keys in order. Blank input is an empty object.

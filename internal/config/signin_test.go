@@ -93,7 +93,7 @@ func TestSignInFieldsValidation(t *testing.T) {
 			if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Read(path); err == nil || !strings.Contains(err.Error(), "server work:") || !strings.Contains(err.Error(), tc.refusal) {
+			if _, err := Read(path); err == nil || !strings.HasPrefix(err.Error(), path+": work: ") || !strings.Contains(err.Error(), tc.refusal) {
 				t.Fatalf("Read = %v, want a refusal naming %q", err, tc.refusal)
 			}
 		})
@@ -107,7 +107,7 @@ func TestSignInFieldsValidation(t *testing.T) {
 		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Read(path); err == nil || !strings.Contains(err.Error(), "server work: api_key") {
+		if _, err := Read(path); err == nil || !strings.HasPrefix(err.Error(), path+": work: api_key") {
 			t.Errorf("api_key = %q: Read = %v, want a refusal naming api_key", header, err)
 		}
 	}
@@ -123,11 +123,10 @@ func TestSignInFieldsValidation(t *testing.T) {
 	}
 }
 
-// Replacing a server sets its sign-in fields with the rest of its definition,
-// and pointing a name at a URL keeps them, as it keeps the icon.
+// Replacing a server sets its sign-in fields with the rest of its definition.
 func TestServerKeepsSignInFields(t *testing.T) {
 	cfg := &Config{}
-	if err := cfg.SetServer("work", "", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	fields := SignIn{ClientID: "c", Scopes: []string{"a"}, AuthorizationServer: "https://as.example.com"}
@@ -139,11 +138,5 @@ func TestServerKeepsSignInFields(t *testing.T) {
 	}
 	if s := cfg.Server("work"); !same(s) {
 		t.Fatalf("replace lost the fields: %+v", s)
-	}
-	if err := cfg.SetServer("work", "", "https://example.com/other"); err != nil {
-		t.Fatal(err)
-	}
-	if s := cfg.Server("work"); !same(s) {
-		t.Fatalf("set lost the fields: %+v", s)
 	}
 }

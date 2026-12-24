@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,4 +207,30 @@ func member(cfg *config.Config, server, profile string) *config.Server {
 		return nil
 	}
 	return s
+}
+
+// set_profile says whether anything changed, as set_server does, and the
+// remove tools name what they removed, by ID too.
+func TestChangeResults(t *testing.T) {
+	h, _ := entityFixture(t, "https://example.com")
+	for _, tc := range []struct {
+		tool, args string
+		want       map[string]any
+	}{
+		{"set_profile", `{"name":"team","icon":"T"}`, map[string]any{"name": "team", "icon": "T", "changed": true}},
+		{"set_profile", `{"profile":"team","icon":"T"}`, map[string]any{"name": "team", "icon": "T", "changed": false}},
+		{"set_profile", `{"profile":"team","name":"crew"}`, map[string]any{"name": "crew", "icon": "T", "changed": true}},
+		{"remove_profile", `{"profile":"` + workID + `"}`, map[string]any{"result": "removed", "id": workID, "name": "work"}},
+		{"remove_server", `{"server":"` + alphaID + `"}`, map[string]any{"result": "removed", "id": alphaID, "name": "alpha"}},
+	} {
+		var out map[string]any
+		if err := json.Unmarshal(mustTool(t, h, tc.tool, tc.args), &out); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range tc.want {
+			if out[key] != want {
+				t.Errorf("%s %s: %s = %v, want %v", tc.tool, tc.args, key, out[key], want)
+			}
+		}
+	}
 }

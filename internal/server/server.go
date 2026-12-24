@@ -11,15 +11,18 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/icons"
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
@@ -52,6 +55,11 @@ type Server struct {
 
 	auth  *auth.Manager
 	stdio *stdio.Host
+	icons *icons.Cache // nil until ShowIcons
+
+	// Ended by Stop, with stdio.ErrStopping as its cause.
+	stopping context.Context
+	stop     context.CancelCauseFunc
 }
 
 func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
@@ -66,6 +74,7 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		signIns:    map[string]*context.CancelFunc{},
 		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
 	}
+	s.stopping, s.stop = context.WithCancelCause(context.Background())
 	s.configureAuth(cfg)
 	return s
 }
@@ -96,6 +105,25 @@ func (s *Server) configureAuth(cfg *config.Config) {
 	s.auth.Configure(targets)
 }
 
+// Stop answers every call in flight, and any new one, with
+// stdio.ErrStopping, without waiting: proxied and admin calls at once,
+// stdio calls once their child stops. Run it before closing the
+// connections, so each call gets its answer.
+func (s *Server) Stop() {
+	s.stop(stdio.ErrStopping)
+	s.stdio.Stop()
+}
+
+// untilStop is ctx, also ended by Stop.
+func (s *Server) untilStop(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	unhook := context.AfterFunc(s.stopping, func() { cancel(context.Cause(s.stopping)) })
+	return ctx, func() {
+		unhook()
+		cancel(context.Canceled)
+	}
+}
+
 // Close stops the stdio servers and lets the sign-in refreshes in flight
 // save their tokens, until ctx ends.
 func (s *Server) Close(ctx context.Context) error {
@@ -113,9 +141,12 @@ func (s *Server) config() *config.Config {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /oauth/callback", s.auth.Callback)
+	mux.HandleFunc("GET /v1/icons/{host}", s.icon)
 	mux.Handle("/v1/admin/mcp", s.adminMCP())
 	mux.Handle("/v1/mcp/{server}", s.mcp(&proxy.Proxy{Config: s.config, Auth: s.auth}))
-	mux.Handle("/v1/", http.NotFoundHandler())
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "coatcheck: no such endpoint; next: coatcheck status", http.StatusNotFound)
+	})
 	mux.Handle("/", spa(s.ui))
 	return s.guard(mux)
 }
@@ -130,11 +161,13 @@ func (s *Server) mcp(upstream http.Handler) http.Handler {
 			return
 		}
 		if srv == nil || srv.Dir == "" {
-			upstream.ServeHTTP(w, r)
+			ctx, done := s.untilStop(r.Context())
+			defer done()
+			upstream.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		if srv.Skills == nil {
-			http.Error(w, srv.SkillsError, http.StatusServiceUnavailable)
+			http.Error(w, "coatcheck: "+srv.Name+": "+srv.SkillsError, http.StatusServiceUnavailable)
 			return
 		}
 		srv.Skills.ServeHTTP(w, r)
@@ -151,16 +184,20 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	loopback := config.Loopback(listen)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if loopback && !localHost(r.Host) {
-			http.Error(w, "forbidden host", http.StatusForbidden)
+			http.Error(w, "coatcheck: forbidden host", http.StatusForbidden)
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" && !origins[strings.TrimPrefix(o, "http://")] {
-			http.Error(w, "forbidden origin", http.StatusForbidden)
+			http.Error(w, "coatcheck: forbidden origin", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
+
+// hostname is os.Hostname; tests replace it to name a machine no suffix rule
+// covers.
+var hostname = os.Hostname
 
 // localHost reports whether a Host header names this machine or its local
 // network: a loopback, private, unspecified or own IP, localhost, this
@@ -174,28 +211,30 @@ func localHost(hostport string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || config.Own(ip)
 	}
-	if name, err := os.Hostname(); host == "" || host == "localhost" || err == nil && host == strings.ToLower(name) {
+	if name, err := hostname(); host == "" || host == "localhost" || err == nil && host == strings.ToLower(name) {
 		return true
 	}
 	return strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
 }
 
 type ServerStatus struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Transport   string            `json:"transport"` // http, stdio or skills
-	URL         string            `json:"url,omitempty"`
-	Dir         string            `json:"dir,omitempty"`
-	Command     string            `json:"command,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
-	Cwd         string            `json:"cwd,omitempty"`
-	Icon        string            `json:"icon"`
-	Profiles    []string          `json:"profiles"` // profile IDs
-	Endpoint    string            `json:"endpoint"`
-	SignedIn    bool              `json:"signedIn"`
-	Available   bool              `json:"available,omitempty"` // usable without sign-in
-	Unavailable string            `json:"unavailable,omitempty"`
-	Checking    bool              `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once; not available yet
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Transport string            `json:"transport"` // http, stdio or skills
+	URL       string            `json:"url,omitempty"`
+	Dir       string            `json:"dir,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Cwd       string            `json:"cwd,omitempty"`
+	Icon      string            `json:"icon"`
+	// The site icon an auto icon shows, as a URL on this daemon, when one was found.
+	Favicon     string   `json:"favicon,omitempty"`
+	Profiles    []string `json:"profiles"` // profile IDs
+	Endpoint    string   `json:"endpoint"`
+	SignedIn    bool     `json:"signedIn"`
+	Available   bool     `json:"available,omitempty"` // usable without sign-in
+	Unavailable string   `json:"unavailable,omitempty"`
+	Checking    bool     `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once; not available yet
 	// The last lines a stdio server's processes wrote to stderr.
 	Stderr []string `json:"stderr,omitempty"`
 	// Skills the folder holds but does not serve, each as "folder: reason".
@@ -204,7 +243,24 @@ type ServerStatus struct {
 	SignInError *auth.Error `json:"signInError,omitempty"`
 	// Signed in with no refresh token: a sign-in is needed once the token expires.
 	NoRefreshToken bool `json:"noRefreshToken,omitempty"`
+	// What the server's row shows: available, unavailable, signedIn,
+	// checking or signedOut, the first that holds.
+	State string `json:"state"`
 	SignInView
+}
+
+func (v ServerStatus) state() string {
+	switch {
+	case v.Available:
+		return "available"
+	case v.Unavailable != "":
+		return "unavailable"
+	case v.SignedIn:
+		return "signedIn"
+	case v.Checking:
+		return "checking"
+	}
+	return "signedOut"
 }
 
 // SignInView is how a URL server signs in: its sign-in fields, whether
@@ -300,6 +356,20 @@ type ServerChange struct {
 	Warning   string `json:"warning,omitempty"`   // what a change that was saved left undone
 }
 
+// ProfileChange is a profile after set_profile, and whether anything differs.
+type ProfileChange struct {
+	config.Profile
+	Changed bool `json:"changed"`
+}
+
+// Removed names what remove_server or remove_profile removed.
+type Removed struct {
+	Result  string `json:"result"` // removed
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Warning string `json:"warning,omitempty"` // what a change that was saved left undone
+}
+
 type Status struct {
 	Listen string `json:"listen"`
 	// The admin MCP's URL as this machine reaches it.
@@ -330,6 +400,11 @@ func (s *Server) statusData() Status {
 	for _, srv := range cfg.Servers {
 		view := ServerStatus{ID: srv.ID, Name: srv.Name, Transport: srv.Transport(), URL: srv.URL, Dir: srv.Dir, Command: srv.Command, Env: srv.Env, Cwd: srv.Cwd,
 			Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv)}
+		if host := icons.Host(srv.URL); host != "" && s.icons != nil && (srv.Icon == "" || srv.Icon == "auto") {
+			if version := s.icons.Version(host); version != "" {
+				view.Favicon = "/v1/icons/" + host + "?v=" + version
+			}
+		}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = !checked && s.checking[srv.URL] != nil
@@ -375,6 +450,7 @@ func (s *Server) statusData() Status {
 		if srv.URL != "" && !cfg.Self(srv.URL) {
 			view.SignInView = s.signInView(srv, view)
 		}
+		view.State = view.state()
 		out.Servers = append(out.Servers, view)
 	}
 	sort.Slice(out.Servers, func(i, j int) bool { return order.CompareString(out.Servers[i].Name, out.Servers[j].Name) < 0 })
@@ -590,10 +666,37 @@ func spa(ui fs.FS) http.Handler {
 		}
 		index, err := fs.ReadFile(ui, "index.html")
 		if err != nil {
-			http.Error(w, "web UI not built; run: make web", http.StatusNotFound)
+			http.Error(w, "coatcheck: web UI not built; next: make web", http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(index)
 	})
+}
+
+// icon serves the site icon of a configured HTTP server's host, and no other,
+// to the daemon's own UI only: a page on another origin could otherwise tell
+// configured hosts from the rest by whether the image loads.
+func (s *Server) icon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		http.Error(w, "coatcheck: forbidden cross-origin request", http.StatusForbidden)
+		return
+	}
+	host := r.PathValue("host")
+	if s.icons == nil || !slices.ContainsFunc(s.config().Servers, func(srv *config.Server) bool { return icons.Host(srv.URL) == host }) {
+		icons.NotFound(w)
+		return
+	}
+	s.icons.Serve(w, r, host)
+}
+
+// ShowIcons fetches each HTTP server's site icon into the state folder, for
+// rows whose icon is auto. In a test binary it does nothing, so no test that
+// runs serve reaches a site; the icon tests give the cache a fake fetch.
+func (s *Server) ShowIcons() {
+	if testing.Testing() {
+		return
+	}
+	s.icons = icons.New(filepath.Join(config.StateDir(s.configPath), "icons"))
 }

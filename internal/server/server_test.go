@@ -41,7 +41,7 @@ func TestUIRejectsFraming(t *testing.T) {
 func TestLogoutTargets(t *testing.T) {
 	keyring.MockInit()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if err := cfg.SetServer("work", "echo", "https://example.com/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -55,4 +55,19 @@ func TestLogoutTargets(t *testing.T) {
 		t.Errorf("unknown target: remove %v, logout %v; want the same error", remove, logout)
 	}
 	mustTool(t, h, "sign_out", `{"server":"work"}`)
+}
+
+// A row shows the first state that holds, as the UI ranks them.
+func TestServerState(t *testing.T) {
+	for want, view := range map[string]ServerStatus{
+		"available":   {Available: true, Unavailable: "folder changed", Checking: true},
+		"unavailable": {Unavailable: "server returned 500", SignedIn: true},
+		"signedIn":    {SignedIn: true, Checking: true},
+		"checking":    {Checking: true},
+		"signedOut":   {},
+	} {
+		if got := view.state(); got != want {
+			t.Errorf("%+v: %s, want %s", view, got, want)
+		}
+	}
 }

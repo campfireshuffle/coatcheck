@@ -72,7 +72,7 @@ func startKeyDaemon(t *testing.T, u *keyUpstream, key string) *keyDaemon {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Listen: ln.Addr().String()}
-	if err := cfg.SetServer("keyed", "", upstream.URL+"/mcp"); err != nil {
+	if _, err := cfg.ReplaceServer("keyed", &config.Server{URL: upstream.URL + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := cfg.Server("keyed")

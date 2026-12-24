@@ -11,6 +11,7 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/segmentio/encoding/json"
 )
@@ -40,12 +41,26 @@ func (s *Server) adminMCP() http.Handler {
 	checks := map[string]func(json.RawMessage) error{}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if call, ok := req.(*mcp.CallToolRequest); ok && checks[call.Params.Name] != nil {
+			call, ok := req.(*mcp.CallToolRequest)
+			if !ok {
+				return next(ctx, method, req)
+			}
+			if checks[call.Params.Name] != nil {
 				if err := checks[call.Params.Name](call.Params.Arguments); err != nil {
 					return refusal(err), nil
 				}
 			}
-			return next(ctx, method, req)
+			// A call still running when the daemon stops, such as a sign-in
+			// waiting for the browser, ends with why. The request's own
+			// context stays, so the answer still goes out.
+			ctx, done := s.untilStop(ctx)
+			defer done()
+			res, err := next(ctx, method, req)
+			failed, _ := res.(*mcp.CallToolResult)
+			if cause := context.Cause(ctx); (err != nil || failed != nil && failed.IsError) && errors.Is(cause, stdio.ErrStopping) {
+				return refusal(cause), nil
+			}
+			return res, err
 		}
 	})
 	yes, no := true, false
@@ -59,7 +74,7 @@ func (s *Server) adminMCP() http.Handler {
 	tool(server, checks, &mcp.Tool{Name: "duplicate_server", Description: "Copy a server into the same profiles, with its sign-in fields and client secret. A copy of a sign-in server starts signed out and without the API key, for a second account.", Annotations: additive},
 		func(_ context.Context, in DuplicateServerInput) (ServerChange, error) { return s.duplicateServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "remove_server", Description: "Remove a server and its sign-in.", Annotations: destructive},
-		func(_ context.Context, in ServerInput) (Result, error) { return s.removeServer(in) })
+		func(_ context.Context, in ServerInput) (Removed, error) { return s.removeServer(in) })
 	tool(server, checks, &mcp.Tool{Name: "link", Description: "Put a server in a profile, or take it out with unlink. Its endpoint and sign-in stay.", Annotations: additive},
 		func(_ context.Context, in LinkInput) (Result, error) { return s.link(in) })
 	tool(server, checks, &mcp.Tool{Name: "sign_in", Description: "Sign in to a server. May open the user's browser.", Annotations: additive},
@@ -67,9 +82,9 @@ func (s *Server) adminMCP() http.Handler {
 	tool(server, checks, &mcp.Tool{Name: "sign_out", Description: "Forget the sign-in for a server.", Annotations: destructive},
 		func(_ context.Context, in ServerInput) (Result, error) { return s.signOut(in) })
 	tool(server, checks, &mcp.Tool{Name: "set_profile", Description: "Add a profile, or change the one named by profile: its name or icon. A profile tags servers; link and set_server choose which.", Annotations: destructive},
-		func(_ context.Context, in SetProfileInput) (config.Profile, error) { return s.setProfile(in) })
+		func(_ context.Context, in SetProfileInput) (ProfileChange, error) { return s.setProfile(in) })
 	tool(server, checks, &mcp.Tool{Name: "remove_profile", Description: "Remove a profile. Its servers stay, with their sign-ins and endpoints.", Annotations: destructive},
-		func(_ context.Context, in ProfileInput) (Result, error) { return s.removeProfile(in) })
+		func(_ context.Context, in ProfileInput) (Removed, error) { return s.removeProfile(in) })
 	tool(server, checks, &mcp.Tool{Name: "set_settings", Description: "Change settings: the address to listen on. Fields left out stay as they are. A new address applies after a restart; status shows it until then.", Annotations: destructive},
 		func(_ context.Context, in SettingsInput) (Result, error) { return s.setSettings(in) })
 	tool(server, checks, &mcp.Tool{Name: "export", Description: "The mcpServers entries for the servers, or for those in the given profiles.", Annotations: readOnly},
@@ -90,7 +105,7 @@ func (s *Server) adminMCP() http.Handler {
 		if r.Header.Get("Origin") != "" && r.Header.Get(BrowserHeader) != "1" {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 			if err != nil || callsTool(body) {
-				http.Error(w, "missing "+BrowserHeader+" header", http.StatusForbidden)
+				http.Error(w, "coatcheck: missing "+BrowserHeader+" header", http.StatusForbidden)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
