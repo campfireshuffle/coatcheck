@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,7 +76,6 @@ func TestSignInFieldsValidation(t *testing.T) {
 		{"key and scopes", url + "scopes = ['a']\napi_key = 'Authorization'\n", "api_key cannot be combined with scopes"},
 		{"key and authorization server", url + "authorization_server = 'https://as.example.com'\napi_key = 'X-Key'\n", "api_key cannot be combined with authorization_server"},
 		{"client with a control", url + "client_id = \"a\\u0001\"\n", "client_id"},
-		{"no scopes", url + "scopes = []\n", "scopes"},
 		{"empty scope", url + "scopes = ['a', '']\n", "scopes"},
 		{"scope with a space", url + "scopes = ['a b']\n", "scopes"},
 		{"scope with a quote", url + "scopes = ['a\"']\n", "scopes"},
@@ -101,7 +101,8 @@ func TestSignInFieldsValidation(t *testing.T) {
 	// Every proxied request carries the api_key header, so it can't be one
 	// the transport sets itself or drops at the next hop (RFC 9110 §7.6.1,
 	// RFC 9112 §6, §9.6).
-	for _, header := range []string{"Host", "content-length", "Transfer-Encoding", "Trailer", "Connection", "TE", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "proxy-authenticate"} {
+	// Nor one the MCP transport sets itself (MCP 2025-11-25, Transports).
+	for _, header := range []string{"Host", "content-length", "Transfer-Encoding", "Trailer", "Connection", "TE", "Upgrade", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "proxy-authenticate", "Mcp-Session-Id", "mcp-protocol-version"} {
 		path := filepath.Join(t.TempDir(), "config.toml")
 		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + url + "api_key = '" + header + "'\n")
 		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
@@ -145,5 +146,51 @@ func TestServerKeepsSignInFields(t *testing.T) {
 	}
 	if s := cfg.Server("work"); !same(s) {
 		t.Fatalf("set lost the fields: %+v", s)
+	}
+}
+
+// Each refusal of a sign-in field names that field, as a form shows it;
+// one of api_key with an OAuth field names api_key, and one of a field on
+// a server without a URL names the field.
+func TestSignInRefusalsNameTheirField(t *testing.T) {
+	url := "url = 'https://example.com/mcp'\n"
+	for _, tc := range []struct{ fields, field string }{
+		{"dir = '/tmp'\nclient_id = 'c'\n", "client_id"},
+		{"command = 'echo'\nscopes = ['a']\n", "scopes"},
+		{"dir = '/tmp'\nauthorization_server = 'https://as.example.com'\n", "authorization_server"},
+		{"dir = '/tmp'\napi_key = 'Authorization'\n", "api_key"},
+		{url + "client_id = 'c'\napi_key = 'Authorization'\n", "api_key"},
+		{url + "api_key = 'X Key'\n", "api_key"},
+		{url + "api_key = 'Host'\n", "api_key"},
+		{url + "client_id = \"a\\u0001\"\n", "client_id"},
+		{url + "scopes = ['a b']\n", "scopes"},
+		{url + "authorization_server = 'http://as.example.com'\n", "authorization_server"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\n" + tc.fields)
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var field FieldError
+		if _, err := Read(path); !errors.As(err, &field) || field.Field != tc.field {
+			t.Errorf("%s: Read = %v (field %q), want a refusal naming %s", tc.fields, err, field.Field, tc.field)
+		}
+	}
+}
+
+// By hand, scopes = [] is no scopes, as an empty value is on the other
+// surfaces: the field is unset, so api_key may go with it.
+func TestEmptyScopesAreUnset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	raw := fixture("[[servers]]\nid = '" + serverID + "'\nname = 'work'\nurl = 'https://example.com/mcp'\nscopes = []\napi_key = 'X-Key'\n")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scopes := cfg.Servers[0].Scopes; scopes != nil {
+		t.Fatalf("scopes = %q, want unset", scopes)
 	}
 }
