@@ -554,7 +554,8 @@ handler, as for the admin MCP; nothing is proxied.
   the `skills-ref` rules and the SEP-2640 name rule. Validation is deliberately
   conservative: rare valid shapes may be skipped. Each skipped skill is
   logged and listed with its reason in the server's `skipped` in `status`; a
-  folder with none left gives the first two reasons.
+  folder with none left gives the first two reasons. A repeated key is
+  refused with yaml.v3's reason, which gives both line numbers.
 - Hidden files and folders are skipped without a reason. Symlinked skill
   folders, skills holding a symlink, and skills over 512 files or 16 MiB are
   skipped with one.
