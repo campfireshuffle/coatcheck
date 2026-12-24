@@ -146,7 +146,7 @@ mutants=[
 ('delete-on-transient-origin','internal/server/server.go','stranded = s.auth.Moved(id, now) != nil || stranded','stranded = s.auth.SignOut(id) != nil || stranded','./internal/server','TestMoveBackKeepsTheSignIn'),
 ('moved-keeps-any','internal/auth/manager.go','case err == nil && session != nil && session.ResourceOrigin == vault.Origin(rawURL):','case session != nil || true:','./internal/server','TestMoveBackKeepsTheSignIn'),
 ('moved-unread-signs-out','internal/auth/manager.go','case err != nil && !errors.Is(err, vault.ErrDamaged):','case false:','./internal/server','TestMoveWithLockedStoreKeepsTheSignIn'),
-('refusal-forgotten','internal/auth/manager.go','\tcase session.Refused != nil:\n','\tcase false:\n','./internal/proxy','TestRefusalSurvivesRestart'),
+('refusal-forgotten','internal/auth/manager.go','\tcase session.Refused != nil:\n','\tcase false:\n','./internal/proxy','TestOnlyOAuthErrorsEndASignIn'),
 ('damaged-is-store-failure','internal/auth/manager.go','\tcase errors.Is(err, vault.ErrDamaged):\n','\tcase false:\n','./internal/auth','TestDamagedSessionNeedsSignIn'),
 ('delete-before-save','internal/server/server.go','\tcfg.Listen = listen // the file keeps its own, even while the listener cannot move\n','\tfor id := range before {\n\t\tif proxiedURLs(cfg)[id] == "" {\n\t\t\ts.auth.SignOut(id)\n\t\t}\n\t}\n\tcfg.Listen = listen // the file keeps its own, even while the listener cannot move\n','./internal/server','TestRefusedChangeKeepsTheSignIn'),
 ('stranded-not-reported','internal/server/server.go','stranded = s.auth.SignOut(id) != nil || stranded','s.auth.SignOut(id)','./internal/server','TestUndeletableSignInIsReported'),

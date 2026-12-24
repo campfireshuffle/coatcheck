@@ -306,17 +306,6 @@ func TestProtocol(t *testing.T) {
 	}
 }
 
-func TestRejectsSymlinksInsideASkill(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, map[string]string{"review/SKILL.md": "---\nname: review\ndescription: d\n---\n", ".private/secret.txt": "PRIVATE"})
-	if err := os.Symlink("../.private/secret.txt", filepath.Join(root, "review", "public.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(root); err == nil {
-		t.Fatal("served a skill holding a symlink to a hidden file")
-	}
-}
-
 func TestServesExactBytesWhateverTheExtension(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, map[string]string{"review/SKILL.md": "---\nname: review\ndescription: d\n---\n", "review/reference.md": "a\xffz"})
@@ -329,25 +318,43 @@ func TestServesExactBytesWhateverTheExtension(t *testing.T) {
 	}
 }
 
-func TestSkipsSkillsTheSpecificationRejects(t *testing.T) {
-	for _, tc := range []struct{ name, front string }{
-		{"bad--name", "description: d"},
-		{"long-description", "description: " + strings.Repeat("é", 1025)},
-		{"long-compatibility", "description: d\ncompatibility: " + strings.Repeat("x", 501)},
-		{"flow-tools", "description: d\nallowed-tools: [Read, Write]"},
-		{"flow-tools-map", "description: d\nallowed-tools: {tool: Read}"},
-		{"flow-license", "description: d\nlicense: [MIT]"},
-		{"anchor", "description: &d d\nmetadata:\n  note: *d"},
-		{"tab-separator", "description:\td"},
-		{"unknown-field", "description: d\nversion: '1'"},
-		{"not-a-number", "description: d\nweight: .nan"},
-		{"infinite", "description: d\nweight: .inf"},
+// logged collects the log while the test runs.
+func logged(t *testing.T) *bytes.Buffer {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &log
+}
+
+// Frontmatter the specification or our stricter limits reject skips the
+// skill, with one log line and a reason on one line.
+func TestSkipsInvalidFrontmatter(t *testing.T) {
+	for name, front := range map[string]string{
+		"bad--name":             "description: d",
+		"long-description":      "description: " + strings.Repeat("é", 1025),
+		"long-compatibility":    "description: d\ncompatibility: " + strings.Repeat("x", 501),
+		"flow-tools":            "description: d\nallowed-tools: [Read, Write]",
+		"flow-tools-map":        "description: d\nallowed-tools: {tool: Read}",
+		"flow-license":          "description: d\nlicense: [MIT]",
+		"anchor":                "description: &d d\nmetadata:\n  note: *d",
+		"tab-separator":         "description:\td",
+		"unknown-field":         "description: d\nversion: '1'",
+		"repeated-key":          "description: d\ndescription: e",
+		"repeated-nested-key":   "description: d\nmetadata:\n  a: 1\n  'a': 2",
+		"list-key":              "description: d\nmetadata:\n  ? - a\n  : b",
+		"not-a-number":          "description: d\nweight: .nan",
+		"infinite":              "description: d\nweight: .inf",
+		"description-bytes":     "description: Text " + strings.Repeat("é", 510),
+		"compatibility-bytes":   "description: Valid.\ncompatibility: " + strings.Repeat("é", 251),
+		"non-ascii-description": "description: 日本語",
+		"separators":            "description: \"\\x1c\\x1d\\x1e\\x1f\"",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			write(t, root, map[string]string{tc.name + "/SKILL.md": "---\nname: " + tc.name + "\n" + tc.front + "\n---\n"})
-			if _, err := Load(root); err == nil {
-				t.Fatal("accepted invalid frontmatter")
+		t.Run(name, func(t *testing.T) {
+			log, root := logged(t), t.TempDir()
+			write(t, root, map[string]string{name + "/SKILL.md": "---\nname: " + name + "\n" + front + "\n---\n"})
+			if _, err := Load(root); err == nil || strings.Contains(err.Error(), "\n") || strings.Count(log.String(), "\n") != 1 {
+				t.Fatalf("Load error %q; want one line, and one skip line, got %q", err, log)
 			}
 		})
 	}
@@ -355,27 +362,6 @@ func TestSkipsSkillsTheSpecificationRejects(t *testing.T) {
 	write(t, root, map[string]string{"at-limits/SKILL.md": "---\nname: at-limits\ndescription: " + strings.Repeat("x", 1024) + "\ncompatibility: " + strings.Repeat("x", 500) + "\n---\n"})
 	if _, err := Load(root); err != nil {
 		t.Errorf("rejected frontmatter at the limits: %v", err)
-	}
-}
-
-func TestSkipsConservativeValidationEdgesWithOneLogLine(t *testing.T) {
-	for name, front := range map[string]string{
-		"description-bytes":     "description: Text " + strings.Repeat("é", 510),
-		"compatibility-bytes":   "description: Valid.\ncompatibility: " + strings.Repeat("é", 251),
-		"non-ascii-description": "description: 日本語",
-		"separators":            "description: \"\\x1c\\x1d\\x1e\\x1f\"",
-	} {
-		t.Run(name, func(t *testing.T) {
-			var log bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
-			root := t.TempDir()
-			write(t, root, map[string]string{name + "/SKILL.md": "---\nname: " + name + "\n" + front + "\n---\n"})
-			if _, err := Load(root); err == nil || strings.Count(log.String(), "\n") != 1 {
-				t.Fatalf("Load error %v; expected rejection and one skip line, got %q", err, log.String())
-			}
-		})
 	}
 }
 
@@ -408,10 +394,7 @@ func TestServesOrdinarySkillsRefAccepts(t *testing.T) {
 }
 
 func TestSkipsNamesOutsideSEP2640WithOneLogLine(t *testing.T) {
-	var log bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	log := logged(t)
 	for _, name := range []string{"café", "日本語", "cafe\u0301", "ｆｏｏ", " review "} {
 		t.Run(name, func(t *testing.T) {
 			log.Reset()

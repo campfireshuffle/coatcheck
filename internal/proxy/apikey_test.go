@@ -11,14 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/zalando/go-keyring"
-	"golang.org/x/oauth2"
-
-	"github.com/campfireshuffle/coatcheck/internal/auth"
-	"github.com/campfireshuffle/coatcheck/internal/config"
-	"github.com/campfireshuffle/coatcheck/internal/proxy"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
@@ -55,38 +48,17 @@ func (l *lockedLog) String() string {
 
 func keyedServer(t *testing.T, upstream, header, key string) *keyed {
 	t.Helper()
-	keyring.MockInit()
 	logs := &lockedLog{}
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.SetProfile("x", config.Profile{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: upstream + "/mcp"}, []string{"x"}); err != nil {
-		t.Fatal(err)
-	}
-	srv := cfg.Server("work")
-	srv.APIKey = header
-	dir := t.TempDir()
-	store := vault.NewStore(dir)
-	session := vault.NewSession(&oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: upstream + "/token", AuthStyle: oauth2.AuthStyleInParams}},
-		&oauth2.Token{AccessToken: keyedSessionAT, RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-	session.ResourceOrigin = vault.Origin(upstream)
-	if err := store.Save(srv.ID, session); err != nil {
-		t.Fatal(err)
-	}
+	s := signInAt(t, upstream, fresh(keyedSessionAT))
 	if key != "" {
-		if err := store.SetSecret(srv.ID, vault.Owner{Origin: vault.Origin(srv.URL)}, vault.APIKey, key); err != nil {
+		if err := s.store.SetSecret(s.id, vault.Owner{Origin: vault.Origin(upstream)}, vault.APIKey, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m := auth.NewManager("http://"+cfg.Listen+"/oauth/callback", store)
-	m.Configure(map[string]string{srv.ID: srv.URL})
-	mux := http.NewServeMux()
-	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})
-	return &keyed{signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, store, dir, srv.ID}, logs}
+	return &keyed{*s.route(t, upstream, header), logs}
 }
 
 // callWith sends body with the harness's own value in header, and Authorization.
