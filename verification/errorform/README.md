@@ -42,8 +42,9 @@ Each message the table produces is checked against all of these
    encoding/json syntax errors, `toml: `, `open `, `dial tcp`, `Post "`,
    `Get "`, `parse "`.
 8. **`next:`** comes after `; ` and is followed by a command a user can run,
-   with at most one `(or <command>)` after it. A `coatcheck …` command must
-   parse with the CLI's own Kong model (`cliParser`, `run`'s own
+   with at most one `(or <command>)` after it. A `coatcheck …` command is
+   read as the shell reads it (go-shellwords, so an empty `--env=""` is
+   empty), and must parse with the CLI's own Kong model (`cliParser`, `run`'s own
    `newParser`, parsed but never run): a known command path and its flags, nothing
    after them. A `brew …` command must be `brew services start coatcheck`,
    `brew services restart coatcheck` or `brew upgrade coatcheck`. One
@@ -80,8 +81,8 @@ Each message the table produces is checked against all of these
 | `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
 | Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
-| Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it, a sign-in that needs a client ID or sign-in metadata, an API key server with no key | `secretFlags.check`, `secretFlag.Decode`, `readSecret` and `signInCmd.Run` (`cmd/coatcheck/main.go`); the secrets loop and `signIn` in `internal/server/operations.go` |
-| A hand-edited sign-in field that breaks a rule (7 cases) | `SignIn.validate` (`internal/config/config.go`) |
+| Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it (and the field that excludes it, which its next step clears), a sign-in that needs a client ID or sign-in metadata or stops at a client secret bound to another authorization server, an API key server with no key | `secretFlags.check`, `secretFlag.Decode`, `readSecret` and `signInCmd.Run` (`cmd/coatcheck/main.go`); the secrets loop and `signIn` in `internal/server/operations.go` |
+| A hand-edited sign-in field that breaks a rule (8 cases) | `SignIn.validate` (`internal/config/config.go`) |
 | The admin tool's secret fields (on a server without a URL, an add without its field, an edit without it, not a string, arguments not an object) | `internal/server/operations.go`, `secretsAreStrings` (`internal/server/admin.go`) |
 | An API key server with no key stored (503) | `errNoKey` in `internal/proxy/proxy.go` |
 | `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
@@ -133,8 +134,9 @@ The check covers the messages in its table, not every message the code can
 build. Left out:
 
 - Sign-in failures past discovery (`sign-in failed: …`, most `auth.Error`
-  lines, the OAuth callback page): they need an OAuth flow. The two that
-  stop at discovery, a client ID and sign-in metadata, are sampled against
+  lines, the OAuth callback page): they need an OAuth flow. The three that
+  stop before the browser, a client ID, sign-in metadata and a client
+  secret bound to another authorization server, are sampled against
   loopback servers.
 - stdio backoff (`keeps exiting: …`), a child that exits mid-session,
   `no answer to initialize within 10s`, and `shutting down` (`ErrStopping`,
@@ -177,6 +179,7 @@ check to fail on the named rule.
 | secret-server-wording | a secret on a server without a URL is refused as `server <name>: …` (the loop branch's wording before the merge with PR 29) | 5 |
 | signin-command-prefix | a secret flag refusal carries Kong's `server edit: ` | 4 |
 | key-next-not-a-command | the API key 503's next step gives `--api-key` a value, which the CLI refuses | 8 |
+| signin-next-in-detail | a sign-in failure prints its detail's `next:` inside the parentheses, `(…; next: coatcheck server edit --server x --client-secret)` (round 2 merge) | 8 |
 | double-prefix | operations' `no server` carries `coatcheck: ` (caught only on the admin MCP sample) | 2 |
 
 ## Found

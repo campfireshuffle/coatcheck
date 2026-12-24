@@ -401,14 +401,20 @@ func (d *admin) run(ctx context.Context, name string, in, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-// signInFailed is why a sign-in failed.
+// signInFailed is why a sign-in failed. A next step in its detail goes
+// last, outside the detail's parentheses.
 type signInFailed struct{ why auth.Error }
 
 func (e signInFailed) Error() string {
-	if e.why.Detail != "" {
-		return fmt.Sprintf("sign-in failed: %s (%s)", e.why.Cause, e.why.Detail)
+	detail, next, _ := strings.Cut(e.why.Detail, "next: ")
+	line := "sign-in failed: " + e.why.Cause
+	if detail = strings.TrimSuffix(detail, "; "); detail != "" {
+		line += " (" + detail + ")"
 	}
-	return "sign-in failed: " + e.why.Cause
+	if next != "" {
+		line += "; next: " + next
+	}
+	return line
 }
 
 // otherVersion refuses the answer of a daemon of another version, which
@@ -940,9 +946,15 @@ func (c signInCmd) Run(d *admin) error {
 	}
 	var out server.Result
 	err := d.call("sign_in", c.ServerInput, &out)
-	// One that needs the server's config first names the change.
-	if failed := (signInFailed{}); errors.As(err, &failed) && strings.HasPrefix(failed.why.Detail, "next: ") {
+	// One that needs the server's config first names the change, and the
+	// server it changes.
+	var failed signInFailed
+	switch {
+	case !errors.As(err, &failed):
+	case strings.HasPrefix(failed.why.Detail, "next: "):
 		return fmt.Errorf("%s: %s; %s", name, failed.why.Cause, failed.why.Detail)
+	case strings.Contains(failed.why.Detail, "next: "):
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	if err != nil {
 		return err

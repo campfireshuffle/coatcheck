@@ -396,7 +396,7 @@ mutants=[
 ('cli-next-names-old-name','internal/server/server.go','srv.Name == failed.Name && ','','./cmd/coatcheck','TestNextStepsAreCommands'),
 ('needs-not-persisted','internal/server/server.go','\ts.loadNeeds(cfg)\n\treturn s\n','\treturn s\n','./internal/server','TestSignInNeedsSurviveARestart'),
 ('next-key-keeps-oauth-fields','internal/server/operations.go','keyClears + "--api-key"},','"--api-key"},','./internal/server','TestConflictingSecretNamesAWayThrough'),
-('next-client-keeps-api-key','internal/server/operations.go','clientClears = "--api-key-header \'\' "','clientClears = ""','./cmd/coatcheck','TestNextStepsAreCommands'),
+('next-client-keeps-api-key','internal/server/operations.go','clientClears = `--api-key-header="" `','clientClears = ""','./cmd/coatcheck','TestNextStepsAreCommands'),
 ('issuer-changed-no-next','internal/server/server.go','(why.Cause == causeIssuerChanged || refusedClient(why))','(refusedClient(why))','./internal/server','TestChangedAuthorizationServerNamesTheSecret'),
 ('invalid-client-no-next','internal/server/server.go','(why.Cause == causeIssuerChanged || refusedClient(why))','(why.Cause == causeIssuerChanged)','./internal/server','TestRefusedClientNamesTheSecret'),
 ('sign-in-not-explained','internal/server/operations.go','\t\tfailed = explained(srv, failed)\n','','./internal/server','TestChangedAuthorizationServerNamesTheSecret'),

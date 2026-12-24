@@ -182,11 +182,11 @@ func needsField(srv *config.Server, in SignInSpec, add bool) error {
 		set  bool
 	}{{"--client-id", srv.ClientID != ""}, {"--scope", srv.Scopes != nil}, {"--authorization-server", srv.AuthorizationServer != ""}} {
 		if oauth.set {
-			keyClears += oauth.flag + " '' "
+			keyClears += oauth.flag + `="" `
 		}
 	}
 	if srv.APIKey != "" {
-		clientClears = "--api-key-header '' "
+		clientClears = `--api-key-header="" `
 	}
 	for _, need := range []struct {
 		field, uses   string
