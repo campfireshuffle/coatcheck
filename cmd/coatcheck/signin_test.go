@@ -86,10 +86,7 @@ func (s *transcript) jsonStatus(t *testing.T, name string) server.ServerStatus {
 // server edit sets and clears each sign-in field with its flag; an empty
 // value clears one. Status shows them, and the method and state.
 func TestSignInFlags(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("work", "https://example.com/mcp"))
 	path := daemon(t, cfg)
 	var s transcript
 	if out := s.must(t, "", "server", "edit", "--server", "work", "--client-id", "app", "--scope", "read", "--scope", "write", "--authorization-server", "https://as.example.com"); out != "changed work\n" {
@@ -127,10 +124,7 @@ func TestSignInFlags(t *testing.T) {
 // takes Authorization, and --api-key-header= clears it with its key. No
 // output and no config shows a secret.
 func TestSecretFlags(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("work", "https://example.com/mcp"))
 	path := daemon(t, cfg)
 	id := cfg.Server("work").ID
 	const clientSecret, apiKey = "cs-piped-secret", "ak-piped-key"
@@ -220,10 +214,7 @@ func TestSecretFlags(t *testing.T) {
 // sign-in without a refresh token lasts until its access token expires;
 // add and duplicate say what a new server needs.
 func TestStatusNotes(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("work", "https://example.com/mcp"))
 	id := cfg.Server("work").ID
 	servedWith(t, cfg, func(path string) {
 		session := vault.NewSession(&oauth2.Config{ClientID: "registered-1"}, &oauth2.Token{AccessToken: "a", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
@@ -274,10 +265,7 @@ func TestStatusNotes(t *testing.T) {
 // --api-key=S, is refused before anything is saved, and the refusal does
 // not quote it.
 func TestSecretFlagsTakeNoValue(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("work", "https://example.com/mcp"))
 	path := daemon(t, cfg)
 	const secret = "sk-live-hunter2"
 	var s transcript
@@ -326,7 +314,12 @@ func challenging(t *testing.T) string {
 // publishes protected resource metadata: it offers a sign-in. Its
 // authorization server takes neither a client ID metadata document nor a
 // registration: a sign-in to it needs a client ID.
-func offering(t *testing.T) string {
+func offering(t *testing.T) string { return metadata(t, false) }
+
+// registrationless is offering, but asks for the sign-in with a challenge.
+func registrationless(t *testing.T) string { return metadata(t, true) }
+
+func metadata(t *testing.T, challenge bool) string {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		base := "http://" + r.Host
@@ -338,35 +331,12 @@ func offering(t *testing.T) string {
 			json.NewEncoder(w).Encode(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
 				"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}})
 		case "/mcp":
+			if challenge {
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(upstream.Close)
-	return upstream.URL + "/mcp"
-}
-
-// registrationless is a loopback server whose authorization server takes
-// neither a client ID metadata document nor a registration: a sign-in to
-// it needs a client ID.
-func registrationless(t *testing.T) string {
-	t.Helper()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		base := "http://" + r.Host
-		reply := func(v any) {
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(v)
-		}
-		switch r.URL.Path {
-		case "/.well-known/oauth-protected-resource/mcp":
-			reply(map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base}})
-		case "/.well-known/oauth-authorization-server":
-			reply(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
-				"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}})
-		case "/mcp":
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
-			w.WriteHeader(http.StatusUnauthorized)
 		default:
 			http.NotFound(w, r)
 		}
@@ -391,13 +361,7 @@ func nexts(out string) []string {
 // rename, and a change it names goes through. A refusal for a server
 // without a URL, or of an add, names no next step.
 func TestNextStepsAreCommands(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("bare", &config.Server{URL: challenging(t)}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ReplaceServer("unregistered", &config.Server{URL: registrationless(t)}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("bare", challenging(t)), remote("unregistered", registrationless(t)))
 	daemon(t, cfg)
 	var s transcript
 	s.run(t, "", "sign-in", "--server", "bare")
@@ -500,10 +464,7 @@ func TestNextStepsAreCommands(t *testing.T) {
 // A piped secret of 64 KB is taken; one byte more is refused, and the
 // refusal quotes none of it.
 func TestLongPipedSecretIsRefused(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("keyed", &config.Server{URL: "https://example.com/keyed"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("keyed", "https://example.com/keyed"))
 	daemon(t, cfg)
 	keyed := func() *server.ServerStatus {
 		var st server.Status

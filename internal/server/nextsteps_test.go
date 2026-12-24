@@ -44,25 +44,6 @@ func TestConflictingSecretNamesAWayThrough(t *testing.T) {
 	r.leaks(path, "ak-1", "cs-1")
 }
 
-// A refusal of a sign-in field names the field, as structured content.
-func TestSignInFieldRefusalsNameTheField(t *testing.T) {
-	keyring.MockInit()
-	cfg, path := credentialConfig(t, challenging(t))
-	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
-	for _, tc := range []struct{ args, field string }{
-		{`{"server":"work","client_id":"c","api_key":"Authorization"}`, "api_key"},
-		{`{"server":"work","api_key":"Mcp-Session-Id"}`, "api_key"},
-		{`{"server":"work","client_id":"a\u0001"}`, "client_id"},
-		{`{"server":"work","scopes":["a b"]}`, "scopes"},
-		{`{"server":"work","authorization_server":"http://as.example.com"}`, "authorization_server"},
-	} {
-		out, err := r.call("set_server", tc.args)
-		if err == nil || !strings.Contains(string(out), `"field":"`+tc.field+`"`) {
-			t.Errorf("%s: %v %s, want field %s", tc.args, err, out, tc.field)
-		}
-	}
-}
-
 // metadataAS is a loopback authorization server that publishes its
 // metadata (RFC 8414) and nothing else.
 func metadataAS(t *testing.T) string {

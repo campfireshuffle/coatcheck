@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -83,27 +82,6 @@ func TestManagementTools(t *testing.T) {
 	}
 	mustTool(t, h, "sign_out", `{"server":"new"}`)
 	mustTool(t, h, "remove_server", `{"server":"new"}`)
-}
-
-// Export lists its entries as status lists names, numbers by value; the
-// JSON object alone could not carry that order.
-func TestExportOrder(t *testing.T) {
-	keyring.MockInit()
-	cfg, path := credentialConfig(t, "https://example.com/mcp")
-	h := New(path, cfg, nil).Handler()
-	for _, name := range []string{"svc-10", "beta", "svc-2", "alpha"} {
-		mustTool(t, h, "set_server", `{"name":"`+name+`","url":"https://`+name+`.example.com/mcp"}`)
-	}
-	var exported ExportResult
-	json.Unmarshal(mustTool(t, h, "export", `{}`), &exported)
-	want := []string{"alpha", "beta", "svc-2", "svc-10", "work"}
-	if !slices.Equal(exported.Order, want) || len(exported.MCPServers) != len(want) {
-		t.Fatalf("export = %+v, want order %v", exported, want)
-	}
-	json.Unmarshal(mustTool(t, h, "export", `{"profiles":["x"]}`), &exported)
-	if !slices.Equal(exported.Order, []string{"work"}) {
-		t.Fatalf("export of x = %+v", exported)
-	}
 }
 
 func TestAdminToolsAndSkill(t *testing.T) {

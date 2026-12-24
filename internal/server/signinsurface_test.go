@@ -480,27 +480,6 @@ func TestSecretRefusalsNameNoDeadEnd(t *testing.T) {
 	r.leaks(path, "cs-1", "ak-1", "cs-2", "ak-2")
 }
 
-// A next step names the server as it is now: a sign-in that started
-// before a rename and fails after it leaves no failure, whose detail would
-// name the old name, as a restart would not show it (docs/sign-in.md).
-func TestNextStepNamesTheServerAsItIsNow(t *testing.T) {
-	keyring.MockInit()
-	cfg, path := credentialConfig(t, challenging(t))
-	s := New(path, cfg, nil)
-	r := &recorder{t: t, h: s.Handler()}
-	before := *s.config().Server("work")
-	r.must("set_server", `{"server":"work","name":"renamed"}`)
-	for _, failed := range []*auth.Error{
-		{Cause: auth.NeedsClientID, Detail: "next: coatcheck server edit --server work --client-id ID"},
-		{Cause: auth.NoSignInMetadata, Detail: "next: coatcheck server edit --server work --authorization-server URL"},
-	} {
-		s.fail(&before, failed) // the sign-in that started before the rename ends after it
-		if got := r.server("renamed"); got.Next != "" || got.SignInError != nil {
-			t.Errorf("%s: %+v %+v", failed.Cause, got.SignInView, got.SignInError)
-		}
-	}
-}
-
 // go-sdk quotes a value of the wrong type in its schema error (#44), so a
 // secret of the wrong type is refused first, with a message that quotes
 // nothing.

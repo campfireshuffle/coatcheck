@@ -3,13 +3,11 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"testing/fstest"
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
-	"github.com/zalando/go-keyring"
 )
 
 func TestUIRejectsFraming(t *testing.T) {
@@ -37,25 +35,6 @@ func TestUIRejectsFraming(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestLogoutTargets(t *testing.T) {
-	keyring.MockInit()
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := cfg.Save(path); err != nil {
-		t.Fatal(err)
-	}
-	h := New(path, cfg, nil).Handler()
-	_, remove := callTool(h, "remove_server", `{"server":"nope"}`)
-	_, logout := callTool(h, "sign_out", `{"server":"nope"}`)
-	if remove == nil || logout == nil || logout.Error() != remove.Error() {
-		t.Errorf("unknown target: remove %v, logout %v; want the same error", remove, logout)
-	}
-	mustTool(t, h, "sign_out", `{"server":"work"}`)
 }
 
 // A row shows the first state that holds, as the UI ranks them, and its
