@@ -285,6 +285,8 @@ func TestFetchTellsMissingFromUnanswered(t *testing.T) {
 		{"page OK, icon host 503", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {"*": {status: 503}}}, false, false},
 		{"page OK, icon breaks off", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {"/fav.png": {status: 200, broken: true}}}, false, false},
 		{"redirect to a down host", fakeNet{"1.1.1.1": {"*": {status: 301, body: "https://8.8.4.4/"}}}, false, false},
+		{"redirect breaks off, icons 404", fakeNet{"1.1.1.1": {"*": {status: 301, body: "https://8.8.8.8/", broken: true}}, "8.8.8.8": {}}, false, false},
+		{"redirect breaks off, icon found", fakeNet{"1.1.1.1": {"*": {status: 301, body: "https://8.8.8.8/", broken: true}}, "8.8.8.8": {"/": page, "/fav.png": {status: 200, body: icon}}}, true, false},
 		{"page OK, icons 404", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {}}, false, true},
 		{"no page, icons 404", fakeNet{"1.1.1.1": {}}, false, true},
 		{"page OK, icon found", fakeNet{"1.1.1.1": {"/": page}, "8.8.8.8": {"/fav.png": {status: 200, body: icon}}}, true, false},

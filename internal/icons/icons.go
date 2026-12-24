@@ -211,7 +211,8 @@ func fetchWith(host string, transport http.RoundTripper) ([]byte, string, error)
 // response below 500, and whether any failed: no response, a 5xx, or a body
 // that broke off. It is besticon's logger, which sees each request's end
 // after its redirects and logs nothing, and the transport under it, which
-// reads each body whole, so one that breaks off fails its request.
+// reads each body whole, so one that breaks off fails its request, unless
+// that is a redirect, which is still followed.
 type answers struct {
 	inner            http.RoundTripper
 	answered, failed atomic.Bool
@@ -235,7 +236,10 @@ func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20)) // besticon's own limit
 	if err != nil {
-		return nil, err
+		a.failed.Store(true)
+		if resp.StatusCode/100 != 3 { // a redirect needs no body
+			return nil, err
+		}
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
