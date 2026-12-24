@@ -126,8 +126,9 @@ api_key = "X-API-Key"
 `--api-key` alone uses the header the server has, or `Authorization`.
 `api_key` can't be combined with `client_id`, `scopes` or
 `authorization_server`; the error names both fields. It can't name a
-header HTTP sets itself, such as `Host` or `Content-Length`, or one it
-drops at the next hop, such as `Connection` or `Proxy-Authorization`.
+header HTTP sets itself, such as `Host` or `Content-Length`, one it
+drops at the next hop, such as `Connection` or `Proxy-Authorization`, or
+one the MCP transport sets, `Mcp-Session-Id` or `MCP-Protocol-Version`.
 
 ## Secrets
 
