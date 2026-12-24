@@ -533,11 +533,17 @@ to 45 seconds, for the code exchange and the saved session, then says
   for. A token is never sent to a different origin, even after a hand edit.
   A URL that moves to another path at the same origin keeps the sign-in,
   whose refreshes still name the `resource` it was issued for.
-- The daemon reads every file once at startup. If the Keychain was
+- The daemon reads every sign-in file once at startup. If the Keychain was
   unavailable, it logs that once and reads the file again on the server's
   next call or `status`, so an unlocked Keychain needs no restart. Otherwise
-  `status` answers from what it read and touches no file or Keychain item
-  per request.
+  `status` answers sign-ins from what it read. Whether a client secret or
+  API key is set is read from the server's secrets file on each `status`,
+  with the Keychain key read once.
+- A URL server whose sign-in, client secret or API key can't be read is
+  unavailable, `credential store unavailable`, whatever its method: that
+  comes before any sign-in state, and no set flag comes from a failed read.
+  The proxy answers its calls with the same words, and `sign_in` refuses
+  with them.
 
 ## Skills folders
 

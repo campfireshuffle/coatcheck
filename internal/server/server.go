@@ -248,7 +248,8 @@ type ServerStatus struct {
 	NoRefreshToken bool `json:"noRefreshToken,omitempty"`
 	// What the server's row shows: available, unavailable, signedIn,
 	// checking or signedOut, the first that holds. An API key server with
-	// its key set is available: it needs no sign-in.
+	// its key set is available: it needs no sign-in. A credential store
+	// that can't be read makes a URL server unavailable, whatever it holds.
 	State string `json:"state"`
 	SignInView
 }
@@ -312,25 +313,57 @@ const (
 	unusedIssuerNote   = "authorization_server is not used: the server publishes its own sign-in metadata"
 )
 
-// signInView is how srv, a URL server with status view so far, signs in.
-func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
-	out := SignInView{ClientID: srv.ClientID, Scopes: srv.Scopes, AuthorizationServer: srv.AuthorizationServer, APIKeyHeader: srv.APIKey}
-	if srv.ClientID != "" {
-		out.ClientSecretSet, _ = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.ClientSecret)
-		out.SignInMethod = MethodPreregistered
-	}
+// held is what the credential store holds for a URL server's row: its
+// OAuth sign-in, or its API key when it has an api_key, and its client
+// secret when it has a client_id. err is a read that failed, which reads
+// as nothing held; the row then shows the store as unavailable.
+type held struct {
+	signedIn  bool
+	refused   *auth.Error
+	keySet    bool
+	secretSet bool
+	err       error
+}
+
+// held reads what srv, a URL server, has in the credential store.
+func (s *Server) held(srv *config.Server) held {
+	var out held
+	var errs [2]error
 	if srv.APIKey != "" {
-		out.APIKeySet, _ = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.APIKey)
-		out.SignInMethod, out.SignInState = MethodAPIKey, StateKeySet
-		if !out.APIKeySet {
-			out.SignInState, out.Next = StateNeedsAPIKey, "coatcheck server edit --server "+srv.Name+" --api-key"
-		}
-		return out
+		// Its key, not an OAuth sign-in, says what it needs: an undeleted
+		// sign-in and its error are not its own.
+		out.keySet, errs[0] = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.APIKey)
+	} else {
+		out.signedIn, out.refused, errs[0] = s.auth.State(srv.ID)
+	}
+	if srv.ClientID != "" {
+		out.secretSet, errs[1] = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.ClientSecret)
+	}
+	out.err = errors.Join(errs[:]...)
+	return out
+}
+
+// signInView is how srv, a URL server with status view so far and what
+// the store holds for it, signs in.
+func (s *Server) signInView(srv *config.Server, view ServerStatus, held held) SignInView {
+	out := SignInView{ClientID: srv.ClientID, Scopes: srv.Scopes, AuthorizationServer: srv.AuthorizationServer, APIKeyHeader: srv.APIKey,
+		ClientSecretSet: held.secretSet, APIKeySet: held.keySet}
+	switch {
+	case srv.APIKey != "":
+		out.SignInMethod = MethodAPIKey
+	case srv.ClientID != "":
+		out.SignInMethod = MethodPreregistered
 	}
 	if srv.AuthorizationServer != "" && s.auth.Published(srv.ID) {
 		out.Note = unusedIssuerNote
 	}
 	switch why := view.SignInError; {
+	case view.Unavailable != "":
+		// The store or the upstream says more than any sign-in state.
+	case srv.APIKey != "" && held.keySet:
+		out.SignInState = StateKeySet
+	case srv.APIKey != "":
+		out.SignInState, out.Next = StateNeedsAPIKey, "coatcheck server edit --server "+srv.Name+" --api-key"
 	case view.SignedIn:
 		out.SignInState = StateSignedIn
 		// The method its file records. A pre-registered sign-in whose
@@ -347,7 +380,7 @@ func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
 		out.SignInOffered = true
 	case view.Available:
 		out.SignInMethod = MethodNone
-	case view.Unavailable != "" || view.Checking:
+	case view.Checking:
 	default:
 		out.SignInState, out.Next = signInNext(srv, why)
 	}
@@ -467,17 +500,17 @@ func (s *Server) statusData() Status {
 		}
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
-		view.Checking = !checked && s.checking[srv.URL] != nil
-		if failed, ok := s.failed[srv.ID]; ok {
+		view.Checking = oauthChecked(srv) && !checked && s.checking[srv.URL] != nil
+		if failed, ok := s.failed[srv.ID]; ok && srv.APIKey == "" {
 			view.SignInError = failed.Err
 		}
 		s.mu.RUnlock()
-		signedIn, refused, err := s.auth.State(srv.ID)
-		if view.SignInError == nil {
-			view.SignInError = refused
+		var held held
+		if srv.URL != "" {
+			held = s.held(srv)
 		}
-		if srv.APIKey != "" {
-			view.SignInError = nil // an API key server has no OAuth sign-in
+		if view.SignInError == nil {
+			view.SignInError = held.refused
 		}
 		switch {
 		case srv.Command != "":
@@ -494,11 +527,11 @@ func (s *Server) statusData() Status {
 			}
 		case cfg.Self(srv.URL):
 			view.Unavailable = config.ErrSelf.Error()
+		case held.err != nil:
+			view.Unavailable = "credential store unavailable"
 		case srv.APIKey != "":
 			// Its key, not an OAuth check, says what it needs: signInView.
-		case err != nil:
-			view.Unavailable = "credential store unavailable"
-		case signedIn:
+		case held.signedIn:
 			view.SignedIn = true
 			view.NoRefreshToken = s.auth.NoRefreshToken(srv.ID)
 		case checked && upstream == nil:
@@ -513,7 +546,7 @@ func (s *Server) statusData() Status {
 			recheck = append(recheck, srv.URL)
 		}
 		if srv.URL != "" && !cfg.Self(srv.URL) {
-			view.SignInView = s.signInView(srv, view)
+			view.SignInView = s.signInView(srv, view, held)
 		}
 		view.State = view.state()
 		out.Servers = append(out.Servers, view)
