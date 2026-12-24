@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,6 +42,26 @@ func TestReplace(t *testing.T) {
 	missing := filepath.Join(dir, "none", "file")
 	if err := Replace(missing, 0o600, nil); !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), ".file-") {
 		t.Errorf("missing folder: %v", err)
+	}
+}
+
+// A mode that can't be set leaves no new file. The test runs itself again
+// under a macOS sandbox that denies chmod.
+func TestReplaceWithoutChmod(t *testing.T) {
+	if os.Getenv("CHMOD_DENIED") == "" {
+		cmd := exec.Command("sandbox-exec", "-p", "(version 1)(allow default)(deny file-write-mode)", os.Args[0], "-test.run=^TestReplaceWithoutChmod$")
+		cmd.Env = append(os.Environ(), "CHMOD_DENIED=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	dir := t.TempDir()
+	if err := Replace(filepath.Join(dir, "file"), 0o644, []byte("new")); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("error = %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("left behind: %v", entries)
 	}
 }
 

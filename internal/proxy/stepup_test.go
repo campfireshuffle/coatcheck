@@ -3,9 +3,6 @@ package proxy_test
 import (
 	"net/http"
 	"testing"
-	"time"
-
-	"golang.org/x/oauth2"
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 )
@@ -36,7 +33,7 @@ func TestInsufficientScopeStepsUp(t *testing.T) {
 				w.Write([]byte(`{"error":"forbidden"}`))
 			})
 			p.valid["good"] = true
-			s := signIn(t, p, &oauth2.Token{AccessToken: tc.token, RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+			s := signIn(t, p, fresh(tc.token))
 			w := s.call(`{}`, "")
 			if w.Code != tc.status || w.Header().Get("WWW-Authenticate") != "" || w.Body.String() != `{"error":"forbidden"}` {
 				t.Fatalf("call = %d, challenge %q, body %q", w.Code, w.Header().Get("WWW-Authenticate"), w.Body)
@@ -45,9 +42,7 @@ func TestInsufficientScopeStepsUp(t *testing.T) {
 			if !signedIn || err != nil || (why != nil && why.Cause == auth.NeedsMoreAccess) != tc.stepUp {
 				t.Fatalf("State = %v %#v %v, want step-up %v", signedIn, why, err, tc.stepUp)
 			}
-			if n, want := p.refreshed(), map[string]int{"good": 0, "revoked": 1}[tc.token]; n != want {
-				t.Fatalf("%d refreshes, want %d", n, want)
-			}
+			p.wantRefreshes(t, map[string]int{"good": 0, "revoked": 1}[tc.token])
 		})
 	}
 }

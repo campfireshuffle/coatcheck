@@ -41,7 +41,7 @@ mutants = [
     ("newlines-pile-up", cli, "json.Indent(&b, bytes.TrimSpace(raw), \"\", \"  \")", "json.Indent(&b, raw, \"\", \"  \")", "TestExportEndsInOneNewline"),
     ("temp-name-shown", files, "\t\terr = failed.Err\n", "\t\t_ = failed\n", "TestExportReportsOnlyWrittenChanges"),
     ("missing-folder-unexplained", cli, "\tcase errors.Is(err, fs.ErrNotExist):\n", "\tcase false:\n", "TestExportMissingFolder"),
-    ("in-place-write", files, 'os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")', "os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)", "TestExportWriteFailureKeepsFile"),
+    ("in-place-write", files, "write(tmp.File)", "errors.Join(os.Truncate(path, 0), write(tmp.File))", "TestExportWriteFailureKeepsFile"),
     ("mode-lost", files, "tmp.Chmod(mode)", "tmp.Chmod(0o600)", "TestExportUpsert"),
     ("dry-run-writes", cli, "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n\t\treturn nil\n", "\t\t\tfmt.Println(\"would\", c)\n\t\t}\n", "TestExportDryRun"),
     ("invalid-overwritten", cli, '\tif err != nil {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', '\tif false {\n\t\treturn fmt.Errorf("%s: %w; left it unchanged", path, err)', "TestExportRefusesInvalidJSON"),

@@ -25,8 +25,6 @@ import (
 
 const maxBody = 16 << 20
 
-var errSignIn = auth.ErrSignedOut
-
 // errNoKey is an API-key server's call when it has no key stored.
 var errNoKey = errors.New("needs an API key")
 
@@ -57,14 +55,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "coatcheck: "+srv.Name+": bad upstream url", http.StatusInternalServerError)
 		return
 	}
-
-	var body []byte
-	if r.Body != nil {
-		body, err = io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-		if err != nil || len(body) > maxBody {
-			http.Error(w, "coatcheck: request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		http.Error(w, "coatcheck: request body too large", http.StatusRequestEntityTooLarge)
+		return
 	}
 	start := time.Now()
 	// The UI shares this origin, so upstream HTML must never run as a page here.
@@ -75,10 +69,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme = upstream.Scheme
-			pr.Out.URL.Host = upstream.Host
-			pr.Out.URL.Path = upstream.Path
-			pr.Out.URL.RawPath = upstream.RawPath
+			pr.Out.URL.Scheme, pr.Out.URL.Host = upstream.Scheme, upstream.Host
+			pr.Out.URL.Path, pr.Out.URL.RawPath = upstream.Path, upstream.RawPath
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = upstream.Host
 			pr.Out.RequestURI = "" // sent through a client, which follows redirects
@@ -89,16 +81,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// The body goes up whole with its length, so no trailers: one could
 			// carry the harness's credential past the headers deleted above.
 			pr.Out.Trailer = nil
-			pr.Out.GetBody = func() (io.ReadCloser, error) {
-				if len(body) == 0 {
-					return http.NoBody, nil // sent with Content-Length: 0, not chunked
-				}
-				return io.NopCloser(bytes.NewReader(body)), nil
-			}
-			pr.Out.Body, _ = pr.Out.GetBody()
-			pr.Out.ContentLength = int64(len(body))
+			// NewRequest gives no body as Content-Length: 0, not chunked.
+			whole, _ := http.NewRequest("", "", bytes.NewReader(body))
+			pr.Out.Body, pr.Out.GetBody, pr.Out.ContentLength = whole.Body, whole.GetBody, whole.ContentLength
 		},
-		Transport: redirects(credential(p, srv, upstream), upstream),
+		Transport: follower{client(&signer{p, srv}, upstream)},
 		ModifyResponse: func(resp *http.Response) error {
 			if err := rebase(resp); err != nil {
 				resp.Body.Close()
@@ -112,34 +99,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			// A call the daemon ended, as when it stops, says why; a harness
-			// that hung up leaves the plain cancellation.
-			if ctx := r.Context(); ctx.Err() != nil && context.Cause(ctx) != ctx.Err() {
-				status = http.StatusServiceUnavailable
-				http.Error(w, "coatcheck: "+context.Cause(ctx).Error(), http.StatusServiceUnavailable)
-				return
-			}
-			// Not 401: that would make the harness start its own OAuth flow.
-			if errors.Is(err, errNoKey) {
-				status = http.StatusServiceUnavailable
-				http.Error(w, fmt.Sprintf("coatcheck: %s: needs an API key; next: coatcheck server edit --server %s --api-key", srv.Name, srv.Name), http.StatusServiceUnavailable)
-				return
-			}
-			if errors.Is(err, errSignIn) {
-				status = http.StatusServiceUnavailable
-				why := "not signed in"
-				if ended := (*auth.Ended)(nil); errors.As(err, &ended) {
-					why = ended.Why.Line()
-				}
-				http.Error(w, fmt.Sprintf("coatcheck: %s: %s; next: coatcheck sign-in --server %s", srv.Name, why, srv.Name), http.StatusServiceUnavailable)
-				return
-			}
-			// The client's error names the request URL, and with it the harness's query.
-			if inner := (*url.Error)(nil); errors.As(err, &inner) {
-				err = inner.Err
-			}
-			status = http.StatusBadGateway
-			http.Error(w, "coatcheck: "+srv.Name+": upstream error: "+err.Error(), http.StatusBadGateway)
+			var why string
+			why, status = explain(r.Context(), srv.Name, err)
+			http.Error(w, why, status)
 		},
 	}
 	rp.ServeHTTP(w, r)
@@ -147,10 +109,40 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slog.Info("call", "server", srv.Name, "http", r.Method, "status", status, "ms", time.Since(start).Milliseconds())
 }
 
-// redirects follows redirects on the upstream's origin through next, which
+// explain says why a call to the server name failed, and with what status.
+// Never 401: that would make the harness start its own OAuth flow.
+func explain(ctx context.Context, name string, err error) (string, int) {
+	var ended *auth.Ended
+	var inner *url.Error
+	switch {
+	// A call the daemon ended, as when it stops, says why; a harness that
+	// hung up leaves the plain cancellation.
+	case ctx.Err() != nil && context.Cause(ctx) != ctx.Err():
+		return "coatcheck: " + context.Cause(ctx).Error(), http.StatusServiceUnavailable
+	case errors.Is(err, errNoKey):
+		return fmt.Sprintf("coatcheck: %s: needs an API key; next: coatcheck server edit --server %s --api-key", name, name), http.StatusServiceUnavailable
+	case errors.Is(err, auth.ErrSignedOut):
+		why := "not signed in"
+		if errors.As(err, &ended) {
+			why = ended.Why.Line()
+		}
+		return fmt.Sprintf("coatcheck: %s: %s; next: coatcheck sign-in --server %s", name, why, name), http.StatusServiceUnavailable
+	// The client's error names the request URL, and with it the harness's query.
+	case errors.As(err, &inner):
+		err = inner.Err
+	}
+	return "coatcheck: " + name + ": upstream error: " + err.Error(), http.StatusBadGateway
+}
+
+// follower is a transport that follows redirects as its client does.
+type follower struct{ *http.Client }
+
+func (f follower) RoundTrip(req *http.Request) (*http.Response, error) { return f.Do(req) }
+
+// client follows redirects on the upstream's origin through next, which
 // signs each hop in. Any other redirect is answered as it came, for rebase.
-func redirects(next http.RoundTripper, upstream *url.URL) http.RoundTripper {
-	client := &http.Client{
+func client(next http.RoundTripper, upstream *url.URL) *http.Client {
+	return &http.Client{
 		Transport: next,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Follow only within the upstream's origin, and only when the method is
@@ -164,14 +156,7 @@ func redirects(next http.RoundTripper, upstream *url.URL) http.RoundTripper {
 			return nil
 		},
 	}
-	return roundTripper(func(req *http.Request) (*http.Response, error) {
-		return client.Do(req)
-	})
 }
-
-type roundTripper func(*http.Request) (*http.Response, error)
-
-func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // rebase keeps every upstream Location from the harness: one that follows
 // the harness would reach the upstream without CoatCheck's token. A redirect
@@ -192,47 +177,18 @@ func rebase(resp *http.Response) error {
 	return fmt.Errorf("server moved to %s; update its URL", target.Path)
 }
 
-// credential is what signs each of srv's requests in: its API key when it
-// has an api_key header, and its OAuth sign-in otherwise, never both.
-func credential(p *Proxy, srv *config.Server, upstream *url.URL) http.RoundTripper {
-	if srv.APIKey != "" {
-		return &keyTransport{proxy: p, server: srv}
+// signer signs each of srv's requests in: with its API key when it has an
+// api_key header, and with its OAuth sign-in otherwise, never both.
+type signer struct {
+	*Proxy
+	srv *config.Server
+}
+
+func (s *signer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if s.srv.APIKey != "" {
+		return s.withKey(req)
 	}
-	return &tokenTransport{proxy: p, server: srv.ID, name: srv.Name, url: srv.URL, origin: upstream.Scheme + "://" + upstream.Host}
-}
-
-// keyTransport sends each request with the server's stored API key as the
-// only value of its header. A 401 is the upstream's answer to that key:
-// there is nothing to renew, so it goes to the harness as it is, without
-// its challenge, as every answer goes.
-type keyTransport struct {
-	proxy  *Proxy
-	server *config.Server
-}
-
-func (t *keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	key, err := t.proxy.Auth.APIKey(t.server.ID, t.server.URL)
-	if err != nil {
-		return nil, errors.New("credential store unavailable")
-	}
-	if key == "" {
-		return nil, errNoKey
-	}
-	req = req.Clone(req.Context())
-	req.Header.Set(t.server.APIKey, t.server.KeyValue(key))
-	return t.proxy.send(req)
-}
-
-type tokenTransport struct {
-	proxy  *Proxy
-	server string
-	name   string
-	url    string
-	origin string
-}
-
-func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	src, err := t.proxy.Auth.TokenSource(req.Context(), t.server, t.origin)
+	src, err := s.Auth.TokenSource(req.Context(), s.srv.ID, s.srv.URL)
 	if errors.Is(err, auth.ErrSignedOut) {
 		return nil, err
 	}
@@ -240,26 +196,23 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("credential store unavailable")
 	}
 	if src == nil {
-		resp, err := t.proxy.send(req)
-		if err == nil && resp.StatusCode == http.StatusUnauthorized {
-			resp.Body.Close()
-			if t.proxy.Refused != nil {
-				t.proxy.Refused(t.url)
-			}
-			return nil, errSignIn
+		resp, err := s.send(req)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized {
+			return resp, err
 		}
-		return resp, err
+		resp.Body.Close()
+		if s.Refused != nil {
+			s.Refused(s.srv.URL)
+		}
+		return nil, auth.ErrSignedOut
 	}
 	tok, err := src.Token()
 	if err != nil {
-		return nil, t.refreshFailed(err)
+		return nil, s.refreshFailed(err)
 	}
-	resp, err := t.proxy.send(signed(req, tok))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		return t.accepted(src, tok, resp), nil
+	resp, err := s.withToken(req, src, tok)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
 	}
 	// The server rejected a token before it expired, as when it was revoked.
 	// Refresh it and send the request once more.
@@ -269,33 +222,50 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp.Body.Close()
 	if err != nil {
-		return nil, t.refreshFailed(err)
+		return nil, s.refreshFailed(err)
 	}
-	again := req.Clone(req.Context())
-	if req.GetBody != nil {
-		if again.Body, err = req.GetBody(); err != nil {
-			return nil, err
-		}
-	}
-	resp, err = t.proxy.send(signed(again, renewed))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
+	resp, err = s.withToken(req, src, renewed)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		src.Reject(renewed)
-		return resp, nil
 	}
-	return t.accepted(src, renewed, resp), nil
+	return resp, err
 }
 
-// accepted is resp, the server's answer to a call it took tok for. A 403
-// may ask CoatCheck's sign-in for a step-up.
-func (t *tokenTransport) accepted(src auth.Source, tok *oauth2.Token, resp *http.Response) *http.Response {
+// withKey sends req with the server's stored API key as the only value of
+// its header. A 401 is the upstream's answer to that key: there is nothing
+// to renew, so it goes to the harness as it is, without its challenge, as
+// every answer goes.
+func (s *signer) withKey(req *http.Request) (*http.Response, error) {
+	key, err := s.Auth.APIKey(s.srv.ID, s.srv.URL)
+	if err != nil {
+		return nil, errors.New("credential store unavailable")
+	}
+	if key == "" {
+		return nil, errNoKey
+	}
+	req = req.Clone(req.Context())
+	req.Header.Set(s.srv.APIKey, s.srv.KeyValue(key))
+	return s.send(req)
+}
+
+// withToken sends req, its body whole, with tok as its only credential, and
+// tells src when the server took it. A 403 may ask CoatCheck's sign-in for
+// a step-up.
+func (s *signer) withToken(req *http.Request, src auth.Source, tok *oauth2.Token) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	if req.GetBody != nil {
+		req.Body, _ = req.GetBody() // from memory, so it can't fail
+	}
+	tok.SetAuthHeader(req)
+	resp, err := s.send(req)
+	if err != nil || resp.StatusCode == http.StatusUnauthorized {
+		return resp, err
+	}
 	src.Accept(tok)
 	if resp.StatusCode == http.StatusForbidden {
-		t.proxy.Auth.StepUp(t.server, src, resp.Header.Values("WWW-Authenticate"))
+		s.Auth.StepUp(s.srv.ID, src, resp.Header.Values("WWW-Authenticate"))
 	}
-	return resp
+	return resp, nil
 }
 
 // send sends req upstream, unless it would reach CoatCheck itself.
@@ -303,15 +273,8 @@ func (p *Proxy) send(req *http.Request) (*http.Response, error) {
 	return auth.Guard{Listen: p.Config().Listen, Base: transport}.RoundTrip(req)
 }
 
-// signed is req with tok as its only credential.
-func signed(req *http.Request, tok *oauth2.Token) *http.Request {
-	req = req.Clone(req.Context())
-	tok.SetAuthHeader(req)
-	return req
-}
-
-func (t *tokenTransport) refreshFailed(err error) error {
-	slog.Warn("refresh failed", "server", t.name, "detail", auth.RefreshDetail(err))
+func (s *signer) refreshFailed(err error) error {
+	slog.Warn("refresh failed", "server", s.srv.Name, "detail", auth.RefreshDetail(err))
 	if errors.Is(err, auth.ErrSignedOut) {
 		return err
 	}

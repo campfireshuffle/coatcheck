@@ -4,14 +4,16 @@
 package icons
 
 import (
-	"context"
+	"bytes"
 	"errors"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mat/besticon/v3/besticon"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/campfireshuffle/coatcheck/internal/files"
 )
@@ -33,19 +36,22 @@ const (
 	maxBytes = 256 << 10
 )
 
-// Formats an <img> shows without running anything. SVG can carry script, so it is never kept.
-var formats = map[string]string{"png": "image/png", "ico": "image/x-icon", "gif": "image/gif", "jpg": "image/jpeg"}
+// The kinds of file kept, by extension: the formats an <img> shows without
+// running anything, and none. SVG can carry script, so it is never kept.
+var formats = map[string]string{"png": "image/png", "ico": "image/x-icon", "gif": "image/gif", "jpg": "image/jpeg", "none": ""}
+
+// Find gives a host's icon and its format (png, ico, gif or jpg), nothing
+// when the site has no icon, or an error when the site didn't answer.
+type Find func(host string) (data []byte, format string, err error)
 
 // Cache keeps one icon per host in dir, as <host>.<format>, or an empty
 // <host>.none when the site has none.
 type Cache struct {
 	dir   string
-	find  func(ctx context.Context, host string) (data []byte, format string, err error)
+	find  Find
 	now   func() time.Time
-	mu    sync.Mutex
-	going map[string]bool      // hosts being fetched
-	retry map[string]time.Time // hosts whose site didn't answer, and when to ask again; for the daemon's life
-	done  func()               // runs after each fetch; tests wait on it
+	going singleflight.Group // by host
+	retry sync.Map           // host to when to ask a site that didn't answer again; for the daemon's life
 }
 
 // errUnanswered is a fetch with a request that got no answer: offline, DNS,
@@ -54,45 +60,26 @@ type Cache struct {
 var errUnanswered = errors.New("site did not answer")
 
 // New keeps icons in dir, fetching each from its site.
-func New(dir string) *Cache {
-	return With(dir, func(_ context.Context, host string) ([]byte, string, error) { return fetch(host) })
-}
+func New(dir string) *Cache { return With(dir, fetch) }
 
-// With keeps icons in dir, asking find for each: its image and format (png,
-// ico, gif or jpg), nothing when the site has no icon, or an error when the
-// site didn't answer.
-func With(dir string, find func(ctx context.Context, host string) ([]byte, string, error)) *Cache {
-	return &Cache{dir: dir, find: find, now: time.Now, going: map[string]bool{}, retry: map[string]time.Time{}}
-}
+// With keeps icons in dir, asking find for each.
+func With(dir string, find Find) *Cache { return &Cache{dir: dir, find: find, now: time.Now} }
+
+// domain is a name with a dot in it, safe as a file name.
+var domain = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+\.?$`)
 
 // Host is the host of rawURL whose icon a row can show, or "" for an
 // address with no site of its own: an IP, localhost or a single label.
 func Host(rawURL string) string {
-	rest, ok := strings.CutPrefix(rawURL, "https://")
-	if !ok {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" {
 		return ""
 	}
-	host := strings.ToLower(rest)
-	if i := strings.IndexAny(host, "/?#"); i >= 0 {
-		host = host[:i]
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	if net.ParseIP(strings.Trim(host, "[]")) != nil || !strings.Contains(host, ".") || host == "localhost" || strings.HasSuffix(host, ".localhost") || !valid(host) {
+	host := strings.ToLower(u.Hostname())
+	if net.ParseIP(host) != nil || strings.HasSuffix(host, ".localhost") || !domain.MatchString(host) {
 		return ""
 	}
 	return host
-}
-
-// valid reports whether host is safe as a file name: letters, digits, dots and hyphens only.
-func valid(host string) bool {
-	for _, r := range host {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-') {
-			return false
-		}
-	}
-	return host != "" && host[0] != '.' && !strings.Contains(host, "..")
 }
 
 // Version is what the icon of host has now: "" while there is none, else
@@ -102,11 +89,15 @@ func (c *Cache) Version(host string) string {
 	if host == "" {
 		return ""
 	}
-	path, info := c.stored(host)
-	if info == nil || c.now().Sub(info.ModTime()) > keep(path) {
+	ext, info := c.stored(host)
+	keep := keepFound
+	if ext == "none" {
+		keep = keepMissing
+	}
+	if info == nil || c.now().Sub(info.ModTime()) > keep {
 		c.start(host, c.now())
 	}
-	if info == nil || strings.HasSuffix(path, ".none") {
+	if formats[ext] == "" {
 		return ""
 	}
 	return strconv.FormatInt(info.ModTime().UnixMilli(), 36)
@@ -119,18 +110,13 @@ func NotFound(w http.ResponseWriter) {
 
 // Serve writes host's icon, or 404 when there is none.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, host string) {
-	path, info := c.stored(host)
-	format := strings.TrimPrefix(filepath.Ext(path), ".")
-	if info == nil || formats[format] == "" || !valid(host) {
+	ext, _ := c.stored(host)
+	data, err := os.ReadFile(c.path(host, ext))
+	if formats[ext] == "" || err != nil {
 		NotFound(w)
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		NotFound(w)
-		return
-	}
-	w.Header().Set("Content-Type", formats[format])
+	w.Header().Set("Content-Type", formats[ext])
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	// The URL carries the version, so a changed icon has a new URL.
@@ -138,107 +124,60 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, host string) {
 	w.Write(data)
 }
 
-// stored is the file kept for host and its info, or nil when there is none.
-func (c *Cache) stored(host string) (string, fs.FileInfo) {
-	if !valid(host) {
+func (c *Cache) path(host, ext string) string { return filepath.Join(c.dir, host+"."+ext) }
+
+// stored is the extension and info of the newest file kept for host, or
+// nothing when there is none.
+func (c *Cache) stored(host string) (ext string, info fs.FileInfo) {
+	if !domain.MatchString(host) {
 		return "", nil
 	}
-	matches, _ := filepath.Glob(filepath.Join(c.dir, host+".*"))
-	var path string
-	var info fs.FileInfo
-	for _, m := range matches {
-		ext := strings.TrimPrefix(filepath.Ext(m), ".")
-		if strings.TrimSuffix(filepath.Base(m), "."+ext) != host || formats[ext] == "" && ext != "none" {
-			continue
-		}
-		if i, err := os.Stat(m); err == nil && (info == nil || i.ModTime().After(info.ModTime())) {
-			path, info = m, i
+	for e := range formats {
+		if i, err := os.Stat(c.path(host, e)); err == nil && (info == nil || i.ModTime().After(info.ModTime())) {
+			ext, info = e, i
 		}
 	}
-	return path, info
-}
-
-func keep(path string) time.Duration {
-	if strings.HasSuffix(path, ".none") {
-		return keepMissing
-	}
-	return keepFound
+	return ext, info
 }
 
 // start fetches host's icon in the background, unless that is running or
 // its site didn't answer less than an hour before now.
 func (c *Cache) start(host string, now time.Time) {
-	c.mu.Lock()
-	if c.going[host] || now.Before(c.retry[host]) {
-		c.mu.Unlock()
-		return
-	}
-	c.going[host] = true
-	c.mu.Unlock()
-	go func() {
-		defer func() {
-			c.mu.Lock()
-			delete(c.going, host)
-			done := c.done
-			c.mu.Unlock()
-			if done != nil {
-				done()
-			}
-		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		data, format, err := c.find(ctx, host)
+	c.going.DoChan(host, func() (any, error) {
+		if until, ok := c.retry.Load(host); ok && now.Before(until.(time.Time)) {
+			return nil, nil
+		}
+		data, format, err := c.find(host)
 		// An MCP host often has no site; its parent domain usually does.
-		if parent, ok := parentDomain(host); ok && len(data) == 0 {
+		if _, parent, _ := strings.Cut(host, "."); len(data) == 0 && strings.Contains(parent, ".") {
 			var perr error
-			if data, format, perr = c.find(ctx, parent); len(data) > 0 {
-				err = nil
-			} else {
-				err = errors.Join(err, perr)
-			}
+			data, format, perr = c.find(parent)
+			err = errors.Join(err, perr)
 		}
 		// No icon and a site that didn't answer: keep what is kept, ask again later.
 		if len(data) == 0 && err != nil {
-			c.mu.Lock()
-			c.retry[host] = now.Add(retryUnanswered)
-			c.mu.Unlock()
-			return
+			c.retry.Store(host, now.Add(retryUnanswered))
+			return nil, nil
 		}
-		c.mu.Lock()
-		delete(c.retry, host)
-		c.mu.Unlock()
+		c.retry.Delete(host)
 		c.save(host, data, format)
-	}()
+		return nil, nil
+	})
 }
 
 // save keeps data as host's icon, replacing any other, or marks it as having none.
 func (c *Cache) save(host string, data []byte, format string) {
-	ext := format
 	if formats[format] == "" || len(data) == 0 || len(data) > maxBytes {
-		ext, data = "none", nil
+		format, data = "none", nil
 	}
-	if err := os.MkdirAll(c.dir, 0o700); err != nil {
-		return
-	}
-	path := filepath.Join(c.dir, host+"."+ext)
-	if files.Replace(path, 0o600, data) != nil {
+	if os.MkdirAll(c.dir, 0o700) != nil || files.Replace(c.path(host, format), 0o600, data) != nil {
 		return
 	}
 	for other := range formats {
-		if other != ext {
-			os.Remove(filepath.Join(c.dir, host+"."+other))
+		if other != format {
+			os.Remove(c.path(host, other))
 		}
 	}
-	if ext != "none" {
-		os.Remove(filepath.Join(c.dir, host+".none"))
-	}
-}
-
-// parentDomain drops the first label: mcp.example.com is example.com. A
-// two-label host has none.
-func parentDomain(host string) (string, bool) {
-	_, parent, ok := strings.Cut(host, ".")
-	return parent, ok && strings.Contains(parent, ".")
 }
 
 // fetch asks besticon for host's best icon between 16 and 256 pixels, or
@@ -253,14 +192,12 @@ func fetchWith(host string, transport http.RoundTripper) ([]byte, string, error)
 	client := besticon.NewDefaultHTTPClient()
 	rec := &answers{inner: transport}
 	client.Transport = rec
-	finder := besticon.New(besticon.WithLogger(rec), besticon.WithDefaultFormats("png", "ico", "gif", "jpg"), besticon.WithHTTPClient(client))
-	f := finder.NewIconFinder()
+	f := besticon.New(besticon.WithLogger(rec), besticon.WithDefaultFormats("png", "ico", "gif", "jpg"), besticon.WithHTTPClient(client)).NewIconFinder()
 	_, err := f.FetchIcons("https://" + host)
-	icon := f.IconInSizeRange(besticon.SizeRange{Min: 16, Perfect: 64, Max: 256})
-	switch {
-	case icon != nil && len(icon.ImageData) > 0:
+	if icon := f.IconInSizeRange(besticon.SizeRange{Min: 16, Perfect: 64, Max: 256}); icon != nil {
 		return icon.ImageData, icon.Format, nil
-	case rec.failed.Load() || !rec.answered.Load():
+	}
+	if rec.failed.Load() || !rec.answered.Load() {
 		return nil, "", errors.Join(errUnanswered, err)
 	}
 	return nil, "", nil
@@ -270,12 +207,14 @@ func fetchWith(host string, transport http.RoundTripper) ([]byte, string, error)
 // response below 500, and whether any failed: no response, a 5xx, or a body
 // that broke off. It is besticon's logger, which sees each request's end
 // after its redirects and logs nothing, and the transport under it, which
-// sees its body.
+// reads each body whole, so one that breaks off fails its request, unless
+// that is a redirect, which is still followed.
 type answers struct {
-	inner    http.RoundTripper
-	answered atomic.Bool
-	failed   atomic.Bool
+	inner            http.RoundTripper
+	answered, failed atomic.Bool
 }
+
+func (a *answers) LogError(error) {}
 
 func (a *answers) LogResponse(_ *http.Request, resp *http.Response, _ time.Duration, err error) {
 	if err != nil || resp.StatusCode >= 500 {
@@ -285,26 +224,19 @@ func (a *answers) LogResponse(_ *http.Request, resp *http.Response, _ time.Durat
 	}
 }
 
-func (a *answers) LogError(error) {}
-
 func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := a.inner.RoundTrip(r)
-	if err == nil {
-		resp.Body = watched{resp.Body, a}
+	if err != nil {
+		return nil, err
 	}
-	return resp, err
-}
-
-// watched is a response body that notes when reading it fails.
-type watched struct {
-	io.ReadCloser
-	a *answers
-}
-
-func (w watched) Read(p []byte) (int, error) {
-	n, err := w.ReadCloser.Read(p)
-	if err != nil && err != io.EOF {
-		w.a.failed.Store(true)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20)) // besticon's own limit
+	if err != nil {
+		a.failed.Store(true)
+		if resp.StatusCode/100 != 3 { // a redirect needs no body
+			return nil, err
+		}
 	}
-	return n, err
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
 }
