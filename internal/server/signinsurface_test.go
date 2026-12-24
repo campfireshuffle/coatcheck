@@ -425,8 +425,8 @@ func TestSecretRefusalsNameNoDeadEnd(t *testing.T) {
 	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
 	r.must("set_server", `{"name":"tool","command":"echo hi"}`)
 	for _, tc := range []struct{ args, want string }{
-		{`{"server":"tool","client_secret":"cs-1"}`, "server tool: client_id, scopes, authorization_server and api_key need a url"},
-		{`{"server":"tool","api_key_value":"ak-1"}`, "server tool: client_id, scopes, authorization_server and api_key need a url"},
+		{`{"server":"tool","client_secret":"cs-1"}`, "tool: client_id, scopes, authorization_server and api_key need a url"},
+		{`{"server":"tool","api_key_value":"ak-1"}`, "tool: client_id, scopes, authorization_server and api_key need a url"},
 		{`{"name":"nope","url":"https://example.com/nope","client_secret":"cs-2"}`, "nope: client_secret needs client_id"},
 		{`{"name":"nope","url":"https://example.com/nope","api_key_value":"ak-2"}`, "nope: api_key_value needs api_key"},
 	} {

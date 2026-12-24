@@ -186,7 +186,7 @@ func needsField(srv *config.Server, in SignInSpec, add bool) error {
 		}
 		switch {
 		case srv.URL == "":
-			return refuse(need.field, fmt.Errorf("server %s: %w", srv.Name, config.ErrNeedsURL))
+			return refuse(need.field, fmt.Errorf("%s: %w", srv.Name, config.ErrNeedsURL))
 		case add:
 			return refuse(need.field, fmt.Errorf("%s: %s needs %s", srv.Name, need.field, need.uses))
 		default:

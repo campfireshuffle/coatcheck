@@ -61,6 +61,9 @@ next-not-a-command|internal/server/server.go|"coatcheck: no such endpoint; next:
 or-trailing-prose|cmd/coatcheck/main.go|(or stop and rerun coatcheck serve)"|(or stop and rerun coatcheck serve) to load this build"|next: not followed by a coatcheck or brew command
 or-other-advice|cmd/coatcheck/main.go|(or stop and rerun coatcheck serve)"|(or restart it however you run it)"|next: not followed by a coatcheck or brew command
 by-hand-after-upgrade|cmd/coatcheck/main.go|"upgrade this CLI", "brew upgrade coatcheck"|"upgrade this CLI", "brew upgrade coatcheck (or stop and rerun coatcheck serve)"|next: not followed by a coatcheck or brew command
+secret-server-wording|internal/server/operations.go|fmt.Errorf("%s: %w", srv.Name, config.ErrNeedsURL)|fmt.Errorf("server %s: %w", srv.Name, config.ErrNeedsURL)|"server <name>:" wording
+signin-command-prefix|cmd/coatcheck/main.go|errors.New("--client-secret and --api-key cannot be combined")|errors.New("server edit: --client-secret and --api-key cannot be combined")|command prefix
+key-next-not-a-command|internal/proxy/proxy.go|needs an API key; next: coatcheck server edit --server %s --api-key"|needs an API key; next: coatcheck server edit --server %s --api-key KEY"|next: not followed by a coatcheck or brew command
 double-prefix|internal/server/operations.go|fmt.Errorf("no server %q"|fmt.Errorf("coatcheck: no server %q"|more than one coatcheck: prefix
 MUTANTS
 	exit $failed

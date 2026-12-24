@@ -80,6 +80,10 @@ Each message the table produces is checked against all of these
 | `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
 | Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
+| Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it, a sign-in that needs a client ID or sign-in metadata, an API key server with no key | `secretFlags.check`, `secretFlag.Decode`, `readSecret` and `signInCmd.Run` (`cmd/coatcheck/main.go`); the secrets loop and `signIn` in `internal/server/operations.go` |
+| A hand-edited sign-in field that breaks a rule (7 cases) | `SignIn.validate` (`internal/config/config.go`) |
+| The admin tool's secret fields (on a server without a URL, an add without its field, an edit without it, not a string, arguments not an object) | `internal/server/operations.go`, `secretsAreStrings` (`internal/server/admin.go`) |
+| An API key server with no key stored (503) | `errNoKey` in `internal/proxy/proxy.go` |
 | `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
 | Unknown icon host | `internal/icons/icons.go:117` |
 | A page's `tools/call` without `X-Coatcheck` | `internal/server/admin.go:108` |
@@ -93,27 +97,32 @@ config builder `formConfig`.
 
 ## Reach (at the sync commit)
 
-146 samples, 112 distinct messages:
+172 samples, 138 distinct messages:
 
 | Source | Distinct messages |
 |---|---|
 | cmd/coatcheck/export.go | 11 |
 | cmd/coatcheck/main.go | 9 |
+| cmd/coatcheck/main.go (secret flags) | 7 |
+| cmd/coatcheck/main.go (sign-in) | 2 |
 | cmd/coatcheck/main.go (status stderr) | 2 |
 | internal/config/config.go (ValidateURL) | 6 |
 | internal/config/config.go (listen) | 1 |
 | internal/config/config.go (load) | 5 |
+| internal/config/config.go (sign-in fields) | 7 |
 | internal/config/config.go (validate) | 19 |
 | internal/icons/icons.go | 1 |
-| internal/proxy/proxy.go | 5 |
+| internal/proxy/proxy.go | 6 |
 | internal/server (admin tool error) | 13 |
+| internal/server (admin tool error, secrets) | 5 |
 | internal/server/admin.go | 1 |
 | internal/server/operations.go | 6 |
+| internal/server/operations.go (secrets) | 3 |
 | internal/server/server.go | 5 |
 | internal/server/tools.go | 9 |
 | internal/stdio/stdio.go | 4 |
 | internal/stdio/stdio.go (Words) | 6 |
-| kong (via main.go `run`) | 9 |
+| kong (via main.go `run`) | 10 |
 
 The table is enumerated, not sampled: every case runs every time. A case
 the code no longer refuses fails the run ("the table is out of date").
@@ -123,8 +132,10 @@ the code no longer refuses fails the run ("the table is out of date").
 The check covers the messages in its table, not every message the code can
 build. Left out:
 
-- Sign-in failures (`sign-in failed: …`, `auth.Error` lines, the OAuth
-  callback page): they need an OAuth flow.
+- Sign-in failures past discovery (`sign-in failed: …`, most `auth.Error`
+  lines, the OAuth callback page): they need an OAuth flow. The two that
+  stop at discovery, a client ID and sign-in metadata, are sampled against
+  loopback servers.
 - stdio backoff (`keeps exiting: …`), a child that exits mid-session,
   `no answer to initialize within 10s`, and `shutting down` (`ErrStopping`,
   `errClosing`): they need timing or a stopping daemon.
@@ -163,6 +174,9 @@ check to fail on the named rule.
 | or-trailing-prose | the version refusal reads `(or stop and rerun coatcheck serve) to load this build` | 8 |
 | or-other-advice | the version refusal's alternative is other prose, `(or restart it however you run it)` | 8 |
 | by-hand-after-upgrade | the older CLI's `brew upgrade coatcheck` carries the by-hand alternative | 8 |
+| secret-server-wording | a secret on a server without a URL is refused as `server <name>: …` (the loop branch's wording before the merge with PR 29) | 5 |
+| signin-command-prefix | a secret flag refusal carries Kong's `server edit: ` | 4 |
+| key-next-not-a-command | the API key 503's next step gives `--api-key` a value, which the CLI refuses | 8 |
 | double-prefix | operations' `no server` carries `coatcheck: ` (caught only on the admin MCP sample) | 2 |
 
 ## Found
