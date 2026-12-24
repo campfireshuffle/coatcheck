@@ -147,10 +147,10 @@ func (c *Cache) stored(host string) (ext string, info fs.FileInfo) {
 // start fetches host's icon in the background, unless that is running or
 // its site didn't answer less than an hour before now.
 func (c *Cache) start(host string, now time.Time) {
-	if until, ok := c.retry.Load(host); ok && now.Before(until.(time.Time)) {
-		return
-	}
 	c.going.DoChan(host, func() (any, error) {
+		if until, ok := c.retry.Load(host); ok && now.Before(until.(time.Time)) {
+			return nil, nil
+		}
 		data, format, err := c.find(host)
 		// An MCP host often has no site; its parent domain usually does.
 		if _, parent, _ := strings.Cut(host, "."); len(data) == 0 && strings.Contains(parent, ".") {

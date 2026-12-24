@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -200,6 +202,27 @@ func TestUnreachableSiteIsTriedAgainSooner(t *testing.T) {
 		c.later(61 * time.Minute)
 		c.check("mcp.example.com")
 		c.wantAsked("mcp.example.com", "example.com", "mcp.example.com", "example.com")
+	}
+}
+
+// Many reads of status at once ask a site that doesn't answer only once.
+func TestUnansweredSiteIsAskedOnceAnHour(t *testing.T) {
+	for range 20000 {
+		var asked atomic.Int32
+		c := With("", func(string) ([]byte, string, error) {
+			asked.Add(1)
+			return nil, "", errors.New("unreachable")
+		})
+		now := time.Now()
+		var reads sync.WaitGroup
+		for range 8 {
+			reads.Go(func() { c.start("example.com", now) })
+		}
+		reads.Wait()
+		<-c.going.DoChan("example.com", func() (any, error) { return nil, nil })
+		if n := asked.Load(); n != 1 {
+			t.Fatalf("asked %d times", n)
+		}
 	}
 }
 
