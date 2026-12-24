@@ -16,8 +16,8 @@ _atexit.register(_shutil.rmtree, _cache, True)
 root = pathlib.Path(__file__).resolve().parents[2]
 scratch = pathlib.Path(tempfile.mkdtemp(prefix="coatcheck-concurrency-mutants-", dir=os.environ.get("COATCHECK_CONCURRENCY_SCRATCH")))
 print("Mutation logs:", scratch, flush=True)
-manager, source, health, server, operations, config = "internal/auth/manager.go", "internal/auth/source.go", "internal/auth/health.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
-admin = "internal/server/admin.go"
+manager, source, server, operations, config = "internal/auth/manager.go", "internal/auth/source.go", "internal/server/server.go", "internal/server/operations.go", "internal/config/config.go"
+admin, secrets = "internal/server/admin.go", "internal/auth/secrets.go"
 committed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsWrittenInItsCommit$"]
 live = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsInPlaceWhenItsChangeGoesLive$"]
 quoted = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoArgumentShapeEchoesASecret$"]
@@ -25,24 +25,26 @@ messages = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoMessa
 wellformed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestWellFormedMessagesReachTheSDK$"]
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
-    ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
+    ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.source == s", "current := m.accounts[s.id] == a")]),
     ("move-signs-out", [(server, "case was != \"\" && vault.Origin(now) != vault.Origin(was):\n\t\t\tstranded = s.auth.Moved(id, now)", "case was != \"\":\n\t\t\tstranded = s.auth.SignOut(id + now[:0] + was[:0])")]),
     ("move-keeps-sign-in", [(server, "case was != \"\" && vault.Origin(now) != vault.Origin(was):", "case was == \"-\":"), (manager, "!ok || vault.Origin(rawURL) != a.origin {", "!ok || rawURL == \"-\" && a != nil {")]),
     ("sign-out-skipped", [(server, "\t\t\tstranded = s.auth.SignOut(id) != nil || stranded\n", "\t\t\t_ = id\n")]),
     ("drop-deletes", [(manager, "\t\t\tdelete(m.accounts, id)", "\t\t\tdelete(m.accounts, id)\n\t\t\tm.store.Delete(id)")]),
     ("drop-profile-deletes-server", [(config, "\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n",
         "\tc.Servers = slices.DeleteFunc(c.Servers, func(s *Server) bool { return slices.Contains(p.Servers, s.ID) })\n\tc.Profiles = slices.DeleteFunc(c.Profiles, func(q *Profile) bool { return q == p })\n")]),
-    ("upstream-401-ends", [(health, "refused: {ended, same}, rejected: {backingOff, same},", "refused: {ended, same}, rejected: {ended, same},")]),
-    ("renewed-401-ends", [(health, "accepted: {working, resets}, rejected: {backingOff, same},", "accepted: {working, resets}, rejected: {ended, same},")]),
-    ("rejecting-never-recovers", [(health, "refused: {ended, same}, accepted: {working, same},", "refused: {ended, same},")]),
+    # A 401 to a token just renewed and one to a token taken since are one path
+    # now; with no refresh token, no-refresh-token-401-persisted in
+    # verification/auth/doctor.py.
+    ("renewed-401-ends", [(source, "\t\ts.reject(rejectedRenewed)\n", "\t\ts.session.Refused = (*vault.Refusal)(rejectedRenewed)\n\t\ts.save()\n")]),
+    ("rejecting-never-recovers", [(source, "\tnews := s.trouble != nil || s.unproven\n", "\tnews := s.unproven\n")]),
     ("401-renews-every-time", [(source, "case time.Now().Before(s.retryAt):", "case false:")]),
-    ("accept-resets-wait", [(health, "\tcase resets:\n\t\ts.wait = 0", "\tcase resets:\n\t\ts.wait, s.retryAt = 0, time.Time{}")]),
-    ("wait-only-backing-off", [(source, "case time.Now().Before(s.retryAt):", "case s.health.phase == backingOff && time.Now().Before(s.retryAt):")]),
+    ("accept-resets-wait", [(source, "\t\ts.wait = 0\n", "\t\ts.wait, s.retryAt = 0, time.Time{}\n")]),
+    ("wait-only-backing-off", [(source, "case time.Now().Before(s.retryAt):", "case s.trouble != nil && time.Now().Before(s.retryAt):")]),
     ("rewrite-unchanged-config", [(config, "\tif !rewrite {\n\t\treturn nil\n\t}\n", "\t_ = rewrite\n")]),
     # A server's secrets follow it (decision 001).
     ("duplicate-drops-client-secret", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if false && s.auth.CopyClientSecret(")]),
     ("duplicate-copies-api-key", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if s.auth.CopyClientSecret("),
-        (manager, "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n", "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n\tif key, _ := m.store.Secret(from, o, vault.APIKey); key != \"\" {\n\t\tm.store.SetSecret(to, o, vault.APIKey, key)\n\t}\n")]),
+        (secrets, "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n", "\t\terr = m.store.SetSecret(to, o, vault.ClientSecret, secret)\n\t}\n\tif key, _ := m.store.Secret(from, o, vault.APIKey); key != \"\" {\n\t\tm.store.SetSecret(to, o, vault.APIKey, key)\n\t}\n")]),
     # Clearing api_key deletes its key through KeepSecrets: apikey-kept-without-api-key and apikey-deleted-by-apply in verification/auth/doctor.py.
     ("remove-keeps-secrets", [(server, "\t\t\tstranded = s.auth.ForgetSecrets(id) != nil || stranded\n", "")]),
     ("unsaved-secret-silent", [(operations, "\t\t\tunsaved = append(unsaved, ", "\t\t\t_ = append(unsaved, ")]),

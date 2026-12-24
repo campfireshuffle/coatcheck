@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -69,36 +68,6 @@ func TestRefreshSendsResource(t *testing.T) {
 	saved, _ := store.Load(serverID)
 	if saved == nil || saved.Resource != issued || saved.Token.RefreshToken != "next" {
 		t.Fatalf("saved session: %+v", saved)
-	}
-}
-
-func TestResourceTransportTouchesOnlyRefreshes(t *testing.T) {
-	var bodies []string
-	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
-		bodies = append(bodies, r.PostForm.Encode())
-	}))
-	defer echo.Close()
-	client := withResource(http.DefaultClient, "https://mcp.example.com/mcp")
-	post := func(form string) {
-		resp, err := client.Post(echo.URL, "application/x-www-form-urlencoded", strings.NewReader(form))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-	}
-	post("grant_type=authorization_code&code=x")
-	post("grant_type=refresh_token&refresh_token=r")
-	post("grant_type=refresh_token&refresh_token=r&resource=https%3A%2F%2Fother.example.com")
-	want := []string{
-		"code=x&grant_type=authorization_code",
-		"grant_type=refresh_token&refresh_token=r&resource=https%3A%2F%2Fmcp.example.com%2Fmcp",
-		"grant_type=refresh_token&refresh_token=r&resource=https%3A%2F%2Fother.example.com",
-	}
-	for i := range want {
-		if bodies[i] != want[i] {
-			t.Errorf("request %d sent %q, want %q", i, bodies[i], want[i])
-		}
 	}
 }
 

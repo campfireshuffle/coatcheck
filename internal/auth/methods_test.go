@@ -651,8 +651,8 @@ func TestMetadataNamedByTheChallenge(t *testing.T) {
 // SDK does, whichever challenge comes first.
 func TestBearerChallengeMetadata(t *testing.T) {
 	challenges := []oauthex.Challenge{
-		{Scheme: "DPoP", Params: map[string]string{"resource_metadata": "https://example.com/dpop"}},
-		{Scheme: "Bearer", Params: map[string]string{"resource_metadata": "https://example.com/bearer"}},
+		{Scheme: "dpop", Params: map[string]string{"resource_metadata": "https://example.com/dpop"}},
+		{Scheme: "bearer", Params: map[string]string{"resource_metadata": "https://example.com/bearer"}},
 	}
 	if got := resourceMetadata(challenges); got != "https://example.com/bearer" {
 		t.Fatalf("resourceMetadata = %q", got)

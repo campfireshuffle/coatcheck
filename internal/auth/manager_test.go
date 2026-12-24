@@ -189,7 +189,7 @@ func TestSignInAfterChangeIsRefused(t *testing.T) {
 			a := m.accounts[serverID]
 			m.mu.Unlock()
 			m.Configure(after)
-			if err := m.signIn(context.Background(), serverID, a, a.gen, "https://example.com/mcp", &grant{cfg: &oauth2.Config{}, token: &oauth2.Token{AccessToken: "new"}}); !errors.Is(err, errServerChanged) {
+			if err := m.signIn(context.Background(), serverID, a, a.gen, vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "new"})); !errors.Is(err, errServerChanged) {
 				t.Fatalf("signIn = %v", err)
 			}
 			if saved, _ := store.Load(serverID); saved != nil {
@@ -279,7 +279,6 @@ func TestRenewalBacksOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := src.(*savingSource)
 	tok, _ := src.Token()
 	renew := func(want error) {
 		t.Helper()
@@ -291,33 +290,33 @@ func TestRenewalBacksOff(t *testing.T) {
 			tok = renewed
 		}
 	}
-	over := func() { s.retryAt = time.Now() }
+	over := func() { src.retryAt = time.Now() }
 	renew(nil)
 	src.Accept(tok)
 	renew(ErrRenewLater) // revoked again within the wait
-	if refreshes != 1 || s.wait != 0 {
-		t.Fatalf("%d refreshes, wait %v", refreshes, s.wait)
+	if refreshes != 1 || src.wait != 0 {
+		t.Fatalf("%d refreshes, wait %v", refreshes, src.wait)
 	}
 	over()
 	renew(nil)
 	src.Reject(tok)
 	src.Accept(tok) // another call took the rejected token
 	renew(ErrRenewLater)
-	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || refreshes != 2 || s.wait != firstWait {
-		t.Fatalf("taken after a rejection: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || refreshes != 2 || src.wait != firstWait {
+		t.Fatalf("taken after a rejection: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, src.wait)
 	}
 	over()
 	renew(nil)
 	src.Reject(tok)
-	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != "renewing: server rejected a renewed token" || refreshes != 3 || s.wait != 2*firstWait {
-		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != "renewing: server rejected a renewed token" || refreshes != 3 || src.wait != 2*firstWait {
+		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, src.wait)
 	}
 	over()
 	renew(nil)
 	src.Accept(tok)
 	over()
 	renew(nil)
-	if refreshes != 5 || s.wait != firstWait {
-		t.Fatalf("after a renewal that helped: %d refreshes, wait %v", refreshes, s.wait)
+	if refreshes != 5 || src.wait != firstWait {
+		t.Fatalf("after a renewal that helped: %d refreshes, wait %v", refreshes, src.wait)
 	}
 }

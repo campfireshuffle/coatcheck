@@ -226,15 +226,15 @@ func TestStepUpYieldsToOtherStates(t *testing.T) {
 	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != NeedsMoreAccess+": sign in again for scope b c" {
 		t.Fatalf("State = %v %#v, want %q", signedIn, why, NeedsMoreAccess+": sign in again for scope b c")
 	}
-	a := m.accounts[serverID]
+	s := m.accounts[serverID].source
 	m.mu.Lock()
-	a.health = health{phase: backingOff}
+	s.trouble = rejectedRenewed
 	m.mu.Unlock()
 	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "renewing" {
 		t.Fatalf("backing off: State = %v %#v, want renewing", signedIn, why)
 	}
 	m.mu.Lock()
-	a.health, a.unsaved = health{}, true
+	s.trouble, s.unsaved = nil, true
 	m.mu.Unlock()
 	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "could not save the sign-in" {
 		t.Fatalf("unsaved: State = %v %#v, want could not save the sign-in", signedIn, why)
