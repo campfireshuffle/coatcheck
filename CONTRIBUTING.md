@@ -33,7 +33,7 @@ another check using the same ports.
 |---|---|---|
 | Config validation | `go test -race ./internal/config -count=1` | |
 | Passthrough fidelity | `go test ./verification/fidelity -count=1` | 4 breakages, in the run |
-| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 354 mutations |
+| Auth and refresh | `verification/auth/run.sh -v` | `python3 verification/auth/doctor.py`, 369 mutations |
 | Config changes and sign-ins | `verification/concurrency/run.sh -v` | `python3 verification/concurrency/doctor.py`, 23 mutations |
 | Performance | `bench/run.sh --scratch "$DIR" --port 17830` | `--mutant`, or `--fault` with one of 5 limits |
 | Web UI | `verification/ui/run.sh 17990` | `verification/ui/run.sh --doctor 17991`, 124 variants |
@@ -149,7 +149,7 @@ mutex added to the mock only; running the package without it fails setup.
 `TestOracleMutants` breaks each of P1 to P5 at the protocol boundary.
 The Go doctors build each mutation with their own `GOCACHE` in a temp folder and delete it when they finish, so the shared build cache doesn't grow.
 
-`python3 verification/auth/doctor.py` applies 354 source mutations through Go
+`python3 verification/auth/doctor.py` applies 369 source mutations through Go
 overlays, each of which must fail the test it names in `doctor.py`. They cover
 the request guard (one mutation per rule of the `Host` check, and the
 `Origin` check on every listener), the listen address (what it accepts,
