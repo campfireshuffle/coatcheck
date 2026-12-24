@@ -91,49 +91,41 @@ func TestChallengedMetadataIsTheOnlySource(t *testing.T) {
 }
 
 // Without a challenged URL, the path-aware well-known URL is read first
-// and the root only after it answers 404 Not Found: any other failure
-// ends the sign-in with its cause, and the root is not read.
-func TestRootMetadataOnlyAfterNotFound(t *testing.T) {
+// and the root next (MCP 2025-11-25, "Protected Resource Metadata
+// Discovery Requirements"): a path-aware URL that fails for any reason, a
+// 404 or not, moves on to the root, whose metadata the sign-in uses.
+func TestRootMetadataAfterThePathAwareFails(t *testing.T) {
 	root := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"resource": "http://" + r.Host, "authorization_servers": []string{"http://" + r.Host}})
 	}
-	serve := func(t *testing.T, pathAware func(w http.ResponseWriter, r *http.Request)) (*provider, *reads) {
-		var read reads
-		return hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
-			read.add(r.URL.Path)
-			switch r.URL.Path {
-			case "/mcp":
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				w.WriteHeader(401)
-			case "/.well-known/oauth-protected-resource/mcp":
-				pathAware(w, r)
-			case "/.well-known/oauth-protected-resource":
-				root(w, r)
-			default:
-				return false
-			}
-			return true
-		}), &read
-	}
-	t.Run("404", func(t *testing.T) {
-		p, read := serve(t, http.NotFound)
-		if _, err := p.signIn(t, Client{}, ""); err != nil {
-			t.Fatal(err)
-		}
-		if read.of("/.well-known/oauth-protected-resource") == 0 || p.token == nil || p.authorize.Get("resource") != p.URL {
-			t.Fatalf("root read %d times, token %v, resource %q", read.of("/.well-known/oauth-protected-resource"), p.token, p.authorize.Get("resource"))
-		}
-	})
-	for _, tc := range metadataFailures {
+	failures := append([]struct {
+		name, cause string
+		answer      func(w http.ResponseWriter, r *http.Request)
+	}{{"404", "", http.NotFound}}, metadataFailures...)
+	for _, tc := range failures {
 		t.Run(tc.name, func(t *testing.T) {
-			p, read := serve(t, tc.answer)
-			_, err := p.signIn(t, Client{}, "")
-			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != tc.cause {
-				t.Fatalf("Login = %#v, want %q", err, tc.cause)
+			var read reads
+			p := hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+				read.add(r.URL.Path)
+				switch r.URL.Path {
+				case "/mcp":
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.WriteHeader(401)
+				case "/.well-known/oauth-protected-resource/mcp":
+					tc.answer(w, r)
+				case "/.well-known/oauth-protected-resource":
+					root(w, r)
+				default:
+					return false
+				}
+				return true
+			})
+			if _, err := p.signIn(t, Client{}, ""); err != nil {
+				t.Fatal(err)
 			}
-			if n := read.of("/.well-known/oauth-protected-resource"); n != 0 || p.authorize != nil {
-				t.Fatalf("root read %d times, authorized %v: want none", n, p.authorize)
+			if read.of("/.well-known/oauth-protected-resource") == 0 || p.token == nil || p.authorize.Get("resource") != p.URL {
+				t.Fatalf("root read %d times, token %v, resource %q", read.of("/.well-known/oauth-protected-resource"), p.token, p.authorize.Get("resource"))
 			}
 		})
 	}
