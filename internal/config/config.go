@@ -299,10 +299,9 @@ func (c *Config) Server(ref string) *Server {
 // Route resolves an endpoint path segment, "<name>-<sid12>", to the server
 // whose ID ends in sid12. The name is there for people; only the suffix routes.
 func (c *Config) Route(segment string) *Server {
-	if !segmentPattern.MatchString(segment) {
-		return nil
-	}
-	return find(c.Servers, func(s *Server) bool { return Suffix(s.ID) == Suffix(segment) })
+	return find(c.Servers, func(s *Server) bool {
+		return segmentPattern.MatchString(segment) && Suffix(s.ID) == Suffix(segment)
+	})
 }
 
 func find[T any](entities []*T, is func(*T) bool) *T {
@@ -509,13 +508,10 @@ func (s *Server) validate() error {
 // rest as typed (RFC 3986 §6.2.2.1), the form sign-in compares with the
 // server's metadata (MCP 2025-11-25, "Canonical Server URI").
 func CanonicalURL(valid string) string {
-	scheme, rest, _ := strings.Cut(valid, "://")
-	end := strings.IndexAny(rest, "/?")
-	if end < 0 {
-		end = len(rest)
-	}
-	return strings.ToLower(scheme+"://"+rest[:end]) + rest[end:]
+	return originPattern.ReplaceAllStringFunc(valid, strings.ToLower)
 }
+
+var originPattern = regexp.MustCompile(`^[^:/?]*://[^/?]*`)
 
 // scopeToken is a scope as RFC 6749 §3.3 defines it; clientID is a
 // client_id's characters (RFC 6749 Appendix A.1); headerName is an HTTP
@@ -573,11 +569,16 @@ func (s *SignIn) validate(hasURL bool) error {
 // SDK takes for testing.
 func issuer(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
+	if err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
 		return false
 	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || ip.IsLoopback())
+	return u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname())
+}
+
+// loopback reports whether host is localhost or a loopback address.
+func loopback(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && ip.IsLoopback()
 }
 
 // Self reports whether rawURL names this config's own listener.
@@ -618,8 +619,7 @@ func Own(ip netip.Addr) bool {
 // Loopback reports whether listen binds only this machine's loopback.
 func Loopback(listen string) bool {
 	host, _, _ := net.SplitHostPort(listen)
-	ip, err := netip.ParseAddr(host)
-	return host == "localhost" || err == nil && ip.Unmap().IsLoopback()
+	return loopback(host)
 }
 
 // Local is listen as this machine reaches it: 127.0.0.1 for an unspecified host.
@@ -662,7 +662,7 @@ func ValidateURL(raw string) error {
 		return errors.New("url port must be 1-65535")
 	case u.Host != strings.TrimSuffix(net.JoinHostPort(host, u.Port()), ":"):
 		return errors.New("url has an invalid authority")
-	case u.Scheme == "http" && host != "localhost" && !ip.IsLoopback():
+	case u.Scheme == "http" && !loopback(host):
 		return errors.New("url must use https except on loopback")
 	}
 	return nil
