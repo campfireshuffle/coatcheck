@@ -224,6 +224,35 @@ await check('sign-in-error', 'a failed sign-in keeps its cause and detail', asyn
     }))
 })
 
+// The page never shows the CLI's next step ("; next: coatcheck …"): what is wrong stays, the command goes, in a
+// sign-in's detail from a tool or the status, and in a refusal's message. Its own controls are the next step.
+await check('signin-next', 'a failure keeps what is wrong, without the CLI\'s next step', async () => {
+  const raw = (detail) => ({ servers: [{ id: 's', name: 'team', url: 'https://example.com/mcp', profiles: [], signInError: { cause: 'token request refused', detail } }], profiles: [] })
+  const detail = (d) => parseStatus(raw(d)).servers[0].signInError.detail
+  assert.equal(detail('invalid_client: bad secret: the client secret may be missing or wrong; next: coatcheck server edit --server team --client-secret'),
+    'invalid_client: bad secret: the client secret may be missing or wrong')
+  assert.equal(detail('next: coatcheck server edit --server team --client-id ID'), '')
+  assert.equal(detail('; next: coatcheck server edit --server team --client-secret'), '')
+  assert.equal(detail('HTTP 404 from the next: hop'), 'HTTP 404 from the next: hop')
+  const why = { cause: 'server needs a client ID', detail: 'next: coatcheck server edit --server team --client-id ID' }
+  await failing({ content: [{ type: 'text', text: 'sign-in failed: server needs a client ID; next: coatcheck server edit --server team --client-id ID' }], structuredContent: why }, () =>
+    assert.rejects(api.signIn('s'), (error) => {
+      assert.deepEqual(error.why, { cause: 'server needs a client ID', detail: '' })
+      return true
+    }))
+  const refusal = 'team: a client secret needs a client ID; next: coatcheck server edit --server team --client-id ID --client-secret'
+  await failing({ content: [{ type: 'text', text: refusal }], structuredContent: { field: 'client_secret' } }, () =>
+    assert.rejects(api.setServer('s', { client_secret: 'x' }), (error) => {
+      assert.deepEqual([error.message, error.field], ['team: a client secret needs a client ID', 'client_secret'])
+      return true
+    }))
+  await failing({ content: [{ type: 'text', text: 'team: needs an API key; next: coatcheck server edit --server team --api-key' }] }, () =>
+    assert.rejects(api.signIn('s'), (error) => {
+      assert.equal(describe(error, 'sign in to team'), "Couldn't sign in to team: team: needs an API key")
+      return true
+    }))
+})
+
 await check('profile-error', 'preserve the tool validation error', async () => {
   const message = 'profile research: icon must be at most 64 bytes of text without control characters'
   await failing({ content: [{ type: 'text', text: message }] }, () =>
@@ -367,4 +396,4 @@ if (failed) {
   console.log(`FAIL: ${failed} API contract assertions`)
   process.exit(1)
 }
-console.log('PASS: UI API contract (signin-spec, signin-need, signin-status, set-server, existing-name, icon, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')
+console.log('PASS: UI API contract (signin-spec, signin-need, signin-status, set-server, existing-name, icon, tags, duplicate, signed-out, profile, export, remove, sign-in, warning, status, skipped, sign-in-error, signin-next, tool-error, gone, refused, server-empty, server-error, source, stdio, stdio-invalid)')

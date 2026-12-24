@@ -201,6 +201,37 @@ for mode in normal reduced; do
     ab eval --stdin < "$checks/check-auth.js" > "$scratch/auth-$width.json"
     ab a11y --json --selector '[role=dialog]' > "$scratch/auth-$width-axe.json"
     if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/auth-$width.png" >/dev/null; fi
+    # Real keys: Sign in on gmail, legacy and keyed opens the dialog at the field it needs; Enter saves the field and
+    # the need ends. Focus comes back to Sign in, or, where the row has none left (keyed's key is set), to the row's
+    # next control. Then gmail's plain Sign in: focus stays on its Waiting… and comes back to Sign in when the try
+    # fails, whose toast and reason never show the CLI's next step; once one succeeds, it goes to the row's next control.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-return.js" >/dev/null
+    : > "$scratch/return-$width.txt"
+    for need in "gmail client-id {clientId: 'typed-value', signInState: 'not signed in', signInError: null}" \
+        "legacy authorization-server {authorizationServer: 'typed-value', signInState: 'not signed in', signInError: null}" \
+        "keyed api-key {apiKeySet: true, signInState: 'key set'}"; do
+      read -r name field fields <<< "$need"
+      ab eval "__return.focus('$name')" >/dev/null
+      ab press Enter >/dev/null
+      ab eval "__return.fill('$name', '$field', $fields)" >/dev/null
+      ab press Enter >/dev/null
+      ab eval "__return.read('$name', row => !row.querySelector('[aria-label=\"Sign in to $name\"][aria-description^=\"Needs\"]'))" >> "$scratch/return-$width.txt"
+    done
+    next='; next: coatcheck server edit --server gmail --client-secret'
+    ab eval "window.__mcp.fail = {text: 'sign-in failed: token request refused$next', cause: 'token request refused', detail: 'invalid_client: bad secret$next'}
+      __return.hold('gmail', {signInError: {cause: 'token request refused', detail: 'invalid_client: bad secret$next'}})" >/dev/null
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval '__return.done()' >> "$scratch/return-$width.txt"
+    ab eval "__return.read('gmail', row => row.querySelector('[aria-label=\"Sign in to gmail\"][aria-description^=\"Last try\"]'))" >> "$scratch/return-$width.txt"
+    ab eval "window.__mcp.fail = null; __return.hold('gmail', {signedIn: true, signInError: null, signInState: 'signed in'})" >/dev/null
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval '__return.done()' >> "$scratch/return-$width.txt"
+    ab eval "__return.read('gmail', row => row.querySelector('[data-status=\"signedIn\"]'))" >> "$scratch/return-$width.txt"
   done
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
@@ -580,6 +611,12 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-locked.js" > "$scratch/locked.json"
+    # Off, gmail's Sign in still says why: under the pointer, and it takes focus.
+    # A variant whose Sign in opened a dialog over it fails on the reading below, not here.
+    ab hover '[aria-label="Sign in to gmail"]' >/dev/null || true
+    ab eval '(async () => { for (let i = 0; i < 120 && !document.querySelector("[data-reason]"); i++) await new Promise(requestAnimationFrame)
+      const el = document.querySelector("[aria-label=\"Sign in to gmail\"]"); el?.focus()
+      return JSON.stringify({reason: document.querySelector("[data-reason]")?.textContent ?? null, focus: document.activeElement === el}) })()' > "$scratch/locked-reason.json"
     if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/locked.png" >/dev/null; fi
   fi
   # The page must survive odd icon labels in the status JSON.

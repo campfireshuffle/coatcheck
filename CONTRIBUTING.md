@@ -295,7 +295,7 @@ in the emoji search on a fresh page, the first Status sort, a dimmed dragged row
 Settings, skipped skills listed one per line in the status's reason, a status reason opened by Tab that stays open
 through the grid's sideways scroll at 320 px and a new reason, and closes on Escape, a press outside, Tab away or the
 reason going (Sign in's last failure too), a press on a dot closing the reason hover opened, a config file that does not load (its reason in a banner, every change to the
-config off while Copy and sign-in stay, Sign in that would open Edit off as Edit is), stdio servers (their command as the
+config off while Copy and sign-in stay, Sign in that would open Edit off as Edit is, yet still showing why), stdio servers (their command as the
 subtitle, the checking, ready and trouble states, the form's errors for the command,
 a variable name, a repeated one and the folder, refusals without their field's name,
 what Add and Edit send, Duplicate, axe on the open form, and at 1280x800, 390x844
@@ -303,7 +303,9 @@ and 390x500 a long variable name that shows, twelve variables that scroll under
 Cancel and Add, and a repeated name or a refusal that focuses its field, shows
 its reason and marks only the rows at fault), sign-in (each row's status word; Sign in on
 `needs client ID`, `needs sign-in metadata` and `needs an API key` opening the server dialog focused on the
-field that gives it (on touch the dialog keeps focus and the field is marked), with one line saying why, and sending nothing; the folded Sign-in section and its fields, what Add and
+field that gives it (on touch the dialog keeps focus and the field is marked), with one line saying why, and sending nothing; focus,
+by real keys, back on Sign in after a save there, or on the row's next control once the row has none, held by Waiting… and
+back on Sign in after a failed try, never on the page; a failure's toast and reason without the CLI's `next:` step; the folded Sign-in section and its fields, what Add and
 Edit send to `set_server`, a secret shown only as set and Clear, a typed secret never in the page, URL, storage
 or console, a refused field unfolding with focus, real keys through the section, and axe and the fit at 1100,
 390 and 320 px), and fuzzed profile icon labels that must stay inside their tile
