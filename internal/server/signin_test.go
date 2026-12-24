@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -232,6 +233,37 @@ func TestOfferedServerShowsAnEndedSignIn(t *testing.T) {
 			}
 			if code := mcpCall(s.Handler(), xWorkPath); code != http.StatusServiceUnavailable {
 				t.Fatalf("a call = %d", code)
+			}
+		})
+	}
+}
+
+// Offered means no session and no store error: a live session on a server
+// that offers a sign-in shows as signed in, and a locked store shows as
+// unavailable, never as ready with a sign-in offered.
+func TestOfferedServerShowsASession(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, unavailable string
+		locked                   bool
+	}{
+		{"signed in", "signedIn", "", false},
+		{"store locked", "unavailable", "credential store unavailable", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keyring.MockInit()
+			upstream := offeringNoRegistration(t)
+			cfg, path := credentialConfig(t, upstream)
+			signIn(t, path, workSrvID, upstream)
+			if tc.locked {
+				keyring.MockInitWithError(errors.New("keychain locked"))
+				defer keyring.MockInit()
+			}
+			s := New(path, cfg, nil)
+			s.CheckUpstreams()
+			settle(s)
+			got := workServer(t, s)
+			if got.State != tc.state || got.SignInOffered || got.Unavailable != tc.unavailable {
+				t.Fatalf("state=%s offered=%v unavailable=%q", got.State, got.SignInOffered, got.Unavailable)
 			}
 		})
 	}
