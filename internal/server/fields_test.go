@@ -43,6 +43,15 @@ func TestRefusalNamesTheField(t *testing.T) {
 		`{"server":"work","icon":"a\u0007"}`:                                    "icon",
 		`{"server":"work","profiles":["nobody"]}`:                               "profiles",
 		`{"server":"missing","icon":"x"}`:                                       "server",
+		`{"server":"work","name":""}`:                                           "name",
+		`{"server":"work","url":""}`:                                            "url",
+		`{"server":"work","dir":""}`:                                            "dir",
+		`{"server":"work","command":""}`:                                        "command",
+		`{"name":"","url":"https://example.com/a"}`:                             "name",
+		`{"url":"https://example.com/a"}`:                                       "name",
+		`{"name":"new"}`:                                                        "url",
+		`{"name":"new","command":""}`:                                           "command",
+		`{}`:                                                                    "name",
 	} {
 		out, err := callTool(h, "set_server", args)
 		var refusal struct{ Field string }
@@ -74,6 +83,32 @@ func TestRefusalNamesTheField(t *testing.T) {
 		json.Unmarshal(out, &refusal)
 		if err == nil || refusal.Field != want {
 			t.Errorf("%s %s: field %q (%v), want %q", call[0], call[1], refusal.Field, err, want)
+		}
+	}
+}
+
+// A server or profile that was removed is named by its name when a call
+// still has its ID, by hand edits too; an ID no one had is quoted.
+func TestRemovedTargetsAreNamed(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	s := New(path, cfg, nil)
+	h := s.Handler()
+	mustTool(t, h, "remove_server", `{"server":"work"}`)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.reload() // the profile goes with a hand edit
+	mustTool(t, h, "set_server", `{"name":"other","url":"https://example.com/other"}`)
+	for call, want := range map[[2]string]string{
+		{"set_server", `{"server":"` + workSrvID + `","icon":"x"}`}:     `no server "work": it was removed`,
+		{"sign_in", `{"server":"` + workSrvID + `"}`}:                   `no server "work": it was removed`,
+		{"set_server", `{"server":"other","profiles":["` + xID + `"]}`}: `no profile "x": it was removed`,
+		{"link", `{"server":"other","profile":"` + xID + `"}`}:          `no profile "x": it was removed`,
+		{"remove_server", `{"server":"` + xID + `0"}`}:                  `no server "` + xID + `0"`,
+	} {
+		if _, err := callTool(h, call[0], call[1]); err == nil || err.Error() != want {
+			t.Errorf("%s %s: %v, want %q", call[0], call[1], err, want)
 		}
 	}
 }

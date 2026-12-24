@@ -85,12 +85,13 @@ func servedWith(t *testing.T, cfg *config.Config, prepare func(path string)) (st
 // with address in it.
 func running(t *testing.T, path, address string) {
 	t.Helper()
-	f, err := lock(config.DaemonFile(path))
+	file := config.DaemonFile(path)
+	f, err := lock(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	if _, err := f.WriteString(address + "\n"); err != nil {
+	if err := os.WriteFile(file, []byte(address+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -124,6 +125,22 @@ func mustCLI(t *testing.T, args ...string) string {
 		t.Fatalf("%v: %v\n%s", args, err, out)
 	}
 	return out
+}
+
+// opened is the last page ui opened in this test binary, whose browser is a stub.
+var opened string
+
+func TestMain(m *testing.M) {
+	openURL = func(url string) error { opened = url; return nil }
+	// The daemon's own sign-in runs open from the PATH: here one that fails.
+	folder := must(os.MkdirTemp("", "coatcheck-no-open-"))
+	if err := os.WriteFile(filepath.Join(folder, "open"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		panic(err)
+	}
+	os.Setenv("PATH", folder+":"+os.Getenv("PATH"))
+	code := m.Run()
+	os.RemoveAll(folder)
+	os.Exit(code)
 }
 
 func TestCommands(t *testing.T) {
@@ -178,25 +195,16 @@ func TestNoPositionalArguments(t *testing.T) {
 	}
 }
 
-// The CLI checks its input before it calls the daemon, which checks it again.
-// Nothing listens on the config's address, so a check left to the daemon fails.
-func TestValidatesBeforeSending(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.Close()
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("listen = '"+l.Addr().String()+"'\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("COATCHECK_CONFIG", path)
-	// Each says the problem in the one form, without the command's name.
+// A refusal says the problem in the one form, without the command's name,
+// and changes nothing.
+func TestRefusals(t *testing.T) {
+	path := daemon(t, &config.Config{Listen: config.DefaultListen})
+	before := must(os.ReadFile(path))
 	for args, want := range map[string]string{
 		"server add --name Linear --url https://example.com/mcp": "server names: use lowercase letters, digits and dashes, not an ID",
 		"server add --name linear":                               "a new server needs a name and a url, dir or command",
 		"server add --name linear --url ftp://example.com":       "url must be http(s) with a host",
-		"server add --name a --url https://e.com --dir /tmp":     "set only one of url, dir or command",
+		"server add --name a --url https://e.com --dir /tmp":     "--url and --dir can't be used together",
 		"server add --name a --command x|y":                      "unquoted |: run it with sh -c '…'",
 		"server add --name a --command x --env 1=2":              `"1" is not a variable name`,
 		"server edit --url https://example.com/mcp":              "missing flags: --server=STRING",
@@ -207,6 +215,18 @@ func TestValidatesBeforeSending(t *testing.T) {
 		if _, err := runCLI(t, strings.Fields(args)...); err == nil || errorLine(err) != "coatcheck: "+want {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
+	}
+	if after := must(os.ReadFile(path)); string(after) != string(before) {
+		t.Errorf("config changed:\n%s", after)
+	}
+}
+
+// ui opens the page of this state's daemon, at the address its status gives.
+func TestUIOpensThePage(t *testing.T) {
+	daemon(t, &config.Config{Listen: "127.0.0.1:19761"})
+	mustCLI(t, "ui")
+	if opened != "http://127.0.0.1:19761/" {
+		t.Errorf("opened %q", opened)
 	}
 }
 
@@ -571,12 +591,7 @@ func TestOneDaemonPerState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("COATCHECK_CONFIG", path)
-	running, err := lock(config.DaemonFile(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer running.Close()
-	running.WriteString("127.0.0.1:7123\n")
+	running(t, path, "127.0.0.1:7123")
 	if _, err := runCLI(t, "serve"); err == nil || err.Error() != "already running at http://127.0.0.1:7123" {
 		t.Fatalf("second serve: %v", err)
 	}
@@ -744,7 +759,7 @@ func TestStoppedDaemonFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped.WriteString(other.Listen + "\n")
+	os.WriteFile(config.DaemonFile(path), []byte(other.Listen+"\n"), 0o600)
 	stopped.Close()
 	for _, args := range [][]string{{"profile", "add", "--name", "work"}, {"server", "remove", "--server", "linear"}, {"status"}} {
 		if _, err := runCLI(t, args...); !errors.Is(err, errDaemonNotRunning) {
@@ -772,8 +787,9 @@ func TestDaemonOfAnotherState(t *testing.T) {
 	if _, err := runCLI(t, "profile", "add", "--name", "work"); err == nil || err.Error() != want {
 		t.Errorf("profile add = %v, want %q", err, want)
 	}
-	if _, err := runCLI(t, "ui"); err == nil || err.Error() != want {
-		t.Errorf("ui = %v, want %q", err, want)
+	opened = ""
+	if _, err := runCLI(t, "ui"); err == nil || err.Error() != want || opened != "" {
+		t.Errorf("ui = %v, opened %q, want %q", err, opened, want)
 	}
 	if after := must(os.ReadFile(otherPath)); string(after) != string(before) {
 		t.Errorf("other config changed:\n%s", after)
@@ -841,12 +857,11 @@ func drop(schema any, fields []string) {
 	}
 }
 
-// everyCommand is a command line of each command but ui, on exportConfig's
-// servers and profiles, with an export into file. (ui is left out so that a
-// regression can't open a browser; it calls status first.)
+// everyCommand is a command line of each command, on exportConfig's
+// servers and profiles, with an export into file.
 func everyCommand(file string) [][]string {
 	return [][]string{
-		{"status"}, {"status", "--json"}, {"settings"}, {"settings", "--listen", "127.0.0.1:7778"},
+		{"ui"}, {"status"}, {"status", "--json"}, {"settings"}, {"settings", "--listen", "127.0.0.1:7778"},
 		{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}, {"server", "edit", "--server", "solo", "--name", "lone"},
 		{"server", "duplicate", "--server", "solo"}, {"server", "remove", "--server", "solo"},
 		{"server", "link", "--server", "solo", "--profile", "home"}, {"server", "unlink", "--server", "linear", "--profile", "home"},
@@ -896,13 +911,14 @@ func TestOlderDaemonRefused(t *testing.T) {
 		fields []string
 		args   []string
 	}{
-		{"set_server", []string{"state"}, []string{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}},
-		{"set_server", []string{"changed"}, []string{"server", "edit", "--server", "solo", "--name", "lone"}},
-		{"duplicate_server", []string{"state"}, []string{"server", "duplicate", "--server", "solo"}},
-		{"set_profile", []string{"changed"}, []string{"profile", "add", "--name", "play"}},
-		{"set_profile", []string{"changed"}, []string{"profile", "edit", "--profile", "home", "--name", "house"}},
-		{"remove_server", []string{"id", "name"}, []string{"server", "remove", "--server", "linear"}},
-		{"remove_profile", []string{"id", "name"}, []string{"profile", "remove", "--profile", "work"}},
+		{"set_server", []string{"message"}, []string{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}},
+		{"set_server", []string{"message"}, []string{"server", "edit", "--server", "solo", "--name", "lone"}},
+		{"set_settings", []string{"result"}, []string{"settings", "--listen", "127.0.0.1:7778"}},
+		{"duplicate_server", []string{"message"}, []string{"server", "duplicate", "--server", "solo"}},
+		{"set_profile", []string{"message"}, []string{"profile", "add", "--name", "play"}},
+		{"set_profile", []string{"message"}, []string{"profile", "edit", "--profile", "home", "--name", "house"}},
+		{"remove_server", []string{"message"}, []string{"server", "remove", "--server", "linear"}},
+		{"remove_profile", []string{"message"}, []string{"profile", "remove", "--profile", "work"}},
 		{"export", []string{"order"}, []string{"export"}},
 	} {
 		for _, servers := range []bool{true, false} {
@@ -919,6 +935,16 @@ func TestOlderDaemonRefused(t *testing.T) {
 				t.Errorf("%s: config changed:\n%s", label, after)
 			}
 		}
+	}
+}
+
+// A field the CLI reads only when it is there, such as a site icon, may be
+// missing from what the daemon returns.
+func TestOptionalFieldsMayBeMissing(t *testing.T) {
+	exportConfig(t)
+	without(t, "status", "servers.stderr", "servers.signInError")
+	if out := mustCLI(t, "status"); !strings.Contains(out, "solo ") {
+		t.Errorf("status = %q", out)
 	}
 }
 
@@ -1147,14 +1173,6 @@ func TestSettings(t *testing.T) {
 	}
 	if out, _ := runCLI(t, "settings", "--help"); !strings.Contains(out, "--listen=ADDR") || !strings.Contains(out, "0.0.0.0:7777") {
 		t.Errorf("settings --help:\n%s", out)
-	}
-}
-
-// The CLI checks --listen before it looks for the daemon.
-func TestSettingsCheckedFirst(t *testing.T) {
-	t.Setenv("COATCHECK_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
-	if _, err := runCLI(t, "settings", "--listen", "example.com:7777"); err == nil || !strings.Contains(err.Error(), "listen must be") {
-		t.Errorf("settings --listen example.com:7777: %v", err)
 	}
 }
 

@@ -419,7 +419,9 @@ result or refusal carries one, and status says only whether each is set.
 Product tests in `internal/server` cover the 11 tools,
 their schemas with formats and patterns, descriptions and annotations, the
 browser header, and that no other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
-against an in-process daemon and check that bad input fails before any call.
+against an in-process daemon and check that bad input is refused and changes
+nothing. No test opens a browser: `ui` has a stub opener, and `open` on the
+tests' PATH fails.
 
 ```sh
 go test ./verification/admin -count=1 -v
@@ -443,7 +445,8 @@ older version's doesn't, is refused before the call, like every command
 against a daemon whose tools don't return what the CLI reads or a released
 daemon of another version. The tests are in `cmd/coatcheck`. The doctor
 applies source mutations to the export command (`cmd/coatcheck/export.go`),
-the daemon's `export` (`internal/server/operations.go`), the shared file
+the daemon's `export` (`internal/server/operations.go`) and its order
+(`internal/server/status.go`), the shared file
 replace (`internal/files/files.go`) and the CLI's schema and version checks
 (`cmd/coatcheck/main.go`). It runs each through the check as the table
 names it (`verification/export/run.sh`), and each must fail its own test

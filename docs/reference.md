@@ -71,8 +71,8 @@ call without a token 401 Unauthorized; then every server on that URL is
 `not signed in`, until a restart or a server is added on, copied to or
 moved to the URL, which checks it again. A sign-in to it that
 failed or ended shows as on any server, with its next step.
-`status --json` has the same in `signInState`, `signInMethod`,
-`signInOffered`, `next`, `note`, `clientSecretSet` and `apiKeySet`.
+`status --json` has the same in `label`, `notes`, `signInState`,
+`signInMethod`, `signInNeeds`, `signInStarts`, `signInOffered`, `next`, `note`, `clientSecretSet` and `apiKeySet`.
 
 ## Sign-in
 

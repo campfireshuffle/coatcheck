@@ -29,7 +29,19 @@ func TestMain(m *testing.M) {
 		server.Run(context.Background(), &mcp.StdioTransport{})
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	// No test reaches the real browser: a sign-in that gets as far as opening
+	// one finds an open that fails.
+	folder, err := os.MkdirTemp("", "coatcheck-no-open-")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(folder, "open"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+	}
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("PATH", folder+":"+os.Getenv("PATH"))
+	code := m.Run()
+	os.RemoveAll(folder)
+	os.Exit(code)
 }
 
 func stdioServer(t *testing.T) (*Server, string) {

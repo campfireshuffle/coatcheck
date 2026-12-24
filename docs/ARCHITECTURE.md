@@ -152,9 +152,8 @@ so sign-in needs a loopback or unspecified `listen`.
 
 The daemon polls the config file every 250 ms and applies an edit made outside
 CoatCheck (by hand, an editor or a `git pull`) once it has held for 100 ms.
-Each poll follows the symlink chain as the kernel does, reading each link in
-the real folder it sits in, `lstat`s every link and `stat`s the file it
-reaches; a change to any of them applies the file. So an editor or git that
+Each poll reads the file through any symlinks and compares what it holds with
+what was last applied. So an editor or git that
 renames a new file over the old one is seen, and so is a link (or any link in
 a chain) pointed at another file; edits of the old file are not. A file that
 is missing (or a symlink to one), unreadable or invalid keeps the running
@@ -166,8 +165,8 @@ not load (the parse error).
 
 ```mermaid
 flowchart LR
-  F[config.toml or a link on its way changed] --> Q{quiet 100 ms}
-  Q --> R{chain or file changed?}
+  F[config.toml reads differently] --> Q{quiet 100 ms}
+  Q --> R{still differs?}
   R -->|no| N[nothing to do]
   R -->|yes| L{loads?}
   L -->|yes| A[apply: swap config, stop using dropped servers' sign-ins]
@@ -709,24 +708,27 @@ The endpoint is the official Go SDK's stateless Streamable HTTP handler. Each
 tool takes one Go input struct in `internal/server/tools.go`. Its tags are
 the tool's input schema (`json`; `help` as each description, or
 `description` where the tool says more than the command; `format`,
-`pattern` and `maxLength`, such as `uri` on a url), the CLI's options (Kong)
-and its checks: `Validate` runs in the CLI before the call and in the daemon
-again, before the SDK checks the schema. A refusal about one field, from
-`Validate` or from the config (a `url` that is CoatCheck itself, a missing
+`pattern` and `maxLength`, such as `uri` on a url) and the CLI's options (Kong).
+Its `validate` runs in the daemon alone, before the SDK checks the schema; the
+CLI and the UI show what it answers. A refusal about one field, from
+`validate` or from the config (a `url` that is CoatCheck itself, a missing
 server or profile, a `name` already used), names it as structured content:
-`{"field": "url"}`. The SDK's schema errors quote the value they refuse
+`{"field": "url"}`. An empty `name`, `url`, `dir` or `command` is refused under
+its own field, and a new server with none of the last three under `url`. The SDK's schema errors quote the value they refuse
 ([#44](https://github.com/campfireshuffle/coatcheck/issues/44)), and so do
 its refusals of a body that is not JSON-RPC and of params it cannot decode.
 So arguments that are not a JSON object, a `client_secret` or
 `api_key_value` that is not a string or null, a body the SDK cannot decode,
 params that are not an object, and a `tools/call` whose params do not decode
-are refused first, with a message that quotes nothing. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
-a saved change left undone.
+are refused first, with a message that quotes nothing. A missing target is `server`, `profile` or `profiles`; one removed since the
+daemon started is named by the name it had, also when the call has its id.
+Every changing tool's result has a `message`, what it did in the words the CLI
+prints, and may carry a `warning`: what a saved change left undone.
 
 | Tool | Does | CLI |
 | --- | --- | --- |
-| `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
-| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay. Returns the server with `changed` and `signedOut` | `server add`, `server edit` |
+| `status` | Servers (with `transport`), profiles, endpoints, sign-in state (`label`, the state in words; `notes`; `signInNeeds`, the `set_server` field to fill in before a sign-in can start; `signInStarts`, whether `sign_in` would sign in), config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
+| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay, and an `api_key_value` alone goes in `Authorization`. Returns the server with `changed` and `signedOut` | `server add`, `server edit` |
 | `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
 | `remove_server` | Removes a server and its sign-in. Returns its `id` and `name` | `server remove` |
 | `link` | Puts a server in a profile, or with `unlink` takes it out | `server link`, `server unlink` |
@@ -735,7 +737,7 @@ a saved change left undone.
 | `set_profile` | Adds a profile, or renames it or changes its icon. Returns the profile with `changed` | `profile add`, `profile edit` |
 | `remove_profile` | Removes a profile; its servers stay. Returns its `id` and `name` | `profile remove` |
 | `export` | The `mcpServers` entries, for all servers or some profiles, and their order | `export`; the CLI writes `--path` itself |
-| `set_settings` | Writes `listen` to the config, to apply after a restart | `settings --listen ADDR` |
+| `set_settings` | Writes `listen` to the config, to apply after a restart; empty is the default | `settings --listen ADDR` |
 
 Servers and profiles are named by name or id. `status` lists them by name,
 numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
@@ -746,9 +748,9 @@ destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
 Every command but `serve` and `ui` calls a tool and prints
-the result; a command that names a server or profile in its message calls
-`status` first. `server edit` and `profile edit` read `changed` from
-their tool instead, and the remove commands the `name` removed. `coatcheck`, or a group such as `coatcheck server`,
+the result: a command that changes something prints the tool's `message`. The
+CLI adds only what its side of the call has: the folder a relative path is in,
+secrets typed or piped in, and a harness's file. `coatcheck`, or a group such as `coatcheck server`,
 with no command prints its help. The CLI finds the daemon at the address in
 the state's locked `daemon` file, never in the config, and checks that the
 daemon's `status` names the same state before the first call, so it never

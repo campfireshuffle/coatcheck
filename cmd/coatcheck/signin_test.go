@@ -19,6 +19,16 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/vault"
 )
 
+// find is the server ref names, by name or ID, or nil.
+func find(st server.Status, ref string) *server.ServerStatus {
+	for i, s := range st.Servers {
+		if s.Name == ref || s.ID == ref {
+			return &st.Servers[i]
+		}
+	}
+	return nil
+}
+
 // runPiped is runCLI with input piped to stdin, as `op read … | coatcheck …` does.
 func runPiped(t *testing.T, input string, args ...string) (string, error) {
 	t.Helper()
@@ -151,16 +161,16 @@ func TestSecretFlags(t *testing.T) {
 	}
 
 	for args, want := range map[string]string{
-		"--client-secret --api-key":              "--client-secret and --api-key cannot be combined",
-		"--api-key --client-id app":              "--api-key and --client-id cannot be combined",
-		"--api-key-header X-Key --client-id app": "--api-key-header and --client-id cannot be combined",
-		"--api-key --api-key-header=":            "--api-key and an empty --api-key-header cannot be combined",
+		"--client-secret --api-key":              "--client-secret and --api-key can't be used together",
+		"--api-key --client-id app":              `work: an API key needs the header that carries it; next: coatcheck server edit --server work --client-id="" --api-key`,
+		"--api-key-header X-Key --client-id app": "work: api_key cannot be combined with client_id",
+		"--api-key --api-key-header=":            `work: an API key needs the header that carries it; next: coatcheck server edit --server work --client-id="" --api-key`,
 	} {
 		if _, err := s.run(t, "x", append([]string{"server", "edit", "--server", "work"}, strings.Fields(args)...)...); err == nil || err.Error() != want {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
 	}
-	if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--client-secret"); err == nil || err.Error() != "--client-secret needs --client-id" {
+	if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--client-secret"); err == nil || err.Error() != "new: client_secret needs client_id" {
 		t.Fatalf("add with a secret and no client: %v", err)
 	}
 	if _, err := s.run(t, "", "server", "edit", "--server", "work", "--client-id", "", "--api-key"); err == nil || !strings.Contains(err.Error(), "no API key") {
@@ -407,8 +417,7 @@ func TestNextStepsAreCommands(t *testing.T) {
 	s.run(t, "ak", "server", "edit", "--server", "tool", "--api-key")
 	s.run(t, "cs", "server", "add", "--name", "nope", "--url", "https://example.com/nope", "--client-secret")
 	// A secret whose field conflicts with the server's: a next step clears
-	// it. --api-key sets api_key too, so its refusal names both fields and
-	// no next step.
+	// it.
 	s.must(t, "", "server", "add", "--name", "oauth", "--url", "https://example.com/oauth", "--client-id", "app", "--scope", "a", "--authorization-server", "https://as.example.com")
 	s.run(t, "ak", "server", "edit", "--server", "oauth", "--api-key")
 	s.run(t, "cs", "server", "edit", "--server", "keyed", "--client-secret")
@@ -441,14 +450,11 @@ func TestNextStepsAreCommands(t *testing.T) {
 		"coatcheck sign-in --server plain",
 		"coatcheck server edit --server plain --client-id ID --client-secret",
 		`coatcheck server edit --server keyed --api-key-header="" --client-id ID --client-secret`,
+		`coatcheck server edit --server oauth --client-id="" --scope="" --authorization-server="" --api-key`,
 	} {
 		if !slices.Contains(commands, want) {
 			t.Errorf("no next step %q in %q", want, commands)
 		}
-	}
-	parser, err := newParser()
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, command := range commands {
 		args := strings.Fields(command)
@@ -458,6 +464,10 @@ func TestNextStepsAreCommands(t *testing.T) {
 		if args[0] != "coatcheck" {
 			t.Errorf("%q is not a coatcheck command", command)
 			continue
+		}
+		parser, err := newParser()
+		if err != nil {
+			t.Fatal(err)
 		}
 		if _, err := parser.Parse(args[1:]); err != nil {
 			t.Errorf("%q: %v", command, err)

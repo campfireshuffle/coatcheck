@@ -150,7 +150,7 @@ func TestSignInNeedsSurviveARestart(t *testing.T) {
 		t.Fatal("signed in")
 	}
 	r = startAgain(t, path)
-	if got := r.server("work"); got.SignInState != StateNeedsMetadata || got.Next != "coatcheck server edit --server work --authorization-server URL" {
+	if got := r.server("work"); got.SignInState != StateNeedsMetadata || got.SignInNeeds != "authorization_server" || got.Next != "coatcheck server edit --server work --authorization-server URL" {
 		t.Fatalf("after a restart: %+v", got.SignInView)
 	}
 	r.must("sign_out", `{"server":"work"}`)

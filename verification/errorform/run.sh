@@ -51,7 +51,6 @@ PY
 			failed=1
 		fi
 	done <<'MUTANTS'
-command-prefix|cmd/coatcheck/main.go|		return unprefixed(err)|		return err|command prefix
 server-wording|internal/proxy/proxy.go|"coatcheck: %s: %s; next: coatcheck sign-in --server %s"|"coatcheck: server %s: %s; next: coatcheck sign-in --server %s"|"server <name>:" wording
 bare-library-error|internal/stdio/stdio.go|		return nil, errors.New(`command has an unclosed quote, an unquoted ( or ), or a trailing \`)|		return nil, err|bare library error
 capital-start|cmd/coatcheck/main.go|errors.New("not running; next:|errors.New("Not running; next:|capital start
@@ -62,10 +61,10 @@ or-trailing-prose|cmd/coatcheck/main.go|(or stop and rerun coatcheck serve)"|(or
 or-other-advice|cmd/coatcheck/main.go|(or stop and rerun coatcheck serve)"|(or restart it however you run it)"|next: not followed by a coatcheck or brew command
 by-hand-after-upgrade|cmd/coatcheck/main.go|"upgrade this CLI", "brew upgrade coatcheck"|"upgrade this CLI", "brew upgrade coatcheck (or stop and rerun coatcheck serve)"|next: not followed by a coatcheck or brew command
 secret-server-wording|internal/server/operations.go|fmt.Errorf("%s: %w", srv.Name, config.ErrNeedsURL)|fmt.Errorf("server %s: %w", srv.Name, config.ErrNeedsURL)|"server <name>:" wording
-signin-command-prefix|cmd/coatcheck/main.go|errors.New("--client-secret and --api-key cannot be combined")|errors.New("server edit: --client-secret and --api-key cannot be combined")|command prefix
+signin-command-prefix|cmd/coatcheck/main.go|errors.New("no API key: type it|errors.New("server edit: no API key: type it|command prefix
 key-next-not-a-command|internal/proxy/proxy.go|needs an API key; next: coatcheck server edit --server %s --api-key"|needs an API key; next: coatcheck server edit --server %s --api-key KEY"|next: not followed by a coatcheck or brew command
-signin-next-in-detail|cmd/coatcheck/main.go|strings.Cut(e.why.Detail, "next: ")|strings.Cut(e.why.Detail, "\x00")|next: not followed by a coatcheck or brew command
-double-prefix|internal/server/operations.go|fmt.Errorf("no server %q"|fmt.Errorf("coatcheck: no server %q"|more than one coatcheck: prefix
+signin-next-in-detail|internal/server/operations.go|strings.Cut(e.why.Detail, "next: ")|strings.Cut(e.why.Detail, "\x00")|next: not followed by a coatcheck or brew command
+double-prefix|internal/server/operations.go|fmt.Errorf("no %s %q", kind|fmt.Errorf("coatcheck: no %s %q", kind|more than one coatcheck: prefix
 MUTANTS
 	exit $failed
 	;;

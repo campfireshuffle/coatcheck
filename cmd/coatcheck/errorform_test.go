@@ -307,8 +307,8 @@ func formConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-// formCLI covers what the CLI refuses before it calls the daemon: Kong's
-// parse, each command's Validate, the env mapper and stdio.Words.
+// formCLI covers how a command line's own mistakes are refused: by Kong's
+// parse and the env mapper, or by the daemon's checks of a tool's input.
 func formCLI(t *testing.T, r *formRun) {
 	daemon(t, formConfig(t))
 	long := strings.Repeat("x", 65)
@@ -618,10 +618,10 @@ func formSignIn(t *testing.T, r *formRun) {
 		{"server", "edit", "--server", "notes", "--api-key", "--client-id", "app"},
 		{"server", "edit", "--server", "notes", "--api-key-header", "X-Key", "--client-id", "app"},
 		{"server", "edit", "--server", "notes", "--api-key", "--api-key-header="},
-		{"server", "add", "--name", "a", "--url", "https://example.com/mcp", "--client-secret"},
 	} {
-		r.cli(t, "cmd/coatcheck/main.go (secret flags)", args...)
+		r.piped(t, "internal/server/operations.go (secrets)", "k", args...)
 	}
+	r.piped(t, "internal/server/operations.go (secrets)", "cs", "server", "add", "--name", "a", "--url", "https://example.com/mcp", "--client-secret")
 	r.cli(t, "kong (via cmd/coatcheck/main.go run)", "server", "edit", "--server", "notes", "--client-secret", "value")
 	r.piped(t, "cmd/coatcheck/main.go (secret flags)", "", "server", "edit", "--server", "keyed", "--api-key")
 	r.piped(t, "cmd/coatcheck/main.go (secret flags)", strings.Repeat("x", 64<<10+1), "server", "edit", "--server", "keyed", "--api-key")
@@ -670,7 +670,7 @@ func formSignIn(t *testing.T, r *formRun) {
 	for _, args := range []any{
 		map[string]any{"server": "local", "client_secret": "cs"},
 		map[string]any{"name": "a", "url": "https://example.com/mcp", "client_secret": "cs"},
-		map[string]any{"server": "notes", "api_key_value": "k"},
+		map[string]any{"name": "a", "url": "https://example.com/mcp", "client_id": "app", "api_key_value": "k"},
 		map[string]any{"server": "oauth", "api_key_value": "k"},
 		map[string]any{"server": "notes", "client_secret": 3},
 		[]any{"notes"},
