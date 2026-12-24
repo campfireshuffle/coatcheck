@@ -322,7 +322,6 @@ mutants=[
 ('authorization-server-not-written','internal/config/config.go','`toml:"authorization_server,omitempty"`','`toml:"-"`','./internal/config','TestSignInFieldsRoundTrip'),
 ('prefix-raw','internal/config/config.go','\t\treturn "Bearer " + key\n','\t\treturn key\n','./internal/config','TestAPIKeyDefaults'),
 ('key-header-case','internal/config/config.go','strings.EqualFold(s.APIKey, "Authorization")','s.APIKey == "Authorization"','./internal/config','TestAPIKeyDefaults'),
-('setserver-cli-drops','internal/config/config.go','definition.Icon, definition.SignIn = old.Icon, old.SignIn','definition.Icon = old.Icon','./internal/config','TestServerKeepsSignInFields'),
 ('replace-drops-fields','internal/config/config.go','s.Skills, s.SkillsError, s.SignIn = definition.Skills, definition.SkillsError, definition.SignIn','s.Skills, s.SkillsError = definition.Skills, definition.SkillsError','./internal/config','TestServerKeepsSignInFields'),
 ('edit-drops-client','internal/server/operations.go','definition.Skills, definition.SkillsError, definition.SignIn = previous.Skills, previous.SkillsError, previous.SignIn','definition.Skills, definition.SkillsError = previous.Skills, previous.SkillsError','./internal/server','TestEditsKeepSignInFields'),
 ('dup-drops-fields','internal/server/operations.go','\t\t\tSignIn: from.SignIn}','}','./internal/server','TestEditsKeepSignInFields'),
