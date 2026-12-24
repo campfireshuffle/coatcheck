@@ -222,7 +222,7 @@ func TestOtherSignInFailuresEndWithARestart(t *testing.T) {
 }
 
 // A damaged needs.json, with an entry that has no error, is dropped at
-// start, so the next failure saved does not trip on it.
+// start, so no later save trips on it.
 func TestNeedsWithoutAnErrorAreDropped(t *testing.T) {
 	keyring.MockInit()
 	upstream := challenging(t)
@@ -231,13 +231,9 @@ func TestNeedsWithoutAnErrorAreDropped(t *testing.T) {
 	if err := config.WriteFile(needsFile(path), []byte(damaged)); err != nil {
 		t.Fatal(err)
 	}
-	r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
-	r.must("set_server", `{"name":"other","url":"`+upstream+`"}`)
-	if _, err := r.call("sign_in", `{"server":"other"}`); err == nil {
-		t.Fatal("signed in")
-	}
-	if got := r.server("work"); got.SignInError != nil {
-		t.Fatalf("work: %+v", got.SignInError)
+	New(path, cfg, nil)
+	if raw, err := os.ReadFile(needsFile(path)); err != nil || string(raw) != "{}" {
+		t.Fatalf("needs.json: %s %v", raw, err)
 	}
 }
 
