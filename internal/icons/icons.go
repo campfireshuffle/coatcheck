@@ -111,12 +111,8 @@ func NotFound(w http.ResponseWriter) {
 // Serve writes host's icon, or 404 when there is none.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, host string) {
 	ext, _ := c.stored(host)
-	if formats[ext] == "" {
-		NotFound(w)
-		return
-	}
 	data, err := os.ReadFile(c.path(host, ext))
-	if err != nil {
+	if formats[ext] == "" || err != nil {
 		NotFound(w)
 		return
 	}
