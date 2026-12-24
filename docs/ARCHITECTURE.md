@@ -546,8 +546,15 @@ to 45 seconds, for the code exchange and the saved session, then says
 - A URL server whose sign-in, client secret or API key can't be read is
   unavailable, `credential store unavailable`, whatever its method: that
   comes before any sign-in state, and no set flag comes from a failed read.
-  The proxy answers its calls with the same words, and `sign_in` refuses
-  with them.
+  The proxy answers a call with the same words only when it can't read the
+  sign-in or API key that the call needs. It reads a client secret only to
+  refresh a token, so an unreadable one alone fails open: a server with a
+  `client_id` whose upstream needs no sign-in shows unavailable, and the
+  proxy still forwards its calls. A refresh that needs the unreadable
+  secret fails the call with `refresh upstream token failed`. `sign_in`
+  refuses with `credential store unavailable` when it can't read an API-key
+  server's key or, on any other URL server, the Keychain key or a client
+  secret the sign-in needs.
 
 ## Skills folders
 
