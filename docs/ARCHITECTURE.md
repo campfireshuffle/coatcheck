@@ -600,26 +600,29 @@ flowchart LR
   launchd, the shell is the user's `UserShell` from `dscl`. The shell starts from the
   basics, as in a new terminal: the PATH
   `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
-  and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
-  (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
+  and those of the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
+  that are set (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 15 minutes with no request open (an open GET stream
   keeps the session), a new session past 16 for the server (it ends the
   least recently used one with no request open, never a busy one), any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, shutdown, and an
-  `initialize` that ends without a 2xx answer reaching the harness each end
+  `initialize` that ends before any of a 2xx answer is written each end
   the session. Its calls in flight get a JSON-RPC error, except at shutdown,
   where they are dropped when the HTTP server closes. The host first lists
-  the child's descendants by parent PID (gopsutil), which finds those that left the group too,
+  the child's descendants by parent PID (one snapshot of the process table:
+  `kern.proc`, read with `unix.SysctlKinfoProcSlice`; `/proc` on Linux),
+  which finds those that left the group too,
   such as a browser started with `setsid`. It closes the child's stdin and
   gives it 1 second to exit, then sends the group and each listed
   descendant SIGTERM and gives them another second, then SIGKILL, so what
   `npx` or `sh` started stops too. A process that left the group and whose
   parent had already exited belongs to launchd and can't be traced to the
   child, so it keeps running.
-- **Exit.** When a child exits, the host kills its process group and every
-  descendant it can still trace at once, and takes the bytes left in the
-  stdout and stderr pipes. A child can't exit while it writes, so those bytes end what it wrote. The harness gets
+- **Exit.** When a child exits, the host first takes the bytes left in the
+  stdout and stderr pipes, then at once kills its process group and every
+  descendant it can still trace. A child can't exit while it writes, so those
+  bytes end what it wrote; anything the group writes later is dropped. The harness gets
   all of stdout's, as slowly as it reads, and the log all of stderr's. Then
   both pipes close, even if something outside the group still holds them
   and writes. Messages have no size cap, as over HTTP. A child that exits
@@ -878,7 +881,8 @@ changes when the icon does.
 Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
 stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 `httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
-(frontmatter), go-shellwords (stdio command lines), gjson/sjson
+(frontmatter), go-shellwords (stdio command lines), httpsnoop (whether a
+stdio session's `initialize` was answered), gjson/sjson
 (`export --path`) and besticon (site icons). What stays ours, and why:
 
 - **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
