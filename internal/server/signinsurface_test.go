@@ -468,8 +468,9 @@ func TestSecretRefusalsNameNoDeadEnd(t *testing.T) {
 	r.leaks(path, "cs-1", "ak-1", "cs-2", "ak-2")
 }
 
-// A next step names the server as it is now, also when the server was
-// renamed while its sign-in failed, before the failure was recorded.
+// A next step names the server as it is now: a sign-in that started
+// before a rename and fails after it leaves no failure, whose detail would
+// name the old name, as a restart would not show it (docs/sign-in.md).
 func TestNextStepNamesTheServerAsItIsNow(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, challenging(t))
@@ -477,16 +478,13 @@ func TestNextStepNamesTheServerAsItIsNow(t *testing.T) {
 	r := &recorder{t: t, h: s.Handler()}
 	before := *s.config().Server("work")
 	r.must("set_server", `{"server":"work","name":"renamed"}`)
-	for _, tc := range []struct {
-		failed *auth.Error
-		want   string
-	}{
-		{&auth.Error{Cause: auth.NeedsClientID, Detail: "next: coatcheck server edit --server work --client-id ID"}, "coatcheck server edit --server renamed --client-id ID"},
-		{&auth.Error{Cause: auth.NoSignInMetadata, Detail: "next: coatcheck server edit --server work --authorization-server URL"}, "coatcheck server edit --server renamed --authorization-server URL"},
+	for _, failed := range []*auth.Error{
+		{Cause: auth.NeedsClientID, Detail: "next: coatcheck server edit --server work --client-id ID"},
+		{Cause: auth.NoSignInMetadata, Detail: "next: coatcheck server edit --server work --authorization-server URL"},
 	} {
-		s.fail(&before, tc.failed) // the sign-in that started before the rename ends after it
-		if got := r.server("renamed"); got.Next != tc.want {
-			t.Errorf("%s: next %q, want %q", tc.failed.Cause, got.Next, tc.want)
+		s.fail(&before, failed) // the sign-in that started before the rename ends after it
+		if got := r.server("renamed"); got.Next != "" || got.SignInError != nil {
+			t.Errorf("%s: %+v %+v", failed.Cause, got.SignInView, got.SignInError)
 		}
 	}
 }
