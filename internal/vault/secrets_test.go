@@ -8,39 +8,66 @@ import (
 	"testing"
 )
 
-const origin = "https://example.com:443"
-
 // mine is the owner the tests set secrets for.
-var mine = Owner{Origin: origin}
+var mine = Owner{Origin: "https://example.com:443", ClientID: "mine"}
 
-func secret(t *testing.T, s *Store, id string, owner Owner, kind Secret) string {
+func set(t *testing.T, s *Store, id string, owner Owner, kind Secret, value string) {
 	t.Helper()
-	value, err := s.Secret(id, owner, kind)
-	if err != nil {
+	if err := s.SetSecret(id, owner, kind, value); err != nil {
 		t.Fatal(err)
 	}
-	return value
+}
+
+func keep(t *testing.T, s *Store, owner Owner, kind Secret) {
+	t.Helper()
+	if err := s.KeepSecrets(serverID, owner, kind); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func want(t *testing.T, s *Store, id string, owner Owner, kind Secret, value string) {
+	t.Helper()
+	if got, err := s.Secret(id, owner, kind); err != nil || got != value {
+		t.Fatalf("%s for %v = %q, %v; want %q", kind, owner, got, err, value)
+	}
+}
+
+// wantClientSecret checks the client secret and the issuer it is bound to.
+func wantClientSecret(t *testing.T, s *Store, owner Owner, value, issuer string) {
+	t.Helper()
+	if got, bound, err := s.ClientSecret(serverID, owner); err != nil || got != value || bound != issuer {
+		t.Fatalf("client secret for %v = %q bound to %q, %v; want %q bound to %q", owner, got, bound, err, value, issuer)
+	}
+}
+
+func bind(t *testing.T, s *Store, owner Owner, secret, issuer string) {
+	t.Helper()
+	if err := s.BindIssuer(serverID, owner, secret, issuer); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func secretsFile(sessions string) string {
+	return filepath.Join(filepath.Dir(sessions), "secrets", serverID)
+}
+
+func wantNoFile(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s is still there: %v", path, err)
+	}
 }
 
 // Each secret is kept, encrypted, beside the sessions, until it is cleared.
 func TestSecretsAreKeptEncrypted(t *testing.T) {
 	s, sessions := newStore(t)
-	if err := s.SetSecret(serverID, mine, ClientSecret, "client-secret-value"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetSecret(serverID, mine, APIKey, "api-key-value"); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, mine, ClientSecret); got != "client-secret-value" {
-		t.Fatalf("client secret = %q", got)
-	}
-	path := filepath.Join(filepath.Dir(sessions), "secrets", serverID)
+	path := secretsFile(sessions)
+	set(t, s, serverID, mine, ClientSecret, "client-secret-value")
+	set(t, s, serverID, mine, APIKey, "api-key-value")
+	want(t, s, serverID, mine, ClientSecret, "client-secret-value")
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "value") || strings.Contains(string(raw), "example") {
-		t.Fatal("secrets file is not encrypted")
+	if err != nil || strings.Contains(string(raw), "value") || strings.Contains(string(raw), "example") {
+		t.Fatalf("secrets file is not encrypted: %v", err)
 	}
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
 		t.Errorf("file mode %v", info.Mode().Perm())
@@ -50,113 +77,78 @@ func TestSecretsAreKeptEncrypted(t *testing.T) {
 	}
 	// A secrets file never decrypts as a session.
 	os.MkdirAll(sessions, 0o700)
-	if err := os.WriteFile(filepath.Join(sessions, serverID), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.Load(serverID); err == nil || got != nil {
+	os.WriteFile(filepath.Join(sessions, serverID), raw, 0o600)
+	if got, err := s.Load(serverID); !errors.Is(err, ErrDamaged) || got != nil {
 		t.Errorf("secrets loaded as a session: %v", err)
 	}
-	if err := s.SetSecret(serverID, mine, ClientSecret, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, mine, ClientSecret); got != "" {
-		t.Fatalf("cleared client secret = %q", got)
-	}
-	if got := secret(t, s, serverID, mine, APIKey); got != "api-key-value" {
-		t.Fatalf("clearing one secret lost the other: %q", got)
-	}
-	if err := s.SetSecret(serverID, mine, APIKey, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Error("a file with no secrets is kept")
-	}
+	set(t, s, serverID, mine, ClientSecret, "")
+	want(t, s, serverID, mine, ClientSecret, "")
+	want(t, s, serverID, mine, APIKey, "api-key-value")
+	set(t, s, serverID, mine, APIKey, "")
+	wantNoFile(t, path)
 }
 
-// Secrets are for the origin they were typed for: another origin reads
-// none, setting one for another origin drops the rest, and a move to
-// another origin deletes them.
-func TestSecretsAreBoundToTheirOrigin(t *testing.T) {
-	s, _ := newStore(t)
-	s.SetSecret(serverID, mine, ClientSecret, "first")
-	s.SetSecret(serverID, mine, APIKey, "key")
-	if got := secret(t, s, serverID, Owner{Origin: "https://other.example:443"}, ClientSecret); got != "" {
-		t.Fatalf("another origin read %q", got)
-	}
-	if got, _, _ := s.ClientSecret(serverID, Owner{Origin: "https://other.example:443"}); got != "" {
-		t.Fatalf("another origin was sent %q", got)
-	}
-	if err := s.KeepSecrets(serverID, mine, APIKey); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
-		t.Fatalf("a move to the same origin lost the secret: %q", got)
-	}
-	s.SetSecret(serverID, Owner{Origin: "https://other.example:443"}, ClientSecret, "second")
-	if got := secret(t, s, serverID, Owner{Origin: "https://other.example:443"}, APIKey); got != "" {
-		t.Fatalf("a secret followed the server to another origin: %q", got)
-	}
-	if err := s.KeepSecrets(serverID, mine, ClientSecret); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, Owner{Origin: "https://other.example:443"}, ClientSecret); got != "" {
-		t.Fatalf("a move kept the other origin's secret: %q", got)
+// Secrets are for the origin and client_id they were typed for: another
+// owner reads none, setting one for another owner drops the rest, and
+// keeping them for another owner deletes them.
+func TestSecretsAreBoundToTheirOwner(t *testing.T) {
+	for name, other := range map[string]Owner{
+		"origin":    {Origin: "https://other.example:443", ClientID: mine.ClientID},
+		"client":    {Origin: mine.Origin, ClientID: "other"},
+		"no client": {Origin: mine.Origin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newStore(t)
+			set(t, s, serverID, mine, ClientSecret, "first")
+			want(t, s, serverID, other, ClientSecret, "")
+			wantClientSecret(t, s, other, "", "")
+			keep(t, s, mine, ClientSecret)
+			want(t, s, serverID, mine, ClientSecret, "first")
+			set(t, s, serverID, other, APIKey, "key")
+			want(t, s, serverID, other, ClientSecret, "")
+			want(t, s, serverID, mine, ClientSecret, "")
+			keep(t, s, mine, APIKey)
+			want(t, s, serverID, other, APIKey, "")
+		})
 	}
 }
 
 // KeepSecrets keeps only the kind of secret the server takes now: removing
 // api_key deletes the API key, so adding it back needs a new one, and
-// adding api_key deletes the client secret and its issuer.
+// adding api_key deletes the client secret and its issuer. With nothing to
+// delete it leaves the file alone.
 func TestKeepSecretsKeepsTheKindInUse(t *testing.T) {
 	s, sessions := newStore(t)
-	path := filepath.Join(filepath.Dir(sessions), "secrets", serverID)
-	s.SetSecret(serverID, mine, APIKey, "key")
-	if err := s.KeepSecrets(serverID, mine, APIKey); err != nil {
-		t.Fatal(err)
+	path := secretsFile(sessions)
+	set(t, s, serverID, mine, APIKey, "key")
+	before, _ := os.Stat(path)
+	keep(t, s, mine, APIKey)
+	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("an unchanged file was written again: %v", err)
 	}
-	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
-		t.Fatalf("keeping api_key lost the key: %q", got)
-	}
-	if err := s.KeepSecrets(serverID, mine, ClientSecret); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, mine, APIKey); got != "" {
-		t.Fatalf("removing api_key kept the key: %q", got)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Error("a file with no secrets is kept")
-	}
-	s.SetSecret(serverID, mine, ClientSecret, "client-secret")
-	s.BindIssuer(serverID, mine, "client-secret", "https://as.example")
-	s.SetSecret(serverID, mine, APIKey, "key")
-	if err := s.KeepSecrets(serverID, mine, APIKey); err != nil {
-		t.Fatal(err)
-	}
-	if got, issuer, _ := s.ClientSecret(serverID, mine); got != "" || issuer != "" {
-		t.Fatalf("adding api_key kept the client secret %q bound to %q", got, issuer)
-	}
-	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
-		t.Fatalf("adding api_key lost the key: %q", got)
-	}
+	want(t, s, serverID, mine, APIKey, "key")
+	keep(t, s, mine, ClientSecret)
+	wantNoFile(t, path)
+	set(t, s, serverID, mine, ClientSecret, "client-secret")
+	bind(t, s, mine, "client-secret", "https://as.example")
+	set(t, s, serverID, mine, APIKey, "key")
+	keep(t, s, mine, APIKey)
+	wantClientSecret(t, s, mine, "", "")
+	want(t, s, serverID, mine, APIKey, "key")
 }
 
 func TestDeleteSecrets(t *testing.T) {
 	s, _ := newStore(t)
 	other := strings.Replace(serverID, "0a1b", "0a1c", 1)
-	s.SetSecret(serverID, mine, ClientSecret, "mine")
-	s.SetSecret(other, mine, ClientSecret, "other")
-	if err := s.DeleteSecrets(serverID); err != nil {
-		t.Fatal(err)
+	set(t, s, serverID, mine, ClientSecret, "mine")
+	set(t, s, other, mine, ClientSecret, "other")
+	for range 2 {
+		if err := s.DeleteSecrets(serverID); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.DeleteSecrets(serverID); err != nil {
-		t.Errorf("second delete: %v", err)
-	}
-	if got := secret(t, s, serverID, mine, ClientSecret); got != "" {
-		t.Fatalf("deleted secret = %q", got)
-	}
-	if got := secret(t, s, other, mine, ClientSecret); got != "other" {
-		t.Fatalf("another server's secret = %q", got)
-	}
+	want(t, s, serverID, mine, ClientSecret, "")
+	want(t, s, other, mine, ClientSecret, "other")
 	if err := s.SetSecret("../escape", mine, ClientSecret, "x"); err == nil {
 		t.Error("saved under a path, not a server ID")
 	}
@@ -165,128 +157,45 @@ func TestDeleteSecrets(t *testing.T) {
 	}
 }
 
-// Secrets are for the client_id they were typed for: another client reads
-// none, setting one for another client drops the rest, and keeping them for
-// another client, or none, deletes them.
-func TestSecretsAreBoundToTheirClient(t *testing.T) {
-	s, _ := newStore(t)
-	old, other := Owner{Origin: origin, ClientID: "old"}, Owner{Origin: origin, ClientID: "new"}
-	s.SetSecret(serverID, old, ClientSecret, "old-secret")
-	for _, owner := range []Owner{other, mine} {
-		if got := secret(t, s, serverID, owner, ClientSecret); got != "" {
-			t.Fatalf("client %q read %q", owner.ClientID, got)
-		}
-		if got, _, _ := s.ClientSecret(serverID, owner); got != "" {
-			t.Fatalf("client %q was sent %q", owner.ClientID, got)
-		}
-	}
-	if err := s.KeepSecrets(serverID, old, ClientSecret); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, old, ClientSecret); got != "old-secret" {
-		t.Fatalf("keeping the same client lost the secret: %q", got)
-	}
-	s.SetSecret(serverID, other, APIKey, "key")
-	if got := secret(t, s, serverID, old, ClientSecret); got != "" {
-		t.Fatalf("a secret for another client kept the old one: %q", got)
-	}
-	s.SetSecret(serverID, old, ClientSecret, "old-secret")
-	for _, owner := range []Owner{other, mine} {
-		if err := s.KeepSecrets(serverID, owner, ClientSecret); err != nil {
-			t.Fatal(err)
-		}
-		if got := secret(t, s, serverID, old, ClientSecret); got != "" {
-			t.Fatalf("a change to client %q kept the secret: %q", owner.ClientID, got)
-		}
-		s.SetSecret(serverID, old, ClientSecret, "old-secret")
-	}
-}
-
 // A secrets file that no longer decrypts is deleted by KeepSecrets, as a
 // change of owner would, and a new secret replaces it.
 func TestKeepSecretsClearsADamagedFile(t *testing.T) {
 	s, sessions := newStore(t)
-	path := filepath.Join(filepath.Dir(sessions), "secrets", serverID)
+	path := secretsFile(sessions)
 	os.MkdirAll(filepath.Dir(path), 0o700)
-	if err := os.WriteFile(path, []byte("not sealed by this key, nor long enough"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	os.WriteFile(path, []byte("not sealed by this key, though long enough"), 0o600)
 	if _, err := s.Secret(serverID, mine, ClientSecret); !errors.Is(err, ErrDamaged) {
 		t.Fatalf("damaged file read: %v", err)
 	}
-	if err := s.KeepSecrets(serverID, mine, ClientSecret); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("KeepSecrets kept a damaged file")
-	}
-	if err := os.WriteFile(path, []byte("damaged again"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetSecret(serverID, mine, APIKey, "key"); err != nil {
-		t.Fatal(err)
-	}
-	if got := secret(t, s, serverID, mine, APIKey); got != "key" {
-		t.Fatalf("after a damaged file: %q", got)
-	}
+	keep(t, s, mine, ClientSecret)
+	wantNoFile(t, path)
+	os.WriteFile(path, []byte("damaged again"), 0o600)
+	set(t, s, serverID, mine, APIKey, "key")
+	want(t, s, serverID, mine, APIKey, "key")
 }
 
-// A client secret is bound to an authorization server only by BindIssuer,
-// which sign-in calls after a code exchange with it succeeded: reading it
-// binds nothing, a bound issuer stays until the secret is set again, and a
-// secret changed since the exchange is not bound to it.
+// A client secret is bound to an authorization server only by BindIssuer:
+// reading it binds nothing, a bound issuer stays until the secret is set
+// again, and a secret changed since it was read is not bound.
 func TestClientSecretIsBoundToItsIssuer(t *testing.T) {
+	const as = "https://as.example"
 	s, _ := newStore(t)
-	s.SetSecret(serverID, mine, ClientSecret, "first")
-	read := func() (string, string) {
-		t.Helper()
-		secret, issuer, err := s.ClientSecret(serverID, mine)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return secret, issuer
-	}
-	for range 2 {
-		if got, issuer := read(); got != "first" || issuer != "" {
-			t.Fatalf("ClientSecret = %q bound to %q, want first and unbound", got, issuer)
-		}
-	}
-	if err := s.BindIssuer(serverID, mine, "stale", "https://as.example"); err != nil {
-		t.Fatal(err)
-	}
-	if _, issuer := read(); issuer != "" {
-		t.Fatalf("a secret changed since the exchange was bound to %q", issuer)
-	}
-	if err := s.BindIssuer(serverID, Owner{Origin: origin, ClientID: "other"}, "first", "https://as.example"); err != nil {
-		t.Fatal(err)
-	}
-	if _, issuer := read(); issuer != "" {
-		t.Fatalf("another client's exchange bound the secret to %q", issuer)
-	}
-	if err := s.BindIssuer(serverID, mine, "first", "https://as.example"); err != nil {
-		t.Fatal(err)
-	}
-	if got, issuer := read(); got != "first" || issuer != "https://as.example" {
-		t.Fatalf("ClientSecret = %q bound to %q", got, issuer)
-	}
-	s.BindIssuer(serverID, mine, "first", "https://other.example")
-	if _, issuer := read(); issuer != "https://as.example" {
-		t.Fatalf("a bound secret was bound again, to %q", issuer)
-	}
-	s.SetSecret(serverID, mine, APIKey, "key")
-	if _, issuer := read(); issuer != "https://as.example" {
-		t.Fatalf("setting the API key unbound the client secret: %q", issuer)
-	}
-	s.SetSecret(serverID, mine, ClientSecret, "second")
-	if got, issuer := read(); got != "second" || issuer != "" {
-		t.Fatalf("a new secret: %q bound to %q, want unbound", got, issuer)
-	}
+	set(t, s, serverID, mine, ClientSecret, "first")
+	wantClientSecret(t, s, mine, "first", "")
+	wantClientSecret(t, s, mine, "first", "")
+	bind(t, s, mine, "stale", as)
+	bind(t, s, Owner{Origin: mine.Origin, ClientID: "other"}, "first", as)
+	wantClientSecret(t, s, mine, "first", "")
+	bind(t, s, mine, "first", as)
+	wantClientSecret(t, s, mine, "first", as)
+	bind(t, s, mine, "first", "https://other.example")
+	wantClientSecret(t, s, mine, "first", as)
+	set(t, s, serverID, mine, APIKey, "key")
+	wantClientSecret(t, s, mine, "first", as)
+	set(t, s, serverID, mine, ClientSecret, "second")
+	wantClientSecret(t, s, mine, "second", "")
 	// A sign-in that sent no client secret binds nothing, even beside an API key.
-	s.SetSecret(serverID, mine, ClientSecret, "")
-	if err := s.BindIssuer(serverID, mine, "", "https://as.example"); err != nil {
-		t.Fatal(err)
-	}
-	if _, issuer := read(); issuer != "" {
-		t.Fatalf("a sign-in without a secret bound %q", issuer)
-	}
+	set(t, s, serverID, mine, ClientSecret, "")
+	bind(t, s, mine, "", as)
+	wantClientSecret(t, s, mine, "", "")
 }

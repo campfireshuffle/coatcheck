@@ -3,7 +3,8 @@
 // any size fit and the Keychain holds a single item.
 //
 // go-keyring drives /usr/bin/security, so Keychain access rules point at
-// Apple's binary and survive CoatCheck upgrades without new prompts.
+// Apple's binary and survive CoatCheck upgrades without new prompts. On
+// Linux it uses the Secret Service.
 package vault
 
 import (
@@ -15,8 +16,6 @@ import (
 
 	"golang.org/x/oauth2"
 )
-
-const service = "coatcheck"
 
 // Session is everything needed to refresh a token without signing in again,
 // but a client secret the user typed: a refresh reads that from the secret
