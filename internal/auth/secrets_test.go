@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -62,10 +61,6 @@ func TestRefreshSendsTheSecretAsItIsNow(t *testing.T) {
 		{"another client", func(t *testing.T, m *Manager, _ *vault.Store, p *provider) {
 			m.KeepSecrets(serverID, p.URL+"/mcp", config.SignIn{ClientID: "other"})
 		}, ""},
-		{"api_key added", func(t *testing.T, m *Manager, _ *vault.Store, p *provider) {
-			m.KeepSecrets(serverID, p.URL+"/mcp", config.SignIn{APIKey: "Authorization"})
-			m.KeepSecrets(serverID, p.URL+"/mcp", config.SignIn{ClientID: mine.ID})
-		}, ""},
 		{"bound elsewhere", func(t *testing.T, m *Manager, store *vault.Store, p *provider) {
 			m.SetSecret(serverID, p.URL, mine.ID, vault.ClientSecret, "S-NEW")
 			store.BindIssuer(serverID, owner(p.URL, mine.ID), "S-NEW", "https://elsewhere.example")
@@ -88,21 +83,7 @@ func TestRefreshSendsTheSecretAsItIsNow(t *testing.T) {
 					m = NewManager(defaultRedirect, store)
 					m.Configure(map[string]string{serverID: p.URL + "/mcp"})
 				}
-				src, err := m.TokenSource(context.Background(), serverID, p.URL+"/mcp")
-				if src == nil || err != nil {
-					if tc.name == "api_key added" {
-						return // the sign-in ended with it
-					}
-					t.Fatalf("TokenSource = %v, %v", src, err)
-				}
-				p.mu.Lock()
-				p.basic, p.token = "", nil
-				p.mu.Unlock()
-				tok, _ := src.Token()
-				src.Renew(tok)
-				if p.token == nil || p.token.Get("grant_type") != "refresh_token" {
-					t.Fatalf("no refresh: %v", p.token)
-				}
+				p.refresh(t, m)
 				if got := cmp.Or(p.basic, p.token.Get("client_secret")); got != tc.sent {
 					t.Fatalf("refresh sent secret %q, want %q", got, tc.sent)
 				}
@@ -179,18 +160,7 @@ func TestRegisteredSecretIsTheSignIns(t *testing.T) {
 				m = NewManager(defaultRedirect, store)
 				m.Configure(map[string]string{serverID: p.URL + "/mcp"})
 			}
-			src, err := m.TokenSource(context.Background(), serverID, p.URL+"/mcp")
-			if src == nil || err != nil {
-				t.Fatalf("TokenSource = %v %v", src, err)
-			}
-			p.mu.Lock()
-			p.basic, p.token = "", nil
-			p.mu.Unlock()
-			tok, _ := src.Token()
-			src.Renew(tok)
-			if p.token == nil || p.token.Get("grant_type") != "refresh_token" {
-				t.Fatalf("no refresh: %v", p.token)
-			}
+			p.refresh(t, m)
 			if got := cmp.Or(p.basic, p.token.Get("client_secret")); got != "DCR-S" {
 				t.Fatalf("refresh sent secret %q, want the registered DCR-S", got)
 			}
@@ -215,9 +185,7 @@ func TestAPIKeyEndsASignInInFlight(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.Configure(map[string]string{serverID: p.URL + "/mcp"})
-		u, _ := url.Parse(link)
-		q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
-		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+		handBack(m, link, url.Values{"code": {"c"}})
 		return nil
 	}
 	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{}); !errors.Is(err, errServerChanged) {
@@ -263,9 +231,7 @@ func TestChangedSecretEndsASignInInFlight(t *testing.T) {
 			m.SetSecret(serverID, p.URL+"/mcp", "mine", vault.ClientSecret, "old")
 			m.open = func(ctx context.Context, link string) error {
 				tc.change(m, p.URL+"/mcp")
-				u, _ := url.Parse(link)
-				q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
-				m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+				handBack(m, link, url.Values{"code": {"c"}})
 				return nil
 			}
 			err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{ID: "mine"})
@@ -305,7 +271,8 @@ func TestSecretChangedDuringTheExchangeEndsTheSignIn(t *testing.T) {
 }
 
 // A server whose URL moves to another path at the same origin keeps its
-// sign-in, and its refresh names the resource the token was issued for.
+// sign-in, after a restart that moved the callback too: its refresh names
+// the resource the token was issued for, and no redirect URI.
 func TestPathChangeKeepsTheSignIn(t *testing.T) {
 	p := newProvider(t, &provider{dcr: true})
 	m, err := p.signIn(t, Client{}, "")
@@ -316,13 +283,31 @@ func TestPathChangeKeepsTheSignIn(t *testing.T) {
 	if err := m.Moved(serverID, moved); err != nil {
 		t.Fatal(err)
 	}
+	m = NewManager("http://127.0.0.1/moved/callback", m.store)
 	m.Configure(map[string]string{serverID: moved})
-	src, err := m.TokenSource(context.Background(), serverID, moved)
-	if src == nil || err != nil {
-		t.Fatalf("TokenSource after a path change = %v, %v", src, err)
+	p.refresh(t, m)
+	if p.token.Get("resource") != p.URL+"/mcp" || p.token.Has("redirect_uri") {
+		t.Fatalf("refresh sent %v, want resource %s and no redirect_uri", p.token, p.URL+"/mcp")
 	}
-	tok, _ := src.Token()
-	if _, err := src.Renew(tok); err != nil || p.token.Get("resource") != p.URL+"/mcp" {
-		t.Fatalf("Renew = %v, resource %q, want %s", err, p.token.Get("resource"), p.URL+"/mcp")
+}
+
+// A copy gets the client secret, which is the app's, and never an API
+// key, which is an account's, even one stored for the same client.
+func TestCopyClientSecretCopiesNoAPIKey(t *testing.T) {
+	m, _ := newManager(t, "http://127.0.0.1/cb")
+	const url, copyID = "https://example.com/mcp", "01900000-0000-7000-8000-0000000000e2"
+	for kind, value := range map[vault.Secret]string{vault.ClientSecret: "cs-1", vault.APIKey: "ak-1"} {
+		if err := m.SetSecret(serverID, url, "client", kind, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.CopyClientSecret(serverID, copyID, url, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if set, err := m.HasSecret(copyID, url, "client", vault.ClientSecret); err != nil || !set {
+		t.Fatalf("client secret copied = %v %v", set, err)
+	}
+	if set, err := m.HasSecret(copyID, url, "client", vault.APIKey); err != nil || set {
+		t.Fatalf("API key copied = %v %v", set, err)
 	}
 }

@@ -4,48 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
-
-// hooked serves p behind hook, which answers first: true when it did.
-func hooked(t *testing.T, p *provider, hook func(w http.ResponseWriter, r *http.Request) bool) *provider {
-	t.Helper()
-	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hook(w, r) {
-			p.serve(w, r)
-		}
-	}))
-	t.Cleanup(p.Close)
-	return p
-}
-
-// reads counts the GETs of each path.
-type reads struct {
-	mu    sync.Mutex
-	paths map[string]int
-}
-
-func (c *reads) add(path string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.paths == nil {
-		c.paths = map[string]int{}
-	}
-	c.paths[path]++
-}
-
-func (c *reads) of(path string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.paths[path]
-}
 
 // metadataFailures are the ways a protected resource metadata URL fails,
 // each with the cause a sign-in ends with.
@@ -181,11 +146,11 @@ func TestMetadataNotFoundUsesTheConfiguredServer(t *testing.T) {
 		t.Run(name+"/not configured", func(t *testing.T) {
 			p, read := serve(t)
 			_, err := p.signIn(t, Client{Server: "work"}, "")
-			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != NoSignInMetadata || !strings.Contains(got.Detail, "--authorization-server URL") {
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != NoSignInMetadata || got.Detail != "next: coatcheck server edit --server work --authorization-server URL" {
 				t.Fatalf("Login = %#v, want %q naming --authorization-server", err, NoSignInMetadata)
 			}
-			if p.authorize != nil {
-				t.Fatalf("authorized %v: want no browser", p.authorize)
+			if p.authorize != nil || p.registered != 0 || p.token != nil {
+				t.Fatalf("signed in at the server's origin: authorized %v", p.authorize)
 			}
 			check(t, read)
 		})

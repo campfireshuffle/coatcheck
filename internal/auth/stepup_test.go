@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -122,9 +121,7 @@ func TestStepUpLifetime(t *testing.T) {
 	}
 	deny(m, p.URL+"/mcp", insufficient("b"))
 	m.open = func(ctx context.Context, link string) error {
-		u, _ := url.Parse(link)
-		q := url.Values{"error": {"access_denied"}, "state": {u.Query().Get("state")}}
-		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+		handBack(m, link, url.Values{"error": {"access_denied"}})
 		return nil
 	}
 	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{}); err == nil {
