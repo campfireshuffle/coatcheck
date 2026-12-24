@@ -38,7 +38,7 @@ mutants = [
     ("401-renews-every-time", [(source, "case time.Now().Before(s.retryAt):", "case false:")]),
     ("accept-resets-wait", [(health, "\tcase resets:\n\t\ts.wait = 0", "\tcase resets:\n\t\ts.wait, s.retryAt = 0, time.Time{}")]),
     ("wait-only-backing-off", [(source, "case time.Now().Before(s.retryAt):", "case s.health.phase == backingOff && time.Now().Before(s.retryAt):")]),
-    ("rewrite-unchanged-config", [(config, "err == nil && bytes.Equal(saved, declared) {", "err == nil && saved == nil {")]),
+    ("rewrite-unchanged-config", [(config, "err == nil && bytes.Equal(saved, declared) {", "err == nil && bytes.Equal(saved, nil) {")]),
     # A server's secrets follow it (decision 001).
     ("duplicate-drops-client-secret", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if false && s.auth.CopyClientSecret(")]),
     ("duplicate-copies-api-key", [(operations, "if from.ClientID != \"\" && s.auth.CopyClientSecret(", "if s.auth.CopyClientSecret("),
