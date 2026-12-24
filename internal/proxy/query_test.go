@@ -27,7 +27,10 @@ func TestRawQueryDifferential(t *testing.T) {
 	routed := httptest.NewServer(server.New("", cfg, nil).Handler())
 	defer routed.Close()
 
-	queries := []string{"", "?", ";", "%", "x=#%", "x=#%GG", "&&=first&&=second&", "\xff=\xfe&%=;%GG&%FF=%00", "x=one+two&x=one%20two&=\x80"}
+	queries := []string{
+		"cursor=client%2Fvalue&z=1&x=one%20two&z=2&raw=%2f", "name;part=value;part&other=1", "%=value&%GG=value&value=%",
+		"", "?", ";", "%", "x=#%", "x=#%GG", "&&=first&&=second&", "\xff=\xfe&%=;%GG&%FF=%00", "x=one+two&x=one%20two&=\x80",
+	}
 	alphabet := []byte("&&==;;%%++")
 	for b := 33; b <= 255; b++ {
 		if b != 127 {

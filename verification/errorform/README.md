@@ -86,9 +86,9 @@ Each message the table produces is checked against all of these
 | The admin tool's secret fields (on a server without a URL, an add without its field, an edit without it, not a string, arguments not an object) | `internal/server/operations.go`, `secretsAreStrings` (`internal/server/admin.go`) |
 | An API key server with no key stored (503) | `errNoKey` in `internal/proxy/proxy.go` |
 | `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
-| Unknown icon host | `internal/icons/icons.go:117` |
+| Unknown icon host | `NotFound` in `internal/icons/icons.go` |
 | A page's `tools/call` without `X-Coatcheck` | `internal/server/admin.go:108` |
-| Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `internal/proxy/proxy.go:45,58,116,124` |
+| Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `ServeHTTP` and `explain` in `internal/proxy/proxy.go` |
 | Skills folder with no skill | `server.go:163` |
 | stdio: no session (POST, GET), stale session, missing command, body over 16 MB | `internal/stdio/stdio.go:230,246,250,258` |
 
