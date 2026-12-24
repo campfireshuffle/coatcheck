@@ -480,3 +480,44 @@ func TestLongPipedSecretIsRefused(t *testing.T) {
 		t.Fatalf("the 64 KB key was not set: %+v", row)
 	}
 }
+
+// Adding api_key to a signed-in server says that is what signed it out,
+// and gives the server's own next step, which goes through, or none once
+// the key is set: never a sign-in, which an API key server refuses.
+func TestAPIKeySignOutSaysWhy(t *testing.T) {
+	next := "coatcheck server edit --server keyed --api-key"
+	for _, tc := range []struct {
+		input string
+		args  []string
+		want  string
+	}{
+		{"", []string{"--api-key-header", "X-API-Key"}, "changed keyed\n  signed out: the server uses an API key\n    next: " + next + "\n"},
+		{"AK-SECRET-1\n", []string{"--api-key-header", "X-API-Key", "--api-key"}, "changed keyed\n  signed out: the server uses an API key\n"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			cfg := &config.Config{Listen: config.DefaultListen}
+			srv, err := cfg.ReplaceServer("keyed", &config.Server{URL: "https://example.com/mcp"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			servedWith(t, cfg, func(path string) {
+				session := &vault.Session{ResourceOrigin: vault.Origin(srv.URL), Token: &oauth2.Token{AccessToken: "session"}}
+				if err := vault.NewStore(config.Sessions(path)).Save(srv.ID, session); err != nil {
+					t.Fatal(err)
+				}
+			})
+			var s transcript
+			if out := s.must(t, tc.input, append([]string{"server", "edit", "--server", "keyed"}, tc.args...)...); out != tc.want {
+				t.Errorf("got %q", out)
+			}
+			if strings.Contains(tc.want, "next: ") {
+				s.must(t, "AK-SECRET-2\n", strings.Fields(next)[1:]...) // the next step goes through
+			}
+			for _, out := range s {
+				if strings.Contains(out, "AK-SECRET") {
+					t.Fatalf("a key shows: %q", out)
+				}
+			}
+		})
+	}
+}
