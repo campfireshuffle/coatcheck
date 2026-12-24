@@ -229,6 +229,36 @@ func TestNoMessageShapeEchoesASecret(t *testing.T) {
 	r.leaks(path, secret)
 }
 
+// The body check refuses only what the SDK would quote: well-formed
+// messages the SDK reads reach it as they are, and a body over the SDK's
+// limit is refused as too large.
+func TestWellFormedMessagesReachTheSDK(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	h := New(path, cfg, nil).Handler()
+	post := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://"+config.DefaultListen+"/v1/admin/mcp", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, body := range []string{
+		`[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}]`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":null}`,
+		`{"jsonrpc":"2.0","id":1,"result":{}}`,
+	} {
+		if w := post(body); w.Code == http.StatusBadRequest && strings.Contains(w.Body.String(), "coatcheck:") {
+			t.Errorf("%s: refused before the SDK: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"x":"` + strings.Repeat("a", 5<<20) + `"}}`
+	if w := post(big); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a body over the limit: %d %.200s", w.Code, w.Body.String())
+	}
+}
+
 // A change's secrets are written before it is swapped in: a call that
 // reaches the server the moment the change is live already sends the API
 // key it set (ARCHITECTURE invariant 2).

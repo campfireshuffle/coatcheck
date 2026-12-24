@@ -225,7 +225,8 @@ when a secret could not be saved or copied, writes a change's secrets
 before its save, after it goes live or after its commit ends, or lets
 arguments that are not a JSON object, a body that is not JSON-RPC, params
 that are not an object or `tools/call` params that do not decode reach the
-SDK's quoting; each must fail. The last nine run in-package tests; those about a change's window
+SDK's quoting, or refuses a valid batch, null params, a client's response,
+or lets a body over the limit through; each must fail. The last thirteen run in-package tests; those about a change's window
 force it with the `afterCommit` or `afterSwap` hook. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 

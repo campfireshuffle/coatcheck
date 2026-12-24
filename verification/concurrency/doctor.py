@@ -22,6 +22,7 @@ committed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecret
 live = ["go", "test", "./internal/server", "-count=1", "-run", "^TestSecretIsInPlaceWhenItsChangeGoesLive$"]
 quoted = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoArgumentShapeEchoesASecret$"]
 messages = ["go", "test", "./internal/server", "-count=1", "-run", "^TestNoMessageShapeEchoesASecret$"]
+wellformed = ["go", "test", "./internal/server", "-count=1", "-run", "^TestWellFormedMessagesReachTheSDK$"]
 mutants = [
     ("keep-file-on-sign-out", [(manager, "\tdefer a.mu.Unlock()\n\tif err := m.store.Delete(id); err != nil {", "\tdefer a.mu.Unlock()\n\tif err := error(nil); err != nil {")]),
     ("refresh-after-sign-out", [(source, "current := m.accounts[s.id] == a && a.gen == s.gen", "current := m.accounts[s.id] == a")]),
@@ -62,6 +63,11 @@ mutants = [
     ("undecodable-message-passed", [(admin, "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true", "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn false")], messages),
     ("non-object-params-passed", [(admin, "\t\tif params[0] != '{' {", "\t\tif false {")], messages),
     ("tool-call-params-unchecked", [(admin, "\t\tif req.Method == \"tools/call\" {", "\t\tif false {")], messages),
+    # The check refuses nothing else: well-formed messages reach the SDK.
+    ("batch-refused", [(admin, "if json.Unmarshal(body, &batch) != nil {\n\t\tbatch = []json.RawMessage{body}\n\t}", "batch = []json.RawMessage{body}")], wellformed),
+    ("response-refused", [(admin, "if !ok {\n\t\t\tcontinue", "if !ok {\n\t\t\treturn true")], wellformed),
+    ("null-params-refused", [(admin, "if len(params) == 0 || string(params) == \"null\" {", "if len(params) == 0 {")], wellformed),
+    ("unread-body-passed", [(admin, "if err != nil {\n\t\t\thttp.Error(w, \"coatcheck: the request could not be read\"", "if false {\n\t\t\thttp.Error(w, \"coatcheck: the request could not be read\"")], wellformed),
 ]
 run = ["verification/concurrency/run.sh", "-timeout", "300s"]
 assert any(line.startswith("|") and "verification/concurrency/doctor.py" in line and line.split("|")[2].strip().strip("`").split()[0] == run[0] for line in (root / "CONTRIBUTING.md").read_text().splitlines()), "CONTRIBUTING.md's row doesn't run " + run[0]
