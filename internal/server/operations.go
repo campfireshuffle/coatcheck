@@ -128,7 +128,7 @@ func (s *Server) setServer(in SetServerInput) (ServerChange, error) {
 	if err != nil {
 		return ServerChange{}, err
 	}
-	if in.ClientSecret != nil {
+	if in.ClientSecret != nil && !slices.Contains(unsaved, "client secret") {
 		s.secretSet(id)
 	}
 	// Status right after an add, a new URL or a new command says whether the
@@ -451,16 +451,22 @@ func (s *Server) signIn(ctx context.Context, in ServerInput) (Result, error) {
 	return Result{Result: "signed in"}, nil
 }
 
-// fail records why srv's sign-in failed, or clears it when err is nil.
+// fail records why srv's sign-in failed, or clears it when err is nil. A
+// failure of srv as it was before a change to its name, URL or sign-in
+// fields is not recorded: keepFailures would have dropped it, and a
+// restart would not show it.
 func (s *Server) fail(srv *config.Server, err *auth.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err == nil {
+	failed := failedSignIn{srv.Name, srv.URL, srv.SignIn, err}
+	switch {
+	case err == nil:
 		delete(s.failed, srv.ID)
-		s.saveNeeds()
+	case signsIn(s.cfg, srv.ID, failed):
+		s.failed[srv.ID] = failed
+	default:
 		return
 	}
-	s.failed[srv.ID] = failedSignIn{srv.Name, srv.URL, srv.SignIn, err}
 	s.saveNeeds()
 }
 

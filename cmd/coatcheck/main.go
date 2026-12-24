@@ -823,7 +823,14 @@ func (c serverEditCmd) Run(d *admin, kctx *kong.Context) error {
 	if c.Name != "" {
 		fmt.Printf("  %s\n", s.Endpoint) // the endpoint follows the name
 	}
+	// What ended the sign-in: api_key, which needs no sign-in, or a URL on
+	// another origin.
 	switch {
+	case s.SignedOut && s.APIKeyHeader != "":
+		fmt.Println("  signed out: the server uses an API key")
+		if s.Next != "" {
+			fmt.Printf("    next: %s\n", s.Next)
+		}
 	case s.SignedOut && s.URL != "":
 		fmt.Printf("  signed out: the URL is on another origin\n    next: coatcheck sign-in --server %s\n", s.Name)
 	case s.SignedOut:

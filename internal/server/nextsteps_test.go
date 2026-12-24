@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -314,4 +316,79 @@ func TestCheckSendsTheCurrentProtocolVersion(t *testing.T) {
 	if got := version.Load(); got != "2025-11-25" {
 		t.Fatalf("protocolVersion %v", got)
 	}
+}
+
+// A sign-in that fails after the server's sign-in fields or name changed
+// under it leaves no need behind: what it needed was asked of the server
+// as it was. Status then says what it says after a restart (docs/sign-in.md).
+func TestAFailureOfAnEarlierConfigIsNotShown(t *testing.T) {
+	for _, change := range []string{
+		`{"server":"work","authorization_server":"https://as.example.com"}`,
+		`{"server":"work","client_id":"app"}`,
+		`{"server":"work","name":"renamed"}`,
+	} {
+		t.Run(change, func(t *testing.T) {
+			keyring.MockInit()
+			arrived, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/.well-known/") {
+					once.Do(func() { close(arrived); <-release })
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			t.Cleanup(upstream.Close)
+			cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+			r := &recorder{t: t, h: New(path, cfg, nil).Handler()}
+			ended := make(chan error)
+			go func() {
+				_, err := callTool(r.h, "sign_in", `{"server":"work"}`)
+				ended <- err
+			}()
+			<-arrived // the sign-in is discovering, with the server as it was
+			r.must("set_server", change)
+			close(release)
+			if err := <-ended; err == nil {
+				t.Fatal("signed in")
+			}
+			name := "work"
+			if strings.Contains(change, "renamed") {
+				name = "renamed"
+			}
+			live := r.server(name)
+			if live.SignInState != StateSignedOut || live.Next != "" || live.SignInError != nil {
+				t.Fatalf("live: %+v %+v", live.SignInView, live.SignInError)
+			}
+			if restarted := startAgain(t, path).server(name); restarted.SignInState != live.SignInState || restarted.Next != live.Next || restarted.SignInError != nil {
+				t.Fatalf("after a restart: %+v, live: %+v", restarted.SignInView, live.SignInView)
+			}
+		})
+	}
+}
+
+// A client secret that could not be saved fixes nothing: the
+// invalid_client failure stays, with its next step.
+func TestAnUnsavedSecretKeepsARefusedClient(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	s := New(path, cfg, nil)
+	r := &recorder{t: t, h: s.Handler()}
+	r.must("set_server", `{"server":"work","client_id":"app","client_secret":"cs-1"}`)
+	srv := s.config().Server("work")
+	s.fail(srv, explained(srv, &auth.Error{Cause: "token request refused", Detail: "invalid_client"}))
+	folder := filepath.Join(filepath.Dir(config.Sessions(path)), "secrets")
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(folder, 0o700) })
+	if change := changeOf(t, r.must("set_server", `{"server":"work","client_secret":"cs-2"}`)); change.Warning != "the client secret could not be saved" {
+		t.Fatalf("setup: the secret was saved: %+v", change)
+	}
+	if got := r.server("work"); got.SignInError == nil || got.Next != "coatcheck server edit --server work --client-secret" {
+		t.Fatalf("an unsaved secret ended the failure: %+v %+v", got.SignInView, got.SignInError)
+	}
+	r.leaks(path, "cs-1", "cs-2")
 }

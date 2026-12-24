@@ -47,8 +47,9 @@ type Server struct {
 	// auth.Manager.Check returns it, and the checks still running.
 	upstreams map[string]error
 	checking  map[string]chan struct{}
-	// By server ID: why its last sign-in to a URL failed, until it signs in
-	// or out, or the server or its URL changes.
+	// By server ID: why its last sign-in failed, until it signs in or out,
+	// or the server's name, URL or sign-in fields change: only failures
+	// signsIn keeps, for the server as cfg has it, are here.
 	failed map[string]failedSignIn
 
 	signInsMu sync.Mutex
@@ -354,9 +355,7 @@ const (
 )
 
 // signInNext is the state a failed sign-in, or none, leaves srv in, and
-// the change to its config that the next sign-in needs, if any. Each next
-// step names the server as it is now: a rename while a sign-in ran can
-// leave the failure with the old name.
+// the change to its config that the next sign-in needs, if any.
 func signInNext(srv *config.Server, why *auth.Error) (state, next string) {
 	edit := "coatcheck server edit --server " + srv.Name
 	switch {
@@ -462,7 +461,7 @@ func (s *Server) statusData() Status {
 		s.mu.RLock()
 		upstream, checked := s.upstreams[srv.URL]
 		view.Checking = !checked && s.checking[srv.URL] != nil
-		if failed, ok := s.failed[srv.ID]; ok && failed.URL == srv.URL {
+		if failed, ok := s.failed[srv.ID]; ok {
 			view.SignInError = failed.Err
 		}
 		s.mu.RUnlock()

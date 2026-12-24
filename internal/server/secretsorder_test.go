@@ -184,6 +184,51 @@ func TestNoArgumentShapeEchoesASecret(t *testing.T) {
 	mustTool(t, h, "status", `null`)
 }
 
+// No message around the arguments gets a secret quoted back either:
+// go-sdk quotes the body it cannot decode, and the params it cannot
+// decode (#44), so such a message is refused first, with a message that
+// quotes nothing. A well-formed message still goes through.
+func TestNoMessageShapeEchoesASecret(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, challenging(t))
+	h := New(path, cfg, nil).Handler()
+	const secret = "MSGSECRET77"
+	args := `{"server":"work","client_id":"app","client_secret":"` + secret + `"}`
+	params := `{"name":"set_server","arguments":` + args + `}`
+	quotedParams := `"` + strings.ReplaceAll(params, `"`, `\"`) + `"`
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + quotedParams + `}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[` + params + `]}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":["set_server"],"arguments":` + args + `}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_server","arguments":` + args + `,"_meta":"x"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_server","arguments":{"server":"work","client_secret":"` + secret + `\x"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_server","arguments":` + args + `}`,
+		`{"jsonrpc":"2.0","id":{"v":"` + secret + `"},"method":"tools/call","params":` + params + `}`,
+		`{"jsonrpc":"2.0","id":1,"method":["` + secret + `"]}`,
+		`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + quotedParams + `}]`,
+		`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":["set_server"],"arguments":` + args + `}}]`,
+		`[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":"` + secret + `"}]`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":"` + secret + `"}`,
+	} {
+		r := httptest.NewRequest("POST", "http://"+config.DefaultListen+"/v1/admin/mcp", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if strings.Contains(w.Body.String(), secret[:4]) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	if body := adminBody(h, "set_server", args); strings.Contains(body, secret[:4]) || strings.Contains(body, `"isError":true`) {
+		t.Fatalf("a well-formed call: %s", body)
+	}
+	r := &recorder{t: t, h: h}
+	if !r.server("work").ClientSecretSet {
+		t.Fatal("a well-formed call was not applied")
+	}
+	r.leaks(path, secret)
+}
+
 // A change's secrets are written before it is swapped in: a call that
 // reaches the server the moment the change is live already sends the API
 // key it set (ARCHITECTURE invariant 2).
