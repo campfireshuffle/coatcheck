@@ -1023,6 +1023,8 @@ func failure(err error, failed string) error {
 	switch {
 	case errors.As(err, &known):
 		return known
+	case errors.Is(err, errServerChanged):
+		return errServerChanged
 	case errors.Is(err, context.Canceled):
 		return &Error{Cause: "canceled"}
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():

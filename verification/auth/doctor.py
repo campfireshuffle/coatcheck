@@ -222,6 +222,7 @@ mutants=[
 ('server-scopes-fallback','internal/auth/discovery.go','\tbase := discovered\n','\tbase := discovered\n\tif len(base) == 0 {\n\t\tbase = found.server.ScopesSupported\n\t}\n','./internal/auth','TestScopeSelection'),
 ('discovered-offline-access-dropped','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := union(base, stepUp)\n\tif len(configured) == 0 && !slices.ContainsFunc(asked, func(scope string) bool { return scope != offlineAccess }) {\n\t\treturn nil\n\t}\n','./internal/auth','TestScopeSelection'),
 ('offline-access-added-alone','internal/auth/discovery.go','if len(asked) > 0 && found.refreshes()','if found.refreshes()','./internal/auth','TestScopeSelection'),
+('offline-access-asked-twice','internal/auth/discovery.go','found.refreshes() && !slices.Contains(asked, offlineAccess)','found.refreshes()','./internal/auth','TestOfflineAccessAskedForOnce'),
 ('offline-access-not-asked','internal/auth/discovery.go','if len(asked) > 0 && found.refreshes()','if len(asked) > 0 && false','./internal/auth','TestScopeSelection'),
 ('kept-offline-dropped','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := slices.DeleteFunc(union(base, stepUp), func(scope string) bool { return scope == offlineAccess })\n','./internal/auth','TestScopeSelection'),
 ('step-up-drops-challenge','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := slices.Clone(base)\n','./internal/auth','TestScopeSelection'),
@@ -315,6 +316,8 @@ mutants=[
 # A client secret changed while a sign-in waits on the browser is never sent in its code exchange (r3 P2).
 ('secret-read-at-start','internal/auth/manager.go','\t\t\tif err := m.unchanged(id, serverURL, client.ID, secret); err != nil {\n\t\t\t\treturn nil, err','\t\t\tif err := m.unchanged(id, serverURL, client.ID, secret); false && err != nil {\n\t\t\t\treturn nil, err','./internal/auth','TestChangedSecretEndsASignInInFlight'),
 ('secret-changed-in-exchange-saved','internal/auth/manager.go','\t\treturn err // changed during the exchange','\t\t_ = err // changed during the exchange','./internal/auth','TestSecretChangedDuringTheExchangeEndsTheSignIn'),
+# A sign-in ended by a change while the browser is open says the server changed (r3 R1).
+('server-changed-in-fetcher-misreported','internal/auth/manager.go','\tcase errors.Is(err, errServerChanged):\n\t\treturn errServerChanged\n','','./internal/auth','TestChangedSecretEndsASignInInFlight'),
 ('issuer-bound-only-on-success','internal/auth/manager.go','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, found.server.Issuer); err != nil {','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, ""); err != nil {','./internal/auth','TestClientSecretIsBoundOnceSent'),
 # A refresh sends the client secret the store holds now (P1), and an
 # api_key ends the OAuth sign-in (Q5).
