@@ -347,8 +347,9 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
      ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
        or appended), else refuse
   └► SDK flow, reading only those documents (a sealed per-sign-in snapshot)
-  └► code back from the browser ─► bind the client secret to that issuer
-       ─► code exchange (sends it) ─► save, with the issuer, no secret
+  └► code back from the browser ─► secret changed since the start? end
+       ─► bind the client secret to that issuer ─► code exchange (sends it)
+       ─► secret changed meanwhile? end ─► save, with the issuer, no secret
 ```
 
 - **Discovery**: CoatCheck reads the metadata once, before the SDK, and
@@ -391,9 +392,11 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   as they are, never replaced by discovered ones; else the challenge's
   `scope`; else the protected resource's `scopes_supported`; else none, and
   the request has no `scope` (the authorization server's `scopes_supported`
-  is not used). `offline_access` is added when the authorization server
-  lists it, or publishes OpenID Connect discovery metadata, and is never
-  asked for alone unless the config's `scopes` say so.
+  is not used). Configured and discovered scopes are asked for as they
+  are, `offline_access` alone too (the challenge's are authoritative).
+  `offline_access` is added to a request that asks for something when the
+  authorization server lists it, or publishes OpenID Connect discovery
+  metadata; a request that asks for nothing stays without `scope`.
 - **Step-up** (the spec's "Step-Up Authorization Flow"): a 403 with a
   Bearer `insufficient_scope` challenge, to a call with the current
   sign-in's token, records the challenge's `scope`. The sign-in keeps
@@ -502,7 +505,11 @@ to 45 seconds, for the code exchange and the saved session, then says
   and sends it only if it is not bound to another authorization server. A
   secret that was cleared, changed, or deleted by a config change is never
   sent again, after a restart too; a refresh without it that the
-  authorization server refuses ends the sign-in. A client secret that
+  authorization server refuses ends the sign-in. A sign-in reads the
+  secret again when the code comes back: if it was cleared, changed, or
+  deleted (with its client_id or its server) since the sign-in began, the
+  sign-in ends without a code exchange, and one changed during the
+  exchange is not saved. A client secret that
   dynamic registration issued (RFC 7591) is the sign-in's, not the
   store's: the session file keeps it, encrypted, with the client_id it came
   with, each refresh sends it, and it goes with the file. A session saved

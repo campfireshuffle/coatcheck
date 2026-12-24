@@ -222,8 +222,10 @@ mutants=[
 ('dcr-default-redirects','internal/auth/manager.go','\tregistration.RedirectURIs = []string{m.redirectURL}\n','','./internal/auth','TestRegistrationOrder'),
 ('configured-scopes-ignored','internal/auth/discovery.go','case len(configured) > 0:\n\t\tbase = configured','case false:\n\t\tbase = configured','./internal/auth','TestScopeSelection'),
 ('server-scopes-fallback','internal/auth/discovery.go','\tbase := discovered\n','\tbase := discovered\n\tif len(base) == 0 {\n\t\tbase = found.server.ScopesSupported\n\t}\n','./internal/auth','TestScopeSelection'),
-('offline-access-alone','internal/auth/discovery.go','if len(configured) == 0 && len(rest) == 0 {','if len(configured) == 0 && len(asked) == 0 {','./internal/auth','TestScopeSelection'),
-('offline-access-not-asked','internal/auth/discovery.go','if found.refreshes() && len(rest) == len(asked) {','if false && len(rest) == len(asked) {','./internal/auth','TestScopeSelection'),
+('discovered-offline-access-dropped','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := union(base, stepUp)\n\tif len(configured) == 0 && !slices.ContainsFunc(asked, func(scope string) bool { return scope != offlineAccess }) {\n\t\treturn nil\n\t}\n','./internal/auth','TestScopeSelection'),
+('offline-access-added-alone','internal/auth/discovery.go','if len(asked) > 0 && found.refreshes()','if found.refreshes()','./internal/auth','TestScopeSelection'),
+('offline-access-asked-twice','internal/auth/discovery.go','found.refreshes() && !slices.Contains(asked, offlineAccess)','found.refreshes()','./internal/auth','TestOfflineAccessAskedForOnce'),
+('offline-access-not-asked','internal/auth/discovery.go','if len(asked) > 0 && found.refreshes()','if len(asked) > 0 && false','./internal/auth','TestScopeSelection'),
 ('kept-offline-dropped','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := slices.DeleteFunc(union(base, stepUp), func(scope string) bool { return scope == offlineAccess })\n','./internal/auth','TestScopeSelection'),
 ('step-up-drops-challenge','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := slices.Clone(base)\n','./internal/auth','TestScopeSelection'),
 ('step-up-not-step-up','internal/auth/manager.go','\t\t\tif resp.StatusCode == http.StatusForbidden {\n','\t\t\tif false {\n','./internal/auth','TestScopeSelection'),
@@ -263,7 +265,7 @@ mutants=[
 ('challenged-404-refused','internal/auth/discovery.go','case last.err != nil || last.status != http.StatusNotFound:','case challenged != "" || last.err != nil || last.status != http.StatusNotFound:','./internal/auth','TestMetadataNotFoundUsesTheConfiguredServer'),
 ('path-aware-failure-ends','internal/auth/discovery.go','\t\tcase i < len(candidates)-1:\n','\t\tcase i < len(candidates)-1 && last.err == nil && last.status == http.StatusNotFound:\n','./internal/auth','TestRootMetadataAfterThePathAwareFails'),
 ('path-aware-failure-not-found','internal/auth/discovery.go','\t\tcase i < len(candidates)-1:\n','\t\tcase i < len(candidates)-1 && last.err == nil && last.status == http.StatusNotFound:\n','./internal/auth','TestConfiguredAuthorizationServerNeedsEveryNotFound'),
-('configured-offline-replaced','internal/auth/discovery.go','if len(configured) == 0 && len(rest) == 0 {','if len(rest) == 0 {','./internal/auth','TestScopeSelection'),
+('configured-offline-replaced','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := union(base, stepUp)\n\tif !slices.ContainsFunc(asked, func(scope string) bool { return scope != offlineAccess }) {\n\t\treturn nil\n\t}\n','./internal/auth','TestScopeSelection'),
 ('step-up-not-recorded','internal/auth/manager.go','\t\ta.stepUp = union(stepping(a.stepUp), ','\t\t_ = union(stepping(a.stepUp), ','./internal/auth','TestRuntimeStepUp'),
 ('step-up-any-error','internal/auth/manager.go','c.Params["error"] == "insufficient_scope"','c.Params["error"] != ""','./internal/auth','TestStepUpNeedsInsufficientScope'),
 ('step-up-stale-sign-in','internal/auth/manager.go','a != nil && src != nil && a.source == src {','a != nil && src != nil {','./internal/auth','TestStepUpNeedsInsufficientScope'),
@@ -313,6 +315,11 @@ mutants=[
 ('registered-secret-lost-on-refresh','internal/auth/source.go','\tsession.Issuer = s.issuer\n\tsession.RegisteredClientSecret = s.registered\n','\tsession.Issuer = s.issuer\n','./internal/auth','TestRegisteredSecretIsTheSignIns'),
 ('typed-secret-kept-as-registered','internal/auth/manager.go','\t\t\tif client.ID == "" {\n\t\t\t\tissued.registered','\t\t\tif true {\n\t\t\t\tissued.registered','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
 ('sign-in-outlives-sign-out','internal/auth/manager.go','\tcurrent := m.accounts[id] == a && a.gen == gen\n','\tcurrent := m.accounts[id] == a\n','./internal/auth','TestAPIKeyEndsASignInInFlight'),
+# A client secret changed while a sign-in waits on the browser is never sent in its code exchange (r3 P2).
+('secret-read-at-start','internal/auth/manager.go','\t\t\tif err := m.unchanged(id, serverURL, client.ID, secret); err != nil {\n\t\t\t\treturn nil, err','\t\t\tif err := m.unchanged(id, serverURL, client.ID, secret); false && err != nil {\n\t\t\t\treturn nil, err','./internal/auth','TestChangedSecretEndsASignInInFlight'),
+('secret-changed-in-exchange-saved','internal/auth/manager.go','\t\treturn err // changed during the exchange','\t\t_ = err // changed during the exchange','./internal/auth','TestSecretChangedDuringTheExchangeEndsTheSignIn'),
+# A sign-in ended by a change while the browser is open says the server changed (r3 R1).
+('server-changed-in-fetcher-misreported','internal/auth/manager.go','\tcase errors.Is(err, errServerChanged):\n\t\treturn errServerChanged\n','','./internal/auth','TestChangedSecretEndsASignInInFlight'),
 ('issuer-bound-only-on-success','internal/auth/manager.go','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, found.server.Issuer); err != nil {','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, ""); err != nil {','./internal/auth','TestClientSecretIsBoundOnceSent'),
 # A refresh sends the client secret the store holds now (P1), and an
 # api_key ends the OAuth sign-in (Q5).
@@ -343,7 +350,7 @@ mutants=[
 ('dup-drops-fields','internal/server/operations.go','\t\t\tSignIn: from.SignIn}','}','./internal/server','TestEditsKeepSignInFields'),
 ('command-keeps-signin','internal/server/operations.go','\t\t\tdefinition.SignIn = config.SignIn{} // only a URL signs in\n','','./internal/server','TestEditsKeepSignInFields'),
 ('server-scopes-fallback-live','internal/auth/discovery.go','\tbase := discovered\n','\tbase := discovered\n\tif len(base) == 0 {\n\t\tbase = found.server.ScopesSupported\n\t}\n','authcheck','TestScopeOmittedWithoutResourceScopes'),
-('offline-access-alone-live','internal/auth/discovery.go','if len(configured) == 0 && len(rest) == 0 {','if len(configured) == 0 && len(asked) == 0 {','authcheck','TestScopeOmittedWithoutResourceScopes'),
+('discovered-offline-access-dropped-live','internal/auth/discovery.go','\tasked := union(base, stepUp)\n','\tasked := union(base, stepUp)\n\tif len(configured) == 0 && !slices.ContainsFunc(asked, func(scope string) bool { return scope != offlineAccess }) {\n\t\treturn nil\n\t}\n','authcheck','TestScopeOmittedWithoutResourceScopes'),
 ('no-metadata-document-live','internal/auth/manager.go','\t\tconfig.ClientIDMetadataDocumentConfig = &mcpauth.ClientIDMetadataDocumentConfig{URL: ClientMetadataURL}\n','','authcheck','TestClientMetadataDocumentOnly'),
 ('metadata-document-any-redirect-live','internal/auth/manager.go','\tif m.documented() {\n','\tif true {\n','authcheck','TestClientMetadataDocumentLacksTheRedirect'),
 ('metadata-document-needs-no-redirect-live','internal/auth/discovery.go','documented && found.server.ClientIDMetadataDocumentSupported','found.server.ClientIDMetadataDocumentSupported','authcheck','TestClientMetadataDocumentLacksTheRedirect'),

@@ -282,7 +282,10 @@ func TestScopeSelection(t *testing.T) {
 		{"configured refresh", &provider{serverScopes: []string{"offline_access"}}, Client{Scopes: []string{"mine"}}, "mine offline_access"},
 		{"not the authorization server's with refresh", &provider{serverScopes: []string{"offline_access", "s"}}, Client{}, ""},
 		{"never offline_access alone", &provider{serverScopes: []string{"offline_access"}}, Client{}, ""},
-		{"never offline_access alone from the resource", &provider{resourceScopes: []string{"offline_access"}, serverScopes: []string{"s", "offline_access"}}, Client{}, ""},
+		// Discovered scopes are asked for as they are, offline_access alone too (challenge scopes are authoritative).
+		{"resource offline_access alone", &provider{resourceScopes: []string{"offline_access"}, serverScopes: []string{"s", "offline_access"}}, Client{}, "offline_access"},
+		{"resource offline_access alone, not listed by the authorization server", &provider{resourceScopes: []string{"offline_access"}}, Client{}, "offline_access"},
+		{"challenged offline_access alone", &provider{challengeScope: "offline_access", resourceScopes: []string{"r"}}, Client{}, "offline_access"},
 		{"configured offline_access kept", &provider{}, Client{Scopes: []string{"mine", "offline_access"}}, "mine offline_access"},
 		{"configured offline_access alone", &provider{challengeScope: "c", resourceScopes: []string{"r"}}, Client{Scopes: []string{"offline_access"}}, "offline_access"},
 		{"challenged offline_access kept", &provider{challengeScope: "c offline_access"}, Client{}, "c offline_access"},
@@ -305,6 +308,32 @@ func TestScopeSelection(t *testing.T) {
 	}
 }
 
+// offline_access is asked for once, however many of the configured,
+// granted, step-up and discovered scopes name it. The SDK dedupes the
+// authorization request's scopes too, so this checks scopes itself.
+func TestOfflineAccessAskedForOnce(t *testing.T) {
+	refreshes := metadata{server: &oauthex.AuthServerMeta{ScopesSupported: []string{"offline_access"}}}
+	openID := metadata{server: &oauthex.AuthServerMeta{}, openID: true}
+	for _, tc := range []struct {
+		name                                    string
+		configured, granted, stepUp, discovered []string
+		found                                   metadata
+		want                                    []string
+	}{
+		{"discovered alone", nil, nil, nil, []string{"offline_access"}, refreshes, []string{"offline_access"}},
+		{"discovered", nil, nil, nil, []string{"r", "offline_access"}, openID, []string{"r", "offline_access"}},
+		{"configured", []string{"offline_access", "mine"}, nil, nil, []string{"r"}, refreshes, []string{"offline_access", "mine"}},
+		{"granted", nil, []string{"g", "offline_access"}, []string{"more"}, nil, refreshes, []string{"g", "offline_access", "more"}},
+		{"step-up", []string{"mine"}, nil, []string{"offline_access"}, nil, openID, []string{"mine", "offline_access"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scopes(tc.configured, tc.granted, tc.stepUp, tc.discovered, tc.found); !slices.Equal(got, tc.want) {
+				t.Fatalf("scopes = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // An OpenID provider issues a refresh token for offline_access only with
 // prompt=consent, whether or not its metadata lists offline_access.
 func TestOpenIDProviderAsksForConsent(t *testing.T) {
@@ -315,6 +344,7 @@ func TestOpenIDProviderAsksForConsent(t *testing.T) {
 		{"openid", "r offline_access", "consent", &provider{openID: true, resourceScopes: []string{"r"}, serverScopes: []string{"openid", "email"}}},
 		{"openid with offline_access", "r offline_access", "consent", &provider{openID: true, resourceScopes: []string{"r"}, serverScopes: []string{"offline_access"}}},
 		{"openid and no scope", "", "", &provider{openID: true}},
+		{"openid and offline_access alone from the resource", "offline_access", "consent", &provider{openID: true, resourceScopes: []string{"offline_access"}}},
 		// An issuer with a path publishes its metadata appended to the path, or inserted before it.
 		{"openid appended to the issuer's path", "r offline_access", "consent", &provider{openID: true, openIDAppended: true, issuerPath: "/tenant", resourceScopes: []string{"r"}}},
 		{"openid inserted before the issuer's path", "r offline_access", "consent", &provider{openID: true, issuerPath: "/tenant", resourceScopes: []string{"r"}}},

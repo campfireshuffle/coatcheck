@@ -625,6 +625,9 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 			if err != nil {
 				return nil, err
 			}
+			if err := m.unchanged(id, serverURL, client.ID, secret); err != nil {
+				return nil, err
+			}
 			// The code exchange sends the secret next: from now on it goes
 			// to this authorization server only, whatever the answer.
 			if err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, found.server.Issuer); err != nil {
@@ -677,7 +680,30 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 	case issued == nil:
 		return &Error{Cause: "authorization failed", Detail: "no token issued"}
 	}
+	if err := m.unchanged(id, serverURL, client.ID, secret); err != nil {
+		return err // changed during the exchange
+	}
 	return m.signIn(ctx, id, a, gen, resource, issued)
+}
+
+// unchanged returns errServerChanged unless the store holds secret as the
+// server's client secret for serverURL's origin and clientID. The code
+// exchange reads it as it is then: a secret cleared, replaced or deleted
+// (with its client_id or its server) since the sign-in began ends the
+// sign-in, so its exchange never sends the old one, and one changed during
+// the exchange is not saved.
+func (m *Manager) unchanged(id, serverURL, clientID, secret string) error {
+	if clientID == "" {
+		return nil // registration's secret is the sign-in's own
+	}
+	now, _, err := m.store.ClientSecret(id, owner(serverURL, clientID))
+	switch {
+	case err != nil:
+		return storeUnavailable(err)
+	case now != secret:
+		return errServerChanged
+	}
+	return nil
 }
 
 // start is the challenge a sign-in to serverURL starts from: its answer to
@@ -997,6 +1023,8 @@ func failure(err error, failed string) error {
 	switch {
 	case errors.As(err, &known):
 		return known
+	case errors.Is(err, errServerChanged):
+		return errServerChanged
 	case errors.Is(err, context.Canceled):
 		return &Error{Cause: "canceled"}
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
