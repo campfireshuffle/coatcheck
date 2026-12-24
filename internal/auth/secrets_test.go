@@ -232,6 +232,73 @@ func TestAPIKeyEndsASignInInFlight(t *testing.T) {
 	}
 }
 
+// A client secret cleared, rotated or deleted while the browser is open,
+// by a secret edit, a client_id change or the server's removal, is never
+// sent in that sign-in's code exchange: the sign-in ends, unsaved.
+func TestChangedSecretEndsASignInInFlight(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(m *Manager, serverURL string)
+	}{
+		{"cleared", func(m *Manager, serverURL string) { m.SetSecret(serverID, serverURL, "mine", vault.ClientSecret, "") }},
+		{"rotated", func(m *Manager, serverURL string) {
+			m.SetSecret(serverID, serverURL, "mine", vault.ClientSecret, "new")
+		}},
+		{"client_id changed", func(m *Manager, serverURL string) {
+			m.KeepSecrets(serverID, serverURL, config.SignIn{ClientID: "other"})
+		}},
+		{"server removed", func(m *Manager, serverURL string) {
+			m.ForgetSecrets(serverID)
+			m.Configure(map[string]string{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProvider(t, &provider{})
+			m, store := newManager(t, defaultRedirect, p.URL+"/mcp")
+			m.SetSecret(serverID, p.URL+"/mcp", "mine", vault.ClientSecret, "old")
+			m.open = func(ctx context.Context, link string) error {
+				tc.change(m, p.URL+"/mcp")
+				u, _ := url.Parse(link)
+				q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
+				m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+				return nil
+			}
+			err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{ID: "mine"})
+			if p.basic != "" || p.token.Get("client_secret") != "" {
+				t.Fatalf("the code exchange sent secret %q %q", p.basic, p.token.Get("client_secret"))
+			}
+			if err == nil {
+				t.Fatal("the sign-in succeeded")
+			}
+			if saved, _ := store.Load(serverID); saved != nil {
+				t.Fatal("the sign-in saved its file")
+			}
+		})
+	}
+}
+
+// A client secret rotated while the code exchange is under way ends the
+// sign-in: the exchange sent the secret the store held when it began, and
+// the session it got is not saved.
+func TestSecretChangedDuringTheExchangeEndsTheSignIn(t *testing.T) {
+	var m *Manager
+	var p *provider
+	p = hooked(t, &provider{}, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/token" {
+			m.SetSecret(serverID, p.URL+"/mcp", "mine", vault.ClientSecret, "new")
+		}
+		return false
+	})
+	m, store := newManager(t, defaultRedirect, p.URL+"/mcp")
+	m.SetSecret(serverID, p.URL+"/mcp", "mine", vault.ClientSecret, "old")
+	if err := p.login(t, m, Client{ID: "mine"}); err == nil || p.basic != "old" {
+		t.Fatalf("Login = %v, secret %q: want the exchange to send old and the sign-in to end", err, p.basic)
+	}
+	if saved, _ := store.Load(serverID); saved != nil {
+		t.Fatal("the sign-in saved its file")
+	}
+}
+
 // A server whose URL moves to another path at the same origin keeps its
 // sign-in, and its refresh names the resource the token was issued for.
 func TestPathChangeKeepsTheSignIn(t *testing.T) {
