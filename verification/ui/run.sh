@@ -115,7 +115,7 @@ status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/
                              skipped=["old: unexpected frontmatter field version", "draft: no description"])]
 print(json.dumps(status))' "$fixture" "$url")
 # URL servers in no profile at each sign-in state: gmail needs a client ID, legacy needs sign-in metadata and keyed an
-# API key; vault's key is set; acme signs in as its own client, its secret set.
+# API key; vault's key is set; acme signs in as its own client, its secret set; drive is ready and offers a sign-in.
 signin=$(python3 -c 'import json, sys
 status = json.loads(sys.argv[1])
 def server(n, name, **rest):
@@ -128,7 +128,8 @@ status["servers"] += [server(1, "gmail", signInState="needs client ID", signInEr
                       server(2, "legacy", signInState="needs sign-in metadata", signInError=failed("publishes no sign-in metadata", "legacy", "--authorization-server URL")),
                       server(3, "keyed", apiKeyHeader="Authorization", signInMethod="API key", signInState="needs an API key", next="coatcheck server edit --server keyed --api-key"),
                       server(4, "vault", apiKeyHeader="X-API-Key", apiKeySet=True, signInMethod="API key", signInState="key set"),
-                      server(5, "acme", clientId="acme-client", clientSecretSet=True, scopes=["files.read"], signedIn=True, signInMethod="pre-registered", signInState="signed in")]
+                      server(5, "acme", clientId="acme-client", clientSecretSet=True, scopes=["files.read"], signedIn=True, signInMethod="pre-registered", signInState="signed in"),
+                      server(6, "drive", available=True, signInOffered=True)]
 print(json.dumps(status))' "$fixture" "$url")
 # The sign-in fixture with a config file that does not load.
 locked=$(python3 -c 'import json, sys
@@ -218,7 +219,7 @@ for mode in normal reduced; do
       ab press Enter >/dev/null
       ab eval "__return.fill('$name', '$field', $fields)" >/dev/null
       ab press Enter >/dev/null
-      ab eval "__return.read('$name', row => !row.querySelector('[aria-label=\"Sign in to $name\"][aria-description^=\"Needs\"]'))" >> "$scratch/return-$width.txt"
+      ab eval "__return.read('$name', row => row && !row.querySelector('[aria-label=\"Sign in to $name\"][aria-description^=\"Needs\"]'))" >> "$scratch/return-$width.txt"
     done
     next='; next: coatcheck server edit --server gmail --client-secret'
     ab eval "window.__mcp.fail = {text: 'sign-in failed: token request refused$next', cause: 'token request refused', detail: 'invalid_client: bad secret$next'}
@@ -226,12 +227,31 @@ for mode in normal reduced; do
     ab eval "__return.focus('gmail')" >/dev/null
     ab press Enter >/dev/null
     ab eval '__return.done()' >> "$scratch/return-$width.txt"
-    ab eval "__return.read('gmail', row => row.querySelector('[aria-label=\"Sign in to gmail\"][aria-description^=\"Last try\"]'))" >> "$scratch/return-$width.txt"
+    ab eval "__return.read('gmail', row => row?.querySelector('[aria-label=\"Sign in to gmail\"][aria-description^=\"Last try\"]'))" >> "$scratch/return-$width.txt"
     ab eval "window.__mcp.fail = null; __return.hold('gmail', {signedIn: true, signInError: null, signInState: 'signed in'})" >/dev/null
     ab eval "__return.focus('gmail')" >/dev/null
     ab press Enter >/dev/null
     ab eval '__return.done()' >> "$scratch/return-$width.txt"
-    ab eval "__return.read('gmail', row => row.querySelector('[data-status=\"signedIn\"]'))" >> "$scratch/return-$width.txt"
+    ab eval "__return.read('gmail', row => row?.querySelector('[data-status=\"signedIn\"]'))" >> "$scratch/return-$width.txt"
+    # drive offers a sign-in it does not need: its Sign in starts one as on any server, Waiting… holds focus, and the
+    # row's next control takes it once drive is signed in.
+    ab eval "__return.hold('drive', {available: false, signInOffered: false, signedIn: true, signInState: 'signed in'})" >/dev/null
+    ab eval "__return.focus('drive')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval '__return.done()' >> "$scratch/return-$width.txt"
+    ab eval "__return.read('drive', row => row?.querySelector('[data-status=\"signedIn\"]'))" >> "$scratch/return-$width.txt"
+    # In No profile, the save in the dialog gmail's Sign in opened gives gmail a profile: the row leaves the list, and
+    # focus goes to the next row's status control (keyed's Sign in), never to the page.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-return.js" >/dev/null
+    ab eval "__return.view('No profile')" >> "$scratch/return-$width.txt"
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.fill('gmail', 'client-id', {clientId: 'typed-value', signInState: 'not signed in', signInError: null, profiles: ['$pid']})" >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"
   done
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null

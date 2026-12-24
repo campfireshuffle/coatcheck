@@ -80,12 +80,15 @@
     logged.some(line => line.includes(secret)) && 'console',
   ].filter(Boolean)
 
-  // 1. The rows: each its status word, on the Sign in button or the dot.
-  const rows = Object.fromEntries(['gmail', 'legacy', 'keyed', 'vault', 'acme'].map(name => {
+  // 1. The rows: each its status word, on the dot, the Sign in button or both (drive's sign-in is offered, not needed:
+  // its dot stays green).
+  const rows = Object.fromEntries(['gmail', 'legacy', 'keyed', 'vault', 'acme', 'drive'].map(name => {
     const row = rowOf(name)
     const signInButton = row?.querySelector(`[aria-label="Sign in to ${name}"]`)
     const dot = row?.querySelector('[data-status]')
-    return [name, signInButton ? `button | ${signInButton.getAttribute('aria-description') ?? ''}` : dot ? `dot | ${dot.getAttribute('aria-label')}` : null]
+    const green = dot?.querySelector('[aria-hidden]')?.classList.contains('bg-emerald-500')
+    const parts = [dot && `dot | ${dot.getAttribute('aria-label')}${green ? '' : ' (not green)'}`, signInButton && `button | ${signInButton.getAttribute('aria-description') ?? ''}`]
+    return [name, parts.filter(Boolean).join(', ') || null]
   }))
   // The word shows in the bubble a hover opens, as a failed try's reason does.
   const bubble = rowOf('gmail')?.querySelector('[aria-label="Sign in to gmail"]')
