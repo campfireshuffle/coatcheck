@@ -312,7 +312,14 @@ mutants=[
 ('issuer-not-bound-after-exchange','internal/auth/manager.go','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, found.server.Issuer); err != nil {','\tif err := m.store.BindIssuer(id, owner(serverURL, client.ID), secret, ""); err != nil {','./internal/auth','TestIssuerBoundOnlyAfterExchange'),
 ('registered-secret-not-saved','internal/auth/manager.go','\tsession.RegisteredClientSecret = issued.registered\n','','./internal/auth','TestRegisteredSecretIsTheSignIns'),
 ('registered-secret-not-sent','internal/auth/source.go','\t\tcfg.ClientSecret = s.registered\n','','./internal/auth','TestRegisteredSecretIsTheSignIns'),
-('registered-secret-lost-on-refresh','internal/auth/source.go','\tsession.Issuer = s.issuer\n\tsession.RegisteredClientSecret = s.registered\n','\tsession.Issuer = s.issuer\n','./internal/auth','TestRegisteredSecretIsTheSignIns'),
+('registered-secret-lost-on-refresh','internal/auth/source.go','session.RegisteredClientSecret, session.Preregistered = s.registered, s.preregistered','session.Preregistered = s.preregistered','./internal/auth','TestRegisteredSecretIsTheSignIns'),
+# A sign-in's method is saved with it, kept by every save, and status labels it from that record (r3 P6).
+('method-not-saved','internal/auth/manager.go','\tsession.Preregistered = issued.preregistered\n','','./internal/auth','TestSignInRecordsItsMethod'),
+('method-from-the-client-id','internal/auth/manager.go','found.server.Issuer, "", client.ID != ""}','found.server.Issuer, "", true}','./internal/auth','TestSignInRecordsItsMethod'),
+('method-lost-on-refresh','internal/auth/source.go','session.RegisteredClientSecret, session.Preregistered = s.registered, s.preregistered','session.RegisteredClientSecret = s.registered','./internal/auth','TestSignInRecordsItsMethod'),
+('method-not-loaded','internal/auth/source.go','preregistered: session.Preregistered, ','','./internal/server','TestStatusNamesTheMethodInUse'),
+('method-inferred-from-config','internal/server/server.go','\t\tcase preregistered:\n','\t\tcase preregistered || srv.ClientID != "" && client == srv.ClientID:\n','./internal/server','TestStatusNamesTheMethodInUse'),
+('stale-pre-registered-label','internal/server/server.go','\t\tcase preregistered:\n','\t\tcase preregistered:\n\t\t\tout.SignInMethod = MethodPreregistered\n','./internal/server','TestStatusNamesTheMethodInUse'),
 ('typed-secret-kept-as-registered','internal/auth/manager.go','\t\t\tif client.ID == "" {\n\t\t\t\tissued.registered','\t\t\tif true {\n\t\t\t\tissued.registered','./internal/auth','TestRefreshSendsTheSecretAsItIsNow'),
 ('sign-in-outlives-sign-out','internal/auth/manager.go','\tcurrent := m.accounts[id] == a && a.gen == gen\n','\tcurrent := m.accounts[id] == a\n','./internal/auth','TestAPIKeyEndsASignInInFlight'),
 # A client secret changed while a sign-in waits on the browser is never sent in its code exchange (r3 P2).

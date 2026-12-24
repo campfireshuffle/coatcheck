@@ -164,7 +164,8 @@ refuses, the API key deleted when `api_key` is removed, the
 sign-in states (what ends a sign-in, renewal and its wait), persistence (what
 deletes or rewrites a session file, and when), the config watcher and writes,
 how the CLI finds its daemon, skills folders and the registration metadata,
-and the sign-in methods: registration order, scope selection,
+and the sign-in methods: registration order, the method a sign-in saves
+and status labels, scope selection,
 `offline_access` and `prompt=consent`, servers without a challenge,
 discovery without the origin or default-endpoint fallbacks (a challenged
 metadata URL is the only one read, and only a 404 moves on or lets the

@@ -330,9 +330,11 @@ func (s *Server) signInView(srv *config.Server, view ServerStatus) SignInView {
 	switch why := view.SignInError; {
 	case view.SignedIn:
 		out.SignInState = StateSignedIn
-		switch client := s.auth.ClientID(srv.ID); {
-		case srv.ClientID != "" && client == srv.ClientID:
-			out.SignInMethod = MethodPreregistered
+		// The method its file records. A pre-registered sign-in whose
+		// client_id changed or went since shows the next sign-in's, as a
+		// signed-out server does: none until discovery says which.
+		switch client, preregistered := s.auth.SignedInAs(srv.ID); {
+		case preregistered:
 		case client == auth.ClientMetadataURL:
 			out.SignInMethod = MethodDocument
 		case client != "":

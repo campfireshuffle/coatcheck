@@ -402,18 +402,20 @@ func (m *Manager) NoRefreshToken(id string) bool {
 	return ok && !s.renewable
 }
 
-// ClientID is the client the server is signed in as, or "" if it is signed out.
-func (m *Manager) ClientID(id string) string {
+// SignedInAs is the client the server is signed in as, or "" if it is
+// signed out, and whether that was its configured client_id when it
+// signed in, as its file records.
+func (m *Manager) SignedInAs(id string) (clientID string, preregistered bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[id]
 	if a == nil {
-		return ""
+		return "", false
 	}
 	if s, ok := a.source.(*savingSource); ok {
-		return s.cfg.ClientID
+		return s.cfg.ClientID, s.preregistered
 	}
-	return ""
+	return "", false
 }
 
 // Published reports whether the server's last sign-in since the daemon
@@ -651,7 +653,7 @@ func (m *Manager) login(ctx context.Context, id, serverURL string, client Client
 		// SDK reads the issued token as it is, and never refreshes it.
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
 			refresher, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
-			issued = &grant{cfg, tok, refresher, found.server.Issuer, ""}
+			issued = &grant{cfg, tok, refresher, found.server.Issuer, "", client.ID != ""}
 			if client.ID == "" {
 				issued.registered = cfg.ClientSecret // registration issued it
 			}
@@ -794,14 +796,15 @@ func consent(u *url.URL, found metadata) *url.URL {
 }
 
 // grant is what a code exchange issued, the client that refreshes it, the
-// authorization server that issued it, and the client secret registration
-// issued, if any.
+// authorization server that issued it, the client secret registration
+// issued, if any, and whether the client was the configured one.
 type grant struct {
-	cfg        *oauth2.Config
-	token      *oauth2.Token
-	client     *http.Client
-	issuer     string
-	registered string
+	cfg           *oauth2.Config
+	token         *oauth2.Token
+	client        *http.Client
+	issuer        string
+	registered    string
+	preregistered bool
 }
 
 // Check asks serverURL to initialize without credentials. It returns nil if
@@ -828,6 +831,7 @@ func (m *Manager) signIn(ctx context.Context, id string, a *account, gen int, re
 	session.Resource = resource
 	session.Issuer = issued.issuer
 	session.RegisteredClientSecret = issued.registered
+	session.Preregistered = issued.preregistered
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	m.mu.Lock()

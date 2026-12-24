@@ -210,8 +210,12 @@ sign-in service lists it or is an OpenID provider.
 ## Status words
 
 `coatcheck status` shows each URL server's state, with the method in
-brackets once known, such as `signed in (registered)`. A state that needs a
-change prints the command under the table.
+brackets once known, such as `signed in (registered)`. A sign-in's method
+is the one it used, saved with it. After `client_id` changes or is cleared,
+a pre-registered sign-in shows the method the next sign-in uses instead:
+`pre-registered` with the new `client_id`, and none until the next sign-in
+without one. A state that needs a change prints the command under the
+table.
 
 | State | What it means | Next step |
 |---|---|---|

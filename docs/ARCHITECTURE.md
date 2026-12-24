@@ -514,7 +514,10 @@ to 45 seconds, for the code exchange and the saved session, then says
   store's: the session file keeps it, encrypted, with the client_id it came
   with, each refresh sends it, and it goes with the file. A session saved
   by an earlier build loses the client secret it stored on its first
-  refresh, and needs one new sign-in.
+  refresh, and needs one new sign-in. The file also says whether the
+  sign-in used the configured client_id, which status labels
+  `pre-registered`; otherwise its client_id says which: the client ID
+  metadata document's URL, or one registration issued. Every save keeps it.
 - Each server has one lock, held while its file is written or removed, and a
   generation that each sign-in and sign-out bumps. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh
