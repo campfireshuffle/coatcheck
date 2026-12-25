@@ -44,7 +44,7 @@ if case == 'height':
     mutate('Grid.tsx', "? { opacity: 0 } : false", "? { opacity: 0, height: 0 } : false")
 elif case == 'glide':
     # Choosing another sidebar item keeps the rows both lists share, and they glide across the new ones.
-    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals>')
+    mutate('Grid.tsx', '<Arrivals key={list}>', '<Arrivals key={list && 0}>')
 elif case == 'status-shift':
     # A ready row's status is taller than a Sign in button, so signing in pushes the rows below.
     mutate('shared.tsx', 'inline-flex h-10 max-w-[min(100%,var(--room,100%))]', 'inline-flex h-16 max-w-[min(100%,var(--room,100%))]')

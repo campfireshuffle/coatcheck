@@ -1,12 +1,13 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { useIsMutating } from '@tanstack/react-query'
+import { create } from 'zustand'
 import { toast } from '@/toast'
 import { changeKey } from '@/store'
 
 /** A phone or tablet: focusing a text field there raises a keyboard over the content. */
 export const touch = () => matchMedia('(pointer: coarse)').matches
 
-/** On touch, an opening dialog or popover takes focus itself instead of its first field. */
+/** On touch, an opening dialog takes focus itself instead of its first field. */
 function focusContent(e: Event) {
   if (!touch()) return
   e.preventDefault()
@@ -24,9 +25,8 @@ function opener() {
 const focusable = 'button:not(:disabled), [tabindex]'
 
 /**
- * Where focus goes for a control that left its row's cell with focus, or that opened a dialog and was gone by its
- * close: what holds focus in that cell now, else the next control in the row, else the previous one. Null when the
- * cell has gone, or is no grid cell.
+ * Where focus goes for a control that left its row's cell: what holds focus in that cell now, else the next control
+ * in the row, else the previous one. Null when the cell has gone, or is no grid cell.
  */
 export function standIn(cell: Element | null): HTMLElement | null {
   if (!cell?.isConnected) return null
@@ -38,20 +38,17 @@ export function standIn(cell: Element | null): HTMLElement | null {
 }
 
 /**
- * Where focus goes when the row of `cell` may leave the list: the same cell of the next row that is still listed, else
- * of the previous one, as standIn finds a control there; else the list's Select all. The rows are read now, while
- * the row is still listed.
+ * Where focus goes when the row of `cell` may leave the list: the same cell of the next row still listed, else of the
+ * previous one, else Select all. The rows are read now, while the row is still listed.
  */
-export function besides(cell: Element | null) {
+export function besides(cell: HTMLTableCellElement | null) {
   const row = cell?.closest('tr')
   const rows = [...(row?.parentElement?.querySelectorAll<HTMLElement>(':scope > tr[data-row]') ?? [])]
-  const at = row ? rows.indexOf(row as HTMLElement) : -1
-  const ids = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()].map((r) => r.dataset.row)
-  const column = cell instanceof HTMLTableCellElement ? cell.cellIndex : -1
+  const at = rows.findIndex((r) => r === row)
+  const ids = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()].map((r) => r.dataset.row!)
   return () => {
     for (const id of ids) {
-      const other = document.querySelector<HTMLTableRowElement>(`tr[data-row="${CSS.escape(id ?? '')}"]`)
-      const to = other && standIn(other.cells[column] ?? null)
+      const to = standIn(document.querySelector<HTMLTableRowElement>(`tr[data-row="${CSS.escape(id)}"]`)?.cells[cell!.cellIndex] ?? null)
       if (to) return to
     }
     return document.querySelector<HTMLElement>('[data-select-all]')
@@ -59,50 +56,35 @@ export function besides(cell: Element | null) {
 }
 
 /**
- * One open request per dialog, so any page or menu can open the shared dialogs.
- * A request lives from open() until the dialog closes; `seq` tells requests apart.
- * The opener and its grid cell are kept from the first open until close, so focus can go back to it, or to its
- * stand-in when the row has replaced it, or to a neighbouring row's when the row has left the list: never the page.
+ * One request per dialog, so any page or menu can open the shared dialogs; it outlives the dialog's close so the
+ * dialog can animate out, and `seq` tells requests apart. On close, focus goes back to the opener, to its stand-in
+ * when the row has replaced it, or to a neighbouring row's when the row has left the list: never the page.
  */
-function slot<T>() {
-  let value: (T & { seq: number }) | null = null
-  let seq = 0
-  let from: HTMLElement | null = null
-  let cell: Element | null = null
-  let beside: (() => HTMLElement | null) | null = null
-  const listeners = new Set<() => void>()
-  const set = (next: (T & { seq: number }) | null) => {
-    value = next
-    listeners.forEach((l) => l())
-  }
-  const subscribe = (l: () => void) => {
-    listeners.add(l)
-    return () => listeners.delete(l)
-  }
+function slot<T extends object>() {
+  const use = create<{ open: boolean; seq: number; request: T | null }>(() => ({ open: false, seq: 0, request: null }))
+  let back: (() => HTMLElement | null | undefined) | null = null
   return {
-    open: (next: T) => {
-      if (!value) {
-        from = opener()
-        cell = from?.closest('td') ?? null
-        beside = cell ? besides(cell) : null
+    use,
+    isOpen: () => use.getState().open,
+    open: (request: T) => {
+      if (!use.getState().open) {
+        const from = opener()
+        const cell = from?.closest('td') ?? null
+        const beside = cell && besides(cell)
+        back = () => (from?.isConnected ? from : (standIn(cell) ?? beside?.()))
       }
-      set({ ...next, seq: ++seq })
+      use.setState(({ seq }) => ({ open: true, seq: seq + 1, request }))
     },
-    close: () => set(null),
-    isOpen: () => value !== null,
-    use: () => useSyncExternalStore(subscribe, () => value),
-    /** Props for the dialog's content: touch-aware focus on open, back to the opener on close. */
+    close: () => use.setState({ open: false }),
+    /** Props for the dialog's content. */
     focus: {
       onOpenAutoFocus: focusContent,
       onCloseAutoFocus: (e: Event) => {
-        const to = from?.isConnected ? from : (standIn(cell) ?? beside?.())
-        if (to) {
-          e.preventDefault()
-          to.focus()
-        }
-        from = null
-        cell = null
-        beside = null
+        const to = back?.()
+        back = null
+        if (!to) return
+        e.preventDefault()
+        to.focus()
       },
     },
   }
@@ -112,32 +94,26 @@ function slot<T>() {
 export const saveKey = (id: string | undefined) => [...changeKey, 'save', id]
 
 /**
- * What an Edit dialog edits: the item as the status shows it, or as it was when the dialog opened
- * once it has gone, so the form never turns into Add. Deleted or renamed elsewhere, the dialog
- * closes and says so: saving would bring it back or undo the rename.
+ * What an Edit dialog edits: the item as the status shows it, or as it was when the dialog opened once it has gone.
+ * Deleted or renamed elsewhere, the dialog closes and says so: saving would bring it back or undo the rename.
  */
 export function useEditing<T extends { id: string; name: string }>(items: T[], id: string | undefined, dialog: { isOpen: () => boolean; close: () => void }) {
   const [opened] = useState(() => items.find((item) => item.id === id))
-  const current = id === undefined ? undefined : items.find((item) => item.id === id)
+  const current = items.find((item) => item.id === id)
   const saving = useIsMutating({ mutationKey: saveKey(id) }) > 0
-  const changed = id !== undefined && (!current || current.name !== opened?.name)
+  const changed = current?.name !== opened?.name
   useEffect(() => {
     if (!changed || saving || !dialog.isOpen()) return
     dialog.close()
-    if (opened) toast(current ? `${opened.name} is now ${current.name}` : `${opened.name} was deleted`)
+    toast(current ? `${opened?.name} is now ${current.name}` : `${opened?.name} was deleted`)
   }, [changed, saving, current, opened, dialog])
   return current ?? opened
 }
 
-/**
- * Add a server in some profiles, or edit one by ID. `need` opens an edit at the sign-in field a sign-in
- * is waiting for, with why.
- */
-export type ServerRequest = { server?: string; profiles: string[]; need?: { field: 'client-id' | 'authorization-server' | 'api-key'; why: string } }
+/** Adds a server in some profiles, or edits one by ID. `need` is the field a sign-in waits for, and why. */
+export type ServerRequest = { server?: string; profiles: string[]; need?: { field: string; why: string } }
 export const serverDialog = slot<ServerRequest>()
-
-/** Create a profile, or edit one by ID. */
+/** Creates a profile, or edits one by ID. */
 export type ProfileRequest = { profile?: string }
 export const profileDialog = slot<ProfileRequest>()
-
 export const settingsDialog = slot<object>()

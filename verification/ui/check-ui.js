@@ -324,7 +324,7 @@
   await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
   const picked = chosen()
 
-  // Adding a taken name must stop in the form with an Edit action, before any request.
+  // Adding a taken name is refused by the daemon, whose words stay in the form with an Edit action.
   type(open.dialog.querySelector('#name'), 'relay')
   type(open.dialog.querySelector('#address'), 'https://example.com/relay')
   open.dialog.querySelector('button[type="submit"]').click()
@@ -332,6 +332,8 @@
     until(() => open.dialog.querySelector('[data-error="exists"]')),
     new Promise(resolve => setTimeout(() => resolve(null), 2000)),
   ])
+  // The save ends, and its button comes back, once the status has been read again.
+  await until(() => !open.dialog.querySelector('button[type="submit"]').disabled)
   measure(open.dialog, 'exists')
 
   // Edit relay from the taken-name stop.

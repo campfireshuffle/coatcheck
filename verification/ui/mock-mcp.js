@@ -2,7 +2,8 @@
 // fixture served at /fixture/status, and export with its servers' endpoints; every other tool call is recorded in
 // window.__mcp.sent as "tool {arguments}" and succeeds, or fails with window.__mcp.fail: a message,
 // {text, field} for a refusal that names the input at fault, or {text, cause, detail} for a sign-in that failed.
-// window.__mcp.answer, when set, is added to every answer that succeeds; set_server answers with the server's name.
+// window.__mcp.answer, when set, is added to every answer that succeeds. set_server and set_profile answer with the name,
+// and refuse a new item without one, a new server without a url, dir or command, and a taken name, in the daemon's words.
 // A listen saved with set_settings shows in the status as waiting for a restart.
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
 // other tool answers; a promise in window.__mcp.gates[name] holds that tool's answers (status's too) until it settles; window.__mcp.edit(status)
@@ -48,9 +49,15 @@
     }
     if (name === 'set_settings') window.__mcp.listen = args.listen
     let answer = { result: 'ok' }
-    if (name === 'set_server') {
-      const { servers } = await (await fetch('/fixture/status')).json()
-      answer = { name: args.name ?? servers.find((s) => s.id === args.server)?.name, changed: true }
+    if (name === 'set_server' || name === 'set_profile') {
+      const status = await (await fetch('/fixture/status')).json()
+      const [items, noun, ref] = name === 'set_server' ? [status.servers, 'server', args.server] : [status.profiles, 'profile', args.profile]
+      const refuse = (text, field) => reply(message.id, { isError: true, content: [{ type: 'text', text }], ...(field && { structuredContent: { field } }) })
+      const missing = noun === 'server' ? 'a new server needs a name and a url, dir or command' : 'a new profile needs a name'
+      if (!ref && !args.name) return refuse(missing, 'name')
+      if (!ref && noun === 'server' && !args.url && !args.dir && !args.command) return refuse(missing)
+      if (items.some((item) => item.name === args.name && item.id !== ref)) return refuse(`${noun} names: ${args.name} is already used`, 'name')
+      answer = { name: args.name ?? items.find((item) => item.id === ref)?.name, changed: true }
     }
     return reply(message.id, { content: [], structuredContent: { ...answer, ...window.__mcp.answer } })
   }

@@ -1,21 +1,20 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 
-import { api, describe, type Status } from '@/api'
+import { call, describe, type Status } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Pending } from '@/components/ui/spinner'
 import { settingsDialog } from '@/dialogs'
-import { CopyButton, noAutofill } from '@/shared'
+import { CopyButton, verbatim } from '@/shared'
 import { changeKey } from '@/store'
 
 /** Where CoatCheck listens and keeps its files, and the admin MCP. */
 export function SettingsDialog({ status }: { status: Status }) {
-  const request = settingsDialog.use()
   return (
-    <Dialog open={request !== null} onOpenChange={(open) => !open && settingsDialog.close()}>
+    <Dialog open={settingsDialog.use().open} onOpenChange={settingsDialog.close}>
       {/* The dialog takes focus itself, so no copy button opens its tooltip over the rest. */}
       <DialogContent
         {...settingsDialog.focus}
@@ -61,7 +60,7 @@ function ListenForm({ listen, restart }: { listen: string; restart: boolean }) {
   // A change: the status is read again once it settles, and says whether a restart is needed.
   const save = useMutation({
     mutationKey: changeKey,
-    mutationFn: (next: string) => api.setListen(next),
+    mutationFn: (next: string) => call('set_settings', { listen: next }),
     onError: (e) => setError(describe(e, 'save')),
   })
   const next = value.trim()
@@ -83,9 +82,7 @@ function ListenForm({ listen, restart }: { listen: string; restart: boolean }) {
             value={value}
             onChange={(e) => setValue(e.target.value)}
             placeholder="127.0.0.1:7777"
-            {...noAutofill}
-            autoCapitalize="none"
-            spellCheck={false}
+            {...verbatim}
             aria-invalid={error ? true : undefined}
           />
           <Button type="submit" variant="outline" disabled={save.isPending || !next}>

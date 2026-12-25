@@ -26,6 +26,8 @@
     await rendered()
   }
   const dialog = document.querySelector('[data-slot="dialog-content"]')
+  // A save that went through at an earlier size took the form with it.
+  if (!dialog) return JSON.stringify({twice: null, refused: null, removed: null, nameShown: [null, 0], dialog: false, footer: [], scrolls: false})
   const rows = () => dialog.querySelectorAll('[data-env]')
   const names = () => [...rows()].map(row => row.querySelector('input'))
   const type = (el, value) => {
