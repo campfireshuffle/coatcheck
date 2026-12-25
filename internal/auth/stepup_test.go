@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -122,9 +121,7 @@ func TestStepUpLifetime(t *testing.T) {
 	}
 	deny(m, p.URL+"/mcp", insufficient("b"))
 	m.open = func(ctx context.Context, link string) error {
-		u, _ := url.Parse(link)
-		q := url.Values{"error": {"access_denied"}, "state": {u.Query().Get("state")}}
-		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+		handBack(m, link, url.Values{"error": {"access_denied"}})
 		return nil
 	}
 	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", Client{}); err == nil {
@@ -226,15 +223,15 @@ func TestStepUpYieldsToOtherStates(t *testing.T) {
 	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != NeedsMoreAccess+": sign in again for scope b c" {
 		t.Fatalf("State = %v %#v, want %q", signedIn, why, NeedsMoreAccess+": sign in again for scope b c")
 	}
-	a := m.accounts[serverID]
+	s := m.accounts[serverID].source
 	m.mu.Lock()
-	a.health = health{phase: backingOff}
+	s.trouble = rejectedRenewed
 	m.mu.Unlock()
 	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "renewing" {
 		t.Fatalf("backing off: State = %v %#v, want renewing", signedIn, why)
 	}
 	m.mu.Lock()
-	a.health, a.unsaved = health{}, true
+	s.trouble, s.unsaved = nil, true
 	m.mu.Unlock()
 	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "could not save the sign-in" {
 		t.Fatalf("unsaved: State = %v %#v, want could not save the sign-in", signedIn, why)

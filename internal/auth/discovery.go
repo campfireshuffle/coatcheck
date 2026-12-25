@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -8,14 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 
-	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
@@ -58,37 +61,177 @@ var clientMetadata = struct {
 	},
 }
 
-// The causes of a sign-in that needs a field of the server's config first,
-// which status names.
-const (
-	NeedsClientID    = "server needs a client ID"
-	NoSignInMetadata = "publishes no sign-in metadata"
-)
+// flow is the HTTP side of one check or sign-in, used by one goroutine. It
+// remembers its last request, to say what failed.
+//
+// Discovery pins each metadata URL it read to the document it chose there,
+// then seals the flow: the SDK's own metadata reads get those documents, so
+// no later answer (another authorization server, or none) changes what it
+// signs in to. A GET of any other URL is refused, and so is every request
+// after it, so the SDK never reads a document CoatCheck did not choose, nor
+// falls back to the 2025-03-26 defaults it takes when a read fails (the
+// server's origin as the authorization server, default endpoints).
+type flow struct {
+	http.Client // sends through the flow
+	base        http.RoundTripper
+	resource    string // whose protected resource metadata is being read, or ""
 
-// needsClientID is a sign-in that no registration method the spec names can
-// start: no client_id in the config, and an authorization server that takes
-// neither a client metadata document nor a registration.
-func needsClientID(server string) *Error {
-	return &Error{Cause: NeedsClientID, Detail: "next: coatcheck server edit --server " + server + " --client-id ID"}
+	pins    map[string]any // by URL; nil where discovery found no metadata
+	sealed  bool
+	refused string // the first request refused since, as host and path
+
+	last   string // the last request and its answer, without its query
+	status int    // that answer's, or 0
+	err    error  // the error it failed with
 }
 
-// noSignInMetadata is a server that publishes no protected resource
-// metadata, with no authorization_server configured: the spec's other
-// choice is to abort.
-func noSignInMetadata(server string) *Error {
-	return &Error{Cause: NoSignInMetadata, Detail: "next: coatcheck server edit --server " + server + " --authorization-server URL"}
+func (m *Manager) flow() *flow {
+	f := &flow{base: m.client.Transport, pins: map[string]any{}}
+	f.Client = http.Client{Timeout: m.client.Timeout, Transport: f}
+	return f
 }
 
-var (
-	noAuthorizationServer = &Error{Cause: "names no authorization server", Detail: "its protected resource metadata lists none"}
-	noServerMetadata      = &Error{Cause: "authorization server publishes no metadata"}
-)
+var errNotDiscovered = errors.New("metadata discovery did not read")
 
-// metadata is what discovery found before a sign-in, which the SDK's flow
-// then reads: one per sign-in, never kept.
+func (f *flow) RoundTrip(req *http.Request) (*http.Response, error) {
+	where := req.URL.Host + req.URL.Path
+	if f.sealed {
+		document, pinned := f.pins[req.URL.String()]
+		switch get := req.Method == http.MethodGet; {
+		case f.refused != "" || get && !pinned:
+			f.refused = cmp.Or(f.refused, where)
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, errNotDiscovered
+		case get:
+			// One pinned to nil reads "null", which the SDK takes for no metadata.
+			f.last = "GET " + where + ": answer refused"
+			body, _ := json.Marshal(document)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(bytes.NewReader(body)), Request: req}, nil
+		}
+	}
+	resp, err := f.base.RoundTrip(req)
+	f.last, f.status, f.err = req.Method+" "+where, 0, err
+	var op *net.OpError
+	switch {
+	case errors.As(err, &op):
+		f.last += ": " + op.Error()
+	case err != nil:
+		f.last += ": failed"
+	default:
+		f.status = resp.StatusCode
+		if f.status >= 400 {
+			f.last += fmt.Sprintf(": HTTP %d", f.status)
+			break
+		}
+		f.last += ": answer refused"
+		if f.resource != "" {
+			if cut := canonical(resp, f.resource); cut != nil {
+				// A read that the context ends may only say its connection closed.
+				f.err = cmp.Or(req.Context().Err(), cut)
+			}
+		}
+	}
+	return resp, err
+}
+
+// canonical rewrites the resource a metadata answer names as resource is
+// written, when the two differ only in the case of their scheme and host
+// (MCP 2025-11-25, "Canonical Server URI": "implementations SHOULD accept
+// uppercase scheme and host components"): the SDK compares them byte by byte.
+// It returns the error that cut the answer short, if one did; the SDK meets
+// that error too, after what was read.
+func canonical(resp *http.Response, resource string) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // as much as the SDK reads
+	if named := gjson.GetBytes(body, "resource"); named.Type == gjson.String && config.CanonicalURL(named.Str) == config.CanonicalURL(resource) {
+		body, _ = sjson.SetBytes(body, "resource", resource)
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
+	return err
+}
+
+// probe sends serverURL an initialize without credentials. It returns nil if
+// the server answers as MCP and needs no sign-in, and an *Error saying why
+// it is unavailable if it does not. With ErrSignedOut or ErrSignInOffered,
+// the request and response start a sign-in: the server's OAuth challenge,
+// or, when it answers without asking for a token but publishes protected
+// resource metadata that names an authorization server, a bare 401, from
+// which that metadata is found. Such a server may refuse every other call.
+func (f *flow) probe(ctx context.Context, serverURL string) (*http.Request, *http.Response, error) {
+	const body = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"coatcheck","version":"0"}}}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, strings.NewReader(body))
+	if err != nil {
+		return nil, nil, &Error{Cause: "invalid server URL"}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := f.Do(req)
+	if err != nil {
+		return nil, nil, failure(err, "")
+	}
+	if challenged(resp) {
+		return req, resp, ErrSignedOut
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, nil, &Error{Cause: fmt.Sprintf("server returned %d", resp.StatusCode)}
+	}
+	if !initialized(resp) {
+		return nil, nil, &Error{Cause: "not an MCP server", Detail: resp.Header.Get("Content-Type")}
+	}
+	if found, _ := f.protectedResource(ctx, serverURL, ""); found != nil && len(found.AuthorizationServers) > 0 {
+		return req, &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody}, ErrSignInOffered
+	}
+	return nil, nil, nil
+}
+
+// Check probes serverURL: see probe for what its answers mean.
+func (m *Manager) Check(ctx context.Context, serverURL string) error {
+	_, resp, err := m.flow().probe(ctx, serverURL)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	return err
+}
+
+func challenged(resp *http.Response) bool {
+	challenges, _ := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+	bearer := slices.ContainsFunc(challenges, func(c oauthex.Challenge) bool { return c.Scheme == "bearer" })
+	// Servers before 2025-06-18 announce OAuth only through well-known metadata.
+	return resp.StatusCode == http.StatusUnauthorized && (bearer || len(challenges) == 0) ||
+		resp.StatusCode == http.StatusForbidden && bearer
+}
+
+// initialized reports whether resp answers initialize as JSON-RPC, directly
+// or as the first event of a stream.
+func initialized(resp *http.Response) bool {
+	var body io.Reader = io.LimitReader(resp.Body, 1<<20)
+	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "text/event-stream" {
+		lines := bufio.NewScanner(body)
+		for lines.Scan() {
+			if data, ok := strings.CutPrefix(lines.Text(), "data:"); ok {
+				body = strings.NewReader(data)
+				break
+			}
+		}
+	}
+	var msg struct {
+		JSONRPC string          `json:"jsonrpc"`
+		Result  json.RawMessage `json:"result"`
+	}
+	return json.NewDecoder(body).Decode(&msg) == nil && msg.JSONRPC == "2.0" && len(msg.Result) > 0
+}
+
+// metadata is what discovery found before a sign-in: one per sign-in, never kept.
 type metadata struct {
-	// server is the authorization server's metadata.
 	server *oauthex.AuthServerMeta
+	// resource is what the sign-in asks for a token for (RFC 8707).
+	resource string
 	// openID says the authorization server publishes OpenID Connect discovery metadata.
 	openID bool
 	// published says the server publishes protected resource metadata, so
@@ -97,53 +240,51 @@ type metadata struct {
 }
 
 // discover reads what a sign-in to serverURL starts from (MCP 2025-11-25,
-// "Authorization Server Discovery"): the protected resource metadata, from
-// the challenge's resource_metadata URL when it names one, and otherwise
-// from the path-aware, then the root, well-known URL (RFC 9728); its first
-// authorization server, or, when the metadata was not found (404 Not Found
-// at the challenged URL, or at the root well-known URL), the configured one
-// (the spec's "Root metadata not found → Abort or use pre-configured
-// values"); and that server's metadata, in the spec's order of RFC 8414
-// and OpenID Connect URLs. Metadata that failed to read any other way ends
-// the sign-in with that cause. Without the metadata and a configured server,
-// or without the authorization server's metadata, it refuses: nothing
-// stands in for either.
-func discover(ctx context.Context, web *http.Client, read *snapshot, serverURL, challenged string, client Client) (metadata, error) {
-	var found metadata
-	metadataURL, resource, err := protectedResource(ctx, web, serverURL, challenged)
-	if err != nil {
-		return found, err
-	}
-	issuer := client.AuthorizationServer
-	switch {
-	case resource != nil && len(resource.AuthorizationServers) == 0:
-		return found, noAuthorizationServer
-	case resource != nil:
-		issuer = resource.AuthorizationServers[0]
-		found.published = true
-		// The SDK compares the resource byte by byte: it reads the matched one.
-		read.set(metadataURL, resource)
-	case issuer == "":
-		return found, noSignInMetadata(client.Server)
-	default:
-		// The spec's "pre-configured values": the SDK, which reads the
-		// path-aware well-known URL next, finds them there.
-		read.set(resourceMetadataURLs(serverURL, "")[0].metadata, oauthex.ProtectedResourceMetadata{Resource: serverURL, AuthorizationServers: []string{issuer}})
-	}
-	server, err := mcpauth.GetAuthServerMetadata(ctx, issuer, web)
+// "Authorization Server Discovery"), and seals the flow: the protected
+// resource metadata; its first authorization server, or, when the server
+// publishes none, the configured one (the spec's "Root metadata not found →
+// Abort or use pre-configured values"); and that server's metadata, in the
+// spec's order of RFC 8414 and OpenID Connect URLs. Without the metadata
+// and a configured server, or without the authorization server's metadata,
+// it refuses: nothing stands in for either.
+func (f *flow) discover(ctx context.Context, serverURL, challenged string, client Client) (found metadata, err error) {
+	resource, err := f.protectedResource(ctx, serverURL, challenged)
 	switch {
 	case err != nil:
 		return found, err
-	case server == nil:
-		return found, noServerMetadata
+	case resource != nil && len(resource.AuthorizationServers) == 0:
+		return found, &Error{Cause: "names no authorization server", Detail: "its protected resource metadata lists none"}
+	case resource == nil && client.AuthorizationServer == "":
+		return found, needs(NoSignInMetadata, client, "--authorization-server URL")
+	case resource == nil:
+		// The SDK reads the path-aware well-known URL whatever the challenge
+		// names, and finds the pre-configured values there.
+		resource = &oauthex.ProtectedResourceMetadata{Resource: serverURL, AuthorizationServers: []string{client.AuthorizationServer}}
+		f.pins[resourceMetadataURLs(serverURL, "")[0].metadata] = resource
+	default:
+		found.published = true
 	}
-	found.server = server
-	for _, u := range openIDURLs(issuer) {
-		if meta, err := oauthex.GetAuthServerMeta(ctx, u, issuer, web); err == nil && meta != nil {
-			found.openID = true
+	found.resource = resource.Resource
+	issuer := resource.AuthorizationServers[0]
+	urls := authorizationServerURLs(issuer)
+	for i, u := range urls {
+		meta, err := oauthex.GetAuthServerMeta(ctx, u, issuer, &f.Client)
+		if err != nil && found.server == nil {
+			return found, err
+		}
+		if meta == nil {
+			continue
+		}
+		found.server = cmp.Or(found.server, meta)
+		if found.openID = i > 0; found.openID {
 			break
 		}
 	}
+	if found.server == nil {
+		return found, &Error{Cause: "authorization server publishes no metadata"}
+	}
+	f.pins[urls[0]] = found.server // the first the SDK reads
+	f.sealed = true
 	return found, nil
 }
 
@@ -158,135 +299,71 @@ type candidate struct{ metadata, resource string }
 // §3.1), the order the SDK reads them in too.
 func resourceMetadataURLs(serverURL, challenged string) []candidate {
 	if challenged != "" {
-		return []candidate{{challenged, serverURL}}
+		u, _ := url.Parse(challenged)               // protectedResource checked it
+		return []candidate{{u.String(), serverURL}} // as a request writes it
 	}
-	u, err := url.Parse(serverURL)
-	if err != nil {
-		return nil
-	}
-	path, root := *u, url.URL{Scheme: u.Scheme, Host: u.Host}
-	path.Path, path.RawPath = "/.well-known/oauth-protected-resource/"+strings.TrimLeft(u.Path, "/"), ""
-	rootMetadata := root
-	rootMetadata.Path = "/.well-known/oauth-protected-resource"
-	return []candidate{{path.String(), serverURL}, {rootMetadata.String(), root.String()}}
+	const wellKnown = "/.well-known/oauth-protected-resource"
+	u, _ := url.Parse(serverURL)
+	root := url.URL{Scheme: u.Scheme, Host: u.Host}
+	path := *u
+	path.Path, path.RawPath = wellKnown+"/"+strings.TrimLeft(u.Path, "/"), ""
+	return []candidate{{path.String(), serverURL}, {root.String() + wellKnown, root.String()}}
 }
 
 // protectedResource reads serverURL's protected resource metadata from the
-// first of its URLs that has it, and returns that URL. The path-aware
-// well-known URL moves on to the root however it fails. The last URL, the
-// challenged one alone if the challenge names one, decides: a 404 Not
-// Found there means the server publishes none, and the error is nil; any
-// other failure ends discovery with its cause. The resource may be
-// published with its scheme and host in uppercase; the metadata returned
-// names serverURL's own form.
-func protectedResource(ctx context.Context, client *http.Client, serverURL, challenged string) (string, *oauthex.ProtectedResourceMetadata, error) {
-	last := &lastAnswer{base: cmp.Or[http.RoundTripper](client.Transport, http.DefaultTransport)}
-	reading := *client
-	reading.Transport = last
-	candidates := resourceMetadataURLs(serverURL, challenged)
-	for i, c := range candidates {
-		last.resource = c.resource
-		found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &reading)
-		switch {
-		case err == nil && found != nil:
-			return c.metadata, found, nil
-		case i < len(candidates)-1:
-		case last.err != nil || last.status != http.StatusNotFound:
-			return "", nil, unreadable(c.metadata, last)
+// first of its URLs that has it. The path-aware well-known URL moves on to
+// the root however it fails. The last URL, the challenged one alone if the
+// challenge names one, decides: a 404 Not Found there means the server
+// publishes none, which is nil with no error; any other failure ends
+// discovery with its cause, as does a challenged URL that does not parse.
+func (f *flow) protectedResource(ctx context.Context, serverURL, challenged string) (*oauthex.ProtectedResourceMetadata, error) {
+	if _, err := url.Parse(challenged); err != nil {
+		return nil, &Error{Cause: "sign-in metadata unavailable", Detail: "the challenge's resource_metadata is not a URL"}
+	}
+	defer func() { f.resource = "" }()
+	var at string
+	var failed error // the SDK's: the client around the flow marks its own timeout there
+	for _, c := range resourceMetadataURLs(serverURL, challenged) {
+		at, f.resource, f.status, f.err = c.metadata, c.resource, 0, nil
+		found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &f.Client)
+		if err == nil {
+			f.pins[c.metadata] = found
+			return found, nil
 		}
+		failed = err
+		f.pins[c.metadata] = nil
 	}
-	return "", nil, nil
-}
-
-// lastAnswer remembers how its last request was answered: a status, or
-// the error it failed with. Metadata for resource passes through naming it
-// exactly as resource does.
-type lastAnswer struct {
-	base     http.RoundTripper
-	resource string
-	status   int
-	err      error
-}
-
-func (l *lastAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := l.base.RoundTrip(req)
-	l.status, l.err = 0, err
-	if err == nil {
-		l.status = resp.StatusCode
-	}
-	if l.status == http.StatusOK {
-		// The SDK reads at most 1 MiB; it meets a read's error itself.
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.MultiReader(bytes.NewReader(named(body, l.resource)), resp.Body), resp.Body}
-	}
-	return resp, err
-}
-
-// named is a metadata document with its resource written as resource is,
-// when the two differ only in the case of their scheme and host (MCP
-// 2025-11-25, "Canonical Server URI": "implementations SHOULD accept
-// uppercase scheme and host components"). Any other document is unchanged.
-func named(document []byte, resource string) []byte {
-	var fields map[string]json.RawMessage
-	var published string
-	if json.Unmarshal(document, &fields) != nil || json.Unmarshal(fields["resource"], &published) != nil ||
-		published == resource || config.CanonicalURL(published) != config.CanonicalURL(resource) {
-		return document
-	}
-	fields["resource"], _ = json.Marshal(resource)
-	document, _ = json.Marshal(fields)
-	return document
-}
-
-// unreadable says why the protected resource metadata at metadataURL,
-// which got last, could not be used. It names no query.
-func unreadable(metadataURL string, last *lastAnswer) error {
-	what := "GET " + metadataURL
-	if u, err := url.Parse(metadataURL); err == nil {
-		what = "GET " + u.Host + u.Path
+	if u, err := url.Parse(at); err == nil {
+		at = "GET " + u.Host + u.Path // the query may hold a key
 	}
 	switch {
-	case last.err != nil:
-		return failure(last.err, what)
-	case last.status != http.StatusOK:
-		return &Error{Cause: "sign-in metadata unavailable", Detail: fmt.Sprintf("%s: HTTP %d", what, last.status)}
+	case f.err != nil:
+		return nil, failure(errors.Join(f.err, failed), at)
+	case f.status == http.StatusNotFound:
+		return nil, nil
+	case f.status != http.StatusOK:
+		return nil, &Error{Cause: "sign-in metadata unavailable", Detail: fmt.Sprintf("%s: HTTP %d", at, f.status)}
 	}
-	return &Error{Cause: "sign-in metadata refused", Detail: what + ": not protected resource metadata for this server"}
+	return nil, &Error{Cause: "sign-in metadata refused", Detail: at + ": not protected resource metadata for this server"}
 }
 
-// unchallenged is the URL of the protected resource metadata that
-// serverURL, which answered without a challenge, publishes at its
-// well-known URLs, or "" if it publishes none that names an authorization
-// server. Such a server may answer initialize and refuse every call.
-func unchallenged(ctx context.Context, client *http.Client, serverURL string) string {
-	metadataURL, found, _ := protectedResource(ctx, client, serverURL, "")
-	if found == nil || len(found.AuthorizationServers) == 0 {
-		return ""
+// authorizationServerURLs are where issuer publishes its metadata, in the
+// order the spec and the SDK read them: as RFC 8414 says, then as OpenID
+// Connect discovery metadata, inserted before the issuer's path (RFC 8414
+// §5) or appended to it (OpenID Connect Discovery 1.0 §4).
+func authorizationServerURLs(issuer string) []string {
+	u, _ := url.Parse(issuer) // the SDK, or the config, checked it
+	at := func(path string) string {
+		next := *u
+		next.Path, next.RawPath = path, ""
+		return next.String()
 	}
-	return metadataURL
-}
-
-// openIDURLs are where an issuer publishes OpenID Connect discovery
-// metadata: appended to its path (OpenID Connect Discovery 1.0 §4), or
-// inserted before it (RFC 8414 §5).
-func openIDURLs(issuer string) []string {
-	u, err := url.Parse(issuer)
-	if err != nil {
-		return nil
-	}
+	const oauth, openID = "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"
 	path := strings.Trim(u.Path, "/")
-	u.RawPath = ""
 	if path == "" {
-		u.Path = "/.well-known/openid-configuration"
-		return []string{u.String()}
+		return []string{at(oauth), at(openID)}
 	}
-	inserted, appended := *u, *u
-	inserted.Path = "/.well-known/openid-configuration/" + path
-	appended.Path = "/" + path + "/.well-known/openid-configuration"
-	return []string{appended.String(), inserted.String()}
+	return []string{at(oauth + "/" + path), at(openID + "/" + path), at("/" + path + openID)}
 }
 
 // registers reports whether a sign-in without a client ID can start: the
@@ -320,7 +397,7 @@ func scopes(configured, granted, stepUp, discovered []string, found metadata) []
 	switch {
 	case len(configured) > 0:
 		base = configured
-	case stepUp != nil && granted != nil:
+	case stepUp != nil && len(granted) > 0:
 		base = granted
 	}
 	asked := union(base, stepUp)
@@ -330,131 +407,13 @@ func scopes(configured, granted, stepUp, discovered []string, found metadata) []
 	return asked
 }
 
-// union is a's scopes, then b's that a lacks.
+// union is a's scopes, then b's that a lacks. It is never nil.
 func union(a, b []string) []string {
-	all := slices.Clone(a)
+	all := append([]string{}, a...)
 	for _, scope := range b {
 		if !slices.Contains(all, scope) {
 			all = append(all, scope)
 		}
 	}
 	return all
-}
-
-// snapshot answers each metadata GET of one sign-in the way it was first
-// answered, so the SDK's flow reads the documents discovery read, and no
-// later answer (another authorization server, or none) changes what it
-// signs in to. Once sealed, after discovery, it is the only source of
-// metadata: a GET discovery did not make is refused, so the SDK never
-// reads a document CoatCheck did not choose, nor falls back to the
-// 2025-03-26 defaults it takes when a read fails (the server's origin as
-// the authorization server, default endpoints); after a refusal, every
-// request is. Other requests go to base.
-//
-// Lifetime: answers is set by the sign-in's first read of each URL, or by
-// set; nothing invalidates it during the sign-in. seal stops new reads,
-// and a refusal stops every request, until the sign-in ends; forget then
-// deletes it all, after which the refreshes that share its client pass
-// straight through.
-type snapshot struct {
-	base    http.RoundTripper
-	mu      sync.Mutex
-	answers map[string]*answer
-	sealed  bool
-	refused string // the first GET refused, as host and path
-}
-
-var errNotDiscovered = errors.New("metadata discovery did not read")
-
-// answer is a GET's response, or the error it failed with.
-type answer struct {
-	status int
-	header http.Header
-	body   []byte
-	err    error
-}
-
-func newSnapshot(base http.RoundTripper) *snapshot {
-	return &snapshot{base: base, answers: map[string]*answer{}}
-}
-
-func (s *snapshot) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := req.URL.String()
-	s.mu.Lock()
-	known, open := s.answers[key], s.answers != nil
-	switch {
-	case open && s.refused == "" && s.sealed && known == nil && req.Method == http.MethodGet:
-		s.refused = req.URL.Host + req.URL.Path
-		fallthrough
-	case open && s.refused != "":
-		s.mu.Unlock()
-		if req.Body != nil {
-			req.Body.Close()
-		}
-		return nil, errNotDiscovered
-	}
-	s.mu.Unlock()
-	if req.Method != http.MethodGet {
-		return s.base.RoundTrip(req)
-	}
-	if known != nil {
-		return known.response(req)
-	}
-	resp, err := s.base.RoundTrip(req)
-	if !open {
-		return resp, err
-	}
-	got := &answer{err: err}
-	if err == nil {
-		got.status, got.header = resp.StatusCode, resp.Header.Clone()
-		// The SDK reads at most 1 MiB of a metadata document.
-		got.body, got.err = io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
-		resp.Body.Close()
-	}
-	s.mu.Lock()
-	if s.answers != nil {
-		s.answers[key] = got
-	}
-	s.mu.Unlock()
-	return got.response(req)
-}
-
-// set makes document the answer at metadataURL.
-func (s *snapshot) set(metadataURL string, document any) {
-	if u, err := url.Parse(metadataURL); err == nil {
-		metadataURL = u.String() // as RoundTrip keys it
-	}
-	body, _ := json.Marshal(document)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.answers[metadataURL] = &answer{status: http.StatusOK, header: http.Header{"Content-Type": {"application/json"}}, body: body}
-}
-
-// seal makes the snapshot the only source of metadata: discovery is done.
-func (s *snapshot) seal() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.sealed = true
-}
-
-// refusal is the first GET refused since seal, as host and path, or "".
-func (s *snapshot) refusal() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.refused
-}
-
-// forget ends the snapshot: every request then goes to base.
-func (s *snapshot) forget() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.answers = nil
-}
-
-func (a *answer) response(req *http.Request) (*http.Response, error) {
-	if a.err != nil {
-		return nil, a.err
-	}
-	return &http.Response{StatusCode: a.status, Status: http.StatusText(a.status), Header: a.header.Clone(), Body: io.NopCloser(bytes.NewReader(a.body)),
-		ContentLength: int64(len(a.body)), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Request: req}, nil
 }

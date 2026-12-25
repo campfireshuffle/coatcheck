@@ -85,7 +85,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			whole, _ := http.NewRequest("", "", bytes.NewReader(body))
 			pr.Out.Body, pr.Out.GetBody, pr.Out.ContentLength = whole.Body, whole.GetBody, whole.ContentLength
 		},
-		Transport: follower{client(&signer{p, srv}, upstream)},
+		// Redirects on the upstream's origin are followed, each hop signed in.
+		// Any other is answered as it came, for ModifyResponse.
+		Transport: follower{&http.Client{Transport: &signer{p, srv}, CheckRedirect: auth.WithinOrigin}},
 		ModifyResponse: func(resp *http.Response) error {
 			if err := rebase(resp); err != nil {
 				resp.Body.Close()
@@ -138,25 +140,6 @@ func explain(ctx context.Context, name string, err error) (string, int) {
 type follower struct{ *http.Client }
 
 func (f follower) RoundTrip(req *http.Request) (*http.Response, error) { return f.Do(req) }
-
-// client follows redirects on the upstream's origin through next, which
-// signs each hop in. Any other redirect is answered as it came, for rebase.
-func client(next http.RoundTripper, upstream *url.URL) *http.Client {
-	return &http.Client{
-		Transport: next,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			// Follow only within the upstream's origin, and only when the method is
-			// kept: a 301, 302 or 303 turns a POST into a GET and drops the body.
-			if req.URL.Scheme != upstream.Scheme || req.URL.Host != upstream.Host || req.Method != via[0].Method {
-				return http.ErrUseLastResponse
-			}
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
-			return nil
-		},
-	}
-}
 
 // rebase keeps every upstream Location from the harness: one that follows
 // the harness would reach the upstream without CoatCheck's token. A redirect
@@ -251,7 +234,7 @@ func (s *signer) withKey(req *http.Request) (*http.Response, error) {
 // withToken sends req, its body whole, with tok as its only credential, and
 // tells src when the server took it. A 403 may ask CoatCheck's sign-in for
 // a step-up.
-func (s *signer) withToken(req *http.Request, src auth.Source, tok *oauth2.Token) (*http.Response, error) {
+func (s *signer) withToken(req *http.Request, src *auth.Source, tok *oauth2.Token) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	if req.GetBody != nil {
 		req.Body, _ = req.GetBody() // from memory, so it can't fail

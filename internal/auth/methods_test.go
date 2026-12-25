@@ -1,207 +1,18 @@
 package auth
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-
-	"github.com/campfireshuffle/coatcheck/internal/config"
 )
-
-// provider is an MCP server and its authorization server, which publish only
-// what its fields say. It records what a sign-in sends.
-type provider struct {
-	*httptest.Server
-	open           bool   // answers initialize without a challenge
-	noServers      bool   // its protected resource metadata names no authorization server
-	challengeScope string // the 401's scope
-	stepUp         string // the 403 insufficient_scope's scope, instead of a 401
-	resourceScopes []string
-	serverScopes   []string
-	cimd, dcr      bool
-	openID         bool   // metadata only as OpenID Connect discovery
-	openIDAppended bool   // that metadata appended to the issuer's path, not inserted before it
-	issuerPath     string // the authorization server's issuer's path
-	metadataPath   string // where its protected resource metadata is, not the well-known URL
-	noRefresh      bool
-	authServer     string // the authorization server its metadata names, instead of its own
-	movesTo        string // the one it names after its metadata is first read
-	noMetadata     bool   // no protected resource metadata, and a challenge that names none
-	failures       int    // how many reads of its protected resource metadata fail first, with a 503
-	noAuthMetadata bool   // its authorization server publishes no metadata
-	issuerSlash    bool   // that metadata's issuer ends in a slash
-	refuseCode     bool   // its token endpoint refuses the code exchange
-
-	mu         sync.Mutex
-	reads      int // of its protected resource metadata
-	registered int
-	authorize  url.Values
-	authorized string // the host the browser was sent to
-	token      url.Values
-	basic      string // the token request's client secret, sent in the header
-}
-
-func newProvider(t *testing.T, p *provider) *provider {
-	t.Helper()
-	p.Server = httptest.NewServer(http.HandlerFunc(p.serve))
-	t.Cleanup(p.Close)
-	return p
-}
-
-func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
-	base := "http://" + r.Host
-	reply := func(status int, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(v)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	issuer, resourceMetadata := base+p.issuerPath, cmp.Or(p.metadataPath, "/.well-known/oauth-protected-resource/mcp")
-	openID := "/.well-known/openid-configuration" + p.issuerPath
-	if p.openIDAppended {
-		openID = p.issuerPath + "/.well-known/openid-configuration"
-	}
-	advertised := issuer
-	if p.issuerSlash {
-		advertised += "/"
-	}
-	server := map[string]any{"issuer": advertised, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
-		"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "none"}, "scopes_supported": p.serverScopes,
-		"client_id_metadata_document_supported": p.cimd}
-	if p.dcr {
-		server["registration_endpoint"] = base + "/register"
-	}
-	switch r.URL.Path {
-	case "/mcp":
-		switch {
-		case p.open:
-			reply(200, map[string]any{"jsonrpc": "2.0", "id": 0, "result": map[string]any{}})
-		case p.stepUp != "":
-			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+p.stepUp+`"`)
-			w.WriteHeader(403)
-		case p.noMetadata:
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			w.WriteHeader(401)
-		default:
-			challenge := `Bearer resource_metadata="` + base + resourceMetadata + `"`
-			if p.challengeScope != "" {
-				challenge += `, scope="` + p.challengeScope + `"`
-			}
-			w.Header().Set("WWW-Authenticate", challenge)
-			w.WriteHeader(401)
-		}
-	case resourceMetadata:
-		p.reads++
-		switch {
-		case p.noMetadata:
-			http.NotFound(w, r)
-			return
-		case p.reads <= p.failures:
-			http.Error(w, "unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		servers := []string{issuer}
-		switch {
-		case p.noServers:
-			servers = nil
-		case p.movesTo != "" && p.reads > 1:
-			servers = []string{p.movesTo}
-		case p.authServer != "":
-			servers = []string{p.authServer}
-		}
-		reply(200, map[string]any{"resource": base + "/mcp", "authorization_servers": servers, "scopes_supported": p.resourceScopes})
-	case "/.well-known/oauth-authorization-server" + p.issuerPath:
-		if p.openID || p.noAuthMetadata {
-			http.NotFound(w, r)
-			return
-		}
-		reply(200, server)
-	case openID:
-		if !p.openID || p.noAuthMetadata {
-			http.NotFound(w, r)
-			return
-		}
-		reply(200, server)
-	case "/register":
-		p.registered++
-		reply(201, map[string]any{"client_id": "registered", "token_endpoint_auth_method": "none"})
-	case "/token":
-		r.ParseForm()
-		p.token = r.PostForm
-		_, p.basic, _ = r.BasicAuth()
-		if p.refuseCode && r.PostForm.Get("grant_type") == "authorization_code" {
-			reply(400, map[string]any{"error": "invalid_grant"})
-			return
-		}
-		tok := map[string]any{"access_token": "access", "token_type": "Bearer", "expires_in": 3600}
-		// A refresh's answer has no refresh token: the client keeps its own (RFC 6749 §6).
-		if r.PostForm.Get("grant_type") == "refresh_token" {
-			tok["access_token"] = "refreshed"
-		} else if !p.noRefresh {
-			tok["refresh_token"] = "refresh"
-		}
-		reply(200, tok)
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-// defaultRedirect is the redirect URL of a daemon on the default listener.
-var defaultRedirect = (&config.Config{Listen: config.DefaultListen}).Base() + "/oauth/callback"
-
-// signIn signs in to p as client says, with a browser that approves at
-// once, from a daemon on the default listener.
-func (p *provider) signIn(t *testing.T, client Client, secret string) (*Manager, error) {
-	t.Helper()
-	return p.signInAt(t, defaultRedirect, client, secret)
-}
-
-// signInAt is signIn from a daemon whose redirect URL is redirect.
-func (p *provider) signInAt(t *testing.T, redirect string, client Client, secret string) (*Manager, error) {
-	t.Helper()
-	m, _ := newManager(t, redirect, p.URL+"/mcp")
-	if secret != "" {
-		if err := m.SetSecret(serverID, p.URL, client.ID, "client_secret", secret); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return m, p.login(t, m, client)
-}
-
-// login signs m in to p as client says, with a browser that approves at once.
-func (p *provider) login(t *testing.T, m *Manager, client Client) error {
-	t.Helper()
-	m.open = func(ctx context.Context, link string) error {
-		u, _ := url.Parse(link)
-		p.mu.Lock()
-		p.authorize, p.authorized = u.Query(), u.Host
-		p.mu.Unlock()
-		q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
-		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
-		return nil
-	}
-	return m.Login(context.Background(), serverID, p.URL+"/mcp", client)
-}
-
-// scopeSet is a request's scope, in order: OAuth scopes are a set.
-func scopeSet(q url.Values) string {
-	scopes := strings.Fields(q.Get("scope"))
-	slices.Sort(scopes)
-	return strings.Join(scopes, " ")
-}
 
 // Registration follows the spec's order: the configured client, then the
 // client metadata document if it lists the daemon's redirect URL, then
@@ -235,8 +46,8 @@ func TestRegistrationOrder(t *testing.T) {
 			if got := p.authorize.Get("client_id"); got != tc.clientID {
 				t.Errorf("authorized as %q, want %q", got, tc.clientID)
 			}
-			if p.basic != tc.basic || p.token.Get("client_secret") != "" {
-				t.Errorf("token request secret %q (form %q), want %q in the header", p.basic, p.token.Get("client_secret"), tc.basic)
+			if p.basic != tc.basic || p.token.Has("client_secret") || strings.Contains(p.authorize.Encode()+p.token.Encode(), "typed-secret") {
+				t.Errorf("token request secret %q (form %q), want %q in the header only", p.basic, p.token, tc.basic)
 			}
 			if p.registered != tc.registered {
 				t.Errorf("registered %d clients, want %d", p.registered, tc.registered)
@@ -428,21 +239,6 @@ func TestRefreshKeepsTheRefreshToken(t *testing.T) {
 	}
 }
 
-// The client secret goes to the token endpoint and the saved sign-in only.
-func TestClientSecretStaysOutOfURLs(t *testing.T) {
-	p := newProvider(t, &provider{dcr: true})
-	if _, err := p.signIn(t, Client{ID: "mine"}, "typed-secret"); err != nil {
-		t.Fatal(err)
-	}
-	for _, values := range []url.Values{p.authorize, p.token} {
-		for _, v := range values {
-			if slices.ContainsFunc(v, func(s string) bool { return strings.Contains(s, "typed-secret") }) {
-				t.Fatalf("secret sent in %v", values)
-			}
-		}
-	}
-}
-
 // A secret is for the client_id it was typed for: signing in as another
 // client, or as none, sends no secret.
 func TestClientSecretIsForItsClient(t *testing.T) {
@@ -495,36 +291,25 @@ func TestClientSecretIsForItsIssuer(t *testing.T) {
 	}
 }
 
-// The SDK reads the metadata discovery read, not a later answer: a
-// server that names another authorization server on a second read signs
-// in at the one discovery found, and nothing reaches the other.
-func TestClientSecretIsForItsIssuerAfterDiscovery(t *testing.T) {
+// The SDK reads the metadata discovery read, not a later answer: a server
+// that names another authorization server on a second read, or one that
+// names another token endpoint, is signed in to as it was first read, and
+// the client secret goes nowhere else.
+func TestMetadataIsReadOnce(t *testing.T) {
 	other := newProvider(t, &provider{})
-	p := newProvider(t, &provider{movesTo: other.URL})
-	m, _ := newManager(t, defaultRedirect, p.URL+"/mcp")
-	m.SetSecret(serverID, p.URL, "mine", "client_secret", "typed")
-	if err := p.login(t, m, Client{ID: "mine"}); err != nil || p.basic != "typed" || other.token != nil {
-		t.Fatalf("Login = %v, secret %q; the other authorization server got %v", err, p.basic, other.token)
-	}
-	if p.reads != 1 {
-		t.Fatalf("protected resource metadata read %d times, want once", p.reads)
-	}
-}
-
-// Without protected resource metadata and an authorization_server, a
-// sign-in is refused before a browser opens, naming the next step: the
-// server's origin is never taken for its authorization server, nor default
-// endpoints for its metadata, though this one serves both.
-func TestNoMetadataNeedsAnAuthorizationServer(t *testing.T) {
-	p := newProvider(t, &provider{noMetadata: true, dcr: true})
-	m, _ := newManager(t, defaultRedirect, p.URL+"/mcp")
-	err := p.login(t, m, Client{Server: "work"})
-	if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "publishes no sign-in metadata" ||
-		got.Detail != "next: coatcheck server edit --server work --authorization-server URL" {
-		t.Fatalf("Login = %#v", err)
-	}
-	if p.authorize != nil || p.registered != 0 || p.token != nil {
-		t.Fatal("signed in at the server's origin")
+	for name, p := range map[string]*provider{
+		"protected resource":   {movesTo: other.URL},
+		"authorization server": {movesToken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newProvider(t, p)
+			if _, err := p.signIn(t, Client{ID: "mine"}, "typed"); err != nil || p.basic != "typed" || p.tokenAt != "/token" || other.token != nil {
+				t.Fatalf("Login = %v, secret %q sent to %q; the other authorization server got %v", err, p.basic, p.tokenAt, other.token)
+			}
+			if p.reads != 1 || p.metaReads != 1 {
+				t.Fatalf("metadata read %d and %d times, want once each", p.reads, p.metaReads)
+			}
+		})
 	}
 }
 
@@ -615,9 +400,7 @@ func TestIssuerBoundOnlyAfterExchange(t *testing.T) {
 		t.Fatalf("Login with unreadable metadata = %v", err)
 	}
 	m.open = func(ctx context.Context, link string) error {
-		u, _ := url.Parse(link)
-		q := url.Values{"error": {"access_denied"}, "state": {u.Query().Get("state")}}
-		m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+		handBack(m, link, url.Values{"error": {"access_denied"}})
 		return nil
 	}
 	if err := m.Login(context.Background(), serverID, p.URL+"/mcp", mine); err == nil || p.token != nil {
@@ -651,8 +434,8 @@ func TestMetadataNamedByTheChallenge(t *testing.T) {
 // SDK does, whichever challenge comes first.
 func TestBearerChallengeMetadata(t *testing.T) {
 	challenges := []oauthex.Challenge{
-		{Scheme: "DPoP", Params: map[string]string{"resource_metadata": "https://example.com/dpop"}},
-		{Scheme: "Bearer", Params: map[string]string{"resource_metadata": "https://example.com/bearer"}},
+		{Scheme: "dpop", Params: map[string]string{"resource_metadata": "https://example.com/dpop"}},
+		{Scheme: "bearer", Params: map[string]string{"resource_metadata": "https://example.com/bearer"}},
 	}
 	if got := resourceMetadata(challenges); got != "https://example.com/bearer" {
 		t.Fatalf("resourceMetadata = %q", got)
@@ -667,46 +450,38 @@ func TestBearerChallengeMetadata(t *testing.T) {
 // SDK look where discovery did not (it keeps the query) and then fall back
 // to the 2025-03-26 defaults: the server's origin as the authorization
 // server, and default endpoints. The sign-in is refused, naming why, and
-// nothing reaches either, challenged or not.
+// nothing reaches either, challenged or not, even when the origin with that
+// query is the authorization server discovery found.
 func TestSDKFallbackIsRefused(t *testing.T) {
-	for _, open := range []bool{false, true} {
-		t.Run(map[bool]string{false: "challenged", true: "unchallenged"}[open], func(t *testing.T) {
-			var mu sync.Mutex
-			var sent []string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				base := "http://" + r.Host
-				mu.Lock()
+	for name, tc := range map[string]struct {
+		open   bool
+		issuer string
+	}{"challenged": {false, "/as"}, "unchallenged": {true, "/as"}, "the origin is the issuer": {false, "?tenant=1"}} {
+		t.Run(name, func(t *testing.T) {
+			var sent reads
+			p := hooked(t, &provider{open: tc.open, atRoot: true}, func(w http.ResponseWriter, r *http.Request) bool {
 				if r.Method != http.MethodGet && r.URL.Path != "/mcp" {
-					sent = append(sent, r.Method+" "+r.URL.String())
+					sent.add("anywhere")
 				}
-				mu.Unlock()
-				reply := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
-				switch r.URL.Path {
-				case "/mcp":
-					if open {
-						reply(map[string]any{"jsonrpc": "2.0", "id": 0, "result": map[string]any{}})
-						return
-					}
-					w.Header().Set("WWW-Authenticate", "Bearer")
-					w.WriteHeader(401)
-				case "/.well-known/oauth-protected-resource":
-					if r.URL.RawQuery != "" {
-						http.NotFound(w, r)
-						return
-					}
-					reply(map[string]any{"resource": base, "authorization_servers": []string{base + "/as"}})
-				case "/.well-known/oauth-authorization-server/as":
-					reply(map[string]any{"issuer": base + "/as", "authorization_endpoint": base + "/as/authorize", "token_endpoint": base + "/as/token",
-						"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
-						"token_endpoint_auth_methods_supported": []string{"client_secret_basic"}})
-				case "/as/token", "/token", "/":
-					reply(map[string]any{"access_token": "a", "token_type": "Bearer", "refresh_token": "r", "expires_in": 3600})
-				default:
+				reply := func(v any) bool {
+					w.Header().Set("Content-Type", "application/json")
+					json.NewEncoder(w).Encode(v)
+					return true
+				}
+				base := "http://" + r.Host
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource") && r.URL.RawQuery != "":
 					http.NotFound(w, r)
+					return true
+				case r.URL.Path == "/.well-known/oauth-protected-resource":
+					return reply(map[string]any{"resource": base, "authorization_servers": []string{base + tc.issuer}})
+				case strings.HasPrefix(r.URL.Path, "/.well-known/oauth-authorization-server"):
+					return reply(map[string]any{"issuer": base + tc.issuer, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+						"code_challenge_methods_supported": []string{"S256"}})
 				}
-			}))
-			defer srv.Close()
-			serverURL := srv.URL + "/mcp?tenant=1"
+				return false
+			})
+			serverURL := p.URL + "/mcp?tenant=1"
 			m, store := newManager(t, defaultRedirect, serverURL)
 			if err := m.SetSecret(serverID, serverURL, "mine", "client_secret", "the-secret"); err != nil {
 				t.Fatal(err)
@@ -714,9 +489,7 @@ func TestSDKFallbackIsRefused(t *testing.T) {
 			opened := false
 			m.open = func(ctx context.Context, link string) error {
 				opened = true
-				u, _ := url.Parse(link)
-				q := url.Values{"code": {"c"}, "state": {u.Query().Get("state")}}
-				m.Callback(httptest.NewRecorder(), httptest.NewRequest("GET", m.redirectURL+"?"+q.Encode(), nil))
+				handBack(m, link, url.Values{"code": {"c"}})
 				return nil
 			}
 			err := m.Login(context.Background(), serverID, serverURL, Client{Server: "work", ID: "mine"})
@@ -724,35 +497,10 @@ func TestSDKFallbackIsRefused(t *testing.T) {
 				t.Fatalf("Login = %#v", err)
 			}
 			_, bound, _ := store.ClientSecret(serverID, owner(serverURL, "mine"))
-			if opened || len(sent) != 0 || bound != "" {
-				t.Fatalf("browser opened %v, sent %q, secret bound to %q", opened, sent, bound)
+			if opened || sent.of("anywhere") != 0 || bound != "" {
+				t.Fatalf("browser opened %v, %d requests sent, secret bound to %q", opened, sent.of("anywhere"), bound)
 			}
 		})
-	}
-}
-
-// A configured authorization_server stands in only for metadata that is
-// not found (404). Metadata that failed to read (here a 503) ends the
-// sign-in with that cause: nothing reaches the configured server, nothing
-// is bound, and the next sign-in works at the one the metadata names.
-func TestConfiguredAuthorizationServerOnlyWhenNotFound(t *testing.T) {
-	as := newProvider(t, &provider{})
-	p := newProvider(t, &provider{failures: 1})
-	m, store := newManager(t, defaultRedirect, p.URL+"/mcp")
-	mine := Client{ID: "mine", AuthorizationServer: as.URL}
-	m.SetSecret(serverID, p.URL, mine.ID, "client_secret", "typed")
-	err := p.login(t, m, mine)
-	if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || !strings.HasSuffix(got.Detail, ": HTTP 503") {
-		t.Fatalf("Login = %#v", err)
-	}
-	if _, bound, _ := store.ClientSecret(serverID, owner(p.URL, mine.ID)); p.authorize != nil || as.token != nil || p.token != nil || bound != "" {
-		t.Fatalf("authorized %v, configured server's token %v, bound to %q", p.authorize, as.token, bound)
-	}
-	if err := p.login(t, m, mine); err != nil || p.basic != "typed" || as.token != nil {
-		t.Fatalf("Login = %v, secret %q, configured server's token %v", err, p.basic, as.token)
-	}
-	if _, bound, _ := store.ClientSecret(serverID, owner(p.URL, mine.ID)); bound != p.URL {
-		t.Fatalf("bound to %q, want %s", bound, p.URL)
 	}
 }
 
@@ -780,34 +528,25 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 		{"reset at the path-aware", "", reset, notFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			as := newProvider(t, &provider{})
-			var mu sync.Mutex
-			var reached []string
-			configured := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				reached = append(reached, r.Method+" "+r.URL.Path)
-				mu.Unlock()
-				as.Config.Handler.ServeHTTP(w, r)
-			}))
-			defer configured.Close()
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var reached reads
+			as := hooked(t, &provider{}, func(w http.ResponseWriter, r *http.Request) bool {
+				reached.add("at all")
+				return false
+			})
+			p := hooked(t, &provider{noMetadata: true}, func(w http.ResponseWriter, r *http.Request) bool {
 				switch r.URL.Path {
-				case "/mcp":
-					w.Header().Set("WWW-Authenticate", "Bearer")
-					w.WriteHeader(401)
 				case "/.well-known/oauth-protected-resource/mcp":
 					tc.pathAware(w)
 				case "/.well-known/oauth-protected-resource":
 					tc.root(w)
 				default:
-					http.NotFound(w, r)
+					return false
 				}
-			}))
-			defer srv.Close()
-			p := &provider{Server: srv}
-			m, store := newManager(t, defaultRedirect, srv.URL+"/mcp")
-			mine := Client{ID: "mine", AuthorizationServer: configured.URL}
-			if err := m.SetSecret(serverID, srv.URL, mine.ID, "client_secret", "typed"); err != nil {
+				return true
+			})
+			m, store := newManager(t, defaultRedirect, p.URL+"/mcp")
+			mine := Client{ID: "mine", AuthorizationServer: as.URL}
+			if err := m.SetSecret(serverID, p.URL, mine.ID, "client_secret", "typed"); err != nil {
 				t.Fatal(err)
 			}
 			err := p.login(t, m, mine)
@@ -820,9 +559,9 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != tc.cause {
 				t.Fatalf("Login = %#v, want %q", err, tc.cause)
 			}
-			_, bound, _ := store.ClientSecret(serverID, owner(srv.URL, mine.ID))
-			if p.authorize != nil || len(reached) != 0 || bound != "" {
-				t.Fatalf("authorized %v, configured server reached by %q, bound to %q", p.authorize, reached, bound)
+			_, bound, _ := store.ClientSecret(serverID, owner(p.URL, mine.ID))
+			if p.authorize != nil || reached.of("at all") != 0 || bound != "" {
+				t.Fatalf("authorized %v, configured server reached %d times, bound to %q", p.authorize, reached.of("at all"), bound)
 			}
 		})
 	}
@@ -832,71 +571,25 @@ func TestConfiguredAuthorizationServerNeedsEveryNotFound(t *testing.T) {
 // server URL's query, or the challenged metadata URL's, may hold a key.
 func TestUnreadableMetadataNamesNoQuery(t *testing.T) {
 	for _, challenged := range []bool{false, true} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := hooked(t, &provider{noMetadata: !challenged, metadataPath: "/meta"}, func(w http.ResponseWriter, r *http.Request) bool {
 			switch {
-			case r.URL.Path == "/mcp":
-				challenge := "Bearer"
-				if challenged {
-					challenge += ` resource_metadata="http://` + r.Host + `/meta?key=sekrit"`
-				}
-				w.Header().Set("WWW-Authenticate", challenge)
+			case r.URL.Path == "/mcp" && challenged:
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="http://`+r.Host+`/meta?key=sekrit"`)
 				w.WriteHeader(401)
 			case r.URL.Path == "/meta", strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource"):
 				w.WriteHeader(503)
 			default:
-				http.NotFound(w, r)
+				return false
 			}
-		}))
-		defer srv.Close()
-		serverURL := srv.URL + "/mcp?key=sekrit"
+			return true
+		})
+		serverURL := p.URL + "/mcp?key=sekrit"
 		m, _ := newManager(t, defaultRedirect, serverURL)
 		m.open = func(context.Context, string) error { return errors.New("opened a browser") }
 		err := m.Login(context.Background(), serverID, serverURL, Client{})
 		if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
 			t.Fatalf("challenged %v: Login = %#v", challenged, err)
 		}
-	}
-}
-
-// The SDK reads the authorization server's metadata from discovery's
-// snapshot too: a second read that names another token endpoint is not
-// used, and the client secret goes to the first.
-func TestAuthorizationServerMetadataReadOnce(t *testing.T) {
-	var mu sync.Mutex
-	reads, tokenAt := 0, ""
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		base := "http://" + r.Host
-		mu.Lock()
-		defer mu.Unlock()
-		reply := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
-		switch r.URL.Path {
-		case "/mcp":
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
-			w.WriteHeader(401)
-		case "/.well-known/oauth-protected-resource/mcp":
-			reply(map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base}})
-		case "/.well-known/oauth-authorization-server":
-			reads++
-			token := base + "/token"
-			if reads > 1 {
-				token = base + "/elsewhere"
-			}
-			reply(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": token,
-				"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
-				"token_endpoint_auth_methods_supported": []string{"client_secret_basic"}})
-		case "/token", "/elsewhere":
-			tokenAt = r.URL.Path
-			reply(map[string]any{"access_token": "a", "token_type": "Bearer", "refresh_token": "r", "expires_in": 3600})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	p := &provider{Server: srv}
-	m, _ := newManager(t, defaultRedirect, srv.URL+"/mcp")
-	m.SetSecret(serverID, srv.URL, "mine", "client_secret", "s")
-	if err := p.login(t, m, Client{ID: "mine"}); err != nil || tokenAt != "/token" || reads != 1 {
-		t.Fatalf("Login = %v, token sent to %q after %d metadata reads", err, tokenAt, reads)
 	}
 }
 

@@ -22,8 +22,8 @@ flowchart LR
 
 Every change keeps these rules. Each one has a check in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-1. **A sign-in has one state, moved by one table.** Its state changes only
-   along `transitions` in `internal/auth/health.go`. Only a refusal from the
+1. **A sign-in has one state, in one place.** Its state is `Source` in
+   `internal/auth/source.go`, and only its methods change it. Only a refusal from the
    token endpoint (an OAuth error such as `invalid_grant`) ends a sign-in. An
    upstream 401 is transient: renew, then back off.
 2. **The saved file is the truth.** A change reads `config.toml`, applies
@@ -308,9 +308,11 @@ A refreshed token that cannot be saved is used anyway. The failure is logged
 once, the save is tried again on each call, and `status` shows "could not save
 the sign-in" until one works.
 
-Each sign-in is in one of four states, and moves only along the
-`transitions` table in `internal/auth/health.go`, which also says which
-moves start or reset the wait between refreshes after a 401:
+Each sign-in is in one of four states, which `Source` in
+`internal/auth/source.go` keeps as its fields: ended when its session says
+why it was refused, backingOff when it has trouble, unproven, or else
+working. `Renew` starts the wait between refreshes after a 401, and only
+`Accept` of a renewed token resets it:
 
 ```mermaid
 stateDiagram-v2
@@ -353,16 +355,16 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
            └─ none ─► refuse: "publishes no sign-in metadata"
      ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
        or appended), else refuse
-  └► SDK flow, reading only those documents (a sealed per-sign-in snapshot)
+  └► SDK flow, reading only those documents (pinned, for this sign-in)
   └► code back from the browser ─► secret changed since the start? end
        ─► bind the client secret to that issuer ─► code exchange (sends it)
        ─► secret changed meanwhile? end ─► save, with the issuer, no secret
 ```
 
 - **Discovery**: CoatCheck reads the metadata once, before the SDK, and
-  the SDK's own reads of it get the same answers (a snapshot kept for the
+  the SDK's own reads of it get the documents it chose (pinned for the
   sign-in only), so what CoatCheck chose is what the SDK signs in to. Once
-  discovery is done the snapshot is sealed: a read it does not hold is
+  discovery is done the sign-in is sealed: a metadata read of any other URL is
   refused, and every request after it, so the sign-in fails with "sign-in
   fallback refused" rather than reach a document CoatCheck did not choose.
   A challenge's `resource_metadata` URL is the only one read (the spec:
@@ -372,7 +374,8 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   challenged URL, or root well-known URL, answers 404 publishes none, and
   uses the config's `authorization_server` (the spec's "Abort or use
   pre-configured values"); any other failure to read that URL (a 5xx, the
-  network, a document that is not this server's metadata) ends the sign-in
+  network, a challenged URL that does not parse, a document that is not this
+  server's metadata) ends the sign-in
   with that cause, and nothing is sent or bound. Without an
   `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in
   metadata" and the next step, `coatcheck server edit --server <name>
@@ -528,7 +531,8 @@ to 45 seconds, for the code exchange and the saved session, then says
   `pre-registered`; otherwise its client_id says which: the client ID
   metadata document's URL, or one registration issued. Every save keeps it.
 - Each server has one lock, held while its file is written or removed, and a
-  generation that each sign-in and sign-out bumps. Refreshed tokens are saved
+  generation that each sign-in and sign-out bumps, which ends a sign-in in
+  progress; a refresh saves only while its `Source` is still the server's. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh
   that started before a sign-out never writes the file back. A sign-out also
   cancels a sign-in in progress, and a sign-in saves its file only if no
@@ -902,11 +906,12 @@ stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 `httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
 (frontmatter), go-keyring (the Keychain), go-shellwords (stdio command lines), httpsnoop (whether a
 stdio session's `initialize` was answered), gjson/sjson
-(`export --path`), renameio (atomic file writes) and besticon (site icons). What stays ours, and why:
+(`export --path`, and the resource that sign-in metadata names), renameio (atomic file writes) and besticon (site icons). What stays ours, and why:
 
-- **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
+- **RFC 8707 on refresh** (`withResource` in `internal/auth/source.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
-  adds the one the sign-in used to refresh requests only.
+  adds the one the sign-in used. Refreshes follow redirects only within the
+  token endpoint's origin, as the SDK's code exchange does.
 - **The proxy's policy** (`internal/proxy`). `ReverseProxy` moves the bytes
   and an `http.Client` follows same-origin redirects; ours picks the target,
   adds the server's token, refreshes it once on a 401 and turns a missing
@@ -928,9 +933,10 @@ stdio session's `initialize` was answered), gjson/sjson
 - **Locks.** `Server.commit` orders config changes and reloads; `Server.mu`
   guards the running config and its maps; `signInsMu` the running sign-ins.
   In `auth`, `Manager.mu` guards the accounts, each account's lock orders its
-  file writes against a sign-out, and `savingSource.mu` runs one refresh and
+  file writes against a sign-out, and `Source.mu` runs one refresh and
   one state change at a time, so a forced refresh happens once for a
-  rejected token. The vault's
+  rejected token. `Manager.refreshing` is read-locked by each refresh, and
+  locked for good by `Close`. The vault's
   lock reads the Keychain key once but retries after a failure, which
   `sync.Once` cannot. `stdio.Host.mu` guards the stdio servers, their
   sessions and failure counts.

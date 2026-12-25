@@ -1,51 +1,18 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
-
-// hooked serves p behind hook, which answers first: true when it did.
-func hooked(t *testing.T, p *provider, hook func(w http.ResponseWriter, r *http.Request) bool) *provider {
-	t.Helper()
-	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hook(w, r) {
-			p.serve(w, r)
-		}
-	}))
-	t.Cleanup(p.Close)
-	return p
-}
-
-// reads counts the GETs of each path.
-type reads struct {
-	mu    sync.Mutex
-	paths map[string]int
-}
-
-func (c *reads) add(path string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.paths == nil {
-		c.paths = map[string]int{}
-	}
-	c.paths[path]++
-}
-
-func (c *reads) of(path string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.paths[path]
-}
 
 // metadataFailures are the ways a protected resource metadata URL fails,
 // each with the cause a sign-in ends with.
@@ -89,6 +56,85 @@ func TestChallengedMetadataIsTheOnlySource(t *testing.T) {
 			}
 			if n := read.of("/.well-known/oauth-protected-resource/mcp") + read.of("/.well-known/oauth-protected-resource"); n != 0 || p.authorize != nil {
 				t.Fatalf("%d well-known reads, authorized %v: want none", n, p.authorize)
+			}
+		})
+	}
+}
+
+// A challenged URL that does not parse is still the one the header names:
+// the sign-in ends there, and no well-known URL stands in for it. The
+// refusal does not repeat it, as its query may hold a key.
+func TestUnparsableChallengedMetadataEndsTheSignIn(t *testing.T) {
+	for _, challenged := range []string{"https://example.com/%zz?key=sekrit", "http://127.0.0.1:x/meta?key=sekrit"} {
+		t.Run(challenged, func(t *testing.T) {
+			p := hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/mcp" {
+					return false
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+challenged+`"`)
+				w.WriteHeader(401)
+				return true
+			})
+			_, err := p.signIn(t, Client{AuthorizationServer: p.URL}, "")
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
+				t.Fatalf("Login = %#v, want the metadata unavailable, without its query", err)
+			}
+			if p.reads != 0 || p.authorize != nil {
+				t.Fatalf("%d well-known reads, authorized %v: want none", p.reads, p.authorize)
+			}
+		})
+	}
+}
+
+// cancelsAt cancels a sign-in once the answer from path starts.
+type cancelsAt struct {
+	path   string
+	cancel context.CancelFunc
+}
+
+func (c cancelsAt) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if req.URL.Path == c.path {
+		c.cancel()
+	}
+	return resp, err
+}
+
+// Metadata whose body fails partway says how the read failed, not that the
+// document is a bad one.
+func TestMetadataCutShortSaysWhy(t *testing.T) {
+	for _, tc := range []struct{ name, cause string }{
+		{"stalls", "timed out"},
+		{"canceled", "canceled"},
+		{"reset", "authorization failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p := hooked(t, &provider{metadataPath: "/meta"}, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/meta" {
+					return false
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"resource":`))
+				w.(http.Flusher).Flush()
+				if tc.name == "reset" {
+					panic(http.ErrAbortHandler)
+				}
+				<-r.Context().Done() // the client gave up
+				return true
+			})
+			m, _ := newManager(t, defaultRedirect, p.URL+"/mcp")
+			switch tc.name {
+			case "stalls":
+				m.client.Timeout = 500 * time.Millisecond
+			case "canceled":
+				m.client.Transport = cancelsAt{"/meta", cancel}
+			}
+			m.open = func(context.Context, string) error { return errors.New("opened a browser") }
+			err := m.Login(ctx, serverID, p.URL+"/mcp", Client{})
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != tc.cause {
+				t.Fatalf("Login = %#v, want %q", err, tc.cause)
 			}
 		})
 	}
@@ -181,11 +227,11 @@ func TestMetadataNotFoundUsesTheConfiguredServer(t *testing.T) {
 		t.Run(name+"/not configured", func(t *testing.T) {
 			p, read := serve(t)
 			_, err := p.signIn(t, Client{Server: "work"}, "")
-			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != NoSignInMetadata || !strings.Contains(got.Detail, "--authorization-server URL") {
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != NoSignInMetadata || got.Detail != "next: coatcheck server edit --server work --authorization-server URL" {
 				t.Fatalf("Login = %#v, want %q naming --authorization-server", err, NoSignInMetadata)
 			}
-			if p.authorize != nil {
-				t.Fatalf("authorized %v: want no browser", p.authorize)
+			if p.authorize != nil || p.registered != 0 || p.token != nil {
+				t.Fatalf("signed in at the server's origin: authorized %v", p.authorize)
 			}
 			check(t, read)
 		})
