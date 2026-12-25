@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 )
@@ -79,6 +81,60 @@ func TestUnparsableChallengedMetadataEndsTheSignIn(t *testing.T) {
 			}
 			if p.reads != 0 || p.authorize != nil {
 				t.Fatalf("%d well-known reads, authorized %v: want none", p.reads, p.authorize)
+			}
+		})
+	}
+}
+
+// cancelsAt cancels a sign-in once the answer from path starts.
+type cancelsAt struct {
+	path   string
+	cancel context.CancelFunc
+}
+
+func (c cancelsAt) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if req.URL.Path == c.path {
+		c.cancel()
+	}
+	return resp, err
+}
+
+// Metadata whose body fails partway says how the read failed, not that the
+// document is a bad one.
+func TestMetadataCutShortSaysWhy(t *testing.T) {
+	for _, tc := range []struct{ name, cause string }{
+		{"stalls", "timed out"},
+		{"canceled", "canceled"},
+		{"reset", "authorization failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p := hooked(t, &provider{metadataPath: "/meta"}, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/meta" {
+					return false
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"resource":`))
+				w.(http.Flusher).Flush()
+				if tc.name == "reset" {
+					panic(http.ErrAbortHandler)
+				}
+				<-r.Context().Done() // the client gave up
+				return true
+			})
+			m, _ := newManager(t, defaultRedirect, p.URL+"/mcp")
+			switch tc.name {
+			case "stalls":
+				m.client.Timeout = 500 * time.Millisecond
+			case "canceled":
+				m.client.Transport = cancelsAt{"/meta", cancel}
+			}
+			m.open = func(context.Context, string) error { return errors.New("opened a browser") }
+			err := m.Login(ctx, serverID, p.URL+"/mcp", Client{})
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != tc.cause {
+				t.Fatalf("Login = %#v, want %q", err, tc.cause)
 			}
 		})
 	}

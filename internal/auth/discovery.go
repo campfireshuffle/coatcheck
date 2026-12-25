@@ -128,7 +128,10 @@ func (f *flow) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		f.last += ": answer refused"
 		if f.resource != "" {
-			canonical(resp, f.resource)
+			if cut := canonical(resp, f.resource); cut != nil {
+				// A read that the context ends may only say its connection closed.
+				f.err = cmp.Or(req.Context().Err(), cut)
+			}
 		}
 	}
 	return resp, err
@@ -138,13 +141,18 @@ func (f *flow) RoundTrip(req *http.Request) (*http.Response, error) {
 // written, when the two differ only in the case of their scheme and host
 // (MCP 2025-11-25, "Canonical Server URI": "implementations SHOULD accept
 // uppercase scheme and host components"): the SDK compares them byte by byte.
-func canonical(resp *http.Response, resource string) {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // as much as the SDK reads
-	resp.Body.Close()
+// It returns the error that cut the answer short, if one did; the SDK meets
+// that error too, after what was read.
+func canonical(resp *http.Response, resource string) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // as much as the SDK reads
 	if named := gjson.GetBytes(body, "resource"); named.Type == gjson.String && config.CanonicalURL(named.Str) == config.CanonicalURL(resource) {
 		body, _ = sjson.SetBytes(body, "resource", resource)
 	}
-	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
+	return err
 }
 
 // probe sends serverURL an initialize without credentials. It returns nil if
@@ -314,12 +322,15 @@ func (f *flow) protectedResource(ctx context.Context, serverURL, challenged stri
 	}
 	defer func() { f.resource = "" }()
 	var at string
+	var failed error // the SDK's: the client around the flow marks its own timeout there
 	for _, c := range resourceMetadataURLs(serverURL, challenged) {
 		at, f.resource, f.status, f.err = c.metadata, c.resource, 0, nil
-		if found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &f.Client); err == nil {
+		found, err := oauthex.GetProtectedResourceMetadata(ctx, c.metadata, c.resource, &f.Client)
+		if err == nil {
 			f.pins[c.metadata] = found
 			return found, nil
 		}
+		failed = err
 		f.pins[c.metadata] = nil
 	}
 	if u, err := url.Parse(at); err == nil {
@@ -327,7 +338,7 @@ func (f *flow) protectedResource(ctx context.Context, serverURL, challenged stri
 	}
 	switch {
 	case f.err != nil:
-		return nil, failure(f.err, at)
+		return nil, failure(errors.Join(f.err, failed), at)
 	case f.status == http.StatusNotFound:
 		return nil, nil
 	case f.status != http.StatusOK:
