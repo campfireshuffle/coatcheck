@@ -5,7 +5,7 @@ import type { Client } from '@modelcontextprotocol/client'
 /** Why a sign-in failed, in the daemon's words. */
 type SignInError = { cause: string; detail: string }
 
-/** A server as the status tool reports it (ServerStatus in internal/server/server.go), with what it leaves out when empty. */
+/** A server as the status tool reports it (ServerStatus in internal/server/status.go), with what it leaves out when empty. */
 const blank = {
   id: '',
   name: '',

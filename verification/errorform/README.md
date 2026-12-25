@@ -72,25 +72,25 @@ Each message the table produces is checked against all of these
 | Kong cases (unexpected argument, unknown flag, missing flags, missing value, bad bool, xor) | Kong's parse through `run` (`main.go`) |
 | `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go`), Kong's required flags |
 | `server add/duplicate`, `profile add/edit` refusals | the inputs' `validate` (`internal/server/tools.go`) |
-| `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
+| `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go`) |
 | `--url` cases, `--listen` cases | `config.ValidateURL`, `config.ValidateListen` (`internal/config/config.go`) |
 | Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
 | Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `lock`, `listen`, `connect`, `within` and `otherVersion` (`main.go`) |
 | A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Reread` (`internal/config/config.go`) via the daemon |
 | A hand-edited config that breaks a rule (19 cases) | `Config.validate`, `validateEntity`, `Server.validate`, `IconError` (`internal/config/config.go`) |
 | `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go`) |
-| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
-| Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
+| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `ordered`, `exportFile`, `foreign`, `readTarget`, `explain` and `members` (`cmd/coatcheck/export.go`) |
+| Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`tool` in `internal/server/admin.go`) and `refuse` (`internal/server/tools.go`) |
 | Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it (and the field that excludes it, which its next step clears), a sign-in that needs a client ID or sign-in metadata or stops at a client secret bound to another authorization server, an API key server with no key | `secretMapper.Decode`, `complete` and `readSecret` (`cmd/coatcheck/main.go`); `needsField`, `signIn` and `signInError` in `internal/server/operations.go` |
 | A hand-edited sign-in field that breaks a rule (8 cases) | `SignIn.validate` (`internal/config/config.go`) |
 | The admin tool's secret fields (on a server without a URL, an add without its field, an edit without it, not a string, arguments not an object) | `internal/server/operations.go`, `secretsAreStrings` (`internal/server/admin.go`) |
 | An API key server with no key stored (503) | `errNoKey` in `internal/proxy/proxy.go` |
-| `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
+| `/v1` 404s, forbidden host/origin, cross-site icon | `Handler`, `guard` and `icon` (`internal/server/server.go`) |
 | Unknown icon host | `NotFound` in `internal/icons/icons.go` |
-| A page's `tools/call` without `X-Coatcheck` | `internal/server/admin.go:108` |
+| A page's `tools/call` without `X-Coatcheck` | `adminMCP` (`internal/server/admin.go`) |
 | Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `ServeHTTP` and `explain` in `internal/proxy/proxy.go` |
-| Skills folder with no skill | `server.go:163` |
-| stdio: no session (POST, GET), stale session, missing command, body over 16 MB | `internal/stdio/stdio.go:230,246,250,258` |
+| Skills folder with no skill | `mcp` (`internal/server/server.go`) |
+| stdio: no session (POST, GET), stale session, missing command, body over 16 MB | `Host.ServeHTTP` (`internal/stdio/stdio.go`) |
 
 Parts that stand for nothing in the code: the `source` labels (each case is
 labelled by hand with the file that builds its message), and the test's
@@ -199,7 +199,8 @@ shellwords error (bare-library-error). A `/v1` route falling through to Go's
 
 `cmd/coatcheck/main.go`, `cmd/coatcheck/export.go`,
 `internal/server/tools.go`, `internal/server/operations.go`,
-`internal/server/server.go`, `internal/server/admin.go`,
+`internal/server/server.go`, `internal/server/status.go`,
+`internal/server/admin.go`,
 `internal/config/config.go`, `internal/stdio/stdio.go`,
 `internal/proxy/proxy.go`, `internal/icons/icons.go`, and docs/ARCHITECTURE.md's
 error-form paragraph.

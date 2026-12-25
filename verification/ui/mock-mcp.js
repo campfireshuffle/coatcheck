@@ -8,7 +8,7 @@
 // window.__mcp.statusDelay() holds status answers for that many milliseconds, and window.__mcp.toolDelay(name)
 // other tool answers; a promise in window.__mcp.gates[name] holds that tool's answers (status's too) until it settles; window.__mcp.edit(status)
 // returns the status to answer, as if it changed elsewhere.
-// Each server's state is derived from its other fields as the daemon does (ServerStatus.state in internal/server/server.go).
+// Each server's state is derived from its other fields as the daemon does (ServerStatus.state in internal/server/status.go).
 ;(() => {
   const stateOf = (s) =>
     s.available ? 'available' : s.unavailable ? 'unavailable' : s.signInState === 'key set' ? 'available' : s.signedIn ? 'signedIn' : s.checking ? 'checking' : 'signedOut'
