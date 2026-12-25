@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +31,11 @@ func TestMain(m *testing.M) {
 		server.Run(context.Background(), &mcp.StdioTransport{})
 		os.Exit(0)
 	}
+	// No test reaches the network: every name but localhost fails to resolve,
+	// at once, for every transport.
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("tests are offline")
+	}}
 	// No test reaches the real browser: a sign-in that gets as far as opening
 	// one finds an open that fails.
 	folder, err := os.MkdirTemp("", "coatcheck-no-open-")
@@ -42,6 +49,15 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(folder)
 	os.Exit(code)
+}
+
+func TestOffline(t *testing.T) {
+	if addrs, err := net.LookupHost("example.com"); err == nil || !strings.Contains(err.Error(), "tests are offline") {
+		t.Fatalf("example.com = %v, %v", addrs, err)
+	}
+	if _, err := net.LookupHost("localhost"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func stdioServer(t *testing.T) (*Server, string) {

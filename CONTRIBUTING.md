@@ -17,7 +17,7 @@ make test               # go vet, then go test ./... with verification/auth and 
 Set `COATCHECK_CONFIG` to use a scratch config instead of
 `~/.config/coatcheck/config.toml`; its state then lives in a `state` folder
 beside it. Tests use `keyring.MockInit()` and never
-touch the real Keychain or open a browser.
+touch the real Keychain, open a browser or reach the network.
 
 Releases use GoReleaser (`.goreleaser.yaml`); see [Releasing](#releasing).
 
