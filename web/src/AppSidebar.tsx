@@ -1,4 +1,4 @@
-import { use, type ReactNode } from 'react'
+import { use, type ComponentProps, type ComponentType } from 'react'
 import { useDroppable } from '@dnd-kit/react'
 import { CircleDashedIcon, CopyIcon, LayersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SettingsIcon, Trash2Icon } from 'lucide-react'
 
@@ -27,29 +27,30 @@ import { defer } from '@/store'
 
 /** What the list shows: every server, those in no profile, or one profile's. */
 export type Selection = 'all' | 'none' | (string & {})
+export const lists = [
+  { id: 'all', Icon: LayersIcon, name: 'All servers' },
+  { id: 'none', Icon: CircleDashedIcon, name: 'No profile' },
+]
+export const listedIn = (list: Selection) => (s: Server) => list === 'all' || (list === 'none' ? s.profiles.length === 0 : s.profiles.includes(list))
 
-/** The servers being dragged, and the profile under them; set by App's drag provider. */
-export type Drag = { servers?: Server[]; over?: string }
-
-export function AppSidebar({
-  servers,
-  profiles,
-  selected,
-  select,
-  drag,
-}: {
+export function AppSidebar({ servers, profiles, selected, select, over }: {
   servers: Server[]
   profiles: Profile[]
   selected: Selection
   select: (s: Selection) => void
-  drag: Drag
+  /** The profile a drag would add its servers to now. */
+  over?: string
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
   const pick = (s: Selection) => {
     select(s)
     setOpenMobile(false)
   }
-  const count = (list: Server[]) => <SidebarMenuBadge aria-hidden>{list.length}</SidebarMenuBadge>
+  // A dialog opens over the page, not over a phone's sheet.
+  const open = (dialog: { open: (request: object) => void }) => {
+    setOpenMobile(false)
+    dialog.open({})
+  }
   return (
     // On a desktop the sidebar sits in App's resizable panel, which also hides it.
     <Sidebar collapsible={isMobile ? 'offcanvas' : 'none'} className="w-full" role="navigation" aria-label="Sidebar">
@@ -61,31 +62,22 @@ export function AppSidebar({
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton isActive={selected === 'all'} onClick={() => pick('all')}>
-                  <LayersIcon aria-hidden />
-                  <span>All servers</span>
-                  {count(servers)}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton isActive={selected === 'none'} onClick={() => pick('none')}>
-                  <CircleDashedIcon aria-hidden />
-                  <span>No profile</span>
-                  {count(servers.filter((s) => !s.profiles.some((id) => profiles.some((p) => p.id === id))))}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {lists.map(({ id, Icon, name }) => (
+                <SidebarMenuItem key={id}>
+                  <SidebarMenuButton isActive={selected === id} onClick={() => pick(id)}>
+                    <Icon aria-hidden />
+                    <span>{name}</span>
+                    <SidebarMenuBadge aria-hidden>{servers.filter(listedIn(id)).length}</SidebarMenuBadge>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
           <div className="flex items-center justify-between pr-0">
             <SidebarGroupLabel>Profiles</SidebarGroupLabel>
-            <Button variant="ghost" size="icon" aria-label="New profile" className="text-muted-foreground" disabled={use(Locked)} onClick={() => {
-                setOpenMobile(false)
-                profileDialog.open({})
-              }}
-            >
+            <Button variant="ghost" size="icon" aria-label="New profile" className="text-muted-foreground" disabled={use(Locked)} onClick={() => open(profileDialog)}>
               <PlusIcon aria-hidden />
             </Button>
           </div>
@@ -95,9 +87,9 @@ export function AppSidebar({
                 <ProfileItem
                   key={p.id}
                   profile={p}
-                  servers={servers.filter((s) => s.profiles.includes(p.id))}
+                  servers={servers.filter(listedIn(p.id))}
                   active={selected === p.id}
-                  over={drag.over === p.id && drag.servers?.some((s) => !s.profiles.includes(p.id)) === true}
+                  over={over === p.id}
                   onSelect={() => pick(p.id)}
                 />
               ))}
@@ -108,11 +100,7 @@ export function AppSidebar({
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={() => {
-                setOpenMobile(false)
-                settingsDialog.open({})
-              }}
-            >
+            <SidebarMenuButton onClick={() => open(settingsDialog)}>
               <SettingsIcon aria-hidden />
               <span>Settings</span>
             </SidebarMenuButton>
@@ -134,7 +122,7 @@ function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Pr
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <SidebarMenuButton isActive={active} onClick={onSelect}>
-            <ProfileIcon profile={profile} className="size-6 rounded-md text-sm" />
+            <ProfileIcon icon={profile.icon} className="size-6 rounded-md text-sm" />
             <span className="font-name truncate">{profile.name}</span>
             {/* Where the ⋯ shows on hover, it takes the count's place. */}
             <SidebarMenuBadge aria-hidden className="md:pointer-fine:group-hover/menu-item:opacity-0 md:pointer-fine:group-has-focus-visible/menu-item:opacity-0 md:pointer-fine:group-has-aria-expanded/menu-item:opacity-0">
@@ -160,15 +148,13 @@ function ProfileItem({ profile, servers, active, over, onSelect }: { profile: Pr
   )
 }
 
-type MenuItem = (props: { onSelect: () => void; variant?: 'destructive'; disabled?: boolean; children: ReactNode }) => ReactNode
-
 /** Edit…, Copy MCP JSON and Delete, in either menu. */
 function ProfileActions({ profile, servers, leave, Item, Separator }: {
   profile: Profile
   servers: Server[]
   leave: (item: Element | null) => void
-  Item: MenuItem
-  Separator: (props: object) => ReactNode
+  Item: ComponentType<ComponentProps<typeof DropdownMenuItem>>
+  Separator: ComponentType
 }) {
   const locked = use(Locked)
   return (
@@ -176,7 +162,7 @@ function ProfileActions({ profile, servers, leave, Item, Separator }: {
       <Item disabled={locked} onSelect={() => profileDialog.open({ profile: profile.id })}>
         <PencilIcon aria-hidden /> Edit…
       </Item>
-      <Item disabled={servers.length === 0} onSelect={() => void copyMCP(servers)}>
+      <Item disabled={servers.length === 0} onSelect={() => copyMCP(servers)}>
         <CopyIcon aria-hidden /> Copy MCP JSON
       </Item>
       <Separator />

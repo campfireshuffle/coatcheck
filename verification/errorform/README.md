@@ -42,9 +42,10 @@ Each message the table produces is checked against all of these
    encoding/json syntax errors, `toml: `, `open `, `dial tcp`, `Post "`,
    `Get "`, `parse "`.
 8. **`next:`** comes after `; ` and is followed by a command a user can run,
-   with at most one `(or <command>)` after it. A `coatcheck …` command must
-   parse with the CLI's own Kong model (`cliParser`, built as `run` builds
-   it, parsed but never run): a known command path and its flags, nothing
+   with at most one `(or <command>)` after it. A `coatcheck …` command is
+   read as the shell reads it (go-shellwords, so an empty `--env=""` is
+   empty), and must parse with the CLI's own Kong model (`cliParser`, `run`'s own
+   `newParser`, parsed but never run): a known command path and its flags, nothing
    after them. A `brew …` command must be `brew services start coatcheck`,
    `brew services restart coatcheck` or `brew upgrade coatcheck`. One
    alternative is allowed that is not a command, and only after brew's
@@ -67,25 +68,29 @@ Each message the table produces is checked against all of these
 
 | Part of the check | Code it stands for |
 |---|---|
-| `errorLine(err)` of each refused command | `cmd/coatcheck/main.go:80` `errorLine`, what `main` prints |
-| Kong cases (unexpected argument, unknown flag, missing flags, missing value, bad bool, xor) | Kong's parse through `run` and `unprefixed` (`main.go:109`) |
-| `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go:874`), `Validate` (`main.go:591,797`) |
-| `server add/duplicate`, `profile add/edit` refusals | `ServerSpec.Validate`, `SetServerInput.Validate`, `SetProfileInput.Validate` (`internal/server/tools.go:42,103,148`) |
-| `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
-| `--url` cases, `--listen` cases | `config.ValidateURL` (`internal/config/config.go:614`), listen rule (`config.go:608`) |
+| `errorLine(err)` of each refused command | `cmd/coatcheck/main.go` `errorLine`, what `main` prints |
+| Kong cases (unexpected argument, unknown flag, missing flags, missing value, bad bool, xor) | Kong's parse through `run` (`main.go`) |
+| `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go`), Kong's required flags |
+| `server add/duplicate`, `profile add/edit` refusals | the inputs' `validate` (`internal/server/tools.go`) |
+| `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go`) |
+| `--url` cases, `--listen` cases | `config.ValidateURL`, `config.ValidateListen` (`internal/config/config.go`) |
 | Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
-| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `main.go:38,246,296,326`, `otherVersion` (`main.go:407`) |
-| A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Read` (`config.go:173`) via the daemon |
-| A hand-edited config that breaks a rule (19 cases) | `validateServer`, `validateCommand`, `checkID`, `IconError`, profile rules (`config.go:440-545,655`) |
-| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
-| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
-| Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
-| `/v1` 404s, forbidden host/origin, cross-site icon | `internal/server/server.go:141,180,184,550` |
-| Unknown icon host | `internal/icons/icons.go:117` |
-| A page's `tools/call` without `X-Coatcheck` | `internal/server/admin.go:108` |
-| Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `internal/proxy/proxy.go:45,58,116,124` |
-| Skills folder with no skill | `server.go:163` |
-| stdio: no session (POST, GET), stale session, missing command, body over 16 MB | `internal/stdio/stdio.go:230,246,250,258` |
+| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `lock`, `listen`, `connect`, `within` and `otherVersion` (`main.go`) |
+| A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Reread` (`internal/config/config.go`) via the daemon |
+| A hand-edited config that breaks a rule (19 cases) | `Config.validate`, `validateEntity`, `Server.validate`, `IconError` (`internal/config/config.go`) |
+| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go`) |
+| Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `ordered`, `exportFile`, `foreign`, `readTarget`, `explain` and `members` (`cmd/coatcheck/export.go`) |
+| Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`tool` in `internal/server/admin.go`) and `refuse` (`internal/server/tools.go`) |
+| Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it (and the field that excludes it, which its next step clears), a sign-in that needs a client ID or sign-in metadata or stops at a client secret bound to another authorization server, an API key server with no key | `secretMapper.Decode`, `complete` and `readSecret` (`cmd/coatcheck/main.go`); `needsField`, `signIn` and `signInError` in `internal/server/operations.go` |
+| A hand-edited sign-in field that breaks a rule (8 cases) | `SignIn.validate` (`internal/config/config.go`) |
+| The admin tool's secret fields (on a server without a URL, an add without its field, an edit without it, not a string, arguments not an object) | `internal/server/operations.go`, `secretsAreStrings` (`internal/server/admin.go`) |
+| An API key server with no key stored (503) | `errNoKey` in `internal/proxy/proxy.go` |
+| `/v1` 404s, forbidden host/origin, cross-site icon | `Handler`, `guard` and `icon` (`internal/server/server.go`) |
+| Unknown icon host | `NotFound` in `internal/icons/icons.go` |
+| A page's `tools/call` without `X-Coatcheck` | `adminMCP` (`internal/server/admin.go`) |
+| Unknown suffix, not signed in, moved upstream, upstream down, body over 16 MB | `ServeHTTP` and `explain` in `internal/proxy/proxy.go` |
+| Skills folder with no skill | `mcp` (`internal/server/server.go`) |
+| stdio: no session (POST, GET), stale session, missing command, body over 16 MB | `Host.ServeHTTP` (`internal/stdio/stdio.go`) |
 
 Parts that stand for nothing in the code: the `source` labels (each case is
 labelled by hand with the file that builds its message), and the test's
@@ -93,27 +98,32 @@ config builder `formConfig`.
 
 ## Reach (at the sync commit)
 
-146 samples, 112 distinct messages:
+176 samples, 142 distinct messages:
 
 | Source | Distinct messages |
 |---|---|
 | cmd/coatcheck/export.go | 11 |
 | cmd/coatcheck/main.go | 9 |
+| cmd/coatcheck/main.go (secret flags) | 2 |
+| cmd/coatcheck/main.go (sign-in) | 3 |
 | cmd/coatcheck/main.go (status stderr) | 2 |
 | internal/config/config.go (ValidateURL) | 6 |
 | internal/config/config.go (listen) | 1 |
 | internal/config/config.go (load) | 5 |
+| internal/config/config.go (sign-in fields) | 8 |
 | internal/config/config.go (validate) | 19 |
 | internal/icons/icons.go | 1 |
-| internal/proxy/proxy.go | 5 |
+| internal/proxy/proxy.go | 6 |
 | internal/server (admin tool error) | 13 |
+| internal/server (admin tool error, secrets) | 6 |
 | internal/server/admin.go | 1 |
 | internal/server/operations.go | 6 |
+| internal/server/operations.go (secrets) | 9 |
 | internal/server/server.go | 5 |
 | internal/server/tools.go | 9 |
 | internal/stdio/stdio.go | 4 |
 | internal/stdio/stdio.go (Words) | 6 |
-| kong (via main.go `run`) | 9 |
+| kong (via main.go `run`) | 10 |
 
 The table is enumerated, not sampled: every case runs every time. A case
 the code no longer refuses fails the run ("the table is out of date").
@@ -123,8 +133,11 @@ the code no longer refuses fails the run ("the table is out of date").
 The check covers the messages in its table, not every message the code can
 build. Left out:
 
-- Sign-in failures (`sign-in failed: …`, `auth.Error` lines, the OAuth
-  callback page): they need an OAuth flow.
+- Sign-in failures past discovery (`sign-in failed: …`, most `auth.Error`
+  lines, the OAuth callback page): they need an OAuth flow. The three that
+  stop before the browser, a client ID, sign-in metadata and a client
+  secret bound to another authorization server, are sampled against
+  loopback servers.
 - stdio backoff (`keeps exiting: …`), a child that exits mid-session,
   `no answer to initialize within 10s`, and `shutting down` (`ErrStopping`,
   `errClosing`): they need timing or a stopping daemon.
@@ -132,7 +145,7 @@ build. Left out:
   failures in export (`write <path>: …`): they need a failing Keychain or disk.
 - A JSON-RPC error from the admin MCP (as opposed to a tool error): no input
   in the table reached one; the SDK did not refuse a `pattern` violation
-  (`cwd: "relative"`), the tool's `Validate` did.
+  (`cwd: "relative"`), the tool's `validate` did.
 - The SDK's own plain-text answers (the documented exception), and
   `/` (the web UI), whose `web UI not built; next: make web` is outside `/v1/`.
 - Notes printed to stderr that are not errors: `listen <addr>: restart to apply`.
@@ -153,7 +166,6 @@ check to fail on the named rule.
 
 | Mutant | Code change it stands for | Rule it breaks |
 |---|---|---|
-| command-prefix | `run` returns Kong's error without `unprefixed` (G8 r1: `coatcheck: server add: …`) | 4 |
 | server-wording | proxy's not-signed-in line says `server <name>:` (G8 r1: config's `server <name>:`) | 5 |
 | bare-library-error | `stdio.Words` returns go-shellwords' error (R2-8: `invalid command line string`) | 7 |
 | capital-start | `errDaemonNotRunning` starts with `Not` | 6 |
@@ -163,6 +175,10 @@ check to fail on the named rule.
 | or-trailing-prose | the version refusal reads `(or stop and rerun coatcheck serve) to load this build` | 8 |
 | or-other-advice | the version refusal's alternative is other prose, `(or restart it however you run it)` | 8 |
 | by-hand-after-upgrade | the older CLI's `brew upgrade coatcheck` carries the by-hand alternative | 8 |
+| secret-server-wording | a secret on a server without a URL is refused as `server <name>: …` (the loop branch's wording before the merge with PR 29) | 5 |
+| signin-command-prefix | a secret flag refusal carries Kong's `server edit: ` | 4 |
+| key-next-not-a-command | the API key 503's next step gives `--api-key` a value, which the CLI refuses | 8 |
+| signin-next-in-detail | a sign-in failure prints its detail's `next:` inside the parentheses, `(…; next: coatcheck server edit --server x --client-secret)` (round 2 merge) | 8 |
 | double-prefix | operations' `no server` carries `coatcheck: ` (caught only on the admin MCP sample) | 2 |
 
 ## Found
@@ -183,7 +199,8 @@ shellwords error (bare-library-error). A `/v1` route falling through to Go's
 
 `cmd/coatcheck/main.go`, `cmd/coatcheck/export.go`,
 `internal/server/tools.go`, `internal/server/operations.go`,
-`internal/server/server.go`, `internal/server/admin.go`,
+`internal/server/server.go`, `internal/server/status.go`,
+`internal/server/admin.go`,
 `internal/config/config.go`, `internal/stdio/stdio.go`,
 `internal/proxy/proxy.go`, `internal/icons/icons.go`, and docs/ARCHITECTURE.md's
 error-form paragraph.

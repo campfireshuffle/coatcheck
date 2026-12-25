@@ -1,4 +1,4 @@
-import { createContext, startTransition, use, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { createContext, startTransition, use, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { useDraggable } from '@dnd-kit/react'
 import {
@@ -19,15 +19,13 @@ import {
   ArrowUpIcon,
   CopyIcon,
   CopyPlusIcon,
-  FolderIcon,
-  GlobeIcon,
   LogOutIcon,
   MoreHorizontalIcon,
   PencilIcon,
-  SquareTerminalIcon,
   TagsIcon,
   Trash2Icon,
   XIcon,
+  type LucideIcon,
 } from 'lucide-react'
 
 import { source, type Profile, type Server } from '@/api'
@@ -35,7 +33,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -47,7 +44,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { serverDialog } from '@/dialogs'
-import { copyMCP, copyText, CopyButton, Locked, ProfileIcon, shownOf, StatusCell, useFocusAfterLeaving, useShown } from '@/shared'
+import { copyMCP, copyText, CopyButton, Locked, ProfileIcon, ProfileTicks, StatusCell, types, useFocusAfterLeaving, useShown } from '@/shared'
 import { defer, duplicate, isSigningOut, link, named, usePending } from '@/store'
 
 /**
@@ -56,11 +53,8 @@ import { defer, duplicate, isSigningOut, link, named, usePending } from '@/store
  * this one at once: no row glides across the rows of the other.
  */
 const MotionRow = motion.create(TableRow)
-const rowMotion = { layout: 'position' } as const
 /** Rows on the first screen are simply there; only rows that arrive later fade in. */
 const Arriving = createContext(false)
-const useRowMotion = () => ({ ...rowMotion, initial: use(Arriving) ? { opacity: 0 } : false })
-
 function Arrivals({ children }: { children: ReactNode }) {
   const [later, setLater] = useState(false)
   useEffect(() => startTransition(() => setLater(true)), [])
@@ -80,58 +74,66 @@ const statusRank = { signedOut: 0, unavailable: 1, checking: 2, signedIn: 3, ava
 
 /** Columns never change, so a new status never rebuilds a cell and closes its open menu. */
 const columns = helper.columns([
-    helper.display({
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          aria-label="Select all"
-          data-select-all
-          className={hit}
-          checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
-          onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}
-        />
-      ),
-      // Shift-click selects the range from the last row clicked. The handler reads the new value off an input's
-      // `checked`, which this button lacks.
-      cell: ({ row }) => (
-        <Checkbox
-          aria-label={`Select ${row.original.name}`}
-          className={hit}
-          checked={row.getIsSelected()}
-          onClick={(e) => row.getToggleSelectedHandler()({ shiftKey: e.shiftKey, target: { checked: !row.getIsSelected() } })}
-        />
-      ),
-    }),
-    helper.accessor((r) => r.name, {
-      id: 'name',
-      header: 'Name',
-      sortFn: 'alphanumeric',
-      cell: ({ row: { original: r } }) => <NameCell server={r} />,
-    }),
-    helper.accessor((r) => statusRank[shownOf(r)], {
-      id: 'status',
-      header: 'Status',
-      sortFn: 'basic',
-      sortDescFirst: false,
-      cell: ({ row: { original: r } }) => <StatusCell server={r} />,
-    }),
-    helper.accessor((r) => typeOf(r).label, {
-      id: 'type',
-      header: 'Type',
-      sortFn: 'alphanumeric',
-      cell: ({ row: { original: r } }) => <TypeCell server={r} />,
-    }),
-    helper.display({
-      id: 'profiles',
-      header: () => <span className="text-muted-foreground text-[0.8rem] font-medium">Profiles</span>,
-      cell: ({ row: { original: r } }) => <ProfilesCell server={r} />,
-    }),
-    helper.display({
-      id: 'actions',
-      header: () => <span className="sr-only">Actions</span>,
-      cell: ({ row }) => <RowActions server={row.original} />,
-    }),
-  ])
+  helper.display({
+    id: 'select',
+    header: ({ table }) => (
+      <Checkbox
+        aria-label="Select all"
+        data-select-all
+        className={hit}
+        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}
+      />
+    ),
+    // Shift-click selects the range from the last row clicked. The handler reads the new value off an input's
+    // `checked`, which this button lacks.
+    cell: ({ row }) => (
+      <Checkbox
+        aria-label={`Select ${row.original.name}`}
+        className={hit}
+        checked={row.getIsSelected()}
+        onClick={(e) => row.getToggleSelectedHandler()({ shiftKey: e.shiftKey, target: { checked: !row.getIsSelected() } })}
+      />
+    ),
+  }),
+  helper.accessor((r) => r.name, {
+    id: 'name',
+    header: 'Name',
+    sortFn: 'alphanumeric',
+    cell: ({ row: { original: r } }) => <NameCell server={r} />,
+  }),
+  helper.accessor((r) => statusRank[r.state], {
+    id: 'status',
+    header: 'Status',
+    sortFn: 'basic',
+    sortDescFirst: false,
+    cell: ({ row: { original: r } }) => <StatusCell server={r} />,
+  }),
+  helper.accessor((r) => types[r.transport].long, {
+    id: 'type',
+    header: 'Type',
+    sortFn: 'alphanumeric',
+    cell: ({ row: { original: r } }) => {
+      const { Icon, name } = types[r.transport]
+      return (
+        <span data-type-cell className="text-muted-foreground inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
+          <Icon aria-hidden className="size-3.5 shrink-0" />
+          {name}
+        </span>
+      )
+    },
+  }),
+  helper.display({
+    id: 'profiles',
+    header: () => <span className="text-muted-foreground text-[0.8rem] font-medium">Profiles</span>,
+    cell: ({ row: { original: r } }) => <ProfilesCell server={r} />,
+  }),
+  helper.display({
+    id: 'actions',
+    header: () => <span className="sr-only">Actions</span>,
+    cell: ({ row }) => <RowActions server={row.original} />,
+  }),
+])
 
 const Profiles = createContext<Profile[]>([])
 
@@ -155,15 +157,8 @@ const cellClass: Record<string, string> = {
 }
 
 /** The servers of the selected sidebar item, sorted by a column, in one list; rows can be selected for the action bar. */
-export function Grid({
-  list,
-  servers,
-  profiles,
-  empty,
-  selection,
-  onSelectionChange,
-}: {
-  /** Which list the servers are; a new one mounts new rows. */
+export function Grid({ list, servers, profiles, empty, selection, onSelectionChange }: {
+  /** Another list mounts new rows. */
   list: string
   servers: Server[]
   profiles: Profile[]
@@ -183,7 +178,7 @@ export function Grid({
     enableSortingRemoval: false,
   })
   const rows = table.getRowModel().rows
-  const edges = useEdges()
+  const edges = useCallback((wrapper: HTMLDivElement | null) => trackRoom(wrapper?.querySelector('[data-slot="table-container"]') ?? null), [])
   return (
     <Profiles value={profiles}>
     <div ref={edges} className="overflow-hidden rounded-xl border [--row-height:3.5rem] *:data-[slot=table-container]:@container">
@@ -199,12 +194,13 @@ export function Grid({
                   className={cellClass[h.column.id]}
                   aria-sort={h.column.getCanSort() ? (sorted === 'desc' ? 'descending' : sorted ? 'ascending' : 'none') : undefined}
                 >
-                  {!h.column.getCanSort() && <table.FlexRender header={h} />}
-                  {h.column.getCanSort() && (
+                  {h.column.getCanSort() ? (
                     <Button variant="ghost" size="sm" className="-ml-1 text-muted-foreground" onClick={h.column.getToggleSortingHandler()}>
                       <table.FlexRender header={h} />
                       {sorted === 'desc' ? <ArrowDownIcon aria-hidden /> : sorted ? <ArrowUpIcon aria-hidden /> : <span aria-hidden className="size-3.5" />}
                     </Button>
+                  ) : (
+                    <table.FlexRender header={h} />
                   )}
                 </TableHead>
               )
@@ -232,22 +228,14 @@ export function Grid({
   )
 }
 
-/** The server's type, as an icon and its name. */
-const typeOf = (server: Server | undefined) =>
-  server?.command
-    ? { Icon: SquareTerminalIcon, label: 'stdio', short: 'stdio' }
-    : server?.dir
-      ? { Icon: FolderIcon, label: 'Skills folder', short: 'Skills' }
-      : { Icon: GlobeIcon, label: 'HTTP', short: 'HTTP' }
-
 /** What follows the pointer: the first server's name on a raised card, with how many are dragged. */
 export function Lifted({ servers }: { servers: Server[] }) {
-  const [server] = servers
-  const { Icon } = typeOf(server)
+  const { transport, name } = servers[0]!
+  const { Icon } = types[transport]
   return (
     <div data-lifted className="bg-popover text-popover-foreground flex h-11 w-60 items-center gap-2 rounded-lg border px-3 shadow-lg">
       <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-      <span className="font-name truncate font-medium">{server?.name}</span>
+      <span className="font-name truncate font-medium">{name}</span>
       {servers.length > 1 && (
         <span data-count className="bg-primary text-primary-foreground ml-auto rounded-full px-1.5 text-xs font-medium tabular-nums">
           {servers.length}
@@ -257,13 +245,22 @@ export function Lifted({ servers }: { servers: Server[] }) {
   )
 }
 
-/** Shown while rows are selected: what can be done to all of them at once. On a phone the buttons show only their icons. */
+/** On a phone it shows only its icon. */
+function BarButton({ label, Icon, ...props }: ComponentProps<typeof Button> & { label: string; Icon: LucideIcon }) {
+  return (
+    <Button variant="ghost" aria-label={label} {...props}>
+      <Icon aria-hidden />
+      <span className="max-sm:sr-only">{label}</span>
+    </Button>
+  )
+}
+
+/** Shown while rows are selected: what can be done to all of them at once. */
 export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; profiles: Profile[]; clear: () => void }) {
   const pending = usePending()
-  const signedIn = servers.filter((s) => shownOf(s) === 'signedIn' && !isSigningOut(pending, s.id))
-  const label = named(servers)
+  const signedIn = servers.filter((s) => s.state === 'signedIn' && !isSigningOut(pending, s.id))
   const locked = use(Locked)
-  const toggle = (p: Profile, on: boolean) => link(servers, p, on, on ? `Added ${label} to ${p.name}` : `Took ${label} out of ${p.name}`)
+  const tagged = (p: Profile) => servers.filter((s) => s.profiles.includes(p.id)).length
   // The bar leaves with the selection; focus moves to Select all instead of the page.
   const done = () => {
     clear()
@@ -277,55 +274,29 @@ export function SelectionBar({ servers, profiles, clear }: { servers: Server[]; 
       <Separator orientation="vertical" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" disabled={locked || profiles.length === 0} aria-label="Profiles">
-            <TagsIcon aria-hidden />
-            <span className="max-sm:sr-only">Profiles</span>
-          </Button>
+          <BarButton label="Profiles" Icon={TagsIcon} disabled={locked || profiles.length === 0} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="center" side="top" className="min-w-40">
-          {profiles.map((p) => {
-            const tagged = servers.filter((s) => s.profiles.includes(p.id)).length
-            return (
-              <DropdownMenuCheckboxItem
-                key={p.id}
-                checked={tagged === servers.length || (tagged > 0 && 'indeterminate')}
-                onCheckedChange={() => void toggle(p, tagged < servers.length)}
-                onSelect={(e) => e.preventDefault()}
-              >
-                <span aria-hidden className="w-5 text-center">{p.icon}</span>
-                <span className="truncate">{p.name}</span>
-              </DropdownMenuCheckboxItem>
-            )
-          })}
+          <ProfileTicks
+            profiles={profiles}
+            checked={(p) => tagged(p) === servers.length || (tagged(p) > 0 && 'indeterminate')}
+            onToggle={(p) => link(servers, p, tagged(p) < servers.length)}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button variant="ghost" aria-label="Copy MCP JSON" onClick={() => void copyMCP(servers)}>
-        <CopyIcon aria-hidden />
-            <span className="max-sm:sr-only">Copy MCP JSON</span>
-      </Button>
+      <BarButton label="Copy MCP JSON" Icon={CopyIcon} onClick={() => copyMCP(servers)} />
       {/* Off rather than gone, so the bar keeps its width and nothing moves under the pointer. */}
-      <Button
-        variant="ghost"
-        aria-label="Sign out"
-        disabled={signedIn.length === 0}
-        onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))}
-      >
-        <LogOutIcon aria-hidden />
-            <span className="max-sm:sr-only">Sign out</span>
-      </Button>
-      <Button
-        variant="ghost"
-        aria-label="Delete"
+      <BarButton label="Sign out" Icon={LogOutIcon} disabled={signedIn.length === 0} onClick={() => defer('signOut', signedIn.map((s) => s.id), named(signedIn))} />
+      <BarButton
+        label="Delete"
+        Icon={Trash2Icon}
         disabled={locked}
         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={() => {
-          defer('remove', servers.map((s) => s.id), label)
+          defer('remove', servers.map((s) => s.id), named(servers))
           done()
         }}
-      >
-        <Trash2Icon aria-hidden />
-            <span className="max-sm:sr-only">Delete</span>
-      </Button>
+      />
       <Separator orientation="vertical" />
       <Button variant="ghost" size="icon" aria-label="Clear selection" onClick={done}>
         <XIcon aria-hidden />
@@ -339,52 +310,50 @@ const rowBg =
   'h-(--row-height) [--row-bg:var(--background)] hover:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] has-aria-expanded:[--row-bg:color-mix(in_oklab,var(--muted)_50%,var(--background))] data-[state=selected]:[--row-bg:var(--muted)]'
 
 /**
- * Marks the table's scroll container with which edges have columns behind them. For as long as the container
- * keeps its size, its scroll padding is as wide as the sticky cells on each side and --room is what they leave
- * between them. What takes focus is scrolled into that room: the browser's own focus scroll ignores the padding
- * for a control it already shows in part.
+ * Marks a box that scrolls sideways with which edges have more past them, as it scrolls and as it or an item resizes.
+ * Marks are read after layout, in the observer's first callback, never while React commits: that would force a layout
+ * per list as a long view mounts.
  */
-function useEdges() {
-  return useCallback((wrapper: HTMLDivElement | null) => {
-    const box = wrapper?.querySelector<HTMLElement>('[data-slot="table-container"]')
-    if (!box) return
-    const mark = () => {
-      box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)
-      box.toggleAttribute('data-scrolled-end', box.scrollLeft + box.clientWidth < box.scrollWidth - 1)
-    }
-    const measure = () => {
-      const head = box.querySelector('thead tr') as HTMLTableRowElement
-      let start = 0
-      let end = 0
-      for (const cell of head.cells) {
-        const style = getComputedStyle(cell)
-        if (style.position !== 'sticky') continue
-        if (style.left !== 'auto') start += cell.offsetWidth
-        else end += cell.offsetWidth
-      }
-      box.style.scrollPaddingInline = `${start}px ${end}px`
-      box.style.setProperty('--room', `${box.clientWidth - start - end}px`)
-    }
-    const reveal = (e: FocusEvent) => {
-      const target = e.target as HTMLElement
-      const cell = target.closest('td, th')
-      if (cell && getComputedStyle(cell).position !== 'sticky') target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
+function markEdges(box: HTMLElement, name: string, items: Iterable<Element> = [], resized?: () => void) {
+  const mark = () => {
+    box.toggleAttribute(`data-${name}-start`, box.scrollLeft > 0)
+    box.toggleAttribute(`data-${name}-end`, box.scrollLeft + box.clientWidth < box.scrollWidth - 1)
+  }
+  const observer = new ResizeObserver(() => {
+    resized?.()
     mark()
-    measure()
-    box.addEventListener('scroll', mark, { passive: true })
-    box.addEventListener('focusin', reveal)
-    const resized = new ResizeObserver(() => {
-      mark()
-      measure()
-    })
-    resized.observe(box)
-    return () => {
-      box.removeEventListener('scroll', mark)
-      box.removeEventListener('focusin', reveal)
-      resized.disconnect()
-    }
-  }, [])
+  })
+  for (const el of [box, ...items]) observer.observe(el)
+  box.addEventListener('scroll', mark, { passive: true })
+  return () => {
+    box.removeEventListener('scroll', mark)
+    observer.disconnect()
+  }
+}
+
+/**
+ * Keeps the table's scroll padding as wide as the sticky cells on each side, and --room as what they leave between
+ * them. What takes focus is scrolled into that room: the browser's own focus scroll ignores the padding for a control
+ * it already shows in part.
+ */
+function trackRoom(box: HTMLDivElement | null) {
+  if (!box) return
+  const reveal = (e: FocusEvent) => {
+    const target = e.target as HTMLElement
+    const cell = target.closest('td, th')
+    if (cell && getComputedStyle(cell).position !== 'sticky') target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  box.addEventListener('focusin', reveal)
+  const unmark = markEdges(box, 'scrolled', [], () => {
+    const width = (side: string) => [...box.querySelectorAll<HTMLElement>(`thead .${side}`)].reduce((sum, cell) => sum + cell.offsetWidth, 0)
+    const [start, end] = [width('sticky:not(.right-0)'), width('right-0')]
+    box.style.scrollPaddingInline = `${start}px ${end}px`
+    box.style.setProperty('--room', `${box.clientWidth - start - end}px`)
+  })
+  return () => {
+    box.removeEventListener('focusin', reveal)
+    unmark()
+  }
 }
 
 type Flex = ReturnType<typeof useTable<typeof features, Server>>['FlexRender']
@@ -395,7 +364,8 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
   const drag = useDraggable({ id: server.id, data: { server }, disabled: use(Locked) })
   return (
     <MotionRow
-      {...useRowMotion()}
+      layout="position"
+      initial={use(Arriving) ? { opacity: 0 } : false}
       // A dragged row dims where it was; motion owns the row's opacity.
       animate={{ opacity: drag.isDragging ? 0.4 : 1 }}
       ref={drag.ref}
@@ -413,17 +383,6 @@ function Leaf({ row, Flex }: { row: TableRowModel<typeof features, Server>; Flex
   )
 }
 
-/** The server's type, as its glyph and a short name. */
-function TypeCell({ server }: { server: Server }) {
-  const { Icon, short } = typeOf(server)
-  return (
-    <span data-type-cell className="text-muted-foreground inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
-      <Icon aria-hidden className="size-3.5 shrink-0" />
-      {short}
-    </span>
-  )
-}
-
 /**
  * The server's profiles as pills, in the sidebar's order, on one line. More than fit scroll
  * sideways, so a row keeps its height however many profiles it is in. The list is never wider than the
@@ -432,6 +391,10 @@ function TypeCell({ server }: { server: Server }) {
  */
 function ProfilesCell({ server }: { server: Server }) {
   const tagged = use(Profiles).filter((p) => server.profiles.includes(p.id))
+  const list = useRef<HTMLUListElement>(null)
+  // Another set of pills is another set to watch.
+  const pills = tagged.map((p) => p.id).join()
+  useLayoutEffect(() => (list.current ? markEdges(list.current, 'more', list.current.children) : undefined), [pills])
   if (tagged.length === 0)
     return (
       <span className="text-muted-foreground/60 text-sm">
@@ -442,7 +405,7 @@ function ProfilesCell({ server }: { server: Server }) {
   return (
     <div className="max-w-(--room) rounded-md has-focus-visible:ring-2 has-focus-visible:ring-ring/50">
       <ul
-        ref={markMore}
+        ref={list}
         data-profiles
         aria-label={`Profiles of ${server.name}`}
         tabIndex={0}
@@ -463,52 +426,23 @@ function ProfilesCell({ server }: { server: Server }) {
 const fade =
   'data-more-end:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),#0000)] data-more-start:[mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),#0000)] data-more-start:data-more-end:[mask-image:linear-gradient(to_right,#0000,#000_1.5rem,#000_calc(100%-1.5rem),#0000)]'
 
-/**
- * Marks a scrolling list with which edges have more past them, from when it mounts until it unmounts: as it
- * scrolls, as it or a pill resizes, and as pills come and go. Marks are read after layout, in the resize
- * observer's callback (it reports every target once when first observed, and a pill again when it leaves) or on
- * scroll, never while React commits, which would force a layout per list as a long view mounts.
- */
-function markMore(list: HTMLElement | null) {
-  if (!list) return
-  const mark = () => {
-    list.toggleAttribute('data-more-start', list.scrollLeft > 0)
-    list.toggleAttribute('data-more-end', list.scrollLeft + list.clientWidth < list.scrollWidth - 1)
-  }
-  const resized = new ResizeObserver(mark)
-  const observe = () => {
-    for (const item of list.children) resized.observe(item)
-  }
-  const changed = new MutationObserver(observe)
-  resized.observe(list)
-  changed.observe(list, { childList: true })
-  observe()
-  list.addEventListener('scroll', mark, { passive: true })
-  return () => {
-    list.removeEventListener('scroll', mark)
-    changed.disconnect()
-    resized.disconnect()
-  }
-}
-
 /** The server's icon, else its site's icon, else its type's glyph, then its name over where it points. */
 function NameCell({ server }: { server: Server }) {
-  const { Icon, label } = typeOf(server)
+  const { Icon, long } = types[server.transport]
   // An icon that fails to load shows the type's glyph instead, until it changes.
-  const [broken, setBroken] = useState(false)
-  useEffect(() => setBroken(false), [server.favicon])
+  const [broken, setBroken] = useState('')
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <span role="img" aria-label={label} data-type className="text-muted-foreground shrink-0">
-        {server.icon && server.icon !== 'auto' ? (
-          <ProfileIcon profile={server} />
-        ) : server.favicon && !broken ? (
-          <span aria-hidden className="bg-muted grid size-8 place-items-center overflow-hidden rounded-lg">
-            <img data-favicon src={server.favicon} alt="" width={20} height={20} className="size-5 object-contain" onError={() => setBroken(true)} />
-          </span>
+      <span role="img" aria-label={long} data-type className="text-muted-foreground shrink-0">
+        {server.icon !== 'auto' ? (
+          <ProfileIcon icon={server.icon} />
         ) : (
-          <span aria-hidden className="bg-muted grid size-8 place-items-center rounded-lg">
-            <Icon className="size-4" />
+          <span aria-hidden className="bg-muted grid size-8 place-items-center overflow-hidden rounded-lg">
+            {server.favicon && server.favicon !== broken ? (
+              <img data-favicon src={server.favicon} alt="" width={20} height={20} className="size-5 object-contain" onError={() => setBroken(server.favicon)} />
+            ) : (
+              <Icon className="size-4" />
+            )}
           </span>
         )}
       </span>
@@ -525,7 +459,6 @@ function RowActions({ server }: { server: Server }) {
   const locked = use(Locked)
   const shown = useShown(server)
   const focus = useFocusAfterLeaving('[aria-label^="Actions for "]', '[data-select-all]')
-  const toggle = (p: Profile, on: boolean) => link([server], p, on, on ? `Added ${server.name} to ${p.name}` : `Took ${server.name} out of ${p.name}`)
   return (
     <div className="flex items-center justify-end">
       <span className="hidden sm:contents">
@@ -538,7 +471,7 @@ function RowActions({ server }: { server: Server }) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={focus.onCloseAutoFocus}>
-          <DropdownMenuItem className="sm:hidden" onSelect={() => void copyText(server.endpoint, `${server.name} URL`)} disabled={!server.endpoint}>
+          <DropdownMenuItem className="sm:hidden" disabled={!server.endpoint} onSelect={() => void copyText(server.endpoint, `${server.name} URL`)}>
             <CopyIcon aria-hidden /> Copy URL
           </DropdownMenuItem>
           <DropdownMenuItem disabled={locked} onSelect={() => serverDialog.open({ server: server.id, profiles: server.profiles })}>
@@ -549,17 +482,7 @@ function RowActions({ server }: { server: Server }) {
               <TagsIcon aria-hidden /> Profiles
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="min-w-40">
-              {profiles.map((p) => (
-                <DropdownMenuCheckboxItem
-                  key={p.id}
-                  checked={server.profiles.includes(p.id)}
-                  onCheckedChange={(on) => void toggle(p, on === true)}
-                  onSelect={(e) => e.preventDefault()}
-                >
-                  <span aria-hidden className="w-5 text-center">{p.icon}</span>
-                  <span className="truncate">{p.name}</span>
-                </DropdownMenuCheckboxItem>
-              ))}
+              <ProfileTicks profiles={profiles} checked={(p) => server.profiles.includes(p.id)} onToggle={(p, on) => link([server], p, on)} />
             </DropdownMenuSubContent>
           </DropdownMenuSub>
           <DropdownMenuItem disabled={locked} onSelect={() => duplicate(server)}>

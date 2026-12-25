@@ -74,7 +74,7 @@ func TestSetSettings(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	if out := mustTool(t, h, "set_settings", `{"listen":"0.0.0.0:7777"}`); string(out) != `{"result":"saved"}` {
+	if out := mustTool(t, h, "set_settings", `{"listen":"0.0.0.0:7777"}`); string(out) != `{"message":"saved","result":"saved"}` {
 		t.Fatalf("set_settings = %s", out)
 	}
 	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "listen = \"0.0.0.0:7777\"") {
@@ -87,6 +87,11 @@ func TestSetSettings(t *testing.T) {
 	mustTool(t, h, "set_settings", `{"listen":"`+config.DefaultListen+`"}`)
 	if st := readStatus(t, h); st.Restart != "" {
 		t.Fatalf("restart %q after setting the running address back", st.Restart)
+	}
+	mustTool(t, h, "set_settings", `{"listen":"0.0.0.0:7777"}`)
+	mustTool(t, h, "set_settings", `{"listen":""}`) // empty is the default
+	if st := readStatus(t, h); st.Restart != "" {
+		t.Fatalf("restart %q after clearing listen", st.Restart)
 	}
 }
 

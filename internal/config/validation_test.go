@@ -1,12 +1,10 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,11 +20,7 @@ func TestListenValidation(t *testing.T) {
 		{"127.0.0.1:0", false}, {"127.0.0.1:65536", false}, {"127.0.0.1:07777", false}, {"127.0.0.1:", false}, {"127.0.0.1", false}, {"127.0.0.1:-1", false}, {"127.0.0.1:abc", false},
 	} {
 		t.Run(tt.listen, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.toml")
-			if err := os.WriteFile(path, []byte(fmt.Sprintf("listen = %q\n", tt.listen)), 0600); err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := Load(path)
+			cfg, path, err := load(t, fmt.Sprintf("listen = %q\n", tt.listen))
 			if (err == nil) != tt.ok {
 				t.Fatalf("Load listen %q: %v, want ok=%v", tt.listen, err, tt.ok)
 			}
@@ -69,29 +63,49 @@ func TestUpstreamURLValidation(t *testing.T) {
 	}
 }
 
-func TestLoadInvalidEntry(t *testing.T) {
-	for _, raw := range []string{"http://10.0.0.5/mcp", "https://example.com:65536/mcp", "https://example.0x/mcp"} {
-		t.Run(raw, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.toml")
-			original := []byte(fixture(fmt.Sprintf("[[servers]]\nid = %q\nname = 'work'\nurl = %q\n[[servers]]\nid = %q\nname = 'valid'\nurl = 'https://example.com/mcp'\n", serverID, raw, otherID)))
-			if err := os.WriteFile(path, original, 0600); err != nil {
+// TestUpstreamURLIsCanonical pins N1: the URL a server keeps, the one sign-in
+// expects as protected-resource metadata's resource (RFC 9728 §3.3) and sends
+// as resource (RFC 8707), has its scheme and host in lowercase (MCP
+// 2025-11-25, "Canonical Server URI"; RFC 3986 §6.2.2.1), and its path as
+// typed. A file loaded and a server set agree, and the id stays.
+func TestUpstreamURLIsCanonical(t *testing.T) {
+	for typed, want := range map[string]string{
+		"https://EXAMPLE.COM/MCP/Path":         "https://example.com/MCP/Path",
+		"HTTPS://Example.Com:8443/mcp?":        "https://example.com:8443/mcp?",
+		"https://[::ABCD]/Mcp":                 "https://[::abcd]/Mcp",
+		"https://EXAMPLE.COM.":                 "https://example.com.",
+		"HTTP://127.0.0.1:7778/Mcp%2Fx":        "http://127.0.0.1:7778/Mcp%2Fx",
+		"https://example.com/mcp":              "https://example.com/mcp",
+		"https://example.com/A%2fB/../EXAMPLE": "https://example.com/A%2fB/../EXAMPLE",
+	} {
+		t.Run(typed, func(t *testing.T) {
+			c := &Config{}
+			if err := setServer(c, "work", "", typed); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := Load(path)
-			if err == nil || cfg != nil {
-				t.Fatalf("Load = %+v, %v; want failure", cfg, err)
+			if got := c.Server("work").URL; got != want {
+				t.Fatalf("set %q: URL = %q, want %q", typed, got, want)
 			}
-			if !strings.Contains(err.Error(), "work: ") || !strings.Contains(err.Error(), path) {
-				t.Fatalf("missing entry/path: %v", err)
-			}
-			after, err := os.ReadFile(path)
+			cfg, _, err := load(t, team(fmt.Sprintf("url = %q", typed)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(after, original) {
-				t.Fatal("Load rewrote invalid config")
+			if s := cfg.Server("team"); s.URL != want || s.ID != serverID {
+				t.Fatalf("load %q: URL = %q, id = %q; want %q, %q", typed, s.URL, s.ID, want, serverID)
 			}
 		})
+	}
+}
+
+// A file with one refused server is refused whole, and left as it is.
+func TestLoadInvalidEntry(t *testing.T) {
+	body := team("url = 'http://10.0.0.5/mcp'") + "[[servers]]\nid = '" + otherID + "'\nname = 'valid'\n" + exampleURL
+	cfg, path, err := load(t, body)
+	if cfg != nil || err == nil || !strings.HasPrefix(err.Error(), path+": team: ") {
+		t.Fatalf("Load = %+v, %v; want a refusal naming the file and the server", cfg, err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != body {
+		t.Fatal("Load rewrote the refused config")
 	}
 }
 

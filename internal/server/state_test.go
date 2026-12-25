@@ -19,7 +19,7 @@ func TestSignOutLeavesTheConfig(t *testing.T) {
 	s := New(path, cfg, nil)
 	edited := append(must(os.ReadFile(path)), "\n[[servers]]\nname = 'by-hand'\n"...)
 	os.WriteFile(path, edited, 0o600)
-	if _, err := s.signOut(ServerInput{Server: "work"}); err != nil {
+	if _, err := s.signOut(t.Context(), ServerInput{Server: "work"}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(must(os.ReadFile(path)), edited) || signedIn(t, path, workSrvID) {
@@ -33,7 +33,7 @@ func TestChangesKeepTheFilesListen(t *testing.T) {
 	cfg, path := credentialConfig(t, "https://example.com/mcp")
 	cfg.Listen = "127.0.0.1:18602" // as after a restart with a file naming another
 	s := New(path, cfg, nil)
-	if _, err := s.setProfile(SetProfileInput{ProfileSpec: ProfileSpec{Name: "team"}}); err != nil {
+	if _, err := s.setProfile(t.Context(), SetProfileInput{ProfileSpec: ProfileSpec{Name: "team"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := config.Read(path); err != nil || got.Listen != config.DefaultListen {

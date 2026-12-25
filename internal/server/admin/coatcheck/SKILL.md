@@ -16,8 +16,16 @@ command runs a stdio MCP server, one process per session, with optional `env`
 renames it, `url`, `dir` or `command` points it elsewhere, `profiles` replaces
 its profiles. Fields left out stay as they are. The endpoint and sign-in
 never depend on profiles.
+A URL server signs in automatically. When `status` says it needs something,
+`set_server` gives it: `client_id` (with `client_secret` for a confidential
+client), `scopes`, `authorization_server` for a server that publishes no
+sign-in metadata, or `api_key_value`, an API key, with `api_key`, the header
+for it (default: Authorization). `signInNeeds` names the field a sign-in is
+waiting for. An empty value clears a field. Ask the user to type a secret
+themselves (the web UI or `coatcheck server edit`) rather than pass it
+through the conversation; `status` says only whether one is set.
 Use `duplicate_server` to copy a server for a second account; the copy is
-signed out.
+signed out, keeps the client secret and has no API key.
 Use `link` to put a server in a profile, and `link` with `unlink` to take it out.
 Use `remove_server` to delete a server and its sign-in.
 Use `set_profile` with a name to add a profile (icon: a short label, usually
@@ -32,7 +40,7 @@ such as `0.0.0.0:7777` for every network; it applies after a restart, and until
 then `status` shows it as `restart`. Anything that can reach the address can
 use the signed-in servers, so ask first.
 
-A refused call says why. When one input field is at fault, its structured
+A change's `message` says what it did and what comes next. A refused call says why. When one input field is at fault, its structured
 content names it: `{"field": "dir"}`.
 
 Confirm destructive changes before using set_server, remove_server, sign_out,

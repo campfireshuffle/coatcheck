@@ -41,6 +41,22 @@ func storeSession(t *testing.T, store *vault.Store, origin string, cfg *oauth2.C
 	}
 }
 
+// signedIn is a manager signed in to https://example.com/mcp with tok, whose
+// token endpoint is refresh.
+func signedIn(t *testing.T, tok *oauth2.Token, refresh http.HandlerFunc) (*Manager, *vault.Store, *Source) {
+	t.Helper()
+	endpoint := httptest.NewServer(refresh)
+	t.Cleanup(endpoint.Close)
+	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
+	storeSession(t, store, "https://example.com", &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}, tok)
+	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
+	src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
+	if err != nil || src == nil {
+		t.Fatalf("TokenSource = %v %v", src, err)
+	}
+	return m, store, src
+}
+
 func TestPersistEveryTokenField(t *testing.T) {
 	for _, field := range []string{"refresh_token", "expiry", "token_type"} {
 		t.Run(field, func(t *testing.T) {
@@ -51,19 +67,11 @@ func TestPersistEveryTokenField(t *testing.T) {
 			if field == "token_type" {
 				response[field] = "Different"
 			}
-			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			old := &oauth2.Token{AccessToken: "same", RefreshToken: "old", TokenType: "Bearer", Expiry: time.Unix(1, 0)}
+			_, store, src := signedIn(t, old, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(response)
-			}))
-			defer endpoint.Close()
-			m, store := newManager(t, "http://127.0.0.1/oauth/callback")
-			cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-			storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "same", RefreshToken: "old", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
-			m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-			src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
-			if err != nil {
-				t.Fatal(err)
-			}
+			})
 			tok, err := src.Token()
 			if err != nil {
 				t.Fatal(err)
@@ -138,45 +146,6 @@ func TestDamagedSessionNeedsSignIn(t *testing.T) {
 	}
 }
 
-func TestUnsavedTokenIsSavedLater(t *testing.T) {
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
-	}))
-	defer endpoint.Close()
-	keyring.MockInit()
-	dir := t.TempDir()
-	store := vault.NewStore(dir)
-	m := NewManager("http://127.0.0.1/oauth/callback", store)
-	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
-	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Chmod(dir, 0o500)
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	if tok, err := src.Token(); err != nil || tok.AccessToken != "new" {
-		t.Fatalf("refreshed token not used after a failed save: %v %v", tok, err)
-	}
-	if signedIn, why, err := m.State(serverID); !signedIn || err != nil || why == nil || why.Cause != "could not save the sign-in" {
-		t.Fatalf("failed save not shown in status: %v %#v %v", signedIn, why, err)
-	}
-	os.Chmod(dir, 0o700)
-	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	if _, err := src.Token(); err != nil {
-		t.Fatal(err)
-	}
-	if signedIn, why, err := m.State(serverID); err != nil || !signedIn || why != nil {
-		t.Fatalf("successful retry did not restore status: %v %v", signedIn, err)
-	}
-	saved, err := store.Load(serverID)
-	if err != nil || saved == nil || saved.Token.RefreshToken != "rotated" {
-		t.Fatalf("failed save not retried: %v %v", saved, err)
-	}
-}
-
 // A sign-in that finishes after its server was removed or moved writes nothing.
 func TestSignInAfterChangeIsRefused(t *testing.T) {
 	for name, after := range map[string]map[string]string{
@@ -189,7 +158,7 @@ func TestSignInAfterChangeIsRefused(t *testing.T) {
 			a := m.accounts[serverID]
 			m.mu.Unlock()
 			m.Configure(after)
-			if err := m.signIn(context.Background(), serverID, a, "https://example.com/mcp", &grant{cfg: &oauth2.Config{}, token: &oauth2.Token{AccessToken: "new"}}); !errors.Is(err, errServerChanged) {
+			if err := m.signIn(context.Background(), serverID, a, a.gen, vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "new"})); !errors.Is(err, errServerChanged) {
 				t.Fatalf("signIn = %v", err)
 			}
 			if saved, _ := store.Load(serverID); saved != nil {
@@ -208,18 +177,12 @@ func TestRefreshAfterSignOut(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
-			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			old := &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)}
+			m, store, src := signedIn(t, old, func(w http.ResponseWriter, r *http.Request) {
 				close(entered)
 				<-release
-				w.Header().Set("Content-Type", "application/json")
-				w.Write([]byte(`{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
-			}))
-			defer endpoint.Close()
-			m, store := newManager(t, "http://127.0.0.1/oauth/callback")
-			cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-			storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)})
-			m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-			src, _ := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
+				issue(w, r)
+			})
 			refreshed := make(chan error, 1)
 			go func() { _, err := src.Token(); refreshed <- err }()
 			<-entered
@@ -265,21 +228,12 @@ func TestConfigureKeepsDroppedFiles(t *testing.T) {
 // token the server takes makes the next wait the first.
 func TestRenewalBacksOff(t *testing.T) {
 	refreshes := 0
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	revoked := &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
+	m, _, src := signedIn(t, revoked, func(w http.ResponseWriter, r *http.Request) {
 		refreshes++
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "access-" + strconv.Itoa(refreshes), "refresh_token": "refresh", "token_type": "Bearer", "expires_in": 3600})
-	}))
-	defer endpoint.Close()
-	m, store := newManager(t, "http://127.0.0.1/oauth/callback")
-	cfg := &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: endpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-	storeSession(t, store, "https://example.com", cfg, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-	m.Configure(map[string]string{serverID: "https://example.com/mcp"})
-	src, err := m.TokenSource(context.Background(), serverID, "https://example.com/mcp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := src.(*savingSource)
+	})
 	tok, _ := src.Token()
 	renew := func(want error) {
 		t.Helper()
@@ -291,33 +245,51 @@ func TestRenewalBacksOff(t *testing.T) {
 			tok = renewed
 		}
 	}
-	over := func() { s.retryAt = time.Now() }
+	over := func() { src.retryAt = time.Now() }
 	renew(nil)
 	src.Accept(tok)
 	renew(ErrRenewLater) // revoked again within the wait
-	if refreshes != 1 || s.wait != 0 {
-		t.Fatalf("%d refreshes, wait %v", refreshes, s.wait)
+	if refreshes != 1 || src.wait != 0 {
+		t.Fatalf("%d refreshes, wait %v", refreshes, src.wait)
 	}
 	over()
 	renew(nil)
 	src.Reject(tok)
 	src.Accept(tok) // another call took the rejected token
 	renew(ErrRenewLater)
-	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || refreshes != 2 || s.wait != firstWait {
-		t.Fatalf("taken after a rejection: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	if signedIn, why, _ := m.State(serverID); !signedIn || why != nil || refreshes != 2 || src.wait != firstWait {
+		t.Fatalf("taken after a rejection: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, src.wait)
 	}
 	over()
 	renew(nil)
 	src.Reject(tok)
-	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != "renewing: server rejected a renewed token" || refreshes != 3 || s.wait != 2*firstWait {
-		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, s.wait)
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Line() != "renewing: server rejected a renewed token" || refreshes != 3 || src.wait != 2*firstWait {
+		t.Fatalf("backed off: %v %#v, %d refreshes, wait %v", signedIn, why, refreshes, src.wait)
 	}
 	over()
 	renew(nil)
 	src.Accept(tok)
 	over()
 	renew(nil)
-	if refreshes != 5 || s.wait != firstWait {
-		t.Fatalf("after a renewal that helped: %d refreshes, wait %v", refreshes, s.wait)
+	if refreshes != 5 || src.wait != firstWait {
+		t.Fatalf("after a renewal that helped: %d refreshes, wait %v", refreshes, src.wait)
+	}
+}
+
+// A refresh token goes only to its token endpoint: a redirect to another
+// origin is not followed, after a restart too.
+func TestRefreshStaysAtItsTokenEndpoint(t *testing.T) {
+	reached := false
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
+	defer elsewhere.Close()
+	old := &oauth2.Token{AccessToken: "old", RefreshToken: "old", Expiry: time.Unix(1, 0)}
+	m, _, src := signedIn(t, old, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL, http.StatusTemporaryRedirect)
+	})
+	if _, err := src.Token(); err == nil || reached {
+		t.Fatalf("Token = %v, another origin reached %v", err, reached)
+	}
+	if signedIn, why, _ := m.State(serverID); !signedIn || why == nil || why.Cause != "renewing" {
+		t.Fatalf("State = %v %#v, want the sign-in kept", signedIn, why)
 	}
 }

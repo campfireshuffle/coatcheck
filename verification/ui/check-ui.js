@@ -35,6 +35,18 @@
     }
     return right - left > 1 && bottom - top > 1
   }
+  // The part of a box its scrolling and clipping ancestors show: none when they hide it all.
+  const shownRect = el => {
+    let {left, top, right, bottom} = el.getBoundingClientRect()
+    for (let at = el.parentElement; at; at = at.parentElement) {
+      const style = getComputedStyle(at)
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
+      const box = at.getBoundingClientRect()
+      left = Math.max(left, box.left); top = Math.max(top, box.top)
+      right = Math.min(right, box.right); bottom = Math.min(bottom, box.bottom)
+    }
+    return {left, top, right, bottom}
+  }
   const visibleText = el => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     let text = ''
@@ -96,11 +108,12 @@
         const name = nameOf(el)
         const transition = el.tagName === 'BUTTON' ? getComputedStyle(el).transitionProperty : null
         controls.push({surface, name, width: rect.width, height: rect.height, transition})
-        return {el, name, rect}
+        // Targets overlap only where they show: a field scrolled under a dialog's footer lies under nothing.
+        return {el, name, rect: shownRect(el)}
       })
     // Status badges are not targets, but no target may cover one.
     const badges = [...root.querySelectorAll('[data-status]')].filter(visible)
-      .map(el => ({name: `status ${el.dataset.status} ${el.closest('[data-row]')?.dataset.row ?? ''}`, rect: el.getBoundingClientRect()}))
+      .map(el => ({name: `status ${el.dataset.status} ${el.closest('[data-row]')?.dataset.row ?? ''}`, rect: shownRect(el)}))
     const pairs = [...elements.flatMap((a, i) => elements.slice(i + 1).map(b => [a, b])),
       ...badges.flatMap(a => elements.map(b => [a, b]))]
     // A row's ⋯ sits on its row, as one item: the row is the part the ⋯ leaves.
@@ -311,7 +324,7 @@
   await gone(() => document.querySelector('[data-slot="dropdown-menu-content"]'))
   const picked = chosen()
 
-  // Adding a taken name must stop in the form with an Edit action, before any request.
+  // Adding a taken name is refused by the daemon, whose words stay in the form with an Edit action.
   type(open.dialog.querySelector('#name'), 'relay')
   type(open.dialog.querySelector('#address'), 'https://example.com/relay')
   open.dialog.querySelector('button[type="submit"]').click()
@@ -319,6 +332,8 @@
     until(() => open.dialog.querySelector('[data-error="exists"]')),
     new Promise(resolve => setTimeout(() => resolve(null), 2000)),
   ])
+  // The save ends, and its button comes back, once the status has been read again.
+  await until(() => !open.dialog.querySelector('button[type="submit"]').disabled)
   measure(open.dialog, 'exists')
 
   // Edit relay from the taken-name stop.

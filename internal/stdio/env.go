@@ -1,11 +1,10 @@
 package stdio
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -50,12 +49,12 @@ func userShell() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := exec.Command("/usr/bin/dscl", ".", "-read", filepath.Join("/Users", me.Username), "UserShell").Output()
+	out, err := exec.Command("/usr/bin/dscl", ".", "-read", "/Users/"+me.Username, "UserShell").Output()
 	if err != nil {
 		return "", err
 	}
-	shell, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "UserShell: ")
-	if !ok || !filepath.IsAbs(shell) {
+	shell := strings.TrimSpace(strings.TrimPrefix(string(out), "UserShell: "))
+	if !filepath.IsAbs(shell) {
 		return "", fmt.Errorf("no UserShell for %s: %q", me.Username, out)
 	}
 	return shell, nil
@@ -76,8 +75,8 @@ func readEnv(shell string, limit time.Duration) []string {
 		cmd.Env = basics
 		cmd.WaitDelay = time.Second
 		out, err := cmd.Output()
-		if env := parseEnv(out); err == nil && env["PATH"] != "" {
-			return list(env)
+		if env := parseEnv(out); err == nil && lookup(env, "PATH") != "" {
+			return env
 		}
 		slog.Warn("login shell environment not read; commands get the standard PATH", "shell", shell, "error", err)
 	}
@@ -85,58 +84,41 @@ func readEnv(shell string, limit time.Duration) []string {
 }
 
 // basics is StandardPath and the daemon's HOME, USER, LOGNAME, SHELL, TMPDIR
-// and LANG, with the home folder, the login shell and the temp folder when
-// the daemon has none.
+// and LANG, with the login shell and the temp folder when the daemon has
+// none.
 func basics(shell string) []string {
-	env := map[string]string{"PATH": StandardPath}
+	env := []string{"PATH=" + StandardPath}
+	fallback := map[string]string{"SHELL": shell, "TMPDIR": os.TempDir()}
 	for _, name := range []string{"HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"} {
-		if value, ok := os.LookupEnv(name); ok {
-			env[name] = value
-		}
-	}
-	if env["HOME"] == "" {
-		env["HOME"], _ = os.UserHomeDir()
-	}
-	if env["SHELL"] == "" && shell != "" {
-		env["SHELL"] = shell
-	}
-	if env["TMPDIR"] == "" {
-		env["TMPDIR"] = os.TempDir()
-	}
-	return list(env)
-}
-
-// parseEnv reads env -0 output. Anything a profile printed first lands in
-// the first entry's name and is dropped with it.
-func parseEnv(out []byte) map[string]string {
-	env := map[string]string{}
-	for entry := range bytes.SplitSeq(out, []byte{0}) {
-		name, value, ok := strings.Cut(string(entry), "=")
-		if ok && ValidEnvName(name) && !slices.Contains(shellOnly, name) {
-			env[name] = value
+		if value := cmp.Or(os.Getenv(name), fallback[name]); value != "" {
+			env = append(env, name+"="+value)
 		}
 	}
 	return env
 }
 
-func list(env map[string]string) []string {
-	var out []string
-	for _, name := range slices.Sorted(maps.Keys(env)) {
-		out = append(out, name+"="+env[name])
-	}
-	return out
-}
-
-// merge is base with the server's own variables on top.
-func merge(base []string, own map[string]string) []string {
-	env := map[string]string{}
-	for _, entry := range base {
-		if name, value, ok := strings.Cut(entry, "="); ok {
-			env[name] = value
+// parseEnv reads env -0 output. Anything a profile printed first lands in
+// the first entry's name and is dropped with it.
+func parseEnv(out []byte) []string {
+	var env []string
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && ValidEnvName(name) && !slices.Contains(shellOnly, name) {
+			env = append(env, entry)
 		}
 	}
-	maps.Copy(env, own)
-	return list(env)
+	return env
+}
+
+// lookup is name's value in env, where the last of a name counts, as in
+// exec.Cmd.
+func lookup(env []string, name string) string {
+	for _, entry := range slices.Backward(env) {
+		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 // lookPath finds file on the command's own PATH, not the daemon's.
@@ -145,9 +127,8 @@ func lookPath(file, path string) (string, error) {
 		return file, nil
 	}
 	for _, dir := range filepath.SplitList(path) {
-		candidate := filepath.Join(dir, file)
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
-			return candidate, nil
+		if found, err := exec.LookPath(dir + "/" + file); err == nil {
+			return found, nil
 		}
 	}
 	return "", fmt.Errorf("command not found: %s", file)

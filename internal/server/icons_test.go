@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,7 +26,7 @@ func TestFavicon(t *testing.T) {
 	if s.ShowIcons(); s.icons != nil {
 		t.Fatal("ShowIcons in a test turned on the fetch")
 	}
-	s.icons = icons.With(t.TempDir(), func(context.Context, string) ([]byte, string, error) { return []byte("png"), "png", nil })
+	s.icons = icons.With(t.TempDir(), func(string) ([]byte, string, error) { return []byte("png"), "png", nil })
 	var fav string
 	for deadline := time.Now().Add(5 * time.Second); fav == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		fav = s.statusData().Servers[0].Favicon
@@ -55,7 +54,7 @@ func TestIconOnlyForTheOwnUI(t *testing.T) {
 	keyring.MockInit()
 	cfg, path := credentialConfig(t, "https://mcp.example.com/mcp")
 	s := New(path, cfg, nil)
-	s.icons = icons.With(t.TempDir(), func(context.Context, string) ([]byte, string, error) { return []byte("png"), "png", nil })
+	s.icons = icons.With(t.TempDir(), func(string) ([]byte, string, error) { return []byte("png"), "png", nil })
 	for deadline := time.Now().Add(5 * time.Second); s.statusData().Servers[0].Favicon == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 	}
 	h := s.Handler()

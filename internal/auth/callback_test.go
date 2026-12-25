@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -18,38 +17,14 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-// signInUpstream asks for a sign-in and runs an authorization server whose
-// token endpoint is token.
-func signInUpstream(t *testing.T, token http.HandlerFunc) string {
-	t.Helper()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		base := "http://" + r.Host
-		reply := func(v any) {
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(v)
-		}
-		switch r.URL.Path {
-		case "/mcp":
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource"`)
-			w.WriteHeader(401)
-		case "/.well-known/oauth-protected-resource":
-			reply(map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base}})
-		case "/.well-known/oauth-authorization-server":
-			reply(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token", "registration_endpoint": base + "/register",
-				"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
-				"token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}})
-		case "/register":
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(201)
-			fmt.Fprint(w, `{"client_id":"client","redirect_uris":["http://127.0.0.1/oauth/callback"]}`)
-		case "/token":
+// exchanging is a provider whose token endpoint is token.
+func exchanging(t *testing.T, token http.HandlerFunc) *provider {
+	return hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/token" {
 			token(w, r)
-		default:
-			http.NotFound(w, r)
 		}
-	}))
-	t.Cleanup(upstream.Close)
-	return upstream.URL + "/mcp"
+		return r.URL.Path == "/token"
+	})
 }
 
 func issue(w http.ResponseWriter, r *http.Request) {
@@ -57,24 +32,15 @@ func issue(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":3600}`)
 }
 
-// tab is the browser: it follows the sign-in link straight to the callback
-// with query, and keeps the page the callback shows.
-type tab struct {
-	status int
-	body   string
-}
-
-func browse(m *Manager, query url.Values, before func()) <-chan tab {
-	shown := make(chan tab, 1)
+// browse makes m's browser hand back query, after before, and keeps the
+// page the callback shows.
+func browse(m *Manager, query url.Values, before func()) <-chan *httptest.ResponseRecorder {
+	shown := make(chan *httptest.ResponseRecorder, 1)
 	m.open = func(ctx context.Context, link string) error {
 		if before != nil {
 			before()
 		}
-		u, _ := url.Parse(link)
-		query.Set("state", u.Query().Get("state"))
-		w := httptest.NewRecorder()
-		m.Callback(w, httptest.NewRequest("GET", "http://127.0.0.1/oauth/callback?"+query.Encode(), nil))
-		shown <- tab{w.Code, w.Body.String()}
+		shown <- handBack(m, link, query)
 		return nil
 	}
 	return shown
@@ -107,14 +73,14 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 		page          string
 	}{
 		{"signed in", issue, url.Values{"code": {"c"}}, nil, "", "", 200, "Signed in."},
-		{"refused", issue, url.Values{"error": {"access_denied"}}, nil, "sign-in was refused", "", 400, "Sign-in was refused."},
+		{"refused", issue, url.Values{"error": {"private-provider-secret"}}, nil, "sign-in was refused", "", 400, "Sign-in was refused."},
 		{"exchange error", refuse, url.Values{"code": {"c"}}, nil, "token request refused", "invalid_grant", 502, "Couldn't sign in: token request refused."},
 		{"store error", issue, url.Values{"code": {"c"}}, locked, "credential store unavailable", "", 502, "Couldn't sign in: credential store unavailable."},
 		{"timeout", hang, url.Values{"code": {"c"}}, nil, "timed out", "", 502, "Couldn't sign in: timed out."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
-			upstream := signInUpstream(t, tc.token)
+			upstream := exchanging(t, tc.token).URL + "/mcp"
 			sessions = t.TempDir()
 			t.Cleanup(func() { os.Chmod(sessions, 0o700) })
 			store := vault.NewStore(sessions)
@@ -131,7 +97,7 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 				default:
 				}
 			})
-			err := m.Login(ctx, serverID, upstream)
+			err := m.Login(ctx, serverID, upstream, Client{})
 			saved, _ := store.Load(serverID)
 			committed := saved != nil
 			var got *Error
@@ -142,14 +108,14 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 			} else if !errors.As(err, &got) || got.Cause != tc.cause || !strings.Contains(got.Detail, tc.detail) || committed {
 				t.Fatalf("Login = %#v, want %q %q", err, tc.cause, tc.detail)
 			}
-			var page tab
+			var page *httptest.ResponseRecorder
 			select {
 			case page = <-shown:
 			case <-ctx.Done():
 				t.Fatal("the callback page never answered")
 			}
-			if page.status != tc.status || !strings.Contains(html.UnescapeString(page.body), tc.page) || strings.Contains(page.body, "secret") {
-				t.Fatalf("page = %d %q, want %d %q", page.status, page.body, tc.status, tc.page)
+			if page.Code != tc.status || !strings.Contains(html.UnescapeString(page.Body.String()), tc.page) || strings.Contains(page.Body.String(), "secret") {
+				t.Fatalf("page = %d %q, want %d %q", page.Code, page.Body.String(), tc.status, tc.page)
 			}
 		})
 	}
@@ -159,21 +125,21 @@ func TestCallbackPageWaitsForResult(t *testing.T) {
 func TestCallbackPageWaitIsBounded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var page tab
-	var shown <-chan tab
+	var page *httptest.ResponseRecorder
+	var shown <-chan *httptest.ResponseRecorder
 	// The exchange outlasts the page: the browser is answered first.
-	upstream := signInUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+	upstream := exchanging(t, func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case page = <-shown:
 		case <-ctx.Done():
 		}
 		issue(w, r)
-	})
+	}).URL + "/mcp"
 	m, _ := newManager(t, "http://127.0.0.1/oauth/callback", upstream)
 	m.wait = 50 * time.Millisecond
 	shown = browse(m, url.Values{"code": {"c"}}, nil)
-	err := m.Login(ctx, serverID, upstream)
-	if err != nil || page.status != http.StatusGatewayTimeout || !strings.Contains(page.body, "still signing in") {
-		t.Fatalf("Login = %v, page = %d %q", err, page.status, page.body)
+	err := m.Login(ctx, serverID, upstream, Client{})
+	if err != nil || page.Code != http.StatusGatewayTimeout || !strings.Contains(page.Body.String(), "still signing in") {
+		t.Fatalf("Login = %v, page = %d %q", err, page.Code, page.Body.String())
 	}
 }

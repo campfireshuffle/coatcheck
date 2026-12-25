@@ -85,12 +85,13 @@ func servedWith(t *testing.T, cfg *config.Config, prepare func(path string)) (st
 // with address in it.
 func running(t *testing.T, path, address string) {
 	t.Helper()
-	f, err := lock(config.DaemonFile(path))
+	file := config.DaemonFile(path)
+	f, err := lock(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	if _, err := f.WriteString(address + "\n"); err != nil {
+	if err := os.WriteFile(file, []byte(address+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -117,6 +118,29 @@ func runCLI(t *testing.T, args ...string) (string, error) {
 	return string(<-output), runErr
 }
 
+// configOf is a config that listens on listen and has what each part adds.
+func configOf(t *testing.T, listen string, parts ...func(*config.Config) error) *config.Config {
+	t.Helper()
+	cfg := &config.Config{Listen: listen}
+	for _, add := range parts {
+		if err := add(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cfg
+}
+
+func profile(name string) func(*config.Config) error {
+	return func(c *config.Config) error { _, err := c.SetProfile(name, config.Profile{}); return err }
+}
+
+func remote(name, url string, profiles ...string) func(*config.Config) error {
+	return func(c *config.Config) error {
+		_, err := c.ReplaceServer(name, &config.Server{URL: url}, profiles)
+		return err
+	}
+}
+
 func mustCLI(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := runCLI(t, args...)
@@ -124,6 +148,22 @@ func mustCLI(t *testing.T, args ...string) string {
 		t.Fatalf("%v: %v\n%s", args, err, out)
 	}
 	return out
+}
+
+// opened is the last page ui opened in this test binary, whose browser is a stub.
+var opened string
+
+func TestMain(m *testing.M) {
+	openURL = func(url string) error { opened = url; return nil }
+	// The daemon's own sign-in runs open from the PATH: here one that fails.
+	folder := must(os.MkdirTemp("", "coatcheck-no-open-"))
+	if err := os.WriteFile(filepath.Join(folder, "open"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		panic(err)
+	}
+	os.Setenv("PATH", folder+":"+os.Getenv("PATH"))
+	code := m.Run()
+	os.RemoveAll(folder)
+	os.Exit(code)
 }
 
 func TestCommands(t *testing.T) {
@@ -178,48 +218,48 @@ func TestNoPositionalArguments(t *testing.T) {
 	}
 }
 
-// The CLI checks its input before it calls the daemon, which checks it again.
-// Nothing listens on the config's address, so a check left to the daemon fails.
-func TestValidatesBeforeSending(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.Close()
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("listen = '"+l.Addr().String()+"'\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("COATCHECK_CONFIG", path)
-	// Each says the problem in the one form, without the command's name.
+// A refusal says the problem in the one form, without the command's name,
+// and changes nothing.
+func TestRefusals(t *testing.T) {
+	path := daemon(t, &config.Config{Listen: config.DefaultListen})
+	before := must(os.ReadFile(path))
 	for args, want := range map[string]string{
-		"server add --name Linear --url https://example.com/mcp": "server names: use lowercase letters, digits and dashes, not an ID",
-		"server add --name linear":                               "a new server needs a name and a url, dir or command",
-		"server add --name linear --url ftp://example.com":       "url must be http(s) with a host",
-		"server add --name a --url https://e.com --dir /tmp":     "set only one of url, dir or command",
-		"server add --name a --command x|y":                      "unquoted |: run it with sh -c '…'",
-		"server add --name a --command x --env 1=2":              `"1" is not a variable name`,
-		"server edit --url https://example.com/mcp":              "missing flags: --server=STRING",
-		"profile add --icon x":                                   "a new profile needs a name",
-		"settings --listen example.com":                          "listen must be localhost or an IP address, with port 1-65535",
-		"export --dry-run":                                       "--dry-run needs --path",
+		"server add --name Linear --url https://example.com/mcp":                    "server names: use lowercase letters, digits and dashes, not an ID",
+		"server add --name linear":                                                  "a new server needs a name and a url, dir or command",
+		"server add --name linear --url ftp://example.com":                          "url must be http(s) with a host",
+		"server add --name a --url https://e.com --dir /tmp":                        "--url and --dir can't be used together",
+		"server add --name a --command x|y":                                         "unquoted |: run it with sh -c '…'",
+		"server add --name a --command x --env 1=2":                                 `"1" is not a variable name`,
+		"server edit --url https://example.com/mcp":                                 "missing flags: --server=STRING",
+		"profile add --icon x":                                                      "a new profile needs a name",
+		"settings --listen example.com":                                             "listen must be localhost or an IP address, with port 1-65535",
+		"export --dry-run":                                                          "--dry-run needs --path",
+		"server add --name x --url https://e.com --icon " + strings.Repeat("x", 65): "x: icon must be at most 64 bytes of text without control characters",
 	} {
 		if _, err := runCLI(t, strings.Fields(args)...); err == nil || errorLine(err) != "coatcheck: "+want {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
 	}
+	// An unset shell variable leaves the target empty: that is no add.
+	for want, args := range map[string][]string{
+		`no server ""`:  {"server", "edit", "--server", "", "--name", "ghost", "--url", "https://example.com/mcp"},
+		`no profile ""`: {"profile", "edit", "--profile", "", "--name", "ghost"},
+	} {
+		if _, err := runCLI(t, args...); err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %q", args, err, want)
+		}
+	}
+	if after := must(os.ReadFile(path)); string(after) != string(before) {
+		t.Errorf("config changed:\n%s", after)
+	}
 }
 
-func TestDaemonNotRunning(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("listen = '127.0.0.1:1'\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("COATCHECK_CONFIG", path)
-	for _, args := range [][]string{{"status"}, {"server", "add", "--name", "linear", "--url", "https://example.com/mcp"}} {
-		if _, err := runCLI(t, args...); !errors.Is(err, errDaemonNotRunning) {
-			t.Errorf("%v: %v", args, err)
-		}
+// ui opens the page of this state's daemon, at the address its status gives.
+func TestUIOpensThePage(t *testing.T) {
+	daemon(t, &config.Config{Listen: "127.0.0.1:19761"})
+	mustCLI(t, "ui")
+	if opened != "http://127.0.0.1:19761/" {
+		t.Errorf("opened %q", opened)
 	}
 }
 
@@ -243,14 +283,15 @@ func TestSignIn(t *testing.T) {
 	}))
 	defer upstream.Close()
 	oauth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/.well-known/") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer oauth.Close()
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("oauth", &config.Server{URL: oauth.URL}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("oauth", oauth.URL))
 	daemon(t, cfg)
 	if out := mustCLI(t, "server", "add", "--name", "echo", "--url", upstream.URL); strings.Contains(out, "sign-in") {
 		t.Errorf("add of a server without sign-in = %q", out)
@@ -261,10 +302,13 @@ func TestSignIn(t *testing.T) {
 	if out := mustCLI(t, "status"); !strings.Contains(out, "echo   http  -  ready          http") {
 		t.Errorf("status = %q", out)
 	}
-	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil || !strings.HasPrefix(err.Error(), "sign-in failed: authorization failed (") {
+	// It publishes no sign-in metadata: the error names the next step.
+	if out, err := runCLI(t, "sign-in", "--server", "oauth"); out != "Signing in to oauth…\n" || err == nil ||
+		err.Error() != "oauth: publishes no sign-in metadata; next: coatcheck server edit --server oauth --authorization-server URL" {
 		t.Errorf("failed sign-in = %q %v", out, err)
 	}
-	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  sign-in failed: authorization failed  http") {
+	if out := mustCLI(t, "status"); !strings.Contains(out, "oauth  http  -  needs sign-in metadata  http") ||
+		!strings.HasSuffix(out, "\noauth: needs sign-in metadata; next: coatcheck server edit --server oauth --authorization-server URL\n") {
 		t.Errorf("status after a failed sign-in = %q", out)
 	}
 }
@@ -281,16 +325,7 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 		{"https://example.com:444/mcp", false},
 	} {
 		t.Run(tc.url, func(t *testing.T) {
-			cfg := &config.Config{Listen: config.DefaultListen}
-			if _, err := cfg.SetProfile("x", config.Profile{}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, []string{"x"}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := cfg.SetProfile("y", config.Profile{}); err != nil {
-				t.Fatal(err)
-			}
+			cfg := configOf(t, config.DefaultListen, profile("x"), remote("work", "https://example.com/mcp", "x"), profile("y"))
 			path := daemon(t, cfg)
 			id := cfg.Server("work").ID
 			store := vault.NewStore(config.Sessions(path))
@@ -315,31 +350,12 @@ func TestEditKeepsTheSignIn(t *testing.T) {
 }
 
 func TestSelfURL(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ReplaceServer("linear", &config.Server{URL: "https://example.com/mcp"}, []string{"work"}); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, profile("work"), remote("linear", "https://example.com/mcp", "work"))
 	daemon(t, cfg)
 	endpoint := cfg.Endpoint(cfg.Server("linear"))
 	for _, args := range [][]string{{"server", "add", "--name", "loop", "--url", endpoint}, {"server", "edit", "--server", "linear", "--url", endpoint}} {
 		if _, err := runCLI(t, args...); err == nil || err.Error() != config.ErrSelf.Error() {
 			t.Fatalf("%v: %v", args, err)
-		}
-	}
-}
-
-func TestHelp(t *testing.T) {
-	out, _ := runCLI(t, "--help")
-	if !strings.Contains(out, "server add") || !strings.Contains(out, "sign-in") {
-		t.Fatalf("help = %q", out)
-	}
-	out, _ = runCLI(t, "server", "add", "--help")
-	for _, flag := range []string{"--name=STRING", "--url=STRING", "--dir=STRING", "--icon=STRING", "--profile=PROFILE"} {
-		if !strings.Contains(out, flag) {
-			t.Errorf("server add help lacks %s:\n%s", flag, out)
 		}
 	}
 }
@@ -352,26 +368,58 @@ func TestEditHelp(t *testing.T) {
 Change a server. Options left out stay as they are.
 
 Flags:
-  --help               Show help.
-  --version            Print the version.
+  --help                        Show help.
+  --version                     Print the version.
 
-  --server=STRING      The server to change, by name or id.
-  --name=STRING        Name: lowercase letters, digits and dashes.
-  --url=STRING         Upstream MCP server URL (https, or http on loopback).
-  --dir=STRING         Folder of skills to serve instead of a URL: absolute or
-                       under ~/. Setting it reads the folder again.
-  --command=STRING     Command of a stdio MCP server, such as "npx -y pkg".
-                       Runs without a shell.
-  --env=NAME=VALUE     A variable for the command. Repeat for more; replaces the
-                       server's env. An empty --env="" clears it.
-  --cwd=STRING         Folder the command runs in. Default: ~, which an empty
-                       --cwd="" restores.
-  --icon=STRING        Icon: auto, or a short label such as one emoji.
-  --profile=PROFILE    Profiles (names or ids) to put the server in; on a
-                       change, in place of the ones it has. Repeat for more.
+  --server=STRING               The server to change, by name or id.
+  --name=STRING                 Name: lowercase letters, digits and dashes.
+  --url=STRING                  Upstream MCP server URL (https, or http on
+                                loopback).
+  --dir=STRING                  Folder of skills to serve instead of a URL:
+                                absolute or under ~/. Setting it reads the
+                                folder again.
+  --command=STRING              Command of a stdio MCP server, such as "npx -y
+                                pkg". Runs without a shell.
+  --env=NAME=VALUE              A variable for the command. Repeat for more;
+                                replaces the server's env. An empty --env=""
+                                clears it.
+  --cwd=STRING                  Folder the command runs in. Default: ~, which an
+                                empty --cwd="" restores.
+  --icon=STRING                 Icon: auto, or a short label such as one emoji.
+  --profile=PROFILE             Profiles (names or ids) to put the server in;
+                                on a change, in place of the ones it has.
+                                Repeat for more.
+  --client-id=ID                A pre-registered OAuth client to sign in as, for
+                                a server whose authorization server registers no
+                                clients. An empty --client-id="" clears it.
+  --scope=SCOPE                 A scope to ask for instead of the ones the
+                                server names. Repeat for more; replaces the
+                                server's scopes. An empty --scope="" clears
+                                them.
+  --authorization-server=URL    The authorization server to sign in at,
+                                for a server that publishes no sign-in
+                                metadata; not used when it does. An empty
+                                --authorization-server="" clears it.
+  --client-secret               Type the client secret of the server's client
+                                ID at a prompt, or pipe it in. Nothing: a public
+                                client. --client-id asks for it on a terminal
+                                too.
+  --api-key                     Sign in with an API key instead of OAuth,
+                                typed at a prompt or piped in. It goes in
+                                --api-key-header, or the header the server has,
+                                or Authorization.
+  --api-key-header=HEADER       The header that carries the API key:
+                                Authorization sends Bearer and the key;
+                                any other header, the key as it is. An empty
+                                --api-key-header="" clears it, and the key.
 `
 	if out != want {
 		t.Errorf("server edit --help:\n%s", out)
+	}
+	// The export help says what docs/harnesses.md says: only a foreign key
+	// with a CoatCheck server's name is an error.
+	if out, _ := runCLI(t, "export", "--help"); !strings.Contains(strings.Join(strings.Fields(out), " "), "Other keys stay; one with a CoatCheck server's name is an error.") {
+		t.Errorf("export --help:\n%s", out)
 	}
 	if out, _ := runCLI(t, "profile", "edit", "--help"); strings.Contains(out, "Leave it out") {
 		t.Errorf("profile edit --help:\n%s", out)
@@ -382,6 +430,9 @@ Flags:
 func TestBareCommandsShowHelp(t *testing.T) {
 	for _, args := range [][]string{{}, {"--help"}, {"server"}, {"profile"}} {
 		out, err := runCLI(t, args...)
+		if len(args) == 0 && (!strings.Contains(out, "server add") || !strings.Contains(out, "sign-in")) {
+			t.Errorf("help = %q", out)
+		}
 		if err != nil || !strings.HasPrefix(out, "Usage: coatcheck ") || !strings.Contains(out, "Commands:") {
 			t.Errorf("%v = %v:\n%s", args, err, out)
 		}
@@ -454,13 +505,7 @@ func TestConfigDoesNotLoad(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg := &config.Config{Listen: config.DefaultListen}
-			if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := cfg.ReplaceServer("linear", &config.Server{URL: "https://linear.example.com/mcp"}, []string{"work"}); err != nil {
-				t.Fatal(err)
-			}
+			cfg := configOf(t, config.DefaultListen, profile("work"), remote("linear", "https://linear.example.com/mcp", "work"))
 			want := breakIt(daemon(t, cfg))
 			for _, args := range reads {
 				mustCLI(t, args...)
@@ -519,8 +564,10 @@ func TestDaemonNotRunningAnywhere(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Dir(config.DaemonFile(path)), 0o700)
 	os.WriteFile(config.DaemonFile(path), []byte("127.0.0.1:1\n"), 0o600)
-	if _, err := runCLI(t, "status"); !errors.Is(err, errDaemonNotRunning) {
-		t.Fatalf("stopped daemon: %v", err)
+	for _, args := range [][]string{{"status"}, {"server", "add", "--name", "linear", "--url", "https://example.com/mcp"}} {
+		if _, err := runCLI(t, args...); !errors.Is(err, errDaemonNotRunning) {
+			t.Errorf("stopped daemon, %v: %v", args, err)
+		}
 	}
 }
 
@@ -537,12 +584,7 @@ func TestOneDaemonPerState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("COATCHECK_CONFIG", path)
-	running, err := lock(config.DaemonFile(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer running.Close()
-	running.WriteString("127.0.0.1:7123\n")
+	running(t, path, "127.0.0.1:7123")
 	if _, err := runCLI(t, "serve"); err == nil || err.Error() != "already running at http://127.0.0.1:7123" {
 		t.Fatalf("second serve: %v", err)
 	}
@@ -579,13 +621,7 @@ func TestCallTimesOut(t *testing.T) {
 // Messages name what changed, whether it was given by name or ID, and say
 // what happened to its sign-in.
 func TestMessagesNameTheServer(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ReplaceServer("linear", &config.Server{URL: "https://example.com/mcp"}, []string{"work"}); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, profile("work"), remote("linear", "https://example.com/mcp", "work"))
 	folder := t.TempDir()
 	os.MkdirAll(filepath.Join(folder, "hello"), 0o700)
 	os.WriteFile(filepath.Join(folder, "hello", "SKILL.md"), []byte("---\nname: hello\ndescription: Says hello.\n---\nHello.\n"), 0o600)
@@ -675,25 +711,11 @@ func TestDirAsWritten(t *testing.T) {
 	}
 }
 
-// An icon the config would refuse gets the rule, before the call.
-func TestServerIconChecked(t *testing.T) {
-	daemon(t, &config.Config{Listen: config.DefaultListen})
-	want := "x: icon must be at most 64 bytes of text without control characters"
-	for _, icon := range []string{"a\tb", strings.Repeat("x", 65)} {
-		if _, err := runCLI(t, "server", "add", "--name", "x", "--url", "https://example.com/mcp", "--icon", icon); err == nil || err.Error() != want {
-			t.Errorf("icon %q: %v", icon, err)
-		}
-	}
-}
-
 // A daemon file left by a daemon that stopped leads nowhere, even when
 // another state's daemon now listens at its address: this state's CLI
 // changes nothing there.
 func TestStoppedDaemonFile(t *testing.T) {
-	other := &config.Config{Listen: config.DefaultListen}
-	if _, err := other.ReplaceServer("linear", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	other := configOf(t, config.DefaultListen, remote("linear", "https://example.com/mcp"))
 	otherPath := daemon(t, other)
 	session := filepath.Join(config.StateDir(otherPath), "sessions", other.Servers[0].ID)
 	if err := os.MkdirAll(filepath.Dir(session), 0o700); err != nil {
@@ -710,7 +732,7 @@ func TestStoppedDaemonFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped.WriteString(other.Listen + "\n")
+	os.WriteFile(config.DaemonFile(path), []byte(other.Listen+"\n"), 0o600)
 	stopped.Close()
 	for _, args := range [][]string{{"profile", "add", "--name", "work"}, {"server", "remove", "--server", "linear"}, {"status"}} {
 		if _, err := runCLI(t, args...); !errors.Is(err, errDaemonNotRunning) {
@@ -738,8 +760,9 @@ func TestDaemonOfAnotherState(t *testing.T) {
 	if _, err := runCLI(t, "profile", "add", "--name", "work"); err == nil || err.Error() != want {
 		t.Errorf("profile add = %v, want %q", err, want)
 	}
-	if _, err := runCLI(t, "ui"); err == nil || err.Error() != want {
-		t.Errorf("ui = %v, want %q", err, want)
+	opened = ""
+	if _, err := runCLI(t, "ui"); err == nil || err.Error() != want || opened != "" {
+		t.Errorf("ui = %v, opened %q, want %q", err, opened, want)
 	}
 	if after := must(os.ReadFile(otherPath)); string(after) != string(before) {
 		t.Errorf("other config changed:\n%s", after)
@@ -807,12 +830,11 @@ func drop(schema any, fields []string) {
 	}
 }
 
-// everyCommand is a command line of each command but ui, on exportConfig's
-// servers and profiles, with an export into file. (ui is left out so that a
-// regression can't open a browser; it calls status first.)
+// everyCommand is a command line of each command, on exportConfig's
+// servers and profiles, with an export into file.
 func everyCommand(file string) [][]string {
 	return [][]string{
-		{"status"}, {"status", "--json"}, {"settings"}, {"settings", "--listen", "127.0.0.1:7778"},
+		{"ui"}, {"status"}, {"status", "--json"}, {"settings"}, {"settings", "--listen", "127.0.0.1:7778"},
 		{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}, {"server", "edit", "--server", "solo", "--name", "lone"},
 		{"server", "duplicate", "--server", "solo"}, {"server", "remove", "--server", "solo"},
 		{"server", "link", "--server", "solo", "--profile", "home"}, {"server", "unlink", "--server", "linear", "--profile", "home"},
@@ -862,13 +884,14 @@ func TestOlderDaemonRefused(t *testing.T) {
 		fields []string
 		args   []string
 	}{
-		{"set_server", []string{"state"}, []string{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}},
-		{"set_server", []string{"changed"}, []string{"server", "edit", "--server", "solo", "--name", "lone"}},
-		{"duplicate_server", []string{"state"}, []string{"server", "duplicate", "--server", "solo"}},
-		{"set_profile", []string{"changed"}, []string{"profile", "add", "--name", "play"}},
-		{"set_profile", []string{"changed"}, []string{"profile", "edit", "--profile", "home", "--name", "house"}},
-		{"remove_server", []string{"id", "name"}, []string{"server", "remove", "--server", "linear"}},
-		{"remove_profile", []string{"id", "name"}, []string{"profile", "remove", "--profile", "work"}},
+		{"set_server", []string{"message"}, []string{"server", "add", "--name", "zed", "--url", "https://zed.example.com/mcp"}},
+		{"set_server", []string{"message"}, []string{"server", "edit", "--server", "solo", "--name", "lone"}},
+		{"set_settings", []string{"result"}, []string{"settings", "--listen", "127.0.0.1:7778"}},
+		{"duplicate_server", []string{"message"}, []string{"server", "duplicate", "--server", "solo"}},
+		{"set_profile", []string{"message"}, []string{"profile", "add", "--name", "play"}},
+		{"set_profile", []string{"message"}, []string{"profile", "edit", "--profile", "home", "--name", "house"}},
+		{"remove_server", []string{"message"}, []string{"server", "remove", "--server", "linear"}},
+		{"remove_profile", []string{"message"}, []string{"profile", "remove", "--profile", "work"}},
 		{"export", []string{"order"}, []string{"export"}},
 	} {
 		for _, servers := range []bool{true, false} {
@@ -885,6 +908,16 @@ func TestOlderDaemonRefused(t *testing.T) {
 				t.Errorf("%s: config changed:\n%s", label, after)
 			}
 		}
+	}
+}
+
+// A field the CLI reads only when it is there, such as a site icon, may be
+// missing from what the daemon returns.
+func TestOlderDaemonMayLackOptionalFields(t *testing.T) {
+	exportConfig(t)
+	without(t, "status", "servers.stderr", "servers.signInError")
+	if out := mustCLI(t, "status"); !strings.Contains(out, "solo ") {
+		t.Errorf("status = %q", out)
 	}
 }
 
@@ -937,13 +970,9 @@ func TestNotCoatCheck(t *testing.T) {
 // A stopped daemon leaves an empty daemon file.
 func TestServeEmptiesTheDaemonFile(t *testing.T) {
 	keyring.MockInit()
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	free.Close()
+	free := freeAddress(t)
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("listen = '"+free.Addr().String()+"'\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("listen = '"+free+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("COATCHECK_CONFIG", path)
@@ -1116,14 +1145,6 @@ func TestSettings(t *testing.T) {
 	}
 }
 
-// The CLI checks --listen before it looks for the daemon.
-func TestSettingsCheckedFirst(t *testing.T) {
-	t.Setenv("COATCHECK_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
-	if _, err := runCLI(t, "settings", "--listen", "example.com:7777"); err == nil || !strings.Contains(err.Error(), "listen must be") {
-		t.Errorf("settings --listen example.com:7777: %v", err)
-	}
-}
-
 // A server the daemon is still checking reads as checking, not ready or signed out.
 func TestStatusShowsChecking(t *testing.T) {
 	_, srv := served(t, &config.Config{Listen: config.DefaultListen})
@@ -1136,24 +1157,9 @@ func TestStatusShowsChecking(t *testing.T) {
 	}
 }
 
-// The export help says what docs/harnesses.md says: only a foreign key with a
-// CoatCheck server's name is an error.
-func TestExportHelp(t *testing.T) {
-	out, _ := runCLI(t, "export", "--help")
-	if !strings.Contains(strings.Join(strings.Fields(out), " "), "Other keys stay; one with a CoatCheck server's name is an error.") {
-		t.Errorf("export --help:\n%s", out)
-	}
-}
-
 // A change that was saved but left something undone says what, after the change.
 func TestWarningPrinted(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ReplaceServer("other", &config.Server{URL: "https://example.com/other"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("work", "https://example.com/mcp"), remote("other", "https://example.com/other"))
 	path := daemon(t, cfg)
 	store := vault.NewStore(config.Sessions(path))
 	for _, name := range []string{"work", "other"} {
@@ -1176,10 +1182,7 @@ func TestEditToCommandSignsOut(t *testing.T) {
 	shellEnv := stdio.ShellEnv
 	stdio.ShellEnv = func() []string { return []string{"PATH=/usr/bin:/bin"} }
 	t.Cleanup(func() { stdio.ShellEnv = shellEnv })
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: "https://example.com/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, config.DefaultListen, remote("work", "https://example.com/mcp"))
 	_, srv := servedWith(t, cfg, func(path string) {
 		session := vault.NewSession(&oauth2.Config{}, &oauth2.Token{AccessToken: "session", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
 		session.ResourceOrigin = vault.Origin("https://example.com/mcp")

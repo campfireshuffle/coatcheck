@@ -17,7 +17,7 @@ make test               # go vet, then go test ./... with verification/auth and 
 Set `COATCHECK_CONFIG` to use a scratch config instead of
 `~/.config/coatcheck/config.toml`; its state then lives in a `state` folder
 beside it. Tests use `keyring.MockInit()` and never
-touch the real Keychain or open a browser.
+touch the real Keychain, open a browser or reach the network.
 
 Releases use GoReleaser (`.goreleaser.yaml`); see [Releasing](#releasing).
 
@@ -120,6 +120,28 @@ endpoint, and a server whose metadata is only at the root: its authorization
 server takes a refresh only with the `resource` the sign-in named, and once it
 refuses one, `status` must show the server signed out with the reason.
 
+Each sign-in method has its own strict server too: one that takes only
+CoatCheck's client ID metadata document, for the redirect URLs the repo's
+`docs/client-metadata.json` lists, which a daemon configured for the
+default listener must sign in and refresh with (it serves on a free port;
+the browser shim reaches it with `--connect-to`, so a CoatCheck already on
+7777 doesn't matter), while a daemon on another port must register, or say
+it needs a client ID; one that registers no clients, where a sign-in must
+say "server needs a client ID" without opening a browser, and then sign in
+and refresh as a configured client with its stored secret, which never
+shows in `status` or the config; an OpenID provider that issues a refresh
+token only for `offline_access` with `prompt=consent`, and one whose
+sign-in gets none, which `status` must show; a server that answers
+`initialize` without a challenge but publishes RFC 9728 metadata, which
+must show ready with a sign-in offered, need a sign-in once a call gets
+401, and sign in from that metadata; servers with no
+scopes in their protected resource metadata, where the sign-in must leave
+`scope` out, whatever the authorization server lists, or only
+`offline_access`, which it must ask for as given; and a server that
+publishes no protected resource metadata, whose sign-in must fail with
+"publishes no sign-in metadata" and the next step, though its origin serves authorization server metadata, and must sign in at the
+config's `authorization_server` once it has one.
+
 ```sh
 verification/auth/run.sh -v
 ```
@@ -135,10 +157,30 @@ overlays, each of which must fail the test it names in `doctor.py`. They cover
 the request guard (one mutation per rule of the `Host` check, and the
 `Origin` check on every listener), the listen address (what it accepts,
 `127.0.0.1` for an unspecified host, `set_settings`), the proxy (query
-passthrough, origin binding, redirects, empty bodies), the
+passthrough, origin binding, redirects, empty bodies, the harness's
+trailers dropped, and an `api_key` server's header: its scheme, any case,
+the harness's value dropped, every hop, no OAuth, the 401 as it is, the 503
+without a key, the key kept out of logs), the `api_key` headers config
+refuses, the API key deleted when `api_key` is removed, the
 sign-in states (what ends a sign-in, renewal and its wait), persistence (what
 deletes or rewrites a session file, and when), the config watcher and writes,
-how the CLI finds its daemon, skills folders and the registration metadata.
+how the CLI finds its daemon, skills folders and the registration metadata,
+and the sign-in methods: registration order, the method a sign-in saves
+and status labels, scope selection,
+`offline_access` and `prompt=consent`, servers without a challenge
+(ready with a sign-in offered until a call gets 401, and never ready
+once a sign-in to it failed or ended, or over a session or a locked store),
+discovery without the origin or default-endpoint fallbacks (a challenged
+metadata URL is the only one read, and only a 404 moves on or lets the
+configured `authorization_server` stand in),
+step-up on a 403 `insufficient_scope` with its challenge kept from the
+harness, the configured
+`authorization_server`, the metadata the SDK reads, where secrets live, the
+origin, client and authorization server each is bound to (the last only
+after a code exchange), when they go (a secret changed while a sign-in
+waits on the browser is never sent in its code exchange), the config fields for them, and the
+CLI's secret flags, which take no value, and next steps, which parse and
+name the server as it is now.
 Replay a seed with `COATCHECK_AUTH_SEED=123`, or run fresh seeds for a while
 with `COATCHECK_AUTH_DURATION=10m verification/auth/run.sh -run '^TestFreshSeeds$' -timeout=11m -v`.
 
@@ -180,7 +222,16 @@ sign-in of a server moved to another origin, skips the sign-out after a
 removal, deletes the file of a server dropped by hand, deletes servers with their
 profile, lets an upstream 401 end a sign-in, never recovers from one,
 renews on every 401, lets a call that works reset the wait or holds it only
-after a rejected renewal, and rewrites an unchanged config; each must fail. Run fresh seeds for a while with
+after a rejected renewal, rewrites an unchanged config, drops the client
+secret from a duplicate or copies its API key, keeps the secrets of a
+removed server, says nothing
+when a secret could not be saved or copied, writes a change's secrets
+before its save, after it goes live or after its commit ends, or lets
+arguments that are not a JSON object, a body that is not JSON-RPC, params
+that are not an object or `tools/call` params that do not decode reach the
+SDK's quoting, or refuses a valid batch, null params, a client's response,
+or lets a body over the limit through; each must fail. The last thirteen run in-package tests; those about a change's window
+force it with the `afterCommit` or `afterSwap` hook. Run fresh seeds for a while with
 `verification/concurrency/run.sh -run '^TestFreshSeeds$' -concurrency-soak=10m -timeout=12m -v`.
 
 ### Performance
@@ -235,7 +286,7 @@ hover that covers the ⋯ and stays lighter than the chosen row, a resized
 sidebar that keeps its width in pixels after a reload in a wider window, the
 sidebar hidden and shown, Duplicate, the profile picker in the dialog, the
 single icon control, Settings and its Listen field (the daemon's reason on a
-refusal, a restart note on a save, the address trimmed), the taken-name stop, the origin-change
+refusal, a restart note on a save, the address trimmed), a taken name's refusal with Edit beside it, the origin-change
 warning, undoable deletes of servers and profiles with focus moving to a
 neighbour, an undo window that holds while the pointer is on its toast and
 runs out once Tab leaves it after ⌥T, a sign-in during a sign-out's undo window
@@ -249,13 +300,23 @@ in the emoji search on a fresh page, the first Status sort, a dimmed dragged row
 Settings, skipped skills listed one per line in the status's reason, a status reason opened by Tab that stays open
 through the grid's sideways scroll at 320 px and a new reason, and closes on Escape, a press outside, Tab away or the
 reason going (Sign in's last failure too), a press on a dot closing the reason hover opened, a config file that does not load (its reason in a banner, every change to the
-config off while Copy and sign-in stay), stdio servers (their command as the
-subtitle, the checking, ready and trouble states, the form's errors for the command,
-a variable name, a repeated one and the folder, refusals without their field's name,
+config off while Copy and sign-in stay, Sign in that would open Edit off as Edit is, yet still showing why), stdio servers (their command as the
+subtitle, the checking, ready and trouble states, the daemon's refusals of the command,
+a variable name and the folder under their fields, a repeated variable,
 what Add and Edit send, Duplicate, axe on the open form, and at 1280x800, 390x844
 and 390x500 a long variable name that shows, twelve variables that scroll under
 Cancel and Add, and a repeated name or a refusal that focuses its field, shows
-its reason and marks only the rows at fault), and fuzzed profile icon labels that must stay inside their tile
+its reason and marks only the rows at fault), sign-in (each row's status word; a ready row whose server offers a
+sign-in keeping its green dot with Sign in beside it, which signs in as on any server; Sign in on
+`needs client ID`, `needs sign-in metadata` and `needs an API key` opening the server dialog focused on the
+field that gives it (on touch the dialog keeps focus and the field is marked), with one line saying why, and sending nothing; focus,
+by real keys, back on Sign in after a save there, or on the row's next control once the row has none, or on the next
+row's once the save takes the row out of the list (No profile, the row given a profile; the status answering before
+the dialog has gone or after), held by Waiting… and
+back on Sign in after a failed try, never on the page; a failure's toast and reason without the CLI's `next:` step; the folded Sign-in section and its fields, what Add and
+Edit send to `set_server`, a secret shown only as set and Clear, a typed secret never in the page, URL, storage
+or console, a refused field unfolding with focus, real keys through the section, and axe and the fit at 1100,
+390 and 320 px), and fuzzed profile icon labels that must stay inside their tile
 (`UI_FUZZ_SEED` repeats a run). `check-api.mjs` checks the tool calls `web/src/api.ts` makes, through the
 official client, against an admin MCP in memory. The daemon has no servers, so the run never touches the
 Keychain.
@@ -352,10 +413,15 @@ resource listing, DNS-rebinding protection, the Skills scenarios, legacy
 initialization and the stateless transport scenarios, at 2025-11-25 and
 2026-07-28. Four probes need diagnostic tools the product does not have; the
 check accepts exactly those four "Not testable" results and fails on any other
-failure or warning. Product tests in `internal/server` cover the 11 tools,
+failure or warning. It also checks, through the official SDK client, that
+`client_secret` and `api_key_value` go in write-only: no listed tool,
+result or refusal carries one, and status says only whether each is set.
+Product tests in `internal/server` cover the 11 tools,
 their schemas with formats and patterns, descriptions and annotations, the
 browser header, and that no other `/v1` route answers. Tests in `cmd/coatcheck` run each CLI command
-against an in-process daemon and check that bad input fails before any call.
+against an in-process daemon and check that bad input is refused and changes
+nothing. No test opens a browser: `ui` has a stub opener, and `open` on the
+tests' PATH fails.
 
 ```sh
 go test ./verification/admin -count=1 -v
@@ -379,7 +445,8 @@ older version's doesn't, is refused before the call, like every command
 against a daemon whose tools don't return what the CLI reads or a released
 daemon of another version. The tests are in `cmd/coatcheck`. The doctor
 applies source mutations to the export command (`cmd/coatcheck/export.go`),
-the daemon's `export` (`internal/server/operations.go`), the shared file
+the daemon's `export` (`internal/server/operations.go`) and its order
+(`internal/server/status.go`), the shared file
 replace (`internal/files/files.go`) and the CLI's schema and version checks
 (`cmd/coatcheck/main.go`). It runs each through the check as the table
 names it (`verification/export/run.sh`), and each must fail its own test

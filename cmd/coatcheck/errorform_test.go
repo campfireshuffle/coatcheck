@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -28,6 +27,7 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/server"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/mattn/go-shellwords"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -88,21 +88,22 @@ var (
 	byHand = map[string]string{"brew services restart coatcheck": "stop and rerun coatcheck serve"}
 )
 
-// cliParser is the CLI's own Kong model, built as run builds it, that
-// prints nothing and never exits.
+// cliParser is the CLI's own Kong model, the one run uses, that prints
+// nothing and never exits.
 func cliParser() (*kong.Kong, error) {
-	return kong.New(&cli{}, kong.Name("coatcheck"), kong.Vars{"version": version}, kong.NoDefaultHelp(),
-		kong.TypeMapper(reflect.TypeFor[map[string]string](), kong.MapperFunc(envMapper)),
-		kong.Writers(io.Discard, io.Discard), kong.Exit(func(int) {}))
+	return newParser(kong.Writers(io.Discard, io.Discard), kong.Exit(func(int) {}))
 }
 
 // commandError says why command is not one a user can run: a brew command
 // from brewCommands, or coatcheck with a command path and flags the CLI
-// parses, and nothing after them. "" when it is.
+// parses, as the shell reads them (an empty --env="" is empty), and nothing
+// after them. "" when it is.
 func commandError(command string) string {
-	words := strings.Fields(command)
+	words, err := shellwords.NewParser().Parse(command)
 	switch {
-	case strings.Join(words, " ") != command || len(words) == 0:
+	case err != nil:
+		return fmt.Sprintf("%q does not read as a shell command: %v", command, err)
+	case strings.Join(strings.Fields(command), " ") != command || len(words) == 0:
 		return fmt.Sprintf("%q is not spaced as a command", command)
 	case words[0] == "brew":
 		if !slices.Contains(brewCommands, command) {
@@ -237,8 +238,9 @@ func formViolations(line string, servers, commands, library []string) []string {
 // TestErrorForm drives every refusal path in its table and checks each
 // message's form.
 func TestErrorForm(t *testing.T) {
-	r := &formRun{servers: []string{"notes", "skills", "local", "broken", "solo"}}
+	r := &formRun{servers: []string{"notes", "skills", "local", "broken", "solo", "keyed", "bare", "unregistered"}}
 	t.Run("cli", func(t *testing.T) { formCLI(t, r) })
+	t.Run("sign-in", func(t *testing.T) { formSignIn(t, r) })
 	t.Run("daemon", func(t *testing.T) { formDaemon(t, r) })
 	t.Run("export", func(t *testing.T) { formExport(t, r) })
 	t.Run("admin", func(t *testing.T) { formAdmin(t, r) })
@@ -288,13 +290,7 @@ func TestErrorForm(t *testing.T) {
 // formConfig has one server of each kind and a profile.
 func formConfig(t *testing.T) *config.Config {
 	t.Helper()
-	cfg := &config.Config{Listen: formListen}
-	if _, err := cfg.SetProfile("work", config.Profile{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ReplaceServer("notes", &config.Server{URL: "https://example.com/mcp"}, []string{"work"}); err != nil {
-		t.Fatal(err)
-	}
+	cfg := configOf(t, formListen, profile("work"), remote("notes", "https://example.com/mcp", "work"))
 	empty := t.TempDir()
 	if _, err := cfg.ReplaceServer("skills", &config.Server{Dir: empty}, nil); err != nil {
 		t.Fatal(err)
@@ -305,8 +301,8 @@ func formConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-// formCLI covers what the CLI refuses before it calls the daemon: Kong's
-// parse, each command's Validate, the env mapper and stdio.Words.
+// formCLI covers how a command line's own mistakes are refused: by Kong's
+// parse and the env mapper, or by the daemon's checks of a tool's input.
 func formCLI(t *testing.T, r *formRun) {
 	daemon(t, formConfig(t))
 	long := strings.Repeat("x", 65)
@@ -567,16 +563,157 @@ func formExport(t *testing.T, r *formRun) {
 	r.cli(t, "cmd/coatcheck/export.go", "export", "--path", filepath.Join(dir, "mcp.json"))
 }
 
-// formAdmin calls the admin tools directly, as a harness does: a tool error
-// is the line without coatcheck:, which the CLI adds.
-func formAdmin(t *testing.T, r *formRun) {
-	daemon(t, formConfig(t))
+// piped runs a command line with input on stdin, as a secret is piped in,
+// and records the line main prints for its error.
+func (r *formRun) piped(t *testing.T, source, input string, args ...string) {
+	t.Helper()
+	_, err := runPiped(t, input, args...)
+	if err == nil {
+		t.Errorf("errorform: %q was not refused; the table is out of date", strings.Join(args, " "))
+		return
+	}
+	r.add(source, "coatcheck "+strings.Join(args, " ")+" (stdin "+fmt.Sprintf("%d", len(input))+" bytes)", errorLine(err))
+}
+
+// formSignIn covers the refusals of the sign-in fields and secrets: the
+// secret flags, a sign-in that needs a field set first, a hand-edited
+// sign-in field, the admin tool's secret fields, and an API key server
+// with no key.
+func formSignIn(t *testing.T, r *formRun) {
+	cfg := formConfig(t)
+	for name, url := range map[string]string{"bare": challenging(t), "unregistered": registrationless(t)} {
+		if _, err := cfg.ReplaceServer(name, &config.Server{URL: url}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cfg.ReplaceServer("keyed", &config.Server{URL: "https://example.com/keyed", SignIn: config.SignIn{APIKey: "X-Api-Key"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ReplaceServer("oauth", &config.Server{URL: "https://example.com/oauth", SignIn: config.SignIn{ClientID: "app"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A client secret bound to another authorization server than the one
+	// the sign-in finds: the sign-in stops before the browser.
+	as := strings.TrimSuffix(registrationless(t), "/mcp")
+	rebound := &config.Server{URL: challenging(t), SignIn: config.SignIn{ClientID: "app", AuthorizationServer: as}}
+	if _, err := cfg.ReplaceServer("rebound", rebound, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := daemon(t, cfg)
+	if out, err := runPiped(t, "cs", "server", "edit", "--server", "rebound", "--client-secret"); err != nil {
+		t.Fatalf("set the client secret: %v\n%s", err, out)
+	}
+	owner := vault.Owner{Origin: vault.Origin(rebound.URL), ClientID: "app"}
+	if err := vault.NewStore(config.Sessions(path)).BindIssuer(cfg.Server("rebound").ID, owner, "cs", "https://other.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"server", "edit", "--server", "notes", "--client-secret", "--api-key"},
+		{"server", "edit", "--server", "notes", "--api-key", "--client-id", "app"},
+		{"server", "edit", "--server", "notes", "--api-key-header", "X-Key", "--client-id", "app"},
+		{"server", "edit", "--server", "notes", "--api-key", "--api-key-header="},
+	} {
+		r.piped(t, "internal/server/operations.go (secrets)", "k", args...)
+	}
+	r.piped(t, "internal/server/operations.go (secrets)", "cs", "server", "add", "--name", "a", "--url", "https://example.com/mcp", "--client-secret")
+	r.cli(t, "kong (via cmd/coatcheck/main.go run)", "server", "edit", "--server", "notes", "--client-secret", "value")
+	r.piped(t, "cmd/coatcheck/main.go (secret flags)", "", "server", "edit", "--server", "keyed", "--api-key")
+	r.piped(t, "cmd/coatcheck/main.go (secret flags)", strings.Repeat("x", 64<<10+1), "server", "edit", "--server", "keyed", "--api-key")
+	r.piped(t, "internal/server/operations.go (secrets)", "cs", "server", "edit", "--server", "notes", "--client-secret")
+	r.piped(t, "internal/server/operations.go (secrets)", "cs", "server", "edit", "--server", "local", "--client-secret")
+	r.cli(t, "internal/server/operations.go (secrets)", "sign-in", "--server", "keyed")
+	r.cli(t, "cmd/coatcheck/main.go (sign-in)", "sign-in", "--server", "bare")
+	r.cli(t, "cmd/coatcheck/main.go (sign-in)", "sign-in", "--server", "unregistered")
+	r.cli(t, "cmd/coatcheck/main.go (sign-in)", "sign-in", "--server", "rebound")
+	// A secret whose field the server's own field excludes: the next step
+	// clears that field too.
+	r.piped(t, "internal/server/operations.go (secrets)", "cs", "server", "edit", "--server", "keyed", "--client-secret")
+
+	// A hand-edited config with a sign-in field that breaks a rule.
+	const id = "01890a5d-ac96-774b-bcce-b302099a8057"
+	server := "[[servers]]\nid = '" + id + "'\nname = 'notes'\n"
+	url := "url = 'https://example.com/mcp'\n"
+	for name, body := range map[string]string{
+		"a client on a folder":            server + "dir = '/tmp'\nclient_id = 'c'\n",
+		"a key and a client":              server + url + "api_key = 'Authorization'\nclient_id = 'c'\n",
+		"a key header with a space":       server + url + "api_key = 'X Key'\n",
+		"a key header HTTP sets":          server + url + "api_key = 'Host'\n",
+		"a client with a control":         server + url + "client_id = \"a\\u0001\"\n",
+		"a scope with a space":            server + url + "scopes = ['a b']\n",
+		"a key header MCP sets":           server + url + "api_key = 'Mcp-Session-Id'\n",
+		"an authorization server on http": server + url + "authorization_server = 'http://as.example.com'\n",
+	} {
+		path := daemon(t, formConfig(t))
+		os.WriteFile(path, []byte(body), 0o600)
+		_, err := runCLI(t, "profile", "add", "--name", "x")
+		if err == nil {
+			t.Errorf("errorform: a config with %s was not refused", name)
+			continue
+		}
+		r.add("internal/config/config.go (sign-in fields)", "coatcheck profile add with a config.toml with "+name, errorLine(err))
+	}
+
+	// The admin tool's secret fields.
+	daemon(t, cfg)
+	for _, args := range []any{
+		map[string]any{"server": "local", "client_secret": "cs"},
+		map[string]any{"name": "a", "url": "https://example.com/mcp", "client_secret": "cs"},
+		map[string]any{"name": "a", "url": "https://example.com/mcp", "client_id": "app", "api_key_value": "k"},
+		map[string]any{"server": "oauth", "api_key_value": "k"},
+		map[string]any{"server": "notes", "client_secret": 3},
+		[]any{"notes"},
+	} {
+		r.tool(t, "internal/server (admin tool error, secrets)", "set_server", args)
+	}
+
+	// An API key server with no key stored answers the harness itself.
+	_, srv := served(t, cfg)
+	req := httptest.NewRequest("POST", "/v1/mcp/keyed-"+config.Suffix(cfg.Server("keyed").ID), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`))
+	req.Host = formListen
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code < 400 {
+		t.Errorf("errorform: an API key server with no key answered %d; the table is out of date", w.Code)
+	}
+	r.add("internal/proxy/proxy.go", fmt.Sprintf("POST to an API key server with no key (%d)", w.Code), w.Body.String())
+}
+
+// tool calls an admin tool as a harness does and records its refusal, with
+// the coatcheck: that the CLI puts before one. A tool error has no prefix of
+// its own; one it has shows twice.
+func (r *formRun) tool(t *testing.T, source, tool string, args any) {
+	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "errorform", Version: "dev"}, nil)
 	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: "http://" + formListen + "/v1/admin/mcp", MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	input := fmt.Sprintf("admin MCP %s %v", tool, args)
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		r.add("admin MCP (JSON-RPC error)", input, "coatcheck: "+err.Error())
+		return
+	}
+	if !res.IsError {
+		t.Errorf("errorform: %s was not refused", input)
+		return
+	}
+	var text []string
+	for _, content := range res.Content {
+		if tc, ok := content.(*mcp.TextContent); ok {
+			text = append(text, tc.Text)
+		}
+	}
+	r.add(source, input, "coatcheck: "+strings.Join(text, " "))
+}
+
+// formAdmin calls the admin tools directly, as a harness does: a tool error
+// is the line without coatcheck:, which the CLI adds.
+func formAdmin(t *testing.T, r *formRun) {
+	daemon(t, formConfig(t))
 	for _, c := range []struct {
 		tool string
 		args map[string]any
@@ -603,25 +740,7 @@ func formAdmin(t *testing.T, r *formRun) {
 		{"export", map[string]any{"profiles": []string{"nosuch"}}},
 		{"set_settings", map[string]any{"listen": "example.com"}},
 	} {
-		input := fmt.Sprintf("admin MCP %s %v", c.tool, c.args)
-		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: c.tool, Arguments: c.args})
-		if err != nil {
-			// A JSON-RPC error, which the CLI prints after coatcheck: too.
-			r.add("admin MCP (JSON-RPC error)", input, "coatcheck: "+err.Error())
-			continue
-		}
-		if !res.IsError {
-			t.Errorf("errorform: %s was not refused", input)
-			continue
-		}
-		var text []string
-		for _, content := range res.Content {
-			if tc, ok := content.(*mcp.TextContent); ok {
-				text = append(text, tc.Text)
-			}
-		}
-		// A tool error has no prefix of its own; one it has shows twice.
-		r.add("internal/server (admin tool error)", input, "coatcheck: "+strings.Join(text, " "))
+		r.tool(t, "internal/server (admin tool error)", c.tool, c.args)
 	}
 }
 

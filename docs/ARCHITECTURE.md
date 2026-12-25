@@ -22,14 +22,17 @@ flowchart LR
 
 Every change keeps these rules. Each one has a check in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-1. **A sign-in has one state, moved by one table.** Its state changes only
-   along `transitions` in `internal/auth/health.go`. Only a refusal from the
+1. **A sign-in has one state, in one place.** Its state is `Source` in
+   `internal/auth/source.go`, and only its methods change it. Only a refusal from the
    token endpoint (an OAuth error such as `invalid_grant`) ends a sign-in. An
    upstream 401 is transient: renew, then back off.
 2. **The saved file is the truth.** A change reads `config.toml`, applies
    itself, saves, and only then runs its side effects (sign-outs, checks,
    reloads), worked out from the file as read and as saved. The running
-   config is never the source.
+   config is never the source. A change's secrets (a typed client secret or
+   API key, a copy's client secret) are written in the same commit, after
+   the save and before the change goes live (so its first call already has
+   them) or the next change can start.
 3. **Nothing is dropped silently.** Every skip or refusal carries its reason
    in the data, and `status`, the UI and the CLI show it: skipped skills,
    a config that doesn't load, a refused change, an ended sign-in.
@@ -112,9 +115,11 @@ state in a `state` folder beside it, so a throwaway `COATCHECK_CONFIG` never
 touches the real sign-ins. The state is `sessions/`: one encrypted file per
 signed-in server, named by its id. A server with a file is signed in; one
 without is signed out. Beside it is `daemon`, which the running daemon locks
-and where it writes the address it listens on, and `icons/`, the site icons
+and where it writes the address it listens on; `icons/`, the site icons
 the daemon fetched: one `<host>.<format>` file per host, or an empty
-`<host>.none` for a host with none.
+`<host>.none` for a host with none; and `needs.json`, the failed
+sign-ins that only a config change fixes (`needs client ID`, `needs sign-in
+metadata`), kept for as long as status would show them.
 
 ```
 ~/.local/state/coatcheck/sessions/01938a6e-4c2d-7e5f-a011-9a8b7c6d5e4f
@@ -147,35 +152,44 @@ so sign-in needs a loopback or unspecified `listen`.
 
 The daemon polls the config file every 250 ms and applies an edit made outside
 CoatCheck (by hand, an editor or a `git pull`) once it has held for 100 ms.
-Each poll follows the symlink chain as the kernel does, reading each link in
-the real folder it sits in, `lstat`s every link and `stat`s the file it
-reaches; a change to any of them applies the file. So an editor or git that
-renames a new file over the old one is seen, and so is a link (or any link in
-a chain) pointed at another file; edits of the old file are not. A file that
-is missing (or a symlink to one), unreadable or invalid keeps the running
-config: the reason is logged once and shown as `configError` in `status` until
-a good edit applies. Only startup treats a missing file as an empty config.
+Each poll follows any symlinks and compares the file's identity (device, inode
+and change time) with the one last applied. So an editor or git that renames a
+new file over the old one is seen, and so is a link (or any link in a chain)
+pointed at another file; edits of the old file are not. A file put back right
+after a CoatCheck change applies too, though it holds what it did before. A
+file that is missing (or a symlink to one), unreadable or invalid keeps the
+running config: the reason is logged once and shown as `configError` in
+`status` until a good edit applies. Only startup treats a missing file as an empty config.
 Every change reads the file first, so it keeps hand edits, and is refused
 while the file is missing (`config.toml is missing; restore it first`) or does
 not load (the parse error).
 
 ```mermaid
 flowchart LR
-  F[config.toml or a link on its way changed] --> Q{quiet 100 ms}
-  Q --> R{chain or file changed?}
+  F[config.toml changed] --> Q{quiet 100 ms}
+  Q --> R{still differs?}
   R -->|no| N[nothing to do]
   R -->|yes| L{loads?}
   L -->|yes| A[apply: swap config, stop using dropped servers' sign-ins]
   L -->|no| E[keep running config, show configError]
 ```
 
-Whether a server needs a sign-in is never stored. At startup, and when a
-server is added or its URL changes, coatcheck sends it an `initialize` without
-credentials: an MCP answer means Ready, an OAuth challenge means it needs a
-sign-in, and anything else marks it unavailable with the reason. Reading the
+Whether a server needs a sign-in is never stored. It is the answer of the
+server's URL, kept once per URL in memory, so every server on a URL shows
+the same. At startup, and when a server is added, copied or moved to a URL,
+or stops sending an API key, coatcheck sends the URL an `initialize` without
+credentials, even when another server already uses it: an MCP answer means Ready, with a sign-in offered when the
+server also publishes protected resource metadata (RFC 9728) at its
+well-known URL; an OAuth challenge means it needs a sign-in, and anything
+else marks it unavailable with the reason. A server that offered a sign-in
+needs one once its URL answers a call proxied without a token with 401,
+through any server on it, until the URL is checked again; a sign-in to it that failed or was ended shows as on
+any server, never as Ready. Reading the
 status checks unavailable servers again. A `set_server` that adds a server or
-sets its URL waits up to 3 seconds for the check, then answers with `checking`
-set; the change is saved either way. Other changes don't wait.
+sets its URL, and a `duplicate_server` of a URL server, wait up to 3 seconds
+for the check, then answer with the URL's last result, or `checking` set when
+it has none; the change is saved either way. Other changes don't wait. An
+API-key server is never checked, and never shows `checking`.
 
 Each server has one endpoint:
 
@@ -209,13 +223,14 @@ flowchart LR
   R -->|dir server| S[Skills snapshot]
   R -->|command server| C[Stdio host: one process per session]
   R -->|url server| P[Reverse proxy]
-  P -->|"token for the server's id"| K[(sessions/ + Keychain key)]
-  P -->|"Authorization: Bearer …"| U[Upstream MCP server]
+  P -->|"token or API key for the server's id"| K[(sessions/, secrets/ + Keychain key)]
+  P -->|"Authorization: Bearer …, or the api_key header"| U[Upstream MCP server]
 ```
 
 For a URL server the proxy:
 
-1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers.
+1. Strips the harness's `Authorization`, `Cookie` and `Origin` headers, and
+   any request trailers: the body goes up whole, with its length.
 2. Rewrites scheme, host and path to the upstream URL. The harness's query
    string passes through byte for byte. Upstream URLs with a query are refused.
 3. Adds the server's access token, refreshing it first if needed. If the
@@ -224,9 +239,12 @@ For a URL server the proxy:
    that refresh. Then no 401 renews until a wait is over, whatever other
    calls answer: 30 seconds, doubled at each renewal up to 30 minutes, and
    reset only when the upstream takes a renewed token. Meanwhile the harness
-   gets the 401 without its `WWW-Authenticate` challenge, and `status` shows
+   gets the 401, and `status` shows
    "renewing: server rejected a renewed token" until a token works. A 401
-   never ends the sign-in (see the states below).
+   never ends the sign-in (see the states below). A 403 with a Bearer
+   `insufficient_scope` challenge is a step-up (below): the harness gets the
+   403, and the next sign-in asks for the challenge's scope. An `api_key`
+   server gets its API key instead (below).
 4. Follows redirects on the upstream's origin, with the token on each hop.
    The harness never gets an upstream `Location`: one it followed would reach
    the upstream without the token. A redirect to another origin, or a 301,
@@ -237,10 +255,27 @@ For a URL server the proxy:
    A request with no body goes up with `Content-Length: 0`.
 6. Adds `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
    so upstream content never runs as a page on the UI's origin.
+7. Drops the upstream's `WWW-Authenticate` from every answer: the harness
+   signs in only through CoatCheck, and a challenge's `resource_metadata`
+   would lead it to the upstream's authorization server instead.
+
+A server with `api_key = "<header>"` takes its stored API key in place of
+step 3, on every request and redirect hop:
+
+- The header carries only the key: `Authorization` gets `Bearer <key>`, any
+  other header the key as it is. The harness's own value for that header is
+  dropped, as its `Authorization` always is, trailers included.
+- No token, sign-in or renewal applies, even if an old sign-in is stored.
+- An upstream 401 is the answer to that key. It reaches the harness as it
+  is, once, without its `WWW-Authenticate` challenge (step 7).
+- With no key stored, nothing goes upstream. The harness gets 503
+  "coatcheck: <name>: needs an API key; next: coatcheck server edit --server
+  <name> --api-key", not 401, as for a missing sign-in.
+- The key never appears in logs, errors or `status`.
 
 A missing or ended sign-in returns 503, such as "coatcheck: linear: not signed
 in; next: coatcheck sign-in --server linear", not 401, which would make the
-harness start its own OAuth flow. Errors CoatCheck answers itself, in the
+harness start its own OAuth flow against CoatCheck. Errors CoatCheck answers itself, in the
 CLI and as plain-text HTTP answers under `/v1/`, read
 `coatcheck: [<server>: ]<problem>[; next: <command>]`: lowercase, with one
 prefix. A `next:` may add one `(or <command>)`; the one alternative that is
@@ -273,9 +308,11 @@ A refreshed token that cannot be saved is used anyway. The failure is logged
 once, the save is tried again on each call, and `status` shows "could not save
 the sign-in" until one works.
 
-Each sign-in is in one of four states, and moves only along the
-`transitions` table in `internal/auth/health.go`, which also says which
-moves start or reset the wait between refreshes after a 401:
+Each sign-in is in one of four states, which `Source` in
+`internal/auth/source.go` keeps as its fields: ended when its session says
+why it was refused, backingOff when it has trouble, unproven, or else
+working. `Renew` starts the wait between refreshes after a 401, and only
+`Accept` of a renewed token resets it:
 
 ```mermaid
 stateDiagram-v2
@@ -297,9 +334,109 @@ only a sign-in leaves it.
 
 ## Sign-in and the Keychain
 
-Sign-in uses the official MCP Go SDK's OAuth support: protected-resource and
-issuer discovery, dynamic client registration and PKCE. Registration names
-CoatCheck (`client_uri`, `logo_uri`, `software_id` and `software_version`).
+Sign-in follows the MCP 2025-11-25 authorization spec through the official
+MCP Go SDK's OAuth support (PKCE, the code exchange, RFC 8707 `resource`).
+Nothing in it names a provider: every choice comes from the server's config
+and the metadata it publishes, and nothing stands in for metadata the spec
+requires, except what the spec itself allows.
+
+```
+probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadata
+  └► discover: protected resource metadata
+        challenge names resource_metadata ─► that URL only
+        otherwise ─► path-aware well-known URL, then the root
+     ► each URL read
+           ├─ found ──────────► its first authorization server
+           ├─ path-aware fails, any way ─► the root
+           ├─ last URL: 404 ──► not found
+           └─ last URL: any other failure ─► refuse with that cause
+     ► not found (the challenged URL, or the root, answered 404)
+           ├─ authorization_server in config ─► that one
+           └─ none ─► refuse: "publishes no sign-in metadata"
+     ► that server's metadata (RFC 8414 / OpenID Connect, path-inserted
+       or appended), else refuse
+  └► SDK flow, reading only those documents (pinned, for this sign-in)
+  └► code back from the browser ─► secret changed since the start? end
+       ─► bind the client secret to that issuer ─► code exchange (sends it)
+       ─► secret changed meanwhile? end ─► save, with the issuer, no secret
+```
+
+- **Discovery**: CoatCheck reads the metadata once, before the SDK, and
+  the SDK's own reads of it get the documents it chose (pinned for the
+  sign-in only), so what CoatCheck chose is what the SDK signs in to. Once
+  discovery is done the sign-in is sealed: a metadata read of any other URL is
+  refused, and every request after it, so the sign-in fails with "sign-in
+  fallback refused" rather than reach a document CoatCheck did not choose.
+  A challenge's `resource_metadata` URL is the only one read (the spec:
+  that URL "when present; otherwise" the well-known URLs). Without one, the
+  path-aware well-known URL is read, then the root, in the spec's order:
+  the path-aware URL moves on to the root however it fails. A server whose
+  challenged URL, or root well-known URL, answers 404 publishes none, and
+  uses the config's `authorization_server` (the spec's "Abort or use
+  pre-configured values"); any other failure to read that URL (a 5xx, the
+  network, a challenged URL that does not parse, a document that is not this
+  server's metadata) ends the sign-in
+  with that cause, and nothing is sent or bound. Without an
+  `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in
+  metadata" and the next step, `coatcheck server edit --server <name>
+  --authorization-server URL`. An authorization server without metadata is
+  refused too. The 2025-03-26 fallbacks, the server's origin as its
+  authorization server and default `/authorize`, `/token` and `/register`
+  endpoints, are never used.
+- **Client registration**, in the spec's order: a `client_id` in the
+  config signs in as that pre-registered client, with its client secret from
+  the state, or as a public client without one. With no `client_id`, an
+  authorization server with `client_id_metadata_document_supported` gets
+  CoatCheck's client ID metadata document
+  (`https://campfireshuffle.github.io/coatcheck/client-metadata.json`,
+  published from `docs/client-metadata.json`) if the daemon's redirect URL
+  is one of the document's `redirect_uris`, the default listener's at
+  `127.0.0.1` or `localhost`. Otherwise, and when the server takes no
+  document, one with a `registration_endpoint` gets a dynamic registration
+  naming CoatCheck (`client_uri`, `logo_uri`, `software_id` and
+  `software_version`). With neither, the sign-in fails before a browser
+  opens: "server needs a client ID". The SDK would try the metadata
+  document before a configured client, so it is offered only when there is
+  no `client_id`.
+- **Scopes** (the spec's "Scope Selection Strategy"): the config's `scopes`,
+  as they are, never replaced by discovered ones; else the challenge's
+  `scope`; else the protected resource's `scopes_supported`; else none, and
+  the request has no `scope` (the authorization server's `scopes_supported`
+  is not used). Configured and discovered scopes are asked for as they
+  are, `offline_access` alone too (the challenge's are authoritative).
+  `offline_access` is added to a request that asks for something when the
+  authorization server lists it, or publishes OpenID Connect discovery
+  metadata; a request that asks for nothing stays without `scope`.
+- **Step-up** (the spec's "Step-Up Authorization Flow"): a 403 with a
+  Bearer `insufficient_scope` challenge, to a call with the current
+  sign-in's token, records the challenge's `scope`. The sign-in keeps
+  working, and `status` shows it signed in with "needs more access: sign in
+  again for scope <scopes>". The next sign-in, which the user starts as any
+  other, asks for the config's `scopes`, or else the scopes the current
+  sign-in asked for, plus every recorded one. Lifetime: kept in memory
+  only; set by each such 403, cleared by the next sign-in that succeeds, and
+  dropped when the server is removed or moves to another origin. A
+  restart forgets it, and the next 403 records it again. An `initialize`
+  without a token that gets the 403 steps up the same way.
+  An OpenID provider gets `prompt=consent` with it (OpenID Connect Core
+  §11). A sign-in that ends with no refresh token shows `noRefreshToken`
+  in `status`: it needs a new sign-in once the access token expires.
+- **No challenge**: a server that answers `initialize` without asking for
+  a token but publishes protected resource metadata at its well-known URL
+  (path-aware first, then the root) is ready, and offered a sign-in, which
+  runs from that metadata. A call it answers with 401 makes it need one,
+  as for a challenge. One that publishes none needs no sign-in.
+- An `iss` in the authorization response that the server doesn't advertise
+  is accepted if it matches exactly (`AcceptUnadvertisedIss`, local policy
+  that RFC 9207 §2.4 allows).
+- `api_key = "<header>"` is a server that takes an API key instead of a
+  sign-in: `Authorization` gets `Bearer <key>`, any other header the key as
+  it is. It excludes `client_id`, `scopes` and `authorization_server`, and
+  can't name a header HTTP sets itself or drops at the next hop (`Host`,
+  `Content-Length`, `Transfer-Encoding`, `Trailer`, `Connection`, `TE`,
+  `Upgrade`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`,
+  `Proxy-Authenticate`): every proxied request carries that header.
+
 The browser redirect comes back to `/oauth/callback`. It sits outside `/v1`
 because OAuth defines its contract, so it never needs a version. That page waits, up
 to 45 seconds, for the code exchange and the saved session, then says
@@ -315,7 +452,8 @@ to 45 seconds, for the code exchange and the saved session, then says
 - The session is saved only once the whole flow succeeds, with the
   `resource` that the authorization request and the code exchange named (the
   protected-resource metadata's, which may be the origin). Every refresh
-  names the same one.
+  names the same one. Metadata may publish its scheme and host in uppercase;
+  the sign-in names it with both in lowercase, the spec's canonical form.
 
 - A sign-in is the file `sessions/<server id>`. Sign-in writes a temporary
   file and renames it over that path; the rename is the commit. Renames and
@@ -340,22 +478,88 @@ to 45 seconds, for the code exchange and the saved session, then says
   `warning` says "the old sign-in could not be removed"; the CLI prints it.
   That file is never read or sent: its server is gone or on another origin.
 - CoatCheck never deletes a sign-in on its own: only `sign_out`,
-  `remove_server` and that `set_server` do. A file whose server the config no longer has, or has at
+  `remove_server`, that `set_server`, and a config edit, by hand or not,
+  that adds `api_key` do. A server with an `api_key` sends its key instead
+  of OAuth, so its sign-in ends, and removing `api_key` again does not
+  bring it back. A file whose server the config no longer has, or has at
   another origin, is never read or sent. It stays, so a server that comes
   back with the same id and origin (say, after a `git revert`) is signed in
   again.
+- A server's client secret and API key are secrets, never config: they are
+  the file `secrets/<server id>`, beside `sessions/`, encrypted with the
+  same key and bound to `secrets/<id>`, and to the origin and `client_id`
+  they were set for. Nothing returns a secret; status can say only whether
+  one is set. A secret is used only for that origin and client. It lasts
+  until it is cleared, the server is removed through CoatCheck, or a
+  config edit, through CoatCheck or by hand, makes it a folder or command
+  server, moves it to another origin, changes or removes its `client_id`,
+  or adds `api_key` (the client secret) or removes it (the API key, so
+  adding `api_key` back needs a new one); a sign-out keeps it, since a
+  client secret is the app's, not the account's. A `duplicate_server` copy gets the client
+  secret, bound as the original's is, since it is the app's, but not the
+  API key, which is an account's. A change writes, copies and deletes its
+  secrets in its own commit, once `config.toml` is saved and before any
+  other change starts, so no change can leave a secret for a server that is
+  gone or under an owner it no longer has; a secret that could not be
+  written is the change's `warning`. As with sign-ins, a server removed by hand from
+  `config.toml` keeps its file, never read, until it comes back.
+- A client secret is bound to the authorization server it is sent to,
+  just before it is first sent: by a code exchange, once the browser hands
+  back the code, whatever the exchange's answer, or by a refresh. A
+  sign-in that failed before its code exchange, or that the user refused,
+  binds nothing. A bound secret goes to that server only (an issuer
+  differing only by a trailing slash is the same): a server whose metadata
+  later names another fails its sign-in, before a browser opens, with
+  "authorization server changed", until the secret is set again.
+- A client secret the user sets lives in `secrets/<id>` only. A session
+  keeps the client_id and issuer it signed in with, never that secret: each
+  refresh reads the secret the store holds now for that client and origin,
+  and sends it only if it is not bound to another authorization server. A
+  secret that was cleared, changed, or deleted by a config change is never
+  sent again, after a restart too; a refresh without it that the
+  authorization server refuses ends the sign-in. A sign-in reads the
+  secret again when the code comes back: if it was cleared, changed, or
+  deleted (with its client_id or its server) since the sign-in began, the
+  sign-in ends without a code exchange, and one changed during the
+  exchange is not saved. A client secret that
+  dynamic registration issued (RFC 7591) is the sign-in's, not the
+  store's: the session file keeps it, encrypted, with the client_id it came
+  with, each refresh sends it, and it goes with the file. A session saved
+  by an earlier build loses the client secret it stored on its first
+  refresh, and needs one new sign-in. The file also says whether the
+  sign-in used the configured client_id, which status labels
+  `pre-registered`; otherwise its client_id says which: the client ID
+  metadata document's URL, or one registration issued. Every save keeps it.
 - Each server has one lock, held while its file is written or removed, and a
-  generation that each sign-in and sign-out bumps. Refreshed tokens are saved
+  generation that each sign-in and sign-out bumps, which ends a sign-in in
+  progress; a refresh saves only while its `Source` is still the server's. Refreshed tokens are saved
   straight away, so a restart keeps the newest refresh token, but a refresh
   that started before a sign-out never writes the file back. A sign-out also
-  cancels a sign-in in progress.
+  cancels a sign-in in progress, and a sign-in saves its file only if no
+  other sign-in or sign-out came since it started, so adding `api_key`
+  ends one waiting on the browser too.
 - A session is bound to the upstream origin (scheme and host) it was issued
   for. A token is never sent to a different origin, even after a hand edit.
-- The daemon reads every file once at startup. If the Keychain was
+  A URL that moves to another path at the same origin keeps the sign-in,
+  whose refreshes still name the `resource` it was issued for.
+- The daemon reads every sign-in file once at startup. If the Keychain was
   unavailable, it logs that once and reads the file again on the server's
   next call or `status`, so an unlocked Keychain needs no restart. Otherwise
-  `status` answers from what it read and touches no file or Keychain item
-  per request.
+  `status` answers sign-ins from what it read. Whether a client secret or
+  API key is set is read from the server's secrets file on each `status`,
+  with the Keychain key read once.
+- A URL server whose sign-in, client secret or API key can't be read is
+  unavailable, `credential store unavailable`, whatever its method: that
+  comes before any sign-in state, and no set flag comes from a failed read.
+  The proxy answers a call with the same words only when it can't read the
+  sign-in or API key that the call needs. It reads a client secret only to
+  refresh a token, so an unreadable one alone fails open: a server with a
+  `client_id` whose upstream needs no sign-in shows unavailable, and the
+  proxy still forwards its calls. A refresh that needs the unreadable
+  secret fails the call with `refresh upstream token failed`. `sign_in`
+  refuses with `credential store unavailable` when it can't read an API-key
+  server's key or, on any other URL server, the Keychain key or a client
+  secret the sign-in needs.
 
 ## Skills folders
 
@@ -372,7 +576,8 @@ handler, as for the admin MCP; nothing is proxied.
   the `skills-ref` rules and the SEP-2640 name rule. Validation is deliberately
   conservative: rare valid shapes may be skipped. Each skipped skill is
   logged and listed with its reason in the server's `skipped` in `status`; a
-  folder with none left gives the first two reasons.
+  folder with none left gives the first two reasons. A repeated key is
+  refused with yaml.v3's reason, which gives both line numbers.
 - Hidden files and folders are skipped without a reason. Symlinked skill
   folders, skills holding a symlink, and skills over 512 files or 16 MiB are
   skipped with one.
@@ -418,27 +623,29 @@ flowchart LR
   launchd, the shell is the user's `UserShell` from `dscl`. The shell starts from the
   basics, as in a new terminal: the PATH
   `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
-  and the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
-  (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
+  and those of the daemon's `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and `LANG`
+  that are set (the login shell and the temp folder when the daemon has none), so nothing else of the daemon's environment reaches a child. If there is no
   shell or it fails, the child gets those basics. The server's `env` goes on top. Values are plain text; there is no secrets store.
 - **Stop.** DELETE, 15 minutes with no request open (an open GET stream
   keeps the session), a new session past 16 for the server (it ends the
   least recently used one with no request open, never a busy one), any change to `command`, `env`
   or `cwd` (a rename is none), removing the server, shutdown, and an
-  `initialize` that ends without a 2xx answer reaching the harness each end
+  `initialize` that ends before any of a 2xx answer is written each end
   the session. Its calls in flight get a JSON-RPC error, except at shutdown,
   where they are dropped when the HTTP server closes. The host first lists
-  the child's descendants by parent PID (`kern.proc`, read with
-  `unix.SysctlKinfoProcSlice`), which finds those that left the group too,
+  the child's descendants by parent PID (one snapshot of the process table:
+  `kern.proc`, read with `unix.SysctlKinfoProcSlice`; `/proc` on Linux),
+  which finds those that left the group too,
   such as a browser started with `setsid`. It closes the child's stdin and
   gives it 1 second to exit, then sends the group and each listed
   descendant SIGTERM and gives them another second, then SIGKILL, so what
   `npx` or `sh` started stops too. A process that left the group and whose
   parent had already exited belongs to launchd and can't be traced to the
   child, so it keeps running.
-- **Exit.** When a child exits, the host kills its process group and every
-  descendant it can still trace at once, and counts the bytes left in the
-  stdout and stderr pipes. A child can't exit while it writes, so those bytes end what it wrote. The harness gets
+- **Exit.** When a child exits, the host first takes the bytes left in the
+  stdout and stderr pipes, then at once kills its process group and every
+  descendant it can still trace. A child can't exit while it writes, so those
+  bytes end what it wrote; anything the group writes later is dropped. The harness gets
   all of stdout's, as slowly as it reads, and the log all of stderr's. Then
   both pipes close, even if something outside the group still holds them
   and writes. Messages have no size cap, as over HTTP. A child that exits
@@ -506,18 +713,27 @@ The endpoint is the official Go SDK's stateless Streamable HTTP handler. Each
 tool takes one Go input struct in `internal/server/tools.go`. Its tags are
 the tool's input schema (`json`; `help` as each description, or
 `description` where the tool says more than the command; `format`,
-`pattern` and `maxLength`, such as `uri` on a url), the CLI's options (Kong)
-and its checks: `Validate` runs in the CLI before the call and in the daemon
-again, before the SDK checks the schema. A refusal about one field, from
-`Validate` or from the config (a `url` that is CoatCheck itself, a missing
+`pattern` and `maxLength`, such as `uri` on a url) and the CLI's options (Kong).
+Its `validate` runs in the daemon alone, before the SDK checks the schema; the
+CLI and the UI show what it answers. A refusal about one field, from
+`validate` or from the config (a `url` that is CoatCheck itself, a missing
 server or profile, a `name` already used), names it as structured content:
-`{"field": "url"}`. A missing target is `server`, `profile` or `profiles`. Every changing tool's result may carry a `warning`: what
-a saved change left undone.
+`{"field": "url"}`. An empty `name`, `url`, `dir` or `command` is refused under
+its own field, and a new server with none of the last three under `url`. The SDK's schema errors quote the value they refuse
+([#44](https://github.com/campfireshuffle/coatcheck/issues/44)), and so do
+its refusals of a body that is not JSON-RPC and of params it cannot decode.
+So arguments that are not a JSON object, a `client_secret` or
+`api_key_value` that is not a string or null, a body the SDK cannot decode,
+params that are not an object, and a `tools/call` whose params do not decode
+are refused first, with a message that quotes nothing. A missing target is `server`, `profile` or `profiles`; one removed since the
+daemon started is named by the name it had, also when the call has its id.
+Every changing tool's result has a `message`, what it did in the words the CLI
+prints, and may carry a `warning`: what a saved change left undone.
 
 | Tool | Does | CLI |
 | --- | --- | --- |
-| `status` | Servers (with `transport`), profiles, endpoints, sign-in state, config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
-| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay. Returns the server with `changed` and `signedOut` | `server add`, `server edit` |
+| `status` | Servers (with `transport`), profiles, endpoints, sign-in state (`label`, the state in words; `notes`; `signInNeeds`, the `set_server` field to fill in before a sign-in can start; `signInStarts`, whether `sign_in` would sign in), config and state paths, `listen`, the `admin` URL and a `listen` waiting for a `restart` | `status [--json]`, `settings` |
+| `set_server` | Adds a server (`name`, and `url`, `dir` or `command` with `env` and `cwd`), or changes the one `server` names; fields left out stay, and an `api_key_value` alone goes in `Authorization`. Returns the server with `changed` and `signedOut` | `server add`, `server edit` |
 | `duplicate_server` | Copies a server, signed out, into the same profiles, as `name` or the next free name | `server duplicate` |
 | `remove_server` | Removes a server and its sign-in. Returns its `id` and `name` | `server remove` |
 | `link` | Puts a server in a profile, or with `unlink` takes it out | `server link`, `server unlink` |
@@ -526,7 +742,7 @@ a saved change left undone.
 | `set_profile` | Adds a profile, or renames it or changes its icon. Returns the profile with `changed` | `profile add`, `profile edit` |
 | `remove_profile` | Removes a profile; its servers stay. Returns its `id` and `name` | `profile remove` |
 | `export` | The `mcpServers` entries, for all servers or some profiles, and their order | `export`; the CLI writes `--path` itself |
-| `set_settings` | Writes `listen` to the config, to apply after a restart | `settings --listen ADDR` |
+| `set_settings` | Writes `listen` to the config, to apply after a restart; empty is the default | `settings --listen ADDR` |
 
 Servers and profiles are named by name or id. `status` lists them by name,
 numbers by value (`svc-2` before `svc-10`), the order the CLI prints and the
@@ -537,9 +753,9 @@ destructive. The endpoint also serves one bundled skill, `coatcheck`, that
 explains the tools. No result carries a stored token.
 
 Every command but `serve` and `ui` calls a tool and prints
-the result; a command that names a server or profile in its message calls
-`status` first. `server edit` and `profile edit` read `changed` from
-their tool instead, and the remove commands the `name` removed. `coatcheck`, or a group such as `coatcheck server`,
+the result: a command that changes something prints the tool's `message`. The
+CLI adds only what its side of the call has: the folder a relative path is in,
+secrets typed or piped in, and a harness's file. `coatcheck`, or a group such as `coatcheck server`,
 with no command prints its help. The CLI finds the daemon at the address in
 the state's locked `daemon` file, never in the config, and checks that the
 daemon's `status` names the same state before the first call, so it never
@@ -630,8 +846,9 @@ calls for all their targets go at once, and the list is read again whether or
 not they all succeed. Starting a sign-in takes the server out of a sign-out
 still waiting, as Undo does. A Delete from a menu moves focus to the next item. An
 Edit dialog whose server or profile is deleted or renamed elsewhere closes and
-says so; a refusal whose `field` is a missing target reads "it no longer exists"; the server dialog shows a refusal in the daemon's words under its
-field, without the field's name. A rejected save focuses the first wrong field and
+says so. The page has no rules of its own: the server dialog sends what changed and shows a refusal in the daemon's words under its
+field, or under the address when it names none, with Edit beside a taken name. Only a variable set twice stops in the
+form, since `set_server` takes variables by name. Sign in opens the dialog at the field `signInNeeds` names. A rejected save focuses the first wrong field and
 scrolls its reason into view; only the variable rows at fault turn red. Copy MCP JSON (the header's copy button, a profile's menu, the bar) copies the admin `export` tool's
 entries for the servers in view, in the profile, or selected. Settings show the address, the config and state paths and
 the admin MCP endpoint (`127.0.0.1` for an unspecified host), and a Listen
@@ -663,9 +880,9 @@ changes when the icon does.
   answers every request with no usable icon is kept as `<host>.none` and
   tried again after a day. A check that finds no icon while any request (the
   page, a redirect, an icon) got no answer (offline, DNS, a refused or
-  timed-out connection, a 5xx, a body cut off) changes nothing kept: an old
-  icon is still served, and the daemon asks again after an hour. besticon
-  reports what it couldn't reach as no icon, so the fetch watches its
+  timed-out connection, a 5xx, a body cut off, even a 404's) changes nothing
+  kept: an old icon is still served, and the daemon asks again after an hour.
+  besticon reports what it couldn't reach as no icon, so the fetch watches its
   requests to tell. It can't see a request besticon drops before asking:
   besticon looks up an icon URL's host first and silently skips the URL if
   the name doesn't resolve or is private, so an icon on a host that fails
@@ -691,12 +908,14 @@ changes when the icon does.
 Protocols come from libraries: the MCP Go SDK (admin MCP, folder servers,
 stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 `httputil.ReverseProxy` (proxying), Kong (flags), `gopkg.in/yaml.v3`
-(frontmatter), go-shellwords (stdio command lines), gjson/sjson
-(`export --path`) and besticon (site icons). What stays ours, and why:
+(frontmatter), go-keyring (the Keychain), go-shellwords (stdio command lines), httpsnoop (whether a
+stdio session's `initialize` was answered), gjson/sjson
+(`export --path`, and the resource that sign-in metadata names), renameio (atomic file writes) and besticon (site icons). What stays ours, and why:
 
-- **RFC 8707 on refresh** (`internal/auth/resource.go`). The SDK refreshes
+- **RFC 8707 on refresh** (`withResource` in `internal/auth/source.go`). The SDK refreshes
   through `oauth2.Config.TokenSource`, which sends no `resource`; a transport
-  adds the one the sign-in used to refresh requests only.
+  adds the one the sign-in used. Refreshes follow redirects only within the
+  token endpoint's origin, as the SDK's code exchange does.
 - **The proxy's policy** (`internal/proxy`). `ReverseProxy` moves the bytes
   and an `http.Client` follows same-origin redirects; ours picks the target,
   adds the server's token, refreshes it once on a 401 and turns a missing
@@ -705,6 +924,11 @@ stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 - **The sign-in probe** (`probe` in `internal/auth`). It reads the first answer
   to a bare `initialize`, including a 401 challenge that the SDK client would
   hide by starting its own flow.
+- **The encrypted files** (`internal/vault`). The standard library's
+  AES-GCM seals them and go-keyring holds their key. `99designs/keyring`
+  has its own file store, but its writes aren't atomic, it doesn't bind a
+  file to its name, and its Keychain backend needs cgo, which releases are
+  built without.
 - **The stdio pump and session table** (`internal/stdio`). The SDK has both
   transports but no handler that serves a transport per session without an
   `mcp.Server`, and no process groups.
@@ -713,9 +937,10 @@ stdio servers, sign-in), `golang.org/x/oauth2` (tokens and refresh),
 - **Locks.** `Server.commit` orders config changes and reloads; `Server.mu`
   guards the running config and its maps; `signInsMu` the running sign-ins.
   In `auth`, `Manager.mu` guards the accounts, each account's lock orders its
-  file writes against a sign-out, and `savingSource.mu` runs one refresh and
+  file writes against a sign-out, and `Source.mu` runs one refresh and
   one state change at a time, so a forced refresh happens once for a
-  rejected token. The vault's
+  rejected token. `Manager.refreshing` is read-locked by each refresh, and
+  locked for good by `Close`. The vault's
   lock reads the Keychain key once but retries after a failure, which
   `sync.Once` cannot. `stdio.Host.mu` guards the stdio servers, their
   sessions and failure counts.

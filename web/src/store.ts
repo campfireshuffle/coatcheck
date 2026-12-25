@@ -1,221 +1,140 @@
-import { useSyncExternalStore } from 'react'
-import { MutationCache, MutationObserver, QueryClient, type Mutation, type MutationObserverOptions } from '@tanstack/react-query'
+import { MutationCache, MutationObserver, notifyManager, QueryClient, type Mutation, type MutationObserverOptions } from '@tanstack/react-query'
+import { create } from 'zustand'
 import { toast } from '@/toast'
 
-import { api, describe, warnings, type Profile, type Server, type Status } from '@/api'
+import { call, capital, describe, parseStatus, type Profile, type Server, type Status } from '@/api'
 
 /** Mutations under this key change the config. The status poll holds while one is pending. */
 export const changeKey = ['change']
+const isChange = (m: Mutation<any, any, any, any>) => m.options.mutationKey?.[0] === changeKey[0]
 
-const isChange = (m: Mutation<unknown, unknown, unknown, unknown>) => m.options.mutationKey?.[0] === changeKey[0]
+export const statusQuery = { queryKey: ['status'], queryFn: async () => parseStatus(await call('status')) }
 
-export const statusQuery = { queryKey: ['status'], queryFn: api.status }
-
-const readStatus = () => queryClient.fetchQuery(statusQuery).then(
-  () => undefined,
-  () => undefined,
-)
+/** Drops the changes whose requests settled once the status that has them is on its way to the page. */
+const readStatus = () =>
+  queryClient.fetchQuery(statusQuery).then(
+    () => notifyManager.schedule(() => keep((p) => !p.sent)),
+    () => keep((p) => !p.sent),
+  )
 
 /** Reads the status again, unless a change is pending: the last one to finish reads it. */
-export const refreshStatus = () => (queryClient.isMutating({ mutationKey: changeKey }) ? Promise.resolve() : readStatus())
-
-/**
- * A change cancels status reads in flight, so none lands over its optimistic update. The last
- * change to finish reads the status, which replaces a failed change's optimistic update.
- */
-const settle = async (m: Mutation<unknown, unknown, unknown, unknown>) => {
-  if (isChange(m) && queryClient.isMutating({ mutationKey: changeKey }) === 1) await readStatus()
+export const refreshStatus = async () => {
+  if (!queryClient.isMutating({ mutationKey: changeKey })) await readStatus()
 }
 
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1 } },
   mutationCache: new MutationCache({
+    // No status read in flight lands over a change's optimistic update; the last change to finish reads it again.
     onMutate: async (_, m) => {
       if (isChange(m)) await queryClient.cancelQueries({ queryKey: statusQuery.queryKey })
     },
     // A change the daemon could do only in part says so, whichever control made it.
-    onSuccess: (data) => warnings(data).forEach((w) => toast.warning(w.charAt(0).toUpperCase() + w.slice(1))),
-    onSettled: (_data, _error, _variables, _context, m) => settle(m),
+    onSuccess: (data) => [data].flat().forEach((d: any) => d?.warning && toast.warning(capital(d.warning))),
+    onSettled: async (_data, _error, _variables, _context, m) => {
+      if (isChange(m) && queryClient.isMutating({ mutationKey: changeKey }) === 1) await readStatus()
+    },
   }),
 })
 
-/** Runs a change outside a component; it resolves once the change has settled. */
-export function change<T>(options: MutationObserverOptions<T, Error, void>) {
-  return new MutationObserver(queryClient, { mutationKey: changeKey, ...options }).mutate().then(
-    () => undefined,
-    () => undefined,
-  )
-}
-
-/** Shows a change in the cached status at once, before the daemon answers. */
-const optimistic = (update: (status: Status) => Status) => queryClient.setQueryData<Status>(statusQuery.queryKey, (status) => status && update(status))
+/** Runs a change outside a component. */
+const change = <T,>(options: MutationObserverOptions<T, Error, void>) =>
+  void new MutationObserver(queryClient, { mutationKey: changeKey, ...options }).mutate().catch(() => {})
 
 /** A server's name, or how many there are. */
-export const named = (servers: Pick<Server, 'name'>[]) => (servers.length === 1 ? servers[0]!.name : `${servers.length} servers`)
+export const named = (servers: Server[]) => (servers.length === 1 ? servers[0]!.name : `${servers.length} servers`)
 
 /**
- * Puts the servers in the profile, or takes them out, one link at a time, so a tag made
- * elsewhere meanwhile stays. The sidebar and the list change at once; the daemon gets the
- * changes in order. `done` is the toast for success.
+ * Puts the servers in the profile, or takes them out, one link at a time, so a tag made elsewhere
+ * meanwhile stays. The page changes at once; the daemon gets the changes in order.
  */
-export function link(servers: Server[], profile: Profile, on: boolean, done: string) {
-  const ids = new Set(servers.map((s) => s.id))
+export function link(servers: Server[], profile: Profile, on: boolean) {
+  const ids = servers.map((s) => s.id)
   const edit = (profiles: string[]) => [...profiles.filter((id) => id !== profile.id), ...(on ? [profile.id] : [])]
-  return change({
+  change({
     scope: { id: 'profiles' },
     mutationFn: async () => {
-      for (const server of servers) await api.link(server.id, profile.id, !on)
+      for (const server of ids) await call('link', { server, profile: profile.id, ...(!on && { unlink: true }) })
     },
-    // Each change builds on the ones shown before it.
     onMutate: () => {
-      optimistic((status) => ({
-        ...status,
-        servers: status.servers.map((s) => (ids.has(s.id) ? { ...s, profiles: edit(s.profiles) } : s)),
-        profiles: status.profiles.map((p) =>
-          p.id === profile.id ? { ...p, servers: [...p.servers.filter((id) => !ids.has(id)), ...(on ? ids : [])] } : p,
-        ),
-      }))
+      queryClient.setQueryData<Status>(statusQuery.queryKey, (status) =>
+        status && { ...status, servers: status.servers.map((s) => (ids.includes(s.id) ? { ...s, profiles: edit(s.profiles) } : s)) },
+      )
     },
-    onSuccess: () => toast.success(done),
+    onSuccess: () => toast.success(on ? `Added ${named(servers)} to ${profile.name}` : `Took ${named(servers)} out of ${profile.name}`),
     onError: (e) => toast.error(describe(e, `change the profiles of ${named(servers)}`)),
   })
 }
 
-/** Adds the servers to `to`. */
-export function tag(servers: Server[], to: Profile) {
-  return link(servers, to, true, `Added ${named(servers)} to ${to.name}`)
-}
-
-/** Adds a copy of the server in the same profiles, signed out, under the next free name. */
-export function duplicate(server: Server) {
-  return change({
-    mutationFn: () => api.duplicateServer(server.id),
-    onSuccess: (copy) => toast.success(`Added ${(copy as { name?: string } | undefined)?.name ?? 'a copy'}`),
+export const duplicate = (server: Server) =>
+  change({
+    mutationFn: () => call('duplicate_server', { server: server.id }),
+    onSuccess: (copy) => toast.success(`Added ${copy.name ?? 'a copy'}`),
     onError: (e) => toast.error(describe(e, `duplicate ${server.name}`)),
   })
+
+/** The destructive changes, which wait for their toast to close: the tool, its argument and the words around the target. */
+const kinds = {
+  remove: { tool: 'remove_server', target: 'server', done: 'Deleted', failed: 'delete' },
+  signOut: { tool: 'sign_out', target: 'server', done: 'Signed out of', failed: 'sign out of' },
+  deleteProfile: { tool: 'remove_profile', target: 'profile', done: 'Deleted', failed: 'delete' },
 }
+/** It lives until it is undone, or until its requests are sent and the status is read again. `targets` are IDs. */
+type Pending = { id: string; kind: keyof typeof kinds; targets: string[]; label: string; sending?: boolean; sent?: boolean }
 
-/**
- * A destructive change waits here, undoable, until its toast closes. `targets` are server
- * IDs, or profile IDs for deleteProfile; `label` names them as they were when the change was
- * asked for. An entry lives until it is undone or its requests settle.
- */
-type Pending = {
-  id: number
-  kind: 'remove' | 'signOut' | 'deleteProfile'
-  targets: string[]
-  label: string
-  sending?: boolean
-}
+export const usePending = create<Pending[]>(() => [])
+const keep = (stays: (p: Pending) => boolean) => usePending.setState(usePending.getState().filter(stays), true)
 
-export const UNDO_MS = 5000
-let nextId = 1
-let pending: Pending[] = []
-const listeners = new Set<() => void>()
+const has = (kind: Pending['kind']) => (list: Pending[], target: string) => list.some((p) => p.kind === kind && p.targets.includes(target))
+/** Hidden, or shown signed out, while the change waits. */
+export const isRemoving = has('remove')
+export const isDeleting = has('deleteProfile')
+export const isSigningOut = has('signOut')
 
-// Sonner numbers its own toasts from 1 too, so a bare number would replace one of them.
-const toastId = (p: Pending) => `undo-${p.id}`
-
-function emit() {
-  pending = [...pending]
-  listeners.forEach((l) => l())
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export const usePending = () => useSyncExternalStore(subscribe, () => pending)
-
-const has = (list: Pending[], kind: Pending['kind'], target: string) => list.some((p) => p.kind === kind && p.targets.includes(target))
-
-/** A profile hidden while its deletion waits to be sent. */
-export const isDeleting = (list: Pending[], profile: string) => has(list, 'deleteProfile', profile)
-
-/** A server hidden while its removal waits to be sent. */
-export const isRemoving = (list: Pending[], server: string) => has(list, 'remove', server)
-
-export const isSigningOut = (list: Pending[], server: string) => has(list, 'signOut', server)
-
-const words: Record<Pending['kind'], [done: string, failed: string]> = {
-  remove: ['Deleted', 'delete'],
-  signOut: ['Signed out of', 'sign out of'],
-  deleteProfile: ['Deleted', 'delete'],
-}
-
-const calls = { signOut: api.signOut, remove: api.removeServer, deleteProfile: api.removeProfile }
-
-const run = (p: Pending, keepalive = false) => Promise.all(p.targets.map((target) => calls[p.kind](target, keepalive)))
-
-/** What each change does to the status, shown once it is sent. */
-const effects: Record<Pending['kind'], (status: Status, targets: string[]) => Status> = {
-  remove: (status, gone) => ({
-    ...status,
-    servers: status.servers.filter((s) => !gone.includes(s.id)),
-    profiles: status.profiles.map((p) => ({ ...p, servers: p.servers.filter((id) => !gone.includes(id)) })),
-  }),
-  deleteProfile: (status, gone) => ({
-    ...status,
-    profiles: status.profiles.filter((p) => !gone.includes(p.id)),
-    servers: status.servers.map((s) => ({ ...s, profiles: s.profiles.filter((id) => !gone.includes(id)) })),
-  }),
-  signOut: (status, out) => ({ ...status, servers: status.servers.map((s) => (out.includes(s.id) ? { ...s, signedIn: false, state: s.state === 'signedIn' ? 'signedOut' : s.state } : s)) }),
-}
+const run = ({ kind, targets }: Pending, hiding = false) =>
+  Promise.all(targets.map((target) => call(kinds[kind].tool, { [kinds[kind].target]: target }, hiding)))
 
 function commit(p: Pending) {
-  if (p.sending || !pending.includes(p)) return
+  if (p.sending || !usePending.getState().includes(p)) return
   p.sending = true
-  return change({
-    mutationFn: () => run(p),
-    onMutate: () => optimistic((status) => effects[p.kind](status, p.targets)),
-    onError: (e) => toast.error(describe(e, `${words[p.kind][1]} ${p.label}`)),
-    onSettled: () => {
-      pending = pending.filter((q) => q !== p)
-      emit()
-    },
+  change({
+    mutationFn: () => run(p).finally(() => (p.sent = true)),
+    onError: (e) => toast.error(describe(e, `${kinds[p.kind].failed} ${p.label}`)),
   })
 }
 
+let nextId = 1
+
 /**
- * Hides the change's targets at once and sends the requests when the toast closes. Sonner's timer
- * is the undo window: it pauses while the toast is hovered or focused and while the tab is hidden.
- * Swiping the toast away sends at once.
+ * Hides the targets at once and sends the requests when the toast closes. Sonner's timer is the undo
+ * window: it pauses while the toast is hovered or focused and while the tab is hidden.
  */
 export function defer(kind: Pending['kind'], targets: string[], label: string) {
-  targets = targets.filter((target) => !has(pending, kind, target))
+  targets = targets.filter((target) => !has(kind)(usePending.getState(), target))
   if (targets.length === 0) return
-  const p: Pending = { id: nextId++, kind, targets, label }
-  pending.push(p)
-  toast(`${words[kind][0]} ${p.label}`, {
-    id: toastId(p),
-    duration: UNDO_MS,
-    onAutoClose: () => void commit(p),
-    onDismiss: () => void commit(p),
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        pending = pending.filter((q) => q !== p)
-        emit()
-      },
-    },
+  // Sonner numbers its own toasts, so a bare number would replace one of them.
+  const p: Pending = { id: `undo-${nextId++}`, kind, targets, label }
+  usePending.setState([...usePending.getState(), p], true)
+  toast(`${kinds[kind].done} ${label}`, {
+    id: p.id,
+    duration: 5000,
+    onAutoClose: () => commit(p),
+    onDismiss: () => commit(p),
+    action: { label: 'Undo', onClick: () => keep((q) => q !== p) },
   })
-  emit()
 }
 
 /** Takes the server out of a sign-out still in its undo window, as Undo does, so a new sign-in survives it. */
 export function keepSignedIn(server: string) {
-  for (const p of pending) {
-    if (p.kind !== 'signOut' || p.sending || !p.targets.includes(server)) continue
+  for (const p of usePending.getState()) {
+    if (p.kind !== 'signOut' || p.sending) continue
     p.targets = p.targets.filter((target) => target !== server)
-    if (p.targets.length > 0) continue
-    pending = pending.filter((q) => q !== p)
-    toast.dismiss(toastId(p))
+    if (p.targets.length === 0) toast.dismiss(p.id)
   }
-  emit()
+  keep((p) => p.targets.length > 0)
 }
 
 // A closing tab still sends what it owes.
 window.addEventListener('pagehide', () => {
-  pending.filter((p) => !p.sending).forEach((p) => void run(p, true).catch(() => {}))
+  for (const p of usePending.getState()) if (!p.sending) void run(p, true).catch(() => {})
 })

@@ -2,17 +2,12 @@ package config
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestCommandServers(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	team := "[[servers]]\nid = '" + serverID + "'\nname = 'team'\n"
-	os.WriteFile(path, []byte(fixture(team+"command = \"npx -y 'some pkg'\"\nenv = { LOG_LEVEL = \"debug\", EMPTY = \"\" }\ncwd = \"~/work\"\n")), 0o600)
-	cfg, err := Load(path)
+	cfg, path, err := load(t, team("command = \"npx -y 'some pkg'\"\nenv = { LOG_LEVEL = \"debug\", EMPTY = \"\" }\ncwd = \"~/work\""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +34,7 @@ func TestCommandServers(t *testing.T) {
 		"command = \"x\"\ncwd = \"relative\"":                    "cwd must be absolute or under ~/",
 		"command = \"npx pkg | tee log\"":                        "unquoted |: run it with sh -c '…'",
 	} {
-		os.WriteFile(path, []byte(fixture(team+body+"\n")), 0o600)
-		_, err := Load(path)
+		_, path, err := load(t, team(body))
 		if err == nil || err.Error() != path+": team: "+want {
 			t.Errorf("%q: Load = %v, want %q", body, err, want)
 		}

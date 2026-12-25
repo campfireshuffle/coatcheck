@@ -131,32 +131,91 @@ type signedIn struct {
 	id       string
 }
 
+// fresh is a token with an hour to live, and stale one long expired. Both
+// come with the provider's first refresh token.
+func fresh(access string) *oauth2.Token {
+	return &oauth2.Token{AccessToken: access, RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
+}
+
+func stale() *oauth2.Token {
+	return &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)}
+}
+
 func signIn(t *testing.T, p *provider, tok *oauth2.Token) *signedIn {
 	t.Helper()
+	return signInAt(t, p.URL, tok).route(t, p.URL, "")
+}
+
+// signInAt stores tok as the sign-in to upstream; route makes its handler.
+func signInAt(t *testing.T, upstream string, tok *oauth2.Token) *signedIn {
+	t.Helper()
 	keyring.MockInit()
+	s := &signedIn{dir: t.TempDir(), id: "01900000-0000-7000-8000-00000000b001"}
+	s.store = vault.NewStore(s.dir)
+	session := vault.NewSession(&oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: upstream + "/token", AuthStyle: oauth2.AuthStyleInParams}}, tok)
+	session.ResourceOrigin = vault.Origin(upstream)
+	if err := s.store.Save(s.id, session); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// route is a proxy on s's files to upstream's /mcp, which takes an API key
+// in header unless that is "". On an s already routed, it is a restart.
+func (s *signedIn) route(t *testing.T, upstream, header string) *signedIn {
+	t.Helper()
 	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: p.URL + "/mcp"}, nil); err != nil {
+	if _, err := cfg.ReplaceServer("work", &config.Server{URL: upstream + "/mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	srv := cfg.Server("work")
-	dir := t.TempDir()
-	store := vault.NewStore(dir)
-	session := vault.NewSession(&oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: p.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}, tok)
-	session.ResourceOrigin = vault.Origin(p.URL)
-	if err := store.Save(srv.ID, session); err != nil {
-		t.Fatal(err)
-	}
-	m := auth.NewManager("http://"+cfg.Listen+"/oauth/callback", store)
+	srv.ID, srv.APIKey = s.id, header
+	m := auth.NewManager("http://"+cfg.Listen+"/oauth/callback", s.store)
 	m.Configure(map[string]string{srv.ID: srv.URL})
 	mux := http.NewServeMux()
 	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})
-	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, store, dir, srv.ID}
+	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(srv), "http://"+cfg.Listen), m, s.store, s.dir, s.id}
 }
 
 func (s *signedIn) call(body, query string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	s.handler.ServeHTTP(w, httptest.NewRequest("POST", s.endpoint+query, strings.NewReader(body)))
 	return w
+}
+
+// wantCalls makes one call after another with query, which must get codes.
+func (s *signedIn) wantCalls(t *testing.T, query string, codes ...int) {
+	t.Helper()
+	for i, want := range codes {
+		if w := s.call(`{}`, query); w.Code != want {
+			t.Fatalf("call %d = %d %s, want %d", i, w.Code, w.Body, want)
+		}
+	}
+}
+
+// wantState fails unless status shows a sign-in with a reason that starts
+// with why, or none for "".
+func (s *signedIn) wantState(t *testing.T, signedIn bool, why string) {
+	t.Helper()
+	got, reason, err := s.auth.State(s.id)
+	if got != signedIn || err != nil || (reason != nil) != (why != "") || reason != nil && !strings.HasPrefix(reason.Line(), why) {
+		t.Fatalf("State = %v %#v %v, want %v %q", got, reason, err, signedIn, why)
+	}
+}
+
+// wantSaved fails unless the file holds a sign-in with the refresh token.
+func (s *signedIn) wantSaved(t *testing.T, refresh string) {
+	t.Helper()
+	if saved, _ := s.store.Load(s.id); saved == nil || saved.Refused != nil || saved.Token.RefreshToken != refresh {
+		t.Fatalf("saved %+v, want %s", saved, refresh)
+	}
+}
+
+func (p *provider) wantRefreshes(t *testing.T, want int) {
+	t.Helper()
+	if n := p.refreshed(); n != want {
+		t.Fatalf("%d refreshes, want %d", n, want)
+	}
 }
 
 func echo(w http.ResponseWriter, r *http.Request) {
@@ -180,12 +239,8 @@ func TestRejectedTokenIsRenewed(t *testing.T) {
 					t.Fatalf("call %d = %d %q", i, w.Code, w.Body)
 				}
 			}
-			if n := p.refreshed(); n != 1 {
-				t.Fatalf("%d refreshes, want 1", n)
-			}
-			if saved, _ := s.store.Load(s.id); saved == nil || saved.Token.RefreshToken != "refresh-1" {
-				t.Fatalf("renewed token not saved: %+v", saved)
-			}
+			p.wantRefreshes(t, 1)
+			s.wantSaved(t, "refresh-1")
 		})
 	}
 }
@@ -193,7 +248,7 @@ func TestRejectedTokenIsRenewed(t *testing.T) {
 // Requests that all get their token rejected at once refresh it once.
 func TestRenewIsSingleFlight(t *testing.T) {
 	p := newProvider(t, 3600, echo)
-	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("revoked"))
 	var wg sync.WaitGroup
 	codes := make(chan int, 30)
 	for range 30 {
@@ -206,30 +261,22 @@ func TestRenewIsSingleFlight(t *testing.T) {
 			t.Errorf("call = %d", code)
 		}
 	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
+	p.wantRefreshes(t, 1)
 }
 
 // A refresh the authorization server refuses answers 503 from then on, with
 // no more refreshes, and status says why a sign-in is needed.
 func TestRefusedRenewNeedsSignIn(t *testing.T) {
 	for name, tok := range map[string]*oauth2.Token{
-		"expired":  {AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)},
-		"rejected": {AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)},
+		"expired":  stale(),
+		"rejected": fresh("revoked"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProvider(t, 3600, echo)
 			p.refuse = true
 			s := signIn(t, p, tok)
-			for range 3 {
-				if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable {
-					t.Fatalf("call = %d %s", w.Code, w.Body)
-				}
-			}
-			if n := p.refreshed(); n != 1 {
-				t.Fatalf("%d refreshes, want 1", n)
-			}
+			s.wantCalls(t, "", 503, 503, 503)
+			p.wantRefreshes(t, 1)
 			signedIn, refused, err := s.auth.State(s.id)
 			if signedIn || err != nil || refused == nil || refused.Detail != "invalid_grant" {
 				t.Fatalf("State = %v %#v %v", signedIn, refused, err)
@@ -267,7 +314,7 @@ func TestRedirectsAreFollowed(t *testing.T) {
 		}
 	})
 	p.valid["good"] = true
-	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("good"))
 	for _, tc := range []struct{ to, code, body string }{
 		{"/moved", "200", `POST /moved {"id":1}`},
 		{"/moved&code=308", "200", `POST /moved {"id":1}`},
@@ -293,7 +340,7 @@ func TestRedirectsAreFollowed(t *testing.T) {
 // start the harness's own sign-in.
 func TestSignedOutSaysSignIn(t *testing.T) {
 	p := newProvider(t, 3600, echo)
-	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("good"))
 	if err := s.auth.SignOut(s.id); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +352,7 @@ func TestSignedOutSaysSignIn(t *testing.T) {
 // An unreachable upstream's error names neither its URL nor the query.
 func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
 	p := newProvider(t, 3600, echo)
-	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("revoked"))
 	p.Close()
 	w := s.call(`{}`, "?key=private")
 	if w.Code != 502 || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "://") {
@@ -313,27 +360,12 @@ func TestUpstreamErrorKeepsTheQuery(t *testing.T) {
 	}
 }
 
-// restart is the proxy after a restart: a new manager on the same files.
-func (s *signedIn) restart(t *testing.T, p *provider) *signedIn {
-	t.Helper()
-	cfg := &config.Config{Listen: config.DefaultListen}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: p.URL + "/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	cfg.Server("work").ID = s.id
-	m := auth.NewManager("http://"+cfg.Listen+"/oauth/callback", s.store)
-	m.Configure(map[string]string{s.id: p.URL + "/mcp"})
-	mux := http.NewServeMux()
-	mux.Handle("/v1/mcp/{server}", &proxy.Proxy{Config: func() *config.Config { return cfg }, Auth: m})
-	return &signedIn{mux, strings.TrimPrefix(cfg.Endpoint(cfg.Server("work")), "http://"+cfg.Listen), m, s.store, s.dir, s.id}
-}
-
 // ended checks that calls get 503 with why the sign-in ended, as status
 // shows it, without asking the token endpoint, before and after a restart.
 func ended(t *testing.T, p *provider, s *signedIn, cause, detail string) {
 	t.Helper()
 	refreshes := p.refreshed()
-	for _, s := range []*signedIn{s, s.restart(t, p)} {
+	for _, s := range []*signedIn{s, s.route(t, p.URL, "")} {
 		for range 3 {
 			if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable || w.Body.String() != "coatcheck: work: "+cause+": "+detail+"; next: coatcheck sign-in --server work\n" {
 				t.Fatalf("call = %d %s", w.Code, w.Body)
@@ -344,9 +376,7 @@ func ended(t *testing.T, p *provider, s *signedIn, cause, detail string) {
 			t.Fatalf("State = %v %#v %v", signedIn, refused, err)
 		}
 	}
-	if n := p.refreshed(); n != refreshes {
-		t.Fatalf("%d more refreshes, want none", n-refreshes)
-	}
+	p.wantRefreshes(t, refreshes)
 }
 
 // A token that expires with no refresh token ends the sign-in.
@@ -363,9 +393,7 @@ func TestExpiryWithoutRefreshTokenNeedsSignIn(t *testing.T) {
 		// oauth2 treats a token as expired 10 seconds early.
 		expiry := time.Now().Add(12 * time.Second)
 		s := signIn(t, p, &oauth2.Token{AccessToken: "once", TokenType: "Bearer", Expiry: expiry})
-		if w := s.call(`{}`, ""); w.Code != 200 {
-			t.Fatalf("call before expiry = %d %s", w.Code, w.Body)
-		}
+		s.wantCalls(t, "", 200)
 		for time.Until(expiry) > 10*time.Second {
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -381,7 +409,7 @@ func TestRejectedRenewedTokenIsBackedOff(t *testing.T) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		w.WriteHeader(401)
 	})
-	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("revoked"))
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
@@ -391,21 +419,11 @@ func TestRejectedRenewedTokenIsBackedOff(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	for range 3 {
-		if w := s.call(`{}`, ""); w.Code != 401 {
-			t.Fatalf("call = %d %s", w.Code, w.Body)
-		}
-	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
-	if signedIn, why, err := s.auth.State(s.id); !signedIn || err != nil || why == nil || why.Line() != "renewing: server rejected a renewed token" {
-		t.Fatalf("State = %v %#v %v", signedIn, why, err)
-	}
-	if saved, _ := s.store.Load(s.id); saved == nil || saved.Refused != nil || saved.Token.RefreshToken != "refresh-1" {
-		t.Fatalf("saved %+v", saved)
-	}
-	if signedIn, _, _ := s.restart(t, p).auth.State(s.id); !signedIn {
+	s.wantCalls(t, "", 401, 401, 401)
+	p.wantRefreshes(t, 1)
+	s.wantState(t, true, "renewing: server rejected a renewed token")
+	s.wantSaved(t, "refresh-1")
+	if signedIn, _, _ := s.route(t, p.URL, "").auth.State(s.id); !signedIn {
 		t.Fatal("not signed in after a restart")
 	}
 }
@@ -418,22 +436,12 @@ func TestOneRejectedCallKeepsTheSignIn(t *testing.T) {
 			p := newProvider(t, 3600, refuseOn("refuse"))
 			p.valid["good"] = true
 			s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: refreshToken, TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-			if w := s.call(`{}`, "?refuse"); w.Code != 401 {
-				t.Fatalf("refused call = %d %s", w.Code, w.Body)
+			s.wantCalls(t, "?refuse", 401)
+			for _, s := range []*signedIn{s, s.route(t, p.URL, "")} {
+				s.wantCalls(t, "", 200, 200)
+				s.wantState(t, true, "")
 			}
-			for _, s := range []*signedIn{s, s.restart(t, p)} {
-				for range 2 {
-					if w := s.call(`{}`, ""); w.Code != 200 {
-						t.Fatalf("call = %d %s", w.Code, w.Body)
-					}
-				}
-				if signedIn, why, _ := s.auth.State(s.id); !signedIn || why != nil {
-					t.Fatalf("State = %v %#v", signedIn, why)
-				}
-			}
-			if n := p.refreshed(); n != refreshes {
-				t.Fatalf("%d refreshes, want %d", n, refreshes)
-			}
+			p.wantRefreshes(t, refreshes)
 		})
 	}
 }
@@ -443,37 +451,23 @@ func TestOneRejectedCallKeepsTheSignIn(t *testing.T) {
 func TestFailedRenewalBacksOff(t *testing.T) {
 	p := newProvider(t, 3600, echo)
 	p.down = true
-	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-	for i, want := range []int{502, 401, 401} {
-		if w := s.call(`{}`, ""); w.Code != want {
-			t.Fatalf("call %d = %d %s, want %d", i, w.Code, w.Body, want)
-		}
-	}
-	if signedIn, why, _ := s.auth.State(s.id); !signedIn || why == nil || !strings.HasPrefix(why.Line(), "renewing: sign-in renewal failed") {
-		t.Fatalf("State = %v %#v", signedIn, why)
-	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
+	s := signIn(t, p, fresh("revoked"))
+	s.wantCalls(t, "", 502, 401, 401)
+	s.wantState(t, true, "renewing: sign-in renewal failed")
+	p.wantRefreshes(t, 1)
 }
 
 // A renewed token the server took and then revoked is not renewed again
 // until the wait is over: its 401 is passed on.
 func TestRevokedAgainWaits(t *testing.T) {
 	p := newProvider(t, 3600, echo)
-	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-	if w := s.call(`{}`, ""); w.Code != 200 {
-		t.Fatalf("call after revocation = %d %s", w.Code, w.Body)
-	}
+	s := signIn(t, p, fresh("revoked"))
+	s.wantCalls(t, "", 200)
 	p.mu.Lock()
 	delete(p.valid, "access-1")
 	p.mu.Unlock()
-	if w := s.call(`{}`, ""); w.Code != 401 {
-		t.Fatalf("call after a second revocation = %d %s", w.Code, w.Body)
-	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
+	s.wantCalls(t, "", 401)
+	p.wantRefreshes(t, 1)
 }
 
 // A tool the server always answers 401, called between calls that work,
@@ -481,24 +475,18 @@ func TestRevokedAgainWaits(t *testing.T) {
 func TestMixedCallsRenewOnce(t *testing.T) {
 	p := newProvider(t, 3600, refuseOn("refuse"))
 	p.valid["good"] = true
-	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("good"))
 	var shown []bool
 	for range 10 {
-		if w := s.call(`{}`, ""); w.Code != 200 {
-			t.Fatalf("call = %d %s", w.Code, w.Body)
-		}
-		if w := s.call(`{}`, "?refuse"); w.Code != 401 {
-			t.Fatalf("refused call = %d %s", w.Code, w.Body)
-		}
+		s.wantCalls(t, "", 200)
+		s.wantCalls(t, "?refuse", 401)
 		signedIn, _, _ := s.auth.State(s.id)
 		shown = append(shown, signedIn)
 	}
 	for range 10 {
 		s.call(`{}`, "?refuse")
 	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
+	p.wantRefreshes(t, 1)
 	for i, signedIn := range shown[1:] {
 		if !signedIn {
 			t.Fatalf("status after pair %d: not signed in, %v", i+2, shown)
@@ -510,7 +498,7 @@ func TestMixedCallsRenewOnce(t *testing.T) {
 func TestConcurrentMixedCallsRenewOnce(t *testing.T) {
 	p := newProvider(t, 3600, refuseOn("refuse"))
 	p.valid["good"] = true
-	s := signIn(t, p, &oauth2.Token{AccessToken: "good", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
+	s := signIn(t, p, fresh("good"))
 	for range 3 {
 		var wg sync.WaitGroup
 		for range 20 {
@@ -519,12 +507,8 @@ func TestConcurrentMixedCallsRenewOnce(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
-	if w := s.call(`{}`, ""); w.Code != 200 {
-		t.Fatalf("call = %d %s", w.Code, w.Body)
-	}
+	p.wantRefreshes(t, 1)
+	s.wantCalls(t, "", 200)
 }
 
 // refuseOn answers 401 to calls with query, and echoes the rest.
@@ -554,27 +538,10 @@ func TestLateServerKeepsTheSignIn(t *testing.T) {
 		}
 		echo(w, r)
 	})
-	s := signIn(t, p, &oauth2.Token{AccessToken: "revoked", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)})
-	for i, want := range []int{401, 200, 200} {
-		if w := s.call(`{}`, ""); w.Code != want {
-			t.Fatalf("call %d = %d %s, want %d", i, w.Code, w.Body, want)
-		}
-	}
-	if signedIn, why, _ := s.auth.State(s.id); !signedIn || why != nil {
-		t.Fatalf("State = %v %#v", signedIn, why)
-	}
-	if n := p.refreshed(); n != 1 {
-		t.Fatalf("%d refreshes, want 1", n)
-	}
-}
-
-// A refused refresh stays refused after a restart.
-func TestRefusalSurvivesRestart(t *testing.T) {
-	p := newProvider(t, 3600, echo)
-	p.refuse = true
-	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
-	s.call(`{}`, "")
-	ended(t, p, s, "sign-in expired", "invalid_grant")
+	s := signIn(t, p, fresh("revoked"))
+	s.wantCalls(t, "", 401, 200, 200)
+	s.wantState(t, true, "")
+	p.wantRefreshes(t, 1)
 }
 
 // Only an OAuth error response refuses a refresh. Any other answer, as a
@@ -598,30 +565,18 @@ func TestOnlyOAuthErrorsEndASignIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newProvider(t, 3600, echo)
 			p.answers = []answer{tc.answer}
-			s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+			s := signIn(t, p, stale())
 			if tc.ends != "" {
-				if w := s.call(`{}`, ""); w.Code != http.StatusServiceUnavailable {
-					t.Fatalf("refused call = %d %s", w.Code, w.Body)
-				}
+				s.wantCalls(t, "", 503)
 				ended(t, p, s, "sign-in expired", tc.ends)
 				return
 			}
-			if w := s.call(`{}`, ""); w.Code != 502 {
-				t.Fatalf("call = %d %s", w.Code, w.Body)
-			}
-			if signedIn, why, _ := s.auth.State(s.id); !signedIn || why == nil || !strings.HasPrefix(why.Line(), "renewing: ") {
-				t.Fatalf("State = %v %#v", signedIn, why)
-			}
-			if w := s.call(`{}`, ""); w.Code != 200 {
-				t.Fatalf("call after the endpoint recovered = %d %s", w.Code, w.Body)
-			}
-			again := s.restart(t, p)
-			if w := again.call(`{}`, ""); w.Code != 200 {
-				t.Fatalf("call after a restart = %d %s", w.Code, w.Body)
-			}
-			if signedIn, why, _ := again.auth.State(s.id); !signedIn || why != nil {
-				t.Fatalf("State after a restart = %v %#v", signedIn, why)
-			}
+			s.wantCalls(t, "", 502)
+			s.wantState(t, true, "renewing: ")
+			s.wantCalls(t, "", 200)
+			again := s.route(t, p.URL, "")
+			again.wantCalls(t, "", 200)
+			again.wantState(t, true, "")
 		})
 	}
 }
@@ -634,7 +589,7 @@ func TestCloseSavesARefreshInFlight(t *testing.T) {
 	p.hold = make(chan struct{})
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(p.hold) }) })
-	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	s := signIn(t, p, stale())
 	called := make(chan int)
 	go func() { called <- s.call(`{}`, "").Code }()
 	for p.refreshed() == 0 {
@@ -652,18 +607,14 @@ func TestCloseSavesARefreshInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-called
-	if saved, _ := s.store.Load(s.id); saved == nil || saved.Token.RefreshToken != "refresh-1" {
-		t.Fatalf("saved %+v", saved)
-	}
-	if w := s.restart(t, p).call(`{}`, ""); w.Code != 200 {
-		t.Fatalf("call after a restart = %d %s", w.Code, w.Body)
-	}
+	s.wantSaved(t, "refresh-1")
+	s.route(t, p.URL, "").wantCalls(t, "", 200)
 }
 
 // After Close, a call starts no refresh.
 func TestNoRefreshAfterClose(t *testing.T) {
 	p := newProvider(t, 3600, echo)
-	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	s := signIn(t, p, stale())
 	if err := s.auth.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +628,7 @@ func TestCloseIsBounded(t *testing.T) {
 	p := newProvider(t, 3600, echo)
 	p.hold = make(chan struct{})
 	t.Cleanup(func() { close(p.hold) })
-	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	s := signIn(t, p, stale())
 	go s.call(`{}`, "")
 	for p.refreshed() == 0 {
 		time.Sleep(time.Millisecond)
@@ -693,26 +644,16 @@ func TestCloseIsBounded(t *testing.T) {
 // next call once the store works again. Status says it is not saved.
 func TestUnsavedTokenIsUsed(t *testing.T) {
 	p := newProvider(t, 3600, echo)
-	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	s := signIn(t, p, stale())
 	dir := s.dir
 	os.Chmod(dir, 0o500)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	if w := s.call(`{}`, ""); w.Code != 200 {
-		t.Fatalf("call = %d %s", w.Code, w.Body)
-	}
-	if signedIn, why, err := s.auth.State(s.id); !signedIn || err != nil || why == nil || why.Cause != "could not save the sign-in" {
-		t.Fatalf("State = %v %#v %v", signedIn, why, err)
-	}
+	s.wantCalls(t, "", 200)
+	s.wantState(t, true, "could not save the sign-in")
 	os.Chmod(dir, 0o700)
-	if w := s.call(`{}`, ""); w.Code != 200 {
-		t.Fatalf("call = %d %s", w.Code, w.Body)
-	}
-	if signedIn, why, _ := s.auth.State(s.id); !signedIn || why != nil {
-		t.Fatalf("State after the save = %v %#v", signedIn, why)
-	}
-	if saved, _ := s.store.Load(s.id); saved == nil || saved.Token.RefreshToken != "refresh-1" {
-		t.Fatalf("saved %+v", saved)
-	}
+	s.wantCalls(t, "", 200)
+	s.wantState(t, true, "")
+	s.wantSaved(t, "refresh-1")
 }
 
 // A failed refresh is logged once, by the server's name, with the error
@@ -724,7 +665,7 @@ func TestRefreshFailureIsLoggedByName(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	p := newProvider(t, 3600, echo)
 	p.answers = []answer{{403, "application/json", `{"error":"invalid_grant","error_description":"private-provider-text"}`}}
-	s := signIn(t, p, &oauth2.Token{AccessToken: "old", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: time.Unix(1, 0)})
+	s := signIn(t, p, stale())
 	for range 3 {
 		s.call(`{}`, "")
 	}

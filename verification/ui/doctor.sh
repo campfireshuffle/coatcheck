@@ -11,7 +11,7 @@ trap 'rm -rf "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 start=$SECONDS
 for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit sub-hit \
-    existing-name existing-name-api signed-out profile-hit \
+    existing-name signed-out profile-hit \
     selection sidebar profile-menu context-menu row-menu tag-menu tag-keyboard tag-optimistic tag-quick tag-hold \
     tag-picker tag-picker-closes icon-clip undo-cancel undo-hide undo-delete drag-add drag-profile \
     drag-follow drag-a11y drag-multi drag-first select-all bar-profiles bar-sign-out bar-delete bar-fit bar-dividers bar-focus \
@@ -20,18 +20,22 @@ for case_name in baseline hit-area reduced-motion transition menu-hit toggle-hit
     focus-return sheet-focus radio touch-dialog touch-edit select-motion select-reduced \
     phone-header profile-order icon-label \
     pending-box \
-    nested-interactive folder-status autofill config-banner config-row config-profile config-bar \
-    emoji-focus server-error server-gone api-gone tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
+    nested-interactive folder-status autofill config-banner config-row config-profile config-bar config-signin \
+    emoji-focus server-error tool-error server-empty edit-focus edit-gone edit-add undo-hover bar-sign-out-off \
     bar-steady signin-undo undo-keys emoji-preload emoji-cold sidebar-toggle \
     delete-focus status-sort drag-dim empty-copy sidebar-expanded settings-list sidebar-region actions-header source \
     stdio-source stdio-env stdio-invalid stdio-edit stdio-type stdio-focus stdio-twice \
     stdio-name stdio-footer stdio-reject stdio-red stdio-group stdio-remove fixed \
     warning server-icon server-icon-api listen-note listen-reason listen-trim listen-reread listen-pending listen-admin \
-    server-name address-empty stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
+    server-name stdio-home type-column type-sort favicon-shown favicon-fallback profiles-none profiles-scroll \
     profiles-wrap sticky-actions sticky-name sticky-opaque sticky-edges sticky-focus focus-resize status-keyboard status-stops skipped-dot status-column grid-fits \
     bar-cover empty-view focus-reveal focus-room focus-narrow actions-narrow actions-inside status-room status-word \
     profiles-more profiles-more-scroll profiles-more-items profiles-more-resize \
-    reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason; do
+    reason-tooltip reason-key reason-lifetime reason-press reason-escape reason-outside reason-blur signin-reason \
+    signin-next return-standin return-handoff return-leave return-leave-late offered-hidden offered-unshown offered-demanded offered-start config-signin-reason \
+    signin-spec signin-exclusive signin-status signin-words signin-need signin-need-focus signin-need-touch signin-why signin-collapsed \
+    signin-secret-attr signin-secret-storage signin-secret-console signin-secret-fold signin-clear signin-refusal \
+    signin-refusal-field signin-keyboard signin-fit signin-contrast; do
   # UI_DOCTOR_CASES="a b" runs only those cases.
   [[ -z ${UI_DOCTOR_CASES:-} || " $UI_DOCTOR_CASES " == *" $case_name "* ]] || continue
   cases+=("$case_name")
@@ -50,28 +54,19 @@ def mutate(name, old, new):
     path.write_text(text.replace(old, new))
 
 if case == 'existing-name':
-    # Saving over the existing server instead of stopping.
-    mutate('ServerDialog.tsx', "else setProblem(plan.kind === 'exists' ? { field: 'exists', server: plan.server } : plan)",
-           "else if (plan.kind === 'exists') save.mutate({ kind: 'save', target: plan.server.id, spec: { url: address }, link: [], unlink: [] })\n"
-           "        else setProblem(plan)")
-elif case == 'existing-name-api':
-    mutate('api.ts', 'status.servers.find((s) => s.name === form.name &&', 'status.servers.find((s) => s.id === form.name &&')
+    # A taken name is refused without a way to the server that has it.
+    mutate('ServerDialog.tsx', 'error: taken ? <Refusal', 'error: taken && !taken ? <Refusal')
 elif case == 'signed-out':
     # A save that cost the sign-in reads like any other.
-    mutate('api.ts', "signedOut: change.signedOut === true", "signedOut: false")
+    mutate('ServerDialog.tsx', ': signedOut ? `', ': signedOut && !name ? `')
 elif case == 'profile-hit':
     mutate('IconPicker.tsx', 'className="size-10 p-0"', 'className="size-6 min-w-6 p-0"')
 elif case == 'selection':
     # A profile lists every server.
-    mutate('App.tsx', ": s.profiles.includes(shown))", ": true)")
+    mutate('AppSidebar.tsx', ': s.profiles.includes(list))', ': true)')
 elif case == 'sidebar':
     # No profile is gone from the sidebar.
-    path = src / 'AppSidebar.tsx'
-    text = path.read_text()
-    start = text.index("              <SidebarMenuItem>\n                <SidebarMenuButton isActive={selected === 'none'}")
-    end = text.index('</SidebarMenuItem>\n', start) + len('</SidebarMenuItem>\n')
-    path.write_text(text[:start] + text[end:])
-    mutate('AppSidebar.tsx', 'import { CircleDashedIcon, ', 'import { ')
+    mutate('AppSidebar.tsx', '{lists.map(', '{lists.slice(0, 1).map(')
 elif case == 'profile-menu':
     # A profile's menu has no Delete.
     path = src / 'AppSidebar.tsx'
@@ -93,31 +88,32 @@ elif case == 'row-menu':
     mutate('Grid.tsx', 'import { defer, duplicate, isSigningOut,', 'import { defer, isSigningOut,')
 elif case == 'tag-menu':
     # Profiles ticks none.
-    mutate('Grid.tsx', 'checked={server.profiles.includes(p.id)}', 'checked={false}')
+    mutate('Grid.tsx', 'checked={(p) => server.profiles.includes(p.id)}', 'checked={() => false}')
 elif case == 'tag-keyboard':
     # Ticking a profile does nothing.
-    mutate('Grid.tsx', 'onCheckedChange={(on) => void toggle(p, on === true)}', 'onCheckedChange={() => toggle !== undefined}')
+    mutate('shared.tsx', 'onCheckedChange={(on) => onToggle(p, on)}', 'onCheckedChange={() => void onToggle}')
 elif case == 'tag-optimistic':
     # The sidebar waits for the daemon before it counts the tag.
-    mutate('store.ts', '      optimistic((status) => ({', '      ;((status: Status) => ({')
+    mutate('store.ts', 'ids.includes(s.id) ? { ...s, profiles: edit(s.profiles) } : s', 'ids.includes(s.id) ? { ...s, profiles: edit(s.profiles) && s.profiles } : s')
 elif case == 'tag-quick':
     # Each tick sends the whole list of profiles the row was drawn with, so a second quick tick drops the first.
-    mutate('store.ts', 'await api.link(server.id, profile.id, !on)', 'await api.setServer(server.id, { profiles: edit(server.profiles) })')
+    mutate('store.ts', "for (const server of ids) await call('link', { server, profile: profile.id, ...(!on && { unlink: true }) })",
+           "for (const server of servers) await call('set_server', { server: server.id, profiles: edit(server.profiles) })")
 elif case == 'tag-hold':
     # The status poll runs while a tag is saving and shows the daemon's profiles without it.
     mutate('App.tsx', 'enabled: !changing', 'enabled: changing || !changing')
 elif case == 'tag-picker':
     # The dialog's picker ignores ticks.
-    mutate('ServerDialog.tsx', 'onCheckedChange={(on) => onChange(on ? [...value, p.id] : value.filter((id) => id !== p.id))}', 'onCheckedChange={() => onChange(value)}')
+    mutate('ServerDialog.tsx', 'onToggle={(p, on) => onChange(on ? [...value, p.id] : value.filter((id) => id !== p.id))}', 'onToggle={() => onChange(value)}')
 elif case == 'tag-picker-closes':
-    # The picker closes on every tick.
-    mutate('ServerDialog.tsx', '            onSelect={(e) => e.preventDefault()}\n', '')
+    # A menu of profiles closes on every tick.
+    mutate('shared.tsx', ' onSelect={(e) => e.preventDefault()}', '')
 elif case == 'icon-clip':
     # The label is drawn unclipped, so a long one spills over the profile's name.
     mutate('shared.tsx', 'place-items-center overflow-hidden rounded-lg', 'place-items-center rounded-lg')
 elif case == 'undo-cancel':
     # Undo hides the toast but the Remove is still sent.
-    mutate('store.ts', "      onClick: () => {\n        pending = pending.filter((q) => q !== p)", "      onClick: () => {\n        void commit(p)\n        pending = pending.filter((q) => q !== p)")
+    mutate('store.ts', "onClick: () => keep((q) => q !== p)", "onClick: () => { commit(p); keep((q) => q !== p) }")
 elif case == 'undo-hide':
     # The row stays on screen while its removal waits.
     mutate('App.tsx', '.filter((s) => !isRemoving(pending, s.id))', '.filter(() => isRemoving !== undefined)')
@@ -126,12 +122,10 @@ elif case == 'undo-delete':
     mutate('App.tsx', 'status.profiles.filter((p) => !isDeleting(pending, p.id))', 'status.profiles.filter(() => isDeleting !== undefined)')
 elif case == 'drag-add':
     # A drop onto a profile does nothing.
-    mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to)', 'if (changed.length < 0) void tag(changed, to)')
+    mutate('App.tsx', 'if (to && !canceled && added(to).length > 0) link(', 'if (to && !canceled && added(to).length < 0) link(')
 elif case == 'drag-profile':
     # A drop from a profile's list moves the server out of that profile.
-    mutate('App.tsx', 'refreshStatus, statusQuery, tag,', 'link, refreshStatus, statusQuery, tag,')
-    mutate('App.tsx', 'if (changed.length > 0) void tag(changed, to)',
-           "if (changed.length > 0) void (profile ? link(changed, profile, false, '').then(() => tag(changed, to)) : tag(changed, to))")
+    mutate('App.tsx', 'link(added(to), to, true)', '[profile && link(added(to), profile, false), link(added(to), to, true)]')
 elif case == 'drag-follow':
     # The lifted card keeps its place in the row, so a row grabbed mid-way drags a card the pointer has left.
     mutate('App.tsx', 'modifiers={[FollowPointer]}', 'modifiers={[FollowPointer].slice(1)}')
@@ -141,13 +135,13 @@ elif case == 'drag-a11y':
     mutate('App.tsx', 'import { Accessibility, PointerSensor }', 'import { PointerSensor }')
 elif case == 'drag-multi':
     # Dragging a selected row takes only that row.
-    mutate('App.tsx', 'setDrag({ servers: picked[server.id] ? [...chosen]', 'setDrag({ servers: picked[server.id] && chosen.length < 0 ? [...chosen]')
+    mutate('App.tsx', 'setDrag(picked[server.id] ? [...chosen]', 'setDrag(picked[server.id] && chosen.length < 0 ? [...chosen]')
 elif case == 'drag-first':
     # The card and the changes start from the first selected row, not the one grabbed.
     mutate('App.tsx', '[...chosen].sort((a, b) => Number(b.id === server.id) - Number(a.id === server.id))', 'chosen')
 elif case == 'bar-fit':
-    # On a phone the bar's Copy MCP JSON keeps its label, so the bar runs off the screen.
-    mutate('Grid.tsx', '<span className="max-sm:sr-only">Copy MCP JSON</span>', '<span>Copy MCP JSON</span>')
+    # On a phone the bar's buttons keep their labels, so the bar runs off the screen.
+    mutate('Grid.tsx', '<span className="max-sm:sr-only">{label}</span>', '<span>{label}</span>')
 elif case == 'bar-dividers':
     # Short dividers stretch from the top, not the middle.
     path = src / 'Grid.tsx'
@@ -161,7 +155,7 @@ elif case == 'contrast-row':
     # A selected row's secondary text keeps its colour on the darker row.
     mutate('index.css', '[data-slot="table-row"][data-state="selected"] .text-muted-foreground', '[data-slot="table-row"][data-state="gone"] .text-muted-foreground')
 elif case == 'contrast-delete':
-    mutate('Grid.tsx', 'variant="ghost"\n        aria-label="Delete"\n        disabled={locked}\n        className="text-destructive hover:bg-destructive/10 hover:text-destructive"', 'variant="destructive"\n        aria-label="Delete"\n        disabled={locked}')
+    mutate('Grid.tsx', 'disabled={locked}\n        className="text-destructive hover:bg-destructive/10 hover:text-destructive"', 'disabled={locked}\n        variant="destructive"')
 elif case == 'export-header':
     mutate('App.tsx', 'mcpJSON(listed)', 'mcpJSON(listed.slice(1))')
 elif case == 'export-profile':
@@ -196,25 +190,28 @@ elif case == 'select-all':
     mutate('Grid.tsx', 'onCheckedChange={(on) => table.toggleAllPageRowsSelected(on === true)}', 'onCheckedChange={() => table.toggleAllPageRowsSelected(false)}')
 elif case == 'config-banner':
     # The reason the config does not load never shows.
-    mutate('App.tsx', '{status.configError && <ConfigError', '{false && <ConfigError')
+    mutate('App.tsx', '{status.configError && (', '{status.configError && !locked && (')
 elif case == 'config-row':
     # A row's Delete stays on while the config does not load.
     mutate('Grid.tsx', '            variant="destructive"\n            disabled={locked}\n', '            variant="destructive"\n')
+elif case == 'config-signin':
+    # Sign in on a row whose sign-in needs a change still opens Edit while the config does not load.
+    mutate('shared.tsx', "const off = locked && needs !== ''", 'const off = false && locked')
 elif case == 'config-profile':
     # A profile's Edit stays on while the config does not load.
     mutate('AppSidebar.tsx', '<Item disabled={locked} onSelect={() => profileDialog', '<Item onSelect={() => profileDialog')
 elif case == 'config-bar':
     # The bar's Delete stays on while the config does not load.
-    mutate('Grid.tsx', '        aria-label="Delete"\n        disabled={locked}\n', '        aria-label="Delete"\n')
+    mutate('Grid.tsx', '        Icon={Trash2Icon}\n        disabled={locked}\n', '        Icon={Trash2Icon}\n')
 elif case == 'bar-profiles':
     # The bar's Profiles changes only the first selected server.
-    mutate('Grid.tsx', 'link(servers, p, on,', 'link(servers.slice(0, 1), p, on,')
+    mutate('Grid.tsx', 'link(servers, p, tagged', 'link(servers.slice(0, 1), p, tagged')
 elif case == 'bar-sign-out':
     # Sign out reaches one of the signed-in servers.
     mutate('Grid.tsx', "defer('signOut', signedIn.map((s) => s.id), named(signedIn))", "defer('signOut', signedIn.slice(1).map((s) => s.id), named(signedIn))")
 elif case == 'bar-delete':
     # Delete leaves the last selected server.
-    mutate('Grid.tsx', "defer('remove', servers.map((s) => s.id), label)", "defer('remove', servers.slice(0, -1).map((s) => s.id), label)")
+    mutate('Grid.tsx', "defer('remove', servers.map((s) => s.id), named(servers))", "defer('remove', servers.slice(0, -1).map((s) => s.id), named(servers))")
 elif case == 'resize':
     # The saved widths are never read back.
     mutate('App.tsx', 'Number(localStorage.getItem(widthKey)) || 256', '256')
@@ -223,10 +220,11 @@ elif case == 'hide':
     mutate('App.tsx', 'onOpenChange={(show) => (show ? panel.current?.expand() : panel.current?.collapse())}', 'onOpenChange={() => panel.current?.expand()}')
 elif case == 'duplicate':
     # Duplicate sends the server as a new one under its own name instead of copying it.
-    mutate('store.ts', 'mutationFn: () => api.duplicateServer(server.id)', 'mutationFn: () => api.setServer(undefined, { name: server.name, url: server.url })')
+    mutate('store.ts', "call('duplicate_server', { server: server.id })", "call('set_server', { name: server.name, url: server.url })")
 elif case == 'icon-field':
     # A second icon control: the text field beside the tile is back.
-    mutate('ProfileDialog.tsx', '            <IconPicker\n', '            <Input id="icon-text" aria-label="Icon text" value={icon} onChange={(e) => setIcon(e.target.value)} placeholder="🙂" {...noAutofill} className="w-14" />\n            <IconPicker\n')
+    mutate('ProfileDialog.tsx', '        <NameAndIcon\n', '        <TextField id="icon-text" label="Icon text" value={icon} onChange={(e) => setIcon(e.target.value)} />\n        <NameAndIcon\n')
+    mutate('ProfileDialog.tsx', 'import { FormFooter, Refusal }', 'import { FormFooter, Refusal, TextField }')
 elif case == 'icon-stays-open':
     # The profile menu hands focus back to its trigger behind the dialog, which closes the picker.
     mutate('AppSidebar.tsx', '<DropdownMenuContent align="start" className="min-w-44" onCloseAutoFocus={keepFocus}>', '<DropdownMenuContent align="start" className="min-w-44">')
@@ -252,8 +250,8 @@ elif case == 'listen-trim':
     # The address goes out as typed, spaces and all.
     mutate('SettingsDialog.tsx', 'const next = value.trim()', 'const next = value')
 elif case == 'folder-status':
-    # A folder that cannot load shows the sign-in text and no reason.
-    mutate('shared.tsx', "(server.dir ? 'Folder unavailable' : 'Unavailable')", "'Unavailable'")
+    # A folder that cannot load shows a server's text and no reason.
+    mutate('shared.tsx', "(server.transport === 'skills' ? 'Folder unavailable' : ready[shown])", "ready[shown]")
     mutate('shared.tsx', "aria-description={reason || skipped.join('. ') || undefined}", '')
 elif case == 'autofill':
     # The emoji search is left open to password managers.
@@ -282,54 +280,40 @@ elif case == 'select-reduced':
 elif case == 'phone-header':
     mutate('App.tsx', '            Server\n', '            <span className="max-sm:sr-only">Server</span>\n')
 elif case == 'profile-order':
-    # The icon field comes first again, under the Name label.
-    path = src / 'ProfileDialog.tsx'
-    text = path.read_text()
-    name_start = text.index("          <Field data-invalid={problem?.field === 'name'")
-    icon_start = text.index("          <Field data-invalid={problem?.field === 'icon'")
-    icon_end = text.index('          </Field>\n', icon_start) + len('          </Field>\n')
-    path.write_text(text[:name_start] + text[icon_start:icon_end] + text[name_start:icon_start] + text[icon_end:])
+    # The icon field comes first again.
+    mutate('IconPicker.tsx', '      <TextField label="Name" {...name} />\n', '')
+    mutate('IconPicker.tsx', '        <IconPicker {...icon} />\n      </Field>\n', '        <IconPicker {...icon} />\n      </Field>\n      <TextField label="Name" {...name} />\n')
 elif case == 'icon-label':
-    mutate('ProfileDialog.tsx', '<FieldLabel htmlFor="profile-icon">', '<FieldLabel htmlFor="profile-icon" className="sr-only">')
+    mutate('IconPicker.tsx', '<FieldLabel htmlFor={icon.id}>', '<FieldLabel htmlFor={icon.id} className="sr-only">')
 elif case == 'nested-interactive':
     # A real control inside each profile option.
-    mutate('ServerDialog.tsx', '            <span className="truncate">{p.name}</span>\n          </DropdownMenuCheckboxItem>',
-           '            <button type="button" tabIndex={-1}>x</button>\n            <span className="truncate">{p.name}</span>\n          </DropdownMenuCheckboxItem>')
+    mutate('shared.tsx', '      <span className="truncate">{p.name}</span>\n    </DropdownMenuCheckboxItem>',
+           '      <button type="button" tabIndex={-1}>x</button>\n      <span className="truncate">{p.name}</span>\n    </DropdownMenuCheckboxItem>')
 elif case == 'emoji-focus':
     # The search waits for a focus that went to the popover before the picker loaded.
     mutate('components/ui/emoji-picker.tsx', '          autoFocus={!touch()}\n', '')
     mutate('components/ui/emoji-picker.tsx', 'import { touch } from "@/dialogs"\n', '')
 elif case == 'server-error':
     # The field is guessed from the refusal's words.
-    mutate('ServerDialog.tsx', "field: fields[e.field] ?? 'address'", "field: /\\bnames?\\b/.test(e.message) ? 'name' : fields.url")
-elif case == 'server-gone':
-    # The dialog shows a gone target's refusal as its own words, under the field.
-    mutate('ServerDialog.tsx', "e.kind === 'tool' && !gone(e)", "e.kind === 'tool' && (gone(e) || !gone(e))")
-elif case == 'api-gone':
-    # A gone target is known by its words, not its field.
-    mutate('api.ts', "e.kind === 'tool' && ['server', 'profile', 'profiles'].includes(e.field)", "/^no (server|profile) \"/.test(e.message)")
+    mutate('ServerDialog.tsx', "refused && fields.includes(refused.field) ? refused.field : 'address'", "refused && /\\bnames?\\b/.test(refused.message) ? fields[0]! : 'address'")
 elif case == 'server-icon':
     # Rows show the type's glyph whatever the server's icon.
-    mutate('Grid.tsx', "{server.icon && server.icon !== 'auto' ? (", "{false ? (")
+    mutate('Grid.tsx', "{server.icon !== 'auto' ? (", "{server.icon === '' ? (")
 elif case == 'server-icon-api':
     # The form never sends an icon.
-    mutate('api.ts', "if (icon !== (editing?.icon || 'auto'))", "if (false)")
+    mutate('api.ts', "    icon: form.icon || 'auto',\n", '')
 elif case == 'warning':
     # A change done only in part reads as done.
-    mutate('store.ts', "    onSuccess: (data) => warnings(data).forEach((w) => toast.warning(w.charAt(0).toUpperCase() + w.slice(1))),\n", '')
-    mutate('store.ts', 'describe, warnings, type', 'describe, type')
+    mutate('store.ts', 'd?.warning && toast', 'd?.warning && !d && toast')
 elif case == 'tool-error':
     # A refused change drops the daemon's reason.
-    mutate('api.ts', "return e.message ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}.`", "return `Couldn't ${action}.`")
+    mutate('api.ts', "return `Couldn't ${action}: ${e.message}`", "return `Couldn't ${action}.`")
 elif case == 'server-empty':
-    # An empty name goes to the daemon.
-    mutate('api.ts', "  if (!form.name) return { kind: 'invalid', field: 'name', message: 'Enter a name.' }\n", '')
-elif case == 'address-empty':
-    # An empty address goes to the daemon.
-    mutate('api.ts', "  if (!form.address) return", "  if (!form.address && false) return")
+    # A refusal that names no field shows nowhere.
+    mutate('ServerDialog.tsx', "? refused.field : 'address'", "? refused.field : 'save'")
 elif case == 'server-name':
     # A refused name shows under the address.
-    mutate('ServerDialog.tsx', "{ name: 'name', icon:", "{ icon:")
+    mutate('ServerDialog.tsx', "const fields = ['name', ", "const fields = [")
 elif case == 'edit-focus':
     # Edit opens on the first field, the name.
     mutate('ServerDialog.tsx', 'if (e.defaultPrevented || !request?.server) return', 'if (e.defaultPrevented || request) return')
@@ -341,7 +325,7 @@ elif case == 'edit-add':
     mutate('dialogs.ts', 'return current ?? opened', 'return current ?? (opened && undefined)')
 elif case == 'undo-hover':
     # The undo window runs on its own timer, whatever Sonner's toast does.
-    mutate('store.ts', '    },\n  })\n  emit()\n}\n', '    },\n  })\n  window.setTimeout(() => void commit(p), UNDO_MS)\n  emit()\n}\n')
+    mutate('store.ts', "    action: { label: 'Undo', onClick: () => keep((q) => q !== p) },\n  })\n", "    action: { label: 'Undo', onClick: () => keep((q) => q !== p) },\n  })\n  window.setTimeout(() => commit(p), 5000)\n")
 elif case == 'bar-sign-out-off':
     # The bar offers Sign out again during its own undo window.
     mutate('Grid.tsx', "&& !isSigningOut(pending, s.id))", "&& (!isSigningOut(pending, s.id) || pending.length >= 0))")
@@ -350,7 +334,7 @@ elif case == 'bar-steady':
     mutate('Grid.tsx', 'disabled={signedIn.length === 0}', 'hidden={signedIn.length === 0}')
 elif case == 'signin-undo':
     # A sign-in leaves the pending sign-out in place, which then undoes it.
-    mutate('shared.tsx', '      keepSignedIn(server.id)\n', '')
+    mutate('shared.tsx', '    keepSignedIn(id)\n', '')
     mutate('shared.tsx', 'isSigningOut, keepSignedIn,', 'isSigningOut,')
 elif case == 'undo-keys':
     # Focus leaving the toast after the hotkey leaves Sonner's timer paused.
@@ -359,13 +343,13 @@ elif case == 'emoji-preload':
     # The picker's code loads only when its tile is pressed.
     mutate('ProfileDialog.tsx', '  useEffect(() => void loadPicker(), [])\n', '')
     mutate('ProfileDialog.tsx', 'import { useEffect, useState }', 'import { useState }')
-    mutate('ProfileDialog.tsx', 'import { IconPicker, loadPicker }', 'import { IconPicker }')
+    mutate('ProfileDialog.tsx', 'import { loadPicker, NameAndIcon }', 'import { NameAndIcon }')
 elif case == 'emoji-cold':
     # Keys typed before the picker loads land nowhere.
     mutate('IconPicker.tsx', 'value={search}\n                  onChange={(e) => setSearch(e.target.value)}', 'value=""\n                  readOnly')
     mutate('ProfileDialog.tsx', '  useEffect(() => void loadPicker(), [])\n', '')
     mutate('ProfileDialog.tsx', 'import { useEffect, useState }', 'import { useState }')
-    mutate('ProfileDialog.tsx', 'import { IconPicker, loadPicker }', 'import { IconPicker }')
+    mutate('ProfileDialog.tsx', 'import { loadPicker, NameAndIcon }', 'import { NameAndIcon }')
 elif case == 'sidebar-toggle':
     # The open sidebar's toggle looks pressed at rest.
     mutate('components/ui/sidebar.tsx', 'className={cn("aria-expanded:bg-transparent", className)}', 'className={cn(className)}')
@@ -373,7 +357,7 @@ elif case == 'delete-focus':
     # Focus follows the deleted item off the page.
     mutate('shared.tsx', '      next.current.focus()\n', '      next.current.blur()\n')
 elif case == 'status-sort':
-    mutate('Grid.tsx', '      sortDescFirst: false,\n', '')
+    mutate('Grid.tsx', '    sortDescFirst: false,\n', '')
 elif case == 'drag-dim':
     mutate('Grid.tsx', 'opacity: drag.isDragging ? 0.4 : 1', 'opacity: drag.isDragging ? 1 : 1')
 elif case == 'empty-copy':
@@ -386,27 +370,27 @@ elif case == 'settings-list':
 elif case == 'sidebar-region':
     mutate('AppSidebar.tsx', ' role="navigation" aria-label="Sidebar"', '')
 elif case == 'actions-header':
-    mutate('Grid.tsx', "      header: () => <span className=\"sr-only\">Actions</span>,\n", '')
+    mutate('Grid.tsx', "    header: () => <span className=\"sr-only\">Actions</span>,\n", '')
 elif case == 'source':
     mutate('api.ts', "(?:Users|home)", "(?:Nobody)")
 elif case == 'stdio-source':
     # A command server's subtitle is its empty URL.
-    mutate('api.ts', "  if (server.command) return server.command.replace(home, '$1~')\n", '')
+    mutate('api.ts', "(server.command || server.dir).replace(", "server.dir.replace(")
 elif case == 'stdio-home':
     # A command keeps its home folders spelled out.
-    mutate('api.ts', "return server.command.replace(home, '$1~')", "return server.command")
+    mutate('api.ts', "(server.command || server.dir).replace(home, '$1~')", "(server.command || server.dir.replace(home, '$1~'))")
 elif case == 'type-column':
     # The Type column shows the type's long name.
-    mutate('Grid.tsx', "      {short}\n", "      {short === 'Skills' ? 'Skills folder' : short}\n")
+    mutate('Grid.tsx', "const { Icon, name } = types[r.transport]", "const { Icon, long: name } = types[r.transport]")
 elif case == 'type-sort':
     # The Type column does not sort.
-    mutate('Grid.tsx', "header: 'Type',\n      sortFn: 'alphanumeric',", "header: 'Type',\n      enableSorting: false,")
+    mutate('Grid.tsx', "header: 'Type',\n    sortFn: 'alphanumeric',", "header: 'Type',\n    enableSorting: false,")
 elif case == 'favicon-shown':
     # Site icons never show.
-    mutate('Grid.tsx', "server.favicon && !broken ? (", "server.favicon && broken ? (")
+    mutate('Grid.tsx', "server.favicon && server.favicon !== broken ? (", "server.favicon && server.favicon === broken ? (")
 elif case == 'favicon-fallback':
     # A site icon that fails to load stays a broken image.
-    mutate('Grid.tsx', " onError={() => setBroken(true)}", "")
+    mutate('Grid.tsx', "setBroken(server.favicon)", "setBroken('')")
 elif case == 'profiles-none':
     # No profile is only a dash, read as nothing.
     mutate('Grid.tsx', '        <span className="sr-only">No profile</span>\n', '')
@@ -427,10 +411,10 @@ elif case == 'sticky-opaque':
     mutate('Grid.tsx', "const sticky = 'sticky z-[1] bg-(--row-bg)'", "const sticky = 'sticky z-[1]'")
 elif case == 'sticky-edges':
     # No line marks the start edge.
-    mutate('Grid.tsx', "box.toggleAttribute('data-scrolled-start', box.scrollLeft > 0)", "box.toggleAttribute('data-scrolled-start', false)")
+    mutate('Grid.tsx', "-start`, box.scrollLeft > 0)", "-start`, name === 'more' && box.scrollLeft > 0)")
 elif case == 'sticky-focus':
     # A control scrolled into view lands under the sticky cells.
-    mutate('Grid.tsx', "      box.style.scrollPaddingInline = `${start}px ${end}px`\n", '')
+    mutate('Grid.tsx', "    box.style.scrollPaddingInline = `${start}px ${end}px`\n", '')
 elif case == 'bar-cover':
     # The bar stacks with the rows, so the sticky cells paint over it.
     mutate('App.tsx', "pointer-events-none sticky bottom-4 z-10 ", "pointer-events-none sticky bottom-4 ")
@@ -451,19 +435,19 @@ elif case == 'profiles-more':
     path.write_text(text.replace('[mask-image:', '[--no-mask:'))
 elif case == 'profiles-more-scroll':
     # The fade stays where it was as the pills scroll, at the end even once nothing is past it.
-    mutate('Grid.tsx', "  list.addEventListener('scroll', mark, { passive: true })\n", '')
+    mutate('Grid.tsx', "  box.addEventListener('scroll', mark, { passive: true })\n", "  if (name !== 'more') box.addEventListener('scroll', mark, { passive: true })\n")
 elif case == 'profiles-more-items':
     # A pill added past the end of a full list leaves no fade there.
-    mutate('Grid.tsx', "  changed.observe(list, { childList: true })\n", '')
+    mutate('Grid.tsx', "list.current.children) : undefined), [pills])", "list.current.children) : undefined), [pills === ''])")
 elif case == 'profiles-more-resize':
     # A list that narrows until it hides pills leaves no fade.
-    mutate('Grid.tsx', "  resized.observe(list)\n", '')
+    mutate('Grid.tsx', "for (const el of [box, ...items])", "for (const el of name === 'more' ? items : [box])")
 elif case == 'focus-narrow':
     # At 400 % zoom the Name column keeps its phone width.
     mutate('Grid.tsx', "w-36 max-[24rem]:w-28 ", "w-36 ")
 elif case == 'focus-resize':
     # The grid measures its sticky cells only when it mounts, so a resize in place leaves stale room for focus.
-    mutate('Grid.tsx', "    const resized = new ResizeObserver(() => {\n      mark()\n      measure()\n    })", "    const resized = new ResizeObserver(() => {\n      mark()\n    })")
+    mutate('Grid.tsx', "  const observer = new ResizeObserver(() => {\n    resized?.()\n", "  resized?.()\n  const observer = new ResizeObserver(() => {\n")
 elif case == 'actions-narrow':
     # On a phone the actions cell keeps its old width, so the room between the sticky cells is narrower than a status.
     mutate('Grid.tsx', "actions: `w-12 text-right", "actions: `w-14 text-right")
@@ -489,10 +473,10 @@ elif case == 'status-column':
     # Status goes back after Profiles, off a phone's first screen.
     path = src / 'Grid.tsx'
     text = path.read_text()
-    start = text.index("    helper.accessor((r) => statusRank[shownOf(r)], {")
-    end = text.index('    }),\n', start) + len('    }),\n')
+    start = text.index("  helper.accessor((r) => statusRank[r.state], {")
+    end = text.index('  }),\n', start) + len('  }),\n')
     block, text = text[start:end], text[:start] + text[end:]
-    at = text.index("    helper.display({\n      id: 'actions',")
+    at = text.index("  helper.display({\n    id: 'actions',")
     path.write_text(text[:at] + block + text[at:])
 elif case == 'reason-tooltip':
     # The reason is a tooltip again, which closes on any scroll around its control.
@@ -506,7 +490,7 @@ elif case == 'reason-key':
     mutate('shared.tsx', "key={String(more)}", "key={`${more}${reason}`}")
 elif case == 'reason-lifetime':
     # A dot that loses its reason keeps the bubble it had open.
-    mutate('shared.tsx', "      key={String(more)}\n", "")
+    mutate('shared.tsx', "<Reason key={String(more)} ", "<Reason ")
 elif case == 'reason-press':
     # The focus a mouse press gives opens the reason that press closed.
     mutate('shared.tsx', "if (!event.currentTarget.matches(':focus-visible')) event.preventDefault()",
@@ -522,27 +506,57 @@ elif case == 'reason-blur':
     mutate('shared.tsx', "        asChild\n        onFocus=", "        asChild\n        onBlur={(event) => event.preventDefault()}\n        onFocus=")
 elif case == 'signin-reason':
     # A failed sign-in's reason is for screen readers only.
-    mutate('shared.tsx', "return why ? <Reason content={why}>{button}</Reason> : button", "return button")
+    mutate('shared.tsx', '<Reason content={why}>', "<Reason content={why && ''}>")
+elif case == 'signin-next':
+    # The page shows the daemon's messages whole, the CLI's next step and all.
+    mutate('api.ts', "message.replace(/(?:^|;\\s*)next: [\\s\\S]*$/, '').trim()", 'message.trim()')
+elif case == 'return-standin':
+    # A dialog whose opener has gone hands focus to the page.
+    mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell && null) ?? beside?.())')
+elif case == 'return-handoff':
+    # A status control that goes while it has focus leaves it on the page.
+    mutate('shared.tsx', 'if (document.activeElement !== el) return', 'if (document.activeElement !== el || Boolean(el)) return')
+elif case == 'return-leave':
+    # A dialog whose opener's row has left the list hands focus to the page.
+    mutate('dialogs.ts', '(standIn(cell) ?? beside?.())', '(standIn(cell) ?? (beside && null))')
+elif case == 'return-leave-late':
+    # A status control whose row leaves the list while it has focus, after its dialog has closed, hands focus to the page.
+    mutate('shared.tsx', '(standIn(cell) ?? beside())?.focus()', '(standIn(cell) ?? (beside() && null))?.focus()')
+elif case == 'offered-hidden':
+    # Status loses whether a sign-in is offered.
+    mutate('api.ts', '    ...s,\n', '    ...s,\n    signInOffered: false,\n')
+elif case == 'offered-unshown':
+    # A row that offers a sign-in shows only its green dot.
+    mutate('shared.tsx', "if (shown !== 'available' || !server.signInOffered) return dot", "if (shown !== 'available' || !server.signInOffered || shown) return dot")
+elif case == 'offered-demanded':
+    # An offered sign-in looks needed: the green dot goes.
+    mutate('shared.tsx', '      {dot}\n      <Button', '      <Button')
+elif case == 'offered-start':
+    # An offered Sign in starts nothing.
+    mutate('shared.tsx', 'onClick={signIn.start} aria-description="Sign-in offered"', 'onClick={undefined} aria-description="Sign-in offered"')
+elif case == 'config-signin-reason':
+    # Off, Sign in is disabled: no pointer or focus reaches it, so it never says why.
+    mutate('shared.tsx', 'aria-disabled={off || undefined}', 'disabled={off}')
 elif case == 'skipped-dot':
     # A folder that skipped skills looks ready.
-    mutate('shared.tsx', "reason || skipped.length ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
+    mutate('shared.tsx', "more ? 'bg-amber-500'", "reason ? 'bg-amber-500'")
 elif case == 'stdio-env':
     # Variables never reach the daemon.
-    mutate('api.ts', "upstream = { command: form.address, env: Object.fromEntries(rows.map((row) => [row.name, row.value])),", "upstream = { command: form.address,")
+    mutate('api.ts', "{ env: Object.fromEntries(rows), cwd:", "{ env: Object.fromEntries(rows.slice(rows.length)), cwd:")
 elif case == 'stdio-invalid':
     # A refused variable shows under the command.
-    mutate('ServerDialog.tsx', "env: 'env', cwd:", "cwd:")
+    mutate('ServerDialog.tsx', "'icon', 'env', 'cwd'", "'icon', 'cwd'")
 elif case == 'stdio-edit':
     # Edit opens a command server as HTTP.
-    mutate('ServerDialog.tsx', "useState<Kind>(editing?.command ? 'command' : ", "useState<Kind>(")
+    mutate('ServerDialog.tsx', 'formOf(editing ?? {}, opening)', "formOf({ ...editing, transport: 'http' }, opening)")
 elif case == 'stdio-type':
-    mutate('Grid.tsx', "{ Icon: SquareTerminalIcon, label: 'stdio', short: 'stdio' }", "{ Icon: SquareTerminalIcon, label: 'HTTP', short: 'stdio' }")
+    mutate('shared.tsx', "name: 'stdio', long: 'stdio'", "name: 'stdio', long: 'HTTP'")
 elif case == 'stdio-focus':
     # A new variable row leaves focus on Add variable.
     mutate('ServerDialog.tsx', "setAdded(key)", "setAdded(-1)")
 elif case == 'stdio-twice':
     # Two rows with one name save, the last one winning.
-    mutate('api.ts', "if (twice)\n", "if (twice && false)\n")
+    mutate('ServerDialog.tsx', "    if (twice) return", "    if (twice && names.length < 0) return")
 elif case == 'stdio-name':
     # Name and value split the row evenly.
     mutate('ServerDialog.tsx', 'className="flex-3"', 'className="flex-2"')
@@ -552,18 +566,75 @@ elif case == 'stdio-footer':
 elif case == 'stdio-reject':
     # A rejected save leaves focus and the fields where they were.
     mutate('ServerDialog.tsx', "    wrong?.focus()\n    wrong?.closest", "    wrong?.closest(':not(*)')?.closest")
+elif case == 'signin-spec':
+    # A typed client secret is never sent; only a cleared one is.
+    mutate('api.ts', '...Object.fromEntries(changed), ...secrets }', "...Object.fromEntries(changed), ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value === '')) }")
+elif case == 'signin-exclusive':
+    # API key leaves the OAuth fields set, so the daemon refuses the pair.
+    mutate('api.ts', "(method === 'oauth' ? value.trim() : '')", "(method ? value.trim() : '')")
+elif case == 'signin-status':
+    # Status loses whether the client secret is set.
+    mutate('api.ts', '    ...s,\n', '    ...s,\n    clientSecretSet: false,\n')
+elif case == 'signin-words':
+    # A server whose API key is set reads Ready, not Key set.
+    mutate('shared.tsx', "capital(server.signInState) || ready[shown]", "ready[shown]")
+elif case == 'signin-need':
+    # Sign in starts a sign-in that can only fail, instead of opening the field it needs.
+    mutate('shared.tsx', 'needs ? fill : signIn.start', 'needs && !fill ? fill : signIn.start')
+elif case == 'signin-need-focus':
+    # The dialog opens at the address, as any edit does, instead of the client ID or authorization server.
+    mutate('form.tsx', 'autoFocus: !touch(),', 'autoFocus: false,')
+elif case == 'signin-need-touch':
+    # On touch the field a sign-in needs takes focus, and the keyboard comes up over the dialog.
+    mutate('form.tsx', 'autoFocus: !touch(),', 'autoFocus: true,')
+elif case == 'signin-why':
+    # The field shows without saying why.
+    mutate('form.tsx', '{why && <FieldDescription', "{why === '' && <FieldDescription")
+elif case == 'signin-collapsed':
+    # The Sign-in section starts unfolded.
+    mutate('ServerDialog.tsx', 'useState(need !== undefined)', 'useState(true)')
+elif case == 'signin-secret-attr':
+    # A typed secret lands in the field's value attribute, as a controlled field's does.
+    mutate('ServerDialog.tsx', '        type="password"\n', '        type="password"\n        onInput={(e) => e.currentTarget.setAttribute("value", e.currentTarget.value)}\n')
+elif case == 'signin-secret-storage':
+    # A typed secret is kept as a draft in session storage.
+    mutate('ServerDialog.tsx', '        type="password"\n', '        type="password"\n        onInput={(e) => sessionStorage.setItem(field, e.currentTarget.value)}\n')
+elif case == 'signin-secret-console':
+    # A save logs what it sends.
+    mutate('api.ts', "  if (!server) return call('set_server'", "  console.debug(spec)\n  if (!server) return call('set_server'")
+elif case == 'signin-secret-fold':
+    # Folding a section unmounts its fields, and the secret typed in goes with them.
+    mutate('ServerDialog.tsx', '<CollapsibleContent forceMount className="pt-3 data-[state=closed]:hidden">', '<CollapsibleContent className="pt-3">')
+elif case == 'signin-clear':
+    # Clear does nothing.
+    mutate('ServerDialog.tsx', '      setCleared([...cleared, field])\n', '      setCleared([...cleared])\n')
+elif case == 'signin-refusal':
+    # A refused field stays folded away, out of reach.
+    mutate('ServerDialog.tsx', '.includes(field)) setSignInOpen(true)', '.includes(field)) void setSignInOpen')
+elif case == 'signin-refusal-field':
+    # A refused client ID shows under the address.
+    mutate('ServerDialog.tsx', "refused && fields.includes(refused.field)", "refused && refused.field !== 'client_id' && fields.includes(refused.field)")
+elif case == 'signin-keyboard':
+    # Advanced takes no keyboard focus.
+    mutate('ServerDialog.tsx', 'className="-mx-2 self-start px-2', 'tabIndex={-1} className="-mx-2 self-start px-2')
+elif case == 'signin-fit':
+    # A secret field with a fixed width pushes Clear out of a narrow dialog.
+    mutate('ServerDialog.tsx', '        type="password"\n', '        type="password"\n        className="min-w-64"\n')
+elif case == 'signin-contrast':
+    # An unfolded section's summary sits on the muted fill of an open menu's trigger.
+    mutate('ServerDialog.tsx', 'justify-between px-2 aria-expanded:bg-transparent', 'justify-between px-2')
 elif case == 'stdio-remove':
     # Removing a row keeps the reason, so its red mark lands on another row.
-    mutate('ServerDialog.tsx', "                  setEnv(rows)\n                  setProblem(null)\n", "                  setEnv(rows)\n")
+    mutate('ServerDialog.tsx', "onChange={(env) => set({ env })}", "onChange={(env) => setForm((form) => ({ ...form, env }))}")
 elif case == 'stdio-red':
     # A repeated name turns every name red.
-    mutate('ServerDialog.tsx', "(problem.rows ?? env.map((_, i) => i))", "env.map((_, i) => i)")
+    mutate('ServerDialog.tsx', "(problem.rows?.includes(at) ?? true)", "(problem.rows?.includes(at) || true)")
 elif case == 'stdio-group':
     # The whole Environment field is marked invalid, so every row takes the reason's color.
     mutate('ServerDialog.tsx', '    <Field>\n      <FieldLabel id="env-label">', '    <Field data-invalid={invalid.length > 0 || undefined}>\n      <FieldLabel id="env-label">')
 elif case == 'export-tool':
     # The page builds the entries from its status instead of asking the export tool.
-    mutate('api.ts', "const exported = await call('export')", "const exported = { mcpServers: Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }])) }")
+    mutate('api.ts', "const { mcpServers } = await call('export')", "const mcpServers: Answer = Object.fromEntries(servers.map((s) => [s.name, { type: 'http', url: s.endpoint }]))")
 elif case == 'pending-box':
     # The spinner sits beside the label instead of over it, so a pending save widens the button.
     mutate('components/ui/spinner.tsx', 'className="inline-grid place-items-center *:[grid-area:1/1]"', 'className="contents"')
@@ -642,7 +713,6 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != menu-hit ]] || property='hit-area [a-z]*/menu/'
     [[ $case_name != toggle-hit ]] || property='hit-area [a-z]*/dialog/HTTP:'
     [[ $case_name != sub-hit ]] || property='hit-area [a-z]*/menu/Profiles:'
-    [[ $case_name != existing-name* ]] || property=existing-name
     [[ $case_name != profile-hit ]] || property='hit-area [a-z]*/profile/Choose icon:'
     [[ $case_name != selection ]] || property=selection
     [[ $case_name != sidebar ]] || property=sidebar
@@ -699,14 +769,12 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != folder-status ]] || property=status
     [[ $case_name != config-* ]] || property=config-error
     [[ $case_name != edit-add ]] || property=edit-gone
-    [[ $case_name != api-gone ]] || property=gone
     [[ $case_name != sidebar-expanded ]] || property=header
     [[ $case_name != settings-list ]] || property='axe settings'
     [[ $case_name != sidebar-region && $case_name != actions-header ]] || property='axe [a-z]*/page'
     [[ $case_name != emoji-cold ]] || property=emoji-focus
     [[ $case_name != stdio-source && $case_name != stdio-home ]] || property=source
     [[ $case_name != server-name ]] || property=server-error
-    [[ $case_name != address-empty ]] || property=server-empty
     [[ $case_name != type-column ]] || property=type-column
     [[ $case_name != type-sort ]] || property=type-sort
     [[ $case_name != favicon-* ]] || property=favicon
@@ -728,6 +796,9 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != reason-outside ]] || property=status-outside
     [[ $case_name != reason-blur ]] || property=status-blur
     [[ $case_name != signin-reason ]] || property=signin-reason
+    [[ $case_name != return-* && $case_name != offered-start ]] || property=signin-return
+    [[ $case_name != offered-hidden ]] || property=signin-status
+    [[ $case_name != offered-unshown && $case_name != offered-demanded ]] || property=signin-words
     [[ $case_name != grid-fits ]] || property='grid-fits 1280'
     [[ $case_name != bar-cover ]] || property=bar-cover
     [[ $case_name != empty-view ]] || property='empty-view reduced'
@@ -746,7 +817,13 @@ for case_name in "${cases[@]}"; do
     [[ $case_name != stdio-footer ]] || property=stdio-footer
     [[ $case_name != stdio-reject && $case_name != stdio-red && $case_name != stdio-group ]] || property=stdio-reject
     [[ $case_name != stdio-remove ]] || property=stdio-remove
-    case $case_name in signed-out|warning|emoji-focus|emoji-preload|server-error|server-gone|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit)
+    [[ $case_name != signin-spec && $case_name != signin-exclusive ]] || property=signin-spec
+    [[ $case_name != signin-need-focus && $case_name != signin-need-touch && $case_name != signin-why ]] || property=signin-need
+    [[ $case_name != signin-collapsed ]] || property=signin-fields
+    [[ $case_name != signin-secret-* ]] || property=signin-secret
+    [[ $case_name != signin-refusal-field ]] || property=signin-refusal
+    [[ $case_name != signin-contrast ]] || property='axe signin'
+    case $case_name in existing-name|signin-next|signed-out|warning|emoji-focus|emoji-preload|server-error|tool-error|server-empty|edit-focus|edit-gone|undo-hover|bar-sign-out-off|bar-steady|signin-undo|undo-keys|sidebar-toggle|delete-focus|status-sort|drag-dim|empty-copy|source|stdio-invalid|stdio-edit|signin-status|signin-words|signin-need|signin-clear|signin-refusal|signin-keyboard|signin-fit)
       property=$case_name ;;
     esac
     if [[ $status != 1 ]] || ! grep -q "FAIL $property" "$scratch/$case_name.log"; then

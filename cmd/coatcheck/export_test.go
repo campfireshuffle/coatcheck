@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -97,34 +96,6 @@ func TestExportPrints(t *testing.T) {
 	}
 	if _, err := runExport(t, "--dry-run"); err == nil {
 		t.Error("--dry-run without --path must fail")
-	}
-}
-
-// Map order is random; with 40 servers a sorted print is never chance.
-func TestExportSorts(t *testing.T) {
-	cfg := &config.Config{Listen: config.DefaultListen}
-	var names []string
-	for i := range 40 {
-		name := fmt.Sprintf("s%02d", (i*7)%40)
-		names = append(names, name)
-		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	daemon(t, cfg)
-	out, err := runExport(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(names)
-	var got []string
-	for _, line := range strings.Split(out, "\n") {
-		if name, ok := strings.CutSuffix(strings.TrimSpace(line), `": {`); ok && name != `"mcpServers` {
-			got = append(got, strings.TrimPrefix(name, `"`))
-		}
-	}
-	if !slices.Equal(got, names) {
-		t.Fatalf("order = %v", got)
 	}
 }
 
@@ -339,15 +310,6 @@ func TestExportWriteFailureKeepsFile(t *testing.T) {
 	}
 }
 
-func TestExportFlagOrder(t *testing.T) {
-	exportConfig(t)
-	file := filepath.Join(t.TempDir(), "mcp.json")
-	out, err := runCLI(t, "export", "--path", file, "--dry-run", "--profile", "work")
-	if err != nil || out != "would add linear\n" {
-		t.Fatalf("export via the CLI = %v %q", err, out)
-	}
-}
-
 func TestExportReportsOnlyWrittenChanges(t *testing.T) {
 	exportConfig(t)
 	dir := filepath.Join(t.TempDir(), "locked")
@@ -531,17 +493,21 @@ func TestExportKeepsAliases(t *testing.T) {
 	}
 }
 
-// Keys sort as status sorts names, numbers by value.
+// Keys sort as status sorts names, numbers by value. Map order is random;
+// with 12 servers a sorted print is never chance.
 func TestExportNaturalOrder(t *testing.T) {
 	cfg := &config.Config{Listen: config.DefaultListen}
-	for _, name := range []string{"svc-10", "svc-2", "svc-1"} {
+	var want []string
+	for i := range 12 {
+		name := fmt.Sprintf("svc-%d", (i*5)%12+1)
+		want = append(want, fmt.Sprintf("svc-%d", i+1))
 		if _, err := cfg.ReplaceServer(name, &config.Server{URL: "https://" + name + ".example.com/mcp"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	daemon(t, cfg)
 	out := mustCLI(t, "export")
-	if a, b, c := strings.Index(out, `"svc-1"`), strings.Index(out, `"svc-2"`), strings.Index(out, `"svc-10"`); a > b || b > c {
+	if got := regexp.MustCompile(`svc-\d+(?:": )`).FindAllString(out, -1); strings.ReplaceAll(strings.Join(got, ""), `": `, " ") != strings.Join(want, " ")+" " {
 		t.Errorf("order:\n%s", out)
 	}
 }

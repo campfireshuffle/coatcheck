@@ -323,13 +323,13 @@ check(dialogs["editFocus"] == 'address', f"edit-focus: Edit from a row focused {
 check(dialogs["closedOnGone"] and not dialogs["offeredAdd"] and dialogs["toast"] == 'relay was deleted',
       f"edit-gone: closed {dialogs['closedOnGone']}, offered Add {dialogs['offeredAdd']}, toast {dialogs['toast']!r}")
 check(dialogs["renamed"] == 'work is now job', f"profile-gone: work renamed elsewhere left {dialogs['renamed']!r}")
-check(dialogs["emptyName"] == 'Enter a name.' and dialogs["emptyAddress"] == 'Enter a folder.' and dialogs["emptySent"] == [],
-      f"server-empty: an empty name says {dialogs['emptyName']!r}, an empty folder {dialogs['emptyAddress']!r}, sent {dialogs['emptySent']}")
+check(dialogs["emptyName"] == dialogs["emptyAddress"] == 'a new server needs a name and a url, dir or command',
+      f"server-empty: an empty name says {dialogs['emptyName']!r}, an empty folder {dialogs['emptyAddress']!r}")
 check(dialogs["refusedName"] == {'name': 'server names: use lowercase letters, digits and dashes', 'address': None},
       f"server-error: a refused name shows {dialogs['refusedName']}")
 check(dialogs["refused"] == {'address': 'no valid skill in ~/hello (hello: frontmatter name other does not match the folder)', 'name': None},
       f"server-error: a refused folder shows {dialogs['refused']}")
-check(dialogs["gone"] == "Couldn't add q1: it no longer exists.", f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
+check(dialogs["gone"] == 'not found', f"server-gone: a save whose target is gone says {dialogs['gone']!r}")
 check(dialogs["signedOut"] == 'Saved relay. It\'s signed out now.', f"signed-out: a save that cost the sign-in said {dialogs['signedOut']!r}")
 check(dialogs["statusSort"] == 'ascending', f"status-sort: the first click on Status sorts {dialogs['statusSort']}")
 check(dialogs["emptyCopy"] is True, f"empty-copy: an empty profile's Copy MCP JSON is off: {dialogs['emptyCopy']}")
@@ -359,6 +359,8 @@ locked = json.loads(json.loads((scratch / "locked.json").read_text()))
 check(locked.get("role") == "status" and "config.toml is missing; restore it first" in (locked.get("banner") or ""), f"config-error: banner {locked.get('banner')!r} ({locked.get('role')})")
 check(locked["add"] and locked["newProfile"] and not locked["signIn"] and not locked["dialog"] and locked["sent"] == [],
       f"config-error: add {locked['add']}, new profile {locked['newProfile']}, sign in {locked['signIn']}, dialog {locked['dialog']}, sent {locked['sent']}")
+# Sign in on a row whose sign-in needs a change opens Edit, so it is off as Edit is.
+check(locked["needs"] == {"gmail": True, "legacy": True, "keyed": True}, f"config-error: Sign in that opens Edit, off {locked['needs']}")
 check(locked["row"] == {"Edit…": True, "Profiles": True, "Duplicate": True, "Sign out": False, "Delete": True}, f"config-error: row menu {locked['row']}")
 check(locked["profile"] == {"Edit…": True, "Copy MCP JSON": False, "Delete": True}, f"config-error: profile menu {locked['profile']}")
 check(locked["bar"] == {"Profiles": True, "Copy MCP JSON": False, "Sign out": False, "Delete": True, "Clear selection": False}, f"config-error: bar {locked['bar']}")
@@ -375,9 +377,9 @@ check(stdio["skipped"] == {'lines': ['Ready', 'Skipped old: unexpected frontmatt
       f"skipped-tooltip: {stdio['skipped']}")
 check(stdio["types"] == ['HTTP', 'stdio', 'Skills'] and stdio["label"] == 'Command', f"stdio-type: switch {stdio['types']}, field {stdio['label']!r}")
 none = {'address': None, 'env': None, 'cwd': None}
-check(stdio["noCommand"] == {**none, 'address': 'Enter a command.'} and stdio["noCommandSent"] == [] and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
+check(stdio["noCommand"] == {**none, 'address': 'a new server needs a name and a url, dir or command'} and stdio["badName"] == {**none, 'env': '"1X" is not a variable name'}
       and stdio["badCwd"] == {**none, 'cwd': 'cwd must be absolute or under ~/'} and stdio["newRowFocus"] == 'Variable name',
-      f"stdio-invalid: {stdio['noCommand']} (sent {stdio['noCommandSent']}), {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
+      f"stdio-invalid: {stdio['noCommand']}, {stdio['badName']}, {stdio['badCwd']}, new row focus {stdio['newRowFocus']!r}")
 check(stdio["twice"] == {**none, 'env': 'TZ is set twice.'} and not stdio["twiceSent"], f"stdio-invalid: a repeated variable shows {stdio['twice']}, sent {stdio['twiceSent']}")
 check(stdio["refused"] == {**none, 'env': '"X-Y" is not a variable name'} and stdio["refusedCommand"] == {**none, 'address': "unquoted |: run it with sh -c '…'"},
       f"stdio-invalid: a refused variable shows {stdio['refused']}, a refused command {stdio['refusedCommand']}")
@@ -385,7 +387,7 @@ check(stdio["added"] == {'name': 'time', 'command': 'uvx mcp-server-time', 'env'
       f"stdio-add: sent {stdio['added']}")
 check(stdio["opened"] == {'type': 'stdio', 'command': 'npx -y @modelcontextprotocol/server-memory', 'env': ['DEBUG=1', 'TOKEN=x'], 'cwd': '~/work'}
       and stdio["edited"] == {'server': '01900000-0000-7000-8000-00000000c001', 'command': 'npx -y @modelcontextprotocol/server-memory',
-                              'env': {'TOKEN': 'y'}, 'cwd': '~/work'} and stdio["editCalls"] == 1,
+                              'env': {'TOKEN': 'y'}} and stdio["editCalls"] == 1,
       f"stdio-edit: opened {stdio['opened']}, sent {stdio['edited']} in {stdio['editCalls']} calls")
 check(stdio["duplicated"] == ['duplicate_server {"server":"01900000-0000-7000-8000-00000000c001"}'], f"stdio-duplicate: sent {stdio['duplicated']}")
 small = {name: size for name, size in stdio["sizes"].items() if size < 40}
@@ -407,5 +409,80 @@ check(axe["counts"]["passes"] > 0 and not rules, f"axe stdio: violations {rules}
 for pending in json.loads(json.loads((scratch / "pending.json").read_text())):
     check(pending["spinner"] and pending["named"] and pending["boxes"] == [pending["before"]],
           f"pending-box {pending['name']}: spinner {pending['spinner']}, named {pending['named']}, boxes {pending['before']} then {pending['boxes']}")
+# Sign-in (decision 004): each row's status word; Sign in where a change is needed opens the server dialog at that field
+# with why, and sends nothing; the fields send exactly what set_server takes; a secret is write-only and never lands in
+# the page, the URL, storage or the console; keys and focus move through the section; it fits a laptop, a phone and 320 px.
+acme = '01900000-0000-7000-8000-00000000d005'
+for width in (1100, 390, 320):
+    auth = json.loads(json.loads((scratch / f"auth-{width}.json").read_text()))
+    at = f"at {width}"
+    check(auth["rows"] == {'gmail': 'button | Needs client ID', 'legacy': 'button | Needs sign-in metadata', 'keyed': 'button | Needs an API key',
+                           'vault': 'dot | Key set', 'acme': 'dot | Signed in', 'drive': 'dot | Ready, button | Sign-in offered'}
+          and auth["reason"] == 'Needs client ID',
+          f"signin-words {at}: rows {auth['rows']}, gmail's bubble {auth['reason']!r}")
+    # With a mouse the field takes focus; on touch (the phone at 390) the dialog keeps it, so no keyboard comes up, and the
+    # field is marked.
+    touch = auth["touch"]
+    check(touch == (width == 390), f"signin-need {at}: touch {touch}")
+    def need(field, why, method):
+        return {'focus': 'dialog' if touch else field, 'marked': touch, 'why': why, 'lines': [why], 'shows': True, 'method': method}
+    check(auth["needs"] == {'gmail': need('client_id', 'Server needs a client ID.', 'Automatic'),
+                            'legacy': need('authorization_server', 'Publishes no sign-in metadata.', 'Automatic'),
+                            'keyed': need('api_key_value', 'Needs an API key.', 'API key')}
+          and auth["needSent"] == [],
+          f"signin-need {at}: {auth['needs']}, sent {auth['needSent']}")
+    check(auth["folded"] == {'sectionOpen': 'false', 'summary': 'Sign-inAutomatic'}
+          and auth["fields"] == {'advancedOpen': 'true', 'clientId': 'acme-client', 'scopes': 'files.read', 'issuer': '',
+                                 'secret': 'password |  | Set', 'clear': True},
+          f"signin-fields {at}: folded {auth['folded']}, fields {auth['fields']}")
+    check(auth["typed"] == [] and auth["savedLeaks"] == [] and auth["addLeaks"] == [] and auth["kept"],
+          f"signin-secret {at}: typed shows in {auth['typed']}, saved in {auth['savedLeaks']}, added in {auth['addLeaks']}, kept when folded {auth['kept']}")
+    check(auth["saveSecret"] == {'server': acme, 'url': 'https://acme.example.com/mcp', 'client_secret': '<typed>'}
+          and auth["saveKey"] == {'server': acme, 'url': 'https://acme.example.com/mcp', 'client_id': '', 'scopes': [],
+                                  'api_key': 'Authorization', 'api_key_value': '<typed>'} and auth["header"] == 'Authorization'
+          and auth["saveAdd"] == {'name': 'fresh', 'url': 'https://fresh.example.com/mcp', 'profiles': [], 'api_key': 'X-API-Key', 'api_key_value': '<typed>'},
+          f"signin-spec {at}: secret {auth['saveSecret']}, API key {auth['saveKey']} (header {auth['header']!r}), add {auth['saveAdd']}")
+    check(auth["cleared"] == {'focus': 'client_secret', 'placeholder': 'None, for a public client', 'clear': False}
+          and auth["saveClear"] == {'server': acme, 'url': 'https://acme.example.com/mcp', 'client_secret': ''},
+          f"signin-clear {at}: {auth['cleared']}, sent {auth['saveClear']}")
+    check(auth["refused"] == {'sectionOpen': 'true', 'focus': 'client_id', 'error': 'client_id must be printable ASCII', 'shows': True},
+          f"signin-refusal {at}: {auth['refused']}")
+    fit = auth["fit"]
+    check(fit["dialog"] and fit["sideways"] is not None and fit["sideways"] <= 0 and fit["outside"] == [] and fit["small"] == []
+          and fit["footer"] == ['Cancel shows', 'Save shows'],
+          f"signin-fit {at}: {fit}")
+    axe = json.loads((scratch / f"auth-{width}-axe.json").read_text())["data"]
+    rules = {v["id"]: [n["html"][:120] for n in v["nodes"]] for v in axe["violations"]}
+    check(axe["counts"]["passes"] > 0 and not rules, f"axe signin {at}: violations {rules}")
+# Focus after Sign in has done its work, by real keys: a save in the dialog Sign in opened brings it back to Sign in,
+# or to the row's next control where the row has none left, or to the next row's where the row has left the list (No
+# profile, once it has a profile), whether the status answers before the dialog has gone or after; a sign-in's
+# Waiting… holds it, then Sign in again after a failure, the next control after a success, an offered sign-in's as any
+# other's. Never the page. The failure's toast and reason say what is wrong
+# without the CLI's next step.
+for width in (1100, 390, 320):
+    lines = [json.loads(line) for line in (scratch / f"return-{width}.txt").read_text().splitlines()]
+    steps = [json.loads(line) if line.startswith('{') else line for line in lines]
+    reads = [s for s in steps if isinstance(s, dict)]
+    # The row's next control after its status: Copy URL where it shows, else the row's actions menu.
+    after = (lambda name: f'Copy {name} URL in {name}') if width == 1100 else (lambda name: f'Actions for {name} in {name}')
+    check(len(steps) == 13 and all(s["reached"] for s in reads)
+          and [s["focus"] if isinstance(s, dict) else s for s in steps] == [
+              'Sign in to gmail in gmail', 'Sign in to legacy in legacy', after('keyed'),
+              'status in gmail', 'Sign in to gmail in gmail', 'status in gmail', after('gmail'),
+              'status in drive', after('drive'), 'No profile', 'Sign in to keyed in keyed', 'No profile', 'Sign in to keyed in keyed']
+          and steps[4]["toast"] == ["Couldn't sign in to gmail: token request refused.", 'invalid_client: bad secret']
+          and steps[4]["reason"] == 'Last try failed: token request refused: invalid_client: bad secret',
+          f"signin-return at {width}: {steps}")
+locked_reason = json.loads(json.loads((scratch / "locked-reason.json").read_text()))
+check(locked_reason == {'reason': 'Needs client ID', 'focus': True}, f"config-error: off, gmail's Sign in {locked_reason}")
+for mode in ("normal", "reduced"):
+    steps = [json.loads(json.loads(line)) for line in (scratch / f"auth-keys-{mode}.txt").read_text().splitlines()]
+    trigger = 'BUTTON Sign-inAutomatic'
+    want = [(trigger, 'true', 'Automatic'), ('radio Automatic', 'true', 'Automatic'), ('radio API key', 'true', 'API key'),
+            ('api_key', 'true', 'API key'), ('api_key_value', 'true', 'API key'), ('api_key', 'true', 'API key'),
+            ('radio API key', 'true', 'API key'), ('radio Automatic', 'true', 'Automatic'), ('BUTTON Advanced', 'true', 'Automatic'),
+            ('BUTTON Advanced', 'true', 'Automatic'), ('client_id', 'true', 'Automatic')]
+    check([(s["focus"], s["open"], s["method"]) for s in steps] == want, f"signin-keyboard {mode}: {[(s['focus'], s['open'], s['method']) for s in steps]}")
 print(f"{'FAIL' if failed else 'PASS'}: {failed} violated assertions")
 sys.exit(bool(failed))

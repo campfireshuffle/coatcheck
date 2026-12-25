@@ -39,15 +39,16 @@ func DaemonFile(path string) string {
 	return filepath.Join(StateDir(path), "daemon")
 }
 
-// writeFile replaces path atomically, through a symlink to its target, keeping
+// WriteFile replaces path atomically, through a symlink to its target, keeping
 // the file's mode. Unchanged contents are not written. A symlink to nothing is
 // refused, never replaced. An error names path, never the temporary file.
-func writeFile(path string, data []byte) error {
-	if err := replace(path, data); err != nil {
-		var failed *fs.PathError
-		if errors.As(err, &failed) {
-			err = failed.Err
-		}
+func WriteFile(path string, data []byte) error {
+	err := replace(path, data)
+	var failed *fs.PathError
+	if errors.As(err, &failed) {
+		err = failed.Err
+	}
+	if err != nil {
 		return fmt.Errorf("save %s: %w", path, err)
 	}
 	return nil
@@ -55,20 +56,21 @@ func writeFile(path string, data []byte) error {
 
 func replace(path string, data []byte) error {
 	target, err := filepath.EvalSymlinks(path)
-	if err == nil {
-		path = target
-	} else if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return err
+	if err != nil {
+		if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return err
+		}
+		target = path
 	}
 	mode := fs.FileMode(0o600)
-	if info, err := os.Stat(path); err == nil {
+	if info, err := os.Stat(target); err == nil {
 		mode = info.Mode().Perm()
-		if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, data) {
-			return nil
-		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if current, err := os.ReadFile(target); err == nil && bytes.Equal(current, data) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	return files.Replace(path, mode, data)
+	return files.Replace(target, mode, data)
 }

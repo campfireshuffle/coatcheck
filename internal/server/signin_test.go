@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/auth"
 	"github.com/campfireshuffle/coatcheck/internal/config"
+	"github.com/campfireshuffle/coatcheck/internal/vault"
 	"github.com/zalando/go-keyring"
+	"golang.org/x/oauth2"
 )
 
 // mcpUpstream answers every request as an MCP server that needs no sign-in,
@@ -82,6 +85,187 @@ func TestReadyWithoutSignIn(t *testing.T) {
 	}
 	if got := workServer(t, s); !got.Available {
 		t.Fatalf("server = %+v, want ready", got)
+	}
+}
+
+// A server that answers without a token but publishes protected resource
+// metadata (RFC 9728) is ready, with a sign-in offered: never "not signed
+// in" on that inference. A call it answers with 401 makes it need one:
+// status says so, and the proxy answers 503, as for any signed-out server.
+func TestSignInOfferedUntilACallIsRefused(t *testing.T) {
+	keyring.MockInit()
+	var refuse atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/oauth-protected-resource/mcp" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"resource":"http://` + r.Host + `/mcp","authorization_servers":["http://` + r.Host + `"]}`))
+			return
+		}
+		var call struct{ Method string }
+		json.NewDecoder(r.Body).Decode(&call)
+		if refuse.Load() && call.Method != "initialize" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	cfg, path := credentialConfig(t, upstream.URL+"/mcp")
+	s := New(path, cfg, nil)
+	s.CheckUpstreams()
+	settle(s)
+	h := s.Handler()
+	for _, when := range []string{"checked", "after a call it answers"} {
+		if got := workServer(t, s); got.State != "available" || !got.SignInOffered || !got.SignInStarts || got.SignInNeeds != "" || got.SignInState != "" || got.SignInMethod != "" || got.Next != "" {
+			t.Fatalf("%s: %+v", when, got)
+		}
+		if code := mcpCall(h, xWorkPath); code != http.StatusOK {
+			t.Fatalf("%s: call = %d", when, code)
+		}
+	}
+	refuse.Store(true)
+	r := httptest.NewRequest("POST", "http://"+config.DefaultListen+xWorkPath, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "work: not signed in; next: coatcheck sign-in --server work") {
+		t.Fatalf("a refused call: %d %s", w.Code, w.Body.String())
+	}
+	if got := workServer(t, s); got.State != "signedOut" || got.SignInState != StateSignedOut || got.SignInOffered || got.Available {
+		t.Fatalf("after a refused call: %+v", got)
+	}
+	// One that publishes no metadata offers no sign-in, so a 401 leaves it
+	// ready: a sign-in would say it needs none.
+	status := new(atomic.Int32)
+	plain := mcpUpstream(t, status)
+	cfg, path = credentialConfig(t, plain.URL+"/mcp")
+	s = New(path, cfg, nil)
+	s.CheckUpstreams()
+	settle(s)
+	status.Store(http.StatusUnauthorized)
+	if code := mcpCall(s.Handler(), xWorkPath); code != http.StatusServiceUnavailable {
+		t.Fatalf("a refused call to a server with no metadata: %d", code)
+	}
+	if got := workServer(t, s); got.State != "available" || got.SignInOffered || got.SignInStarts || got.SignInMethod != MethodNone {
+		t.Fatalf("a server with no metadata after a refused call: %+v", got)
+	}
+}
+
+// offeringNoRegistration is a server that answers without a token and
+// publishes protected resource metadata naming itself as its authorization
+// server, which takes neither a client ID metadata document nor a
+// registration: it offers a sign-in that needs a client ID.
+func offeringNoRegistration(t *testing.T) string {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource/mcp":
+			w.Write([]byte(`{"resource":"` + base + `/mcp","authorization_servers":["` + base + `"]}`))
+		case "/.well-known/oauth-authorization-server":
+			w.Write([]byte(`{"issuer":"` + base + `","authorization_endpoint":"` + base + `/authorize","token_endpoint":"` + base + `/token","response_types_supported":["code"],"code_challenge_methods_supported":["S256"]}`))
+		case "/mcp":
+			w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream.URL + "/mcp"
+}
+
+// A sign-in that failed on a server that offers one shows as it would on
+// any server, with the next step that fixes it: never as ready with the
+// failure hidden, and never with a sign-in that fails the same way again
+// as its next step.
+func TestOfferedServerShowsAFailedSignIn(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, offeringNoRegistration(t))
+	s := New(path, cfg, nil)
+	s.CheckUpstreams()
+	settle(s)
+	if got := workServer(t, s); !got.SignInOffered {
+		t.Fatalf("before the sign-in: %+v", got)
+	}
+	r := &recorder{t: t, h: s.Handler()}
+	if _, err := r.call("sign_in", `{"server":"work"}`); err == nil {
+		t.Fatal("a sign-in that needs a client ID succeeded")
+	}
+	got := workServer(t, s)
+	if got.State != "signedOut" || got.Available || got.SignInOffered || got.SignInState != StateNeedsClientID || got.SignInNeeds != "client_id" || !got.SignInStarts ||
+		got.Next != "coatcheck server edit --server work --client-id ID" {
+		t.Fatalf("after a failed sign-in: state=%s available=%v offered=%v signInState=%q next=%q", got.State, got.Available, got.SignInOffered, got.SignInState, got.Next)
+	}
+}
+
+// A sign-in the authorization server ended, on a server that offers one,
+// shows as it would on any server, with the next step its cause names:
+// status agrees with the proxy, which answers 503.
+func TestOfferedServerShowsAnEndedSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, clientID, detail, next string
+	}{
+		{"refused", "", "invalid_grant", ""},
+		{"invalid client", "app", "invalid_client", "coatcheck server edit --server work --client-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keyring.MockInit()
+			upstream := offeringNoRegistration(t)
+			cfg, path := credentialConfig(t, upstream)
+			if tc.clientID != "" {
+				cfg.Server("work").ClientID = tc.clientID
+			}
+			session := vault.NewSession(&oauth2.Config{ClientID: "c"}, &oauth2.Token{AccessToken: "a", TokenType: "Bearer", Expiry: time.Now().Add(-time.Hour)})
+			session.ResourceOrigin = vault.Origin(upstream)
+			session.Refused = &vault.Refusal{Cause: causeTokenRefused, Detail: tc.detail}
+			if err := store(path).Save(workSrvID, session); err != nil {
+				t.Fatal(err)
+			}
+			s := New(path, cfg, nil)
+			s.CheckUpstreams()
+			settle(s)
+			got := workServer(t, s)
+			if got.State != "signedOut" || got.Available || got.SignInOffered || got.SignInState != StateSignedOut || got.Next != tc.next ||
+				got.SignInError == nil || got.SignInError.Cause != causeTokenRefused {
+				t.Fatalf("ended: state=%s available=%v offered=%v signInState=%q next=%q error=%+v", got.State, got.Available, got.SignInOffered, got.SignInState, got.Next, got.SignInError)
+			}
+			if code := mcpCall(s.Handler(), xWorkPath); code != http.StatusServiceUnavailable {
+				t.Fatalf("a call = %d", code)
+			}
+		})
+	}
+}
+
+// Offered means no session and no store error: a live session on a server
+// that offers a sign-in shows as signed in, and a locked store shows as
+// unavailable, never as ready with a sign-in offered.
+func TestOfferedServerShowsASession(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, unavailable string
+		locked                   bool
+	}{
+		{"signed in", "signedIn", "", false},
+		{"store locked", "unavailable", "credential store unavailable", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keyring.MockInit()
+			upstream := offeringNoRegistration(t)
+			cfg, path := credentialConfig(t, upstream)
+			signIn(t, path, workSrvID, upstream)
+			if tc.locked {
+				keyring.MockInitWithError(errors.New("keychain locked"))
+				defer keyring.MockInit()
+			}
+			s := New(path, cfg, nil)
+			s.CheckUpstreams()
+			settle(s)
+			got := workServer(t, s)
+			if got.State != tc.state || got.SignInOffered || got.Unavailable != tc.unavailable {
+				t.Fatalf("state=%s offered=%v unavailable=%q", got.State, got.SignInOffered, got.Unavailable)
+			}
+		})
 	}
 }
 
@@ -266,7 +450,7 @@ func TestCheckOfRemovedUpstreamIsDropped(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	<-started
-	if _, err := s.setServer(SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: upstream.URL + "/other"}}); err != nil {
+	if _, err := s.setServer(t.Context(), SetServerInput{Server: new("work"), ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -287,7 +471,7 @@ func TestRetargetForgetsCheck(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	settle(s)
-	if _, err := s.setServer(SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: upstream.URL + "/other"}}); err != nil {
+	if _, err := s.setServer(t.Context(), SetServerInput{Server: new("work"), ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.RLock()

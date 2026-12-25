@@ -68,6 +68,7 @@ Prefer the terminal? Every step has a command:
 
 - [Connect a harness](docs/harnesses.md)
 - [CLI and admin MCP reference](docs/reference.md)
+- [Sign-in methods: your own OAuth client, API keys](docs/sign-in.md)
 - [Stdio servers](docs/stdio-servers.md)
 - [Profiles, second accounts and skills folders](docs/profiles-and-skills.md)
 - [Config, state and settings](docs/config.md)

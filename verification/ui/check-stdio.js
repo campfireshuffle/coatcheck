@@ -85,10 +85,10 @@
   const types = [...dialog().querySelectorAll('[role="radio"]')].map(el => el.textContent.trim())
   const label = dialog().querySelector('label[for="address"]')?.textContent ?? null
   type(dialog()?.querySelector('#name'), 'time')
-  // No command: the form says so itself and sends nothing.
+  // No command: the daemon says so.
   await submit()
   const noCommand = errors()
-  const noCommandSent = [...sent]
+  sent.length = 0
   type(dialog()?.querySelector('#address'), 'uvx mcp-server-time')
   button('Add variable')?.click()
   await until(() => envRows().length === 1)
@@ -178,5 +178,5 @@
   }))
   const overflow = dialog().scrollWidth - dialog().clientWidth
 
-  return JSON.stringify({rows, skipped, types, label, noCommand, noCommandSent, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
+  return JSON.stringify({rows, skipped, types, label, noCommand, newRowFocus, badName, twice, twiceSent, badCwd, added, refused, refusedCommand, opened, edited, editCalls, duplicated, sizes, overflow})
 })()

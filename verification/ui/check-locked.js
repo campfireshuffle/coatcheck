@@ -31,6 +31,12 @@
   newProfile.click()
   const row = await menu(document.querySelector('[aria-label="Actions for relay"]'))
   const profile = await menu(document.querySelector('[aria-label="Actions for work"]'))
+  // Sign in on a row whose sign-in needs a change opens Edit: off, as Edit is.
+  const needs = Object.fromEntries(['gmail', 'legacy', 'keyed'].map(name => {
+    const el = document.querySelector(`[aria-label="Sign in to ${name}"]`)
+    return [name, off(el)]
+  }))
+  for (const name of Object.keys(needs)) document.querySelector(`[aria-label="Sign in to ${name}"]`)?.click()
   document.querySelector('[aria-label="Select relay"]').click()
   const bar = await until(() => document.querySelector('[data-bar]'))
   const buttons = Object.fromEntries([...bar.querySelectorAll('button[aria-label]')].map(el => [el.getAttribute('aria-label'), off(el)]))
@@ -39,6 +45,6 @@
   return JSON.stringify({
     banner: banner && text(banner), role: banner?.getAttribute('role'),
     add: off(add), newProfile: off(newProfile), signIn: off(document.querySelector('[aria-label="Sign in to demo"]')),
-    row, profile, bar: buttons, dialog: Boolean(document.querySelector('[data-slot="dialog-content"]')), sent: window.__mcp.sent,
+    row, profile, bar: buttons, needs, dialog: Boolean(document.querySelector('[data-slot="dialog-content"]')), sent: window.__mcp.sent,
   })
 })()

@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -14,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"uuid"
 
 	"github.com/BurntSushi/toml"
@@ -73,15 +73,45 @@ type Server struct {
 	Env     map[string]string `toml:"env,omitempty"`
 	Cwd     string            `toml:"cwd,omitempty"`
 	Icon    string            `toml:"icon,omitempty"`
+	// SignIn is how a URL server signs in, when discovery is not enough.
+	SignIn
 
 	// Skills is the folder snapshot taken by Load; edits show after a restart or a save of the folder.
 	Skills      *skills.Set `toml:"-"`
 	SkillsError string      `toml:"-"`
 }
 
-const shapeError = "use [[servers]] (id, name, url, dir or command with env and cwd, icon) and [[profiles]] (id, name, icon, servers = server ids)"
+// SignIn is how a URL server signs in, flat in its table (decision 004 A′).
+// Secrets, the client secret and the API key, are state, never config.
+type SignIn struct {
+	// ClientID is a pre-registered OAuth client, signed in as instead of
+	// registering one (MCP 2025-11-25, "Client Registration Approaches").
+	ClientID string `toml:"client_id,omitempty"`
+	// Scopes, when set, are what a sign-in asks for instead of the discovered ones.
+	Scopes []string `toml:"scopes,omitempty"`
+	// AuthorizationServer is the issuer to sign in at when the server
+	// publishes no protected resource metadata, the spec's "pre-configured
+	// values"; with metadata, it is not used.
+	AuthorizationServer string `toml:"authorization_server,omitempty"`
+	// APIKey is the header that carries the server's API key, instead of an OAuth sign-in.
+	APIKey string `toml:"api_key,omitempty"`
+}
+
+// KeyValue is the APIKey header's value for key: "Bearer <key>" in
+// Authorization, and key as it is in any other header.
+func (s SignIn) KeyValue(key string) string {
+	if strings.EqualFold(s.APIKey, "Authorization") {
+		return "Bearer " + key
+	}
+	return key
+}
+
+const shapeError = "use [[servers]] (id, name, url, dir or command with env and cwd, icon, client_id, scopes, authorization_server, api_key) and [[profiles]] (id, name, icon, servers = server ids)"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// segmentPattern is an endpoint path segment: a suffix, after any name and a dash.
+var segmentPattern = regexp.MustCompile(`(^|-)[0-9a-f]{12}$`)
 var suffixPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -132,21 +162,13 @@ func CanonicalDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dir, err = files.ExpandHome(dir); err != nil {
-		return "", err
+	if dir, err = files.ExpandHome(dir); err == nil {
+		dir, err = filepath.Abs(dir)
 	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		return "", err
+	if rel, relErr := filepath.Rel(home, dir); err == nil && relErr == nil && filepath.IsLocal(rel) {
+		dir = strings.TrimSuffix("~/"+rel, "/.") // home itself is "."
 	}
-	rel, err := filepath.Rel(home, dir)
-	switch {
-	case err != nil || rel == ".." || strings.HasPrefix(rel, "../"):
-		return dir, nil
-	case rel == ".":
-		return "~", nil
-	}
-	return "~/" + rel, nil
+	return dir, err
 }
 
 // Load reads the config and snapshots each skills folder.
@@ -158,8 +180,7 @@ func Load(path string) (*Config, error) {
 	}
 	for _, s := range cfg.Servers {
 		if s.Dir != "" {
-			s.Skills, err = skills.Load(s.Dir)
-			if err != nil {
+			if s.Skills, err = skills.Load(s.Dir); err != nil {
 				s.SkillsError = err.Error()
 			}
 		}
@@ -218,42 +239,37 @@ func (c *Config) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	rewrite := true
-	_, missing := os.Stat(path)
-	if current, err := Read(path); err == nil && missing == nil {
-		saved, err := current.encode()
-		rewrite = err != nil || !bytes.Equal(saved, declared)
+	if current, err := Reread(path); err == nil {
+		if saved, err := current.encode(); err == nil && bytes.Equal(saved, declared) {
+			return nil
+		}
 	}
-	if !rewrite {
-		return nil
-	}
-	return writeFile(path, declared)
+	return WriteFile(path, declared)
 }
 
 // encode is the config file for c, without the values that are defaults.
 // The same declarations always give the same bytes.
 func (c *Config) encode() ([]byte, error) {
-	file := Config{Listen: c.Listen}
-	if file.Listen == DefaultListen {
-		file.Listen = ""
-	}
+	file := Config{Listen: declared(c.Listen, DefaultListen)}
 	for _, s := range c.Servers {
 		s := *s
-		if s.Icon == defaultServerIcon {
-			s.Icon = ""
-		}
+		s.Icon = declared(s.Icon, defaultServerIcon)
 		file.Servers = append(file.Servers, &s)
 	}
 	for _, p := range c.Profiles {
 		p := *p
-		if p.Icon == defaultProfileIcon {
-			p.Icon = ""
-		}
+		p.Icon = declared(p.Icon, defaultProfileIcon)
 		file.Profiles = append(file.Profiles, &p)
 	}
-	var b bytes.Buffer
-	err := toml.NewEncoder(&b).Encode(file)
-	return b.Bytes(), err
+	return toml.Marshal(file)
+}
+
+// declared is value as the file has it: nothing when it is the default.
+func declared(value, standard string) string {
+	if value == standard {
+		return ""
+	}
+	return value
 }
 
 // Transport is how CoatCheck reaches the server: http, stdio or skills.
@@ -272,34 +288,25 @@ func Suffix(id string) string { return id[max(0, len(id)-12):] }
 
 // Profile finds a profile by ID or name.
 func (c *Config) Profile(ref string) *Profile {
-	return find(c.Profiles, ref, func(p *Profile) (string, string) { return p.ID, p.Name })
+	return find(c.Profiles, func(p *Profile) bool { return p.ID == ref || p.Name == ref })
 }
 
 // Server finds a server by ID or name.
 func (c *Config) Server(ref string) *Server {
-	return find(c.Servers, ref, func(s *Server) (string, string) { return s.ID, s.Name })
-}
-
-func find[T any](entities []*T, ref string, key func(*T) (id, name string)) *T {
-	for _, e := range entities {
-		if id, name := key(e); id == ref || name == ref {
-			return e
-		}
-	}
-	return nil
+	return find(c.Servers, func(s *Server) bool { return s.ID == ref || s.Name == ref })
 }
 
 // Route resolves an endpoint path segment, "<name>-<sid12>", to the server
 // whose ID ends in sid12. The name is there for people; only the suffix routes.
 func (c *Config) Route(segment string) *Server {
-	suffix := Suffix(segment)
-	if !suffixPattern.MatchString(suffix) || (len(segment) > 12 && segment[len(segment)-13] != '-') {
-		return nil
-	}
-	for _, s := range c.Servers {
-		if Suffix(s.ID) == suffix {
-			return s
-		}
+	return find(c.Servers, func(s *Server) bool {
+		return segmentPattern.MatchString(segment) && Suffix(s.ID) == Suffix(segment)
+	})
+}
+
+func find[T any](entities []*T, is func(*T) bool) *T {
+	if i := slices.IndexFunc(entities, is); i >= 0 {
+		return entities[i]
 	}
 	return nil
 }
@@ -335,10 +342,7 @@ func (c *Config) SetProfile(ref string, definition Profile) (*Profile, error) {
 		p = &Profile{ID: c.newID(), Name: ref, Servers: []string{}}
 		c.Profiles = append(c.Profiles, p)
 	}
-	if definition.Name != "" {
-		p.Name = definition.Name
-	}
-	p.Icon = definition.Icon
+	p.Name, p.Icon = cmp.Or(definition.Name, p.Name), definition.Icon
 	return p, c.validate()
 }
 
@@ -359,13 +363,10 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	if definition.URL != "" && c.Self(definition.URL) {
 		return nil, FieldError{"url", ErrSelf}
 	}
-	var tagged []*Profile
 	for _, ref := range profiles {
-		p := c.Profile(ref)
-		if p == nil {
+		if c.Profile(ref) == nil {
 			return nil, FieldError{"profiles", fmt.Errorf("no profile %q", ref)}
 		}
-		tagged = append(tagged, p)
 	}
 	s := c.Server(ref)
 	if s == nil {
@@ -374,15 +375,12 @@ func (c *Config) ReplaceServer(ref string, definition *Server, profiles []string
 	}
 	if profiles != nil {
 		for _, p := range c.Profiles {
-			c.Link(p, s, slices.Contains(tagged, p))
+			c.Link(p, s, slices.Contains(profiles, p.ID) || slices.Contains(profiles, p.Name))
 		}
 	}
-	if definition.Name != "" {
-		s.Name = definition.Name
-	}
-	s.URL, s.Dir, s.Icon = definition.URL, definition.Dir, definition.Icon
-	s.Command, s.Env, s.Cwd = definition.Command, definition.Env, definition.Cwd
-	s.Skills, s.SkillsError = definition.Skills, definition.SkillsError
+	id, name := s.ID, cmp.Or(definition.Name, s.Name)
+	*s = *definition
+	s.ID, s.Name = id, name
 	return s, c.validate()
 }
 
@@ -401,12 +399,10 @@ func (c *Config) RemoveServer(ref string) error {
 
 // Link puts s in p or takes it out. Other servers keep their place in p.
 func (c *Config) Link(p *Profile, s *Server, in bool) {
-	at := slices.Index(p.Servers, s.ID)
-	switch {
-	case in && at < 0:
+	if !in {
+		p.Servers = slices.DeleteFunc(slices.Clone(p.Servers), func(id string) bool { return id == s.ID })
+	} else if !slices.Contains(p.Servers, s.ID) {
 		p.Servers = append(p.Servers, s.ID)
-	case !in && at >= 0:
-		p.Servers = slices.Delete(slices.Clone(p.Servers), at, at+1)
 	}
 }
 
@@ -414,70 +410,32 @@ func (c *Config) Link(p *Profile, s *Server, in bool) {
 func (c *Config) newID() string {
 	for {
 		id := newUUID().String()
-		taken := false
-		for _, p := range c.Profiles {
-			taken = taken || Suffix(p.ID) == Suffix(id)
-		}
-		for _, s := range c.Servers {
-			taken = taken || Suffix(s.ID) == Suffix(id)
-		}
-		if !taken {
+		profile := find(c.Profiles, func(p *Profile) bool { return Suffix(p.ID) == Suffix(id) })
+		if profile == nil && c.Route(Suffix(id)) == nil {
 			return id
 		}
 	}
 }
 
 func (c *Config) validate() error {
-	if c.Listen == "" {
-		c.Listen = DefaultListen
-	}
+	c.Listen = cmp.Or(c.Listen, DefaultListen)
 	if err := ValidateListen(c.Listen); err != nil {
 		return err
 	}
-	ids := map[string]bool{}
-	names := map[string]bool{}
+	seen := map[string]bool{}
 	for _, s := range c.Servers {
-		if s == nil || !ValidName(s.Name) {
-			return errors.New("server names: use lowercase letters, digits and dashes, not an ID")
-		}
-		if names[s.Name] {
-			return FieldError{"name", fmt.Errorf("server names: %s is already used", s.Name)}
-		}
-		names[s.Name] = true
-		if err := checkID(ids, "server", s.Name, s.ID); err != nil {
+		s.Icon = cmp.Or(s.Icon, defaultServerIcon)
+		if err := validateEntity(seen, "server", s.Name, s.ID, s.Icon); err != nil {
 			return err
 		}
-		if s.Icon == "" {
-			s.Icon = defaultServerIcon
-		}
-		if err := IconError(s.Name, s.Icon); err != nil {
-			return err
-		}
-		if err := c.validateServer(s); err != nil {
-			return err
+		if err := s.validate(); err != nil {
+			return fmt.Errorf("%s: %w", s.Name, err)
 		}
 	}
-	return c.validateLinks()
-}
-
-// validateLinks checks the profiles; each lists existing servers, once each.
-func (c *Config) validateLinks() error {
-	ids, names := map[string]bool{}, map[string]bool{}
+	seen = map[string]bool{}
 	for _, p := range c.Profiles {
-		if p == nil || !ValidName(p.Name) {
-			return errors.New("profile names: use lowercase letters, digits and dashes, not an ID")
-		}
-		if names[p.Name] {
-			return FieldError{"name", fmt.Errorf("profile names: %s is already used", p.Name)}
-		}
-		names[p.Name] = true
-		if p.Icon == "" {
-			p.Icon = defaultProfileIcon
-		}
-		if err := IconError("profile "+p.Name, p.Icon); err != nil {
-			return err
-		}
-		if err := checkID(ids, "profile", "profile "+p.Name, p.ID); err != nil {
+		p.Icon = cmp.Or(p.Icon, defaultProfileIcon)
+		if err := validateEntity(seen, "profile", p.Name, p.ID, p.Icon); err != nil {
 			return err
 		}
 		if p.Servers == nil {
@@ -492,55 +450,135 @@ func (c *Config) validateLinks() error {
 	return nil
 }
 
-// checkID records id's suffix in ids, which is per kind of entity. named is
-// a server's name, or "profile" and a profile's name.
-func checkID(ids map[string]bool, kind, named, id string) error {
-	if id == "" {
+// validateEntity checks what servers and profiles share. seen holds the
+// names and suffixes of the kind's earlier ones; no name looks like a suffix.
+func validateEntity(seen map[string]bool, kind, name, id, icon string) error {
+	named := strings.TrimPrefix(kind+" "+name, "server ")
+	switch {
+	case !ValidName(name):
+		return fmt.Errorf("%s names: use lowercase letters, digits and dashes, not an ID", kind)
+	case seen[name]:
+		return FieldError{"name", fmt.Errorf("%s names: %s is already used", kind, name)}
+	case id == "":
 		return fmt.Errorf("%s: id is missing", named)
-	}
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed.String() != id || id[14] != '7' {
+	case !uuidPattern.MatchString(id) || id[14] != '7':
 		return fmt.Errorf("%s: id must be a lowercase UUIDv7", named)
-	}
-	if ids[kind+Suffix(id)] {
+	case seen[Suffix(id)]:
 		return fmt.Errorf("%s: id must end in a unique 12-hex suffix", named)
 	}
-	ids[kind+Suffix(id)] = true
-	return nil
+	seen[name], seen[Suffix(id)] = true, true
+	return IconError(named, icon)
 }
 
-func (c *Config) validateServer(s *Server) error {
-	if set := len(slices.DeleteFunc([]string{s.URL, s.Dir, s.Command}, func(v string) bool { return v == "" })); set != 1 {
-		return fmt.Errorf("%s: set exactly one of url, dir or command", s.Name)
+// validate checks what s is, and writes its URL in the canonical form.
+func (s *Server) validate() error {
+	sources := slices.DeleteFunc([]string{s.URL, s.Dir, s.Command}, func(v string) bool { return v == "" })
+	if len(sources) != 1 {
+		return errors.New("set exactly one of url, dir or command")
 	}
 	if s.Command == "" && (s.Env != nil || s.Cwd != "") {
-		return fmt.Errorf("%s: env and cwd need a command", s.Name)
+		return errors.New("env and cwd need a command")
 	}
-	switch {
-	case s.Dir != "":
-		return nil
-	case s.Command != "":
-		return validateCommand(s)
+	if err := s.SignIn.validate(s.URL != ""); err != nil {
+		return err
 	}
-	if err := ValidateURL(s.URL); err != nil {
-		return fmt.Errorf("%s: %w", s.Name, err)
-	}
-	return nil
-}
-
-func validateCommand(s *Server) error {
-	if _, err := stdio.Words(s.Command); err != nil {
-		return fmt.Errorf("%s: %w", s.Name, err)
+	if s.Command != "" {
+		if _, err := stdio.Words(s.Command); err != nil {
+			return err
+		}
 	}
 	for name, value := range s.Env {
 		if !stdio.ValidEnvName(name) || strings.ContainsRune(value, 0) {
-			return fmt.Errorf("%s: %q is not a variable name with a value", s.Name, name)
+			return fmt.Errorf("%q is not a variable name with a value", name)
 		}
 	}
 	if s.Cwd != "" && s.Cwd != "~" && !strings.HasPrefix(s.Cwd, "~/") && !filepath.IsAbs(s.Cwd) {
-		return fmt.Errorf("%s: cwd must be absolute or under ~/", s.Name)
+		return errors.New("cwd must be absolute or under ~/")
+	}
+	if s.URL != "" {
+		if err := ValidateURL(s.URL); err != nil {
+			return err
+		}
+		s.URL = CanonicalURL(s.URL)
 	}
 	return nil
+}
+
+// CanonicalURL is a valid URL with its scheme and host in lowercase and the
+// rest as typed (RFC 3986 §6.2.2.1), the form sign-in compares with the
+// server's metadata (MCP 2025-11-25, "Canonical Server URI").
+func CanonicalURL(valid string) string {
+	return originPattern.ReplaceAllStringFunc(valid, strings.ToLower)
+}
+
+var originPattern = regexp.MustCompile(`^[^:/?]*://[^/?]*`)
+
+// scopeToken is a scope as RFC 6749 §3.3 defines it; clientID is a
+// client_id's characters (RFC 6749 Appendix A.1); headerName is an HTTP
+// field name (RFC 9110 §5.1).
+var (
+	scopeToken = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]+$`)
+	clientID   = regexp.MustCompile(`^[\x20-\x7E]+$`)
+	headerName = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+)
+
+// notForKeys are the headers an api_key cannot name: the ones HTTP sets
+// from the message itself (Host, RFC 9110 §7.2; Content-Length, §8.6;
+// Trailer, §6.6.2), the connection-specific ones (RFC 9110 §7.6.1), the
+// ones a proxy consumes (§11.7), and the ones the MCP transport sets
+// itself (MCP 2025-11-25, Transports: Mcp-Session-Id, MCP-Protocol-Version).
+var notForKeys = regexp.MustCompile(`(?i)^(Host|Content-Length|Transfer-Encoding|Trailer|Connection|TE|Upgrade|Keep-Alive|Proxy-Connection|Proxy-Authorization|Proxy-Authenticate|Mcp-Session-Id|MCP-Protocol-Version)$`)
+
+// ErrNeedsURL refuses a sign-in field for a server without a URL.
+var ErrNeedsURL = errors.New("client_id, scopes, authorization_server and api_key need a url")
+
+// validate checks s for a server that has a URL, or not. Each refusal
+// names the field it is about; scopes = [] is no scopes, as an empty
+// value is everywhere else.
+func (s *SignIn) validate(hasURL bool) error {
+	if len(s.Scopes) == 0 {
+		s.Scopes = nil
+	}
+	badScope := slices.ContainsFunc(s.Scopes, func(scope string) bool { return !scopeToken.MatchString(scope) })
+	for _, rule := range []struct {
+		field        string
+		set, refused bool
+		must         string
+	}{
+		{"client_id", s.ClientID != "", !clientID.MatchString(s.ClientID), "must be printable ASCII"},
+		{"scopes", s.Scopes != nil, badScope, "must each be without spaces, quotes or backslashes"},
+		{"authorization_server", s.AuthorizationServer != "", !issuer(s.AuthorizationServer), "must be an https URL without a query or fragment"},
+		{"api_key", s.APIKey != "", !headerName.MatchString(s.APIKey), "must be an HTTP header name"},
+		{"api_key", s.APIKey != "", notForKeys.MatchString(s.APIKey), "cannot be " + s.APIKey + ", a header that HTTP or MCP sets itself or that is dropped at the next hop"},
+	} {
+		switch {
+		case !rule.set:
+		case !hasURL:
+			return FieldError{rule.field, ErrNeedsURL}
+		case s.APIKey != "" && rule.field != "api_key":
+			return FieldError{"api_key", fmt.Errorf("api_key cannot be combined with %s", rule.field)}
+		case rule.refused:
+			return FieldError{rule.field, errors.New(rule.field + " " + rule.must)}
+		}
+	}
+	return nil
+}
+
+// issuer reports whether raw is an authorization server's issuer: an https
+// URL with no query or fragment (RFC 8414 §2), or http on loopback, as the
+// SDK takes for testing.
+func issuer(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname())
+}
+
+// loopback reports whether host is localhost or a loopback address.
+func loopback(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && ip.IsLoopback()
 }
 
 // Self reports whether rawURL names this config's own listener.
@@ -551,10 +589,7 @@ func (c *Config) Self(rawURL string) bool {
 
 // Port is u's port, or its scheme's default.
 func Port(u *url.URL) string {
-	if port := u.Port(); port != "" {
-		return port
-	}
-	return map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	return cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
 }
 
 // Self reports whether address, a host and port, may reach the listener at
@@ -575,19 +610,16 @@ func Self(listen, address string) bool {
 // Own reports whether ip is one of this machine's interface addresses.
 func Own(ip netip.Addr) bool {
 	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if prefix, err := netip.ParsePrefix(a.String()); err == nil && prefix.Addr().Unmap() == ip.Unmap() {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(addrs, func(a net.Addr) bool {
+		prefix, err := netip.ParsePrefix(a.String())
+		return err == nil && prefix.Addr().Unmap() == ip.Unmap()
+	})
 }
 
 // Loopback reports whether listen binds only this machine's loopback.
 func Loopback(listen string) bool {
 	host, _, _ := net.SplitHostPort(listen)
-	ip, err := netip.ParseAddr(host)
-	return host == "localhost" || err == nil && ip.Unmap().IsLoopback()
+	return loopback(host)
 }
 
 // Local is listen as this machine reaches it: 127.0.0.1 for an unspecified host.
@@ -614,55 +646,38 @@ func ValidateListen(address string) error {
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("url must be http(s) with a host")
+		return errors.New("url must be http(s) with a host")
 	}
-	if u.User != nil || strings.Contains(raw, "#") {
-		return fmt.Errorf("url must not contain a user, password or fragment")
-	}
-	if u.RawQuery != "" {
-		return fmt.Errorf("url must not contain a query")
-	}
-	host, port := u.Hostname(), u.Port()
+	host := u.Hostname()
 	ip := net.ParseIP(host)
-	if ip == nil && (!hostPattern.MatchString(host) || strings.Contains("."+strings.ToLower(host), ".xn--")) {
-		return fmt.Errorf("url must have an IP literal or ASCII hostname")
-	}
-	authority := host
-	if strings.Contains(host, ":") {
-		authority = "[" + host + "]"
-	}
-	if port != "" {
-		number, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || number == 0 {
-			return fmt.Errorf("url port must be 1-65535")
-		}
-		authority += ":" + port
-	}
-	if u.Host != authority {
-		return fmt.Errorf("url has an invalid authority")
-	}
-	if u.Scheme == "http" && host != "localhost" && !ip.IsLoopback() {
-		return fmt.Errorf("url must use https except on loopback")
+	port, portErr := strconv.ParseUint(cmp.Or(u.Port(), "80"), 10, 16)
+	switch {
+	case u.User != nil || strings.Contains(raw, "#"):
+		return errors.New("url must not contain a user, password or fragment")
+	case u.RawQuery != "":
+		return errors.New("url must not contain a query")
+	case ip == nil && (!hostPattern.MatchString(host) || strings.Contains("."+strings.ToLower(host), ".xn--")):
+		return errors.New("url must have an IP literal or ASCII hostname")
+	case portErr != nil || port == 0:
+		return errors.New("url port must be 1-65535")
+	case u.Host != strings.TrimSuffix(net.JoinHostPort(host, u.Port()), ":"):
+		return errors.New("url has an invalid authority")
+	case u.Scheme == "http" && !loopback(host):
+		return errors.New("url must use https except on loopback")
 	}
 	return nil
 }
 
-// iconRule is what ValidIcon asks of an icon.
-const iconRule = "icon must be at most 64 bytes of text without control characters"
+// badIcon matches what no icon has: control characters and line separators.
+var badIcon = regexp.MustCompile(`[\p{Cc}\p{Zl}\p{Zp}]`)
 
 // IconError is why icon is not valid for what is named, a server's name or
-// "profile" and a profile's name, or nil.
+// "profile" and a profile's name, or nil. It bounds the bytes, not the
+// characters: the UI hints at 8 characters, and 64 bytes leave room for the
+// longest RGI emoji sequences.
 func IconError(named, icon string) error {
-	if ValidIcon(icon) {
-		return nil
+	if len(icon) > 64 || badIcon.MatchString(icon) {
+		return fmt.Errorf("%s: icon must be at most 64 bytes of text without control characters", named)
 	}
-	return fmt.Errorf("%s: %s", named, iconRule)
-}
-
-// ValidIcon bounds the bytes, not the characters: the UI hints at 8 characters,
-// and 64 bytes leave room for the longest RGI emoji sequences.
-func ValidIcon(icon string) bool {
-	return len(icon) <= 64 && !strings.ContainsFunc(icon, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
-	})
+	return nil
 }

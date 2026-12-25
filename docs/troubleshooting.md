@@ -9,9 +9,11 @@ line, and its state says what to do next.
 ```mermaid
 flowchart TD
   start([coatcheck status]) --> state{Server's state}
-  state -->|signed in / ready| harness[Check the harness has the endpoint]
+  state -->|signed in / ready / key set| harness[Check the harness has the endpoint]
   state -->|not signed in| signin[Run sign-in]
+  state -->|needs client ID / sign-in metadata / an API key| next[Run the command status prints]
   state -->|sign-in failed| again[Sign in again]
+  state -->|credential store unavailable| unlock[Unlock the Keychain, or set a damaged key or secret again]
   state -->|keeps exiting / exit status| cmd[Fix the command, then save it again]
   state -->|server unreachable| net[Check the server's URL or that the app is running]
 ```
@@ -19,8 +21,13 @@ flowchart TD
 | State | What it means | What to do |
 |---|---|---|
 | `signed in` | CoatCheck holds a working sign-in | Nothing |
-| `ready` | The server needs no sign-in: a folder, a stdio server, or an HTTP server that asks for none | Nothing |
+| `ready` | The server needs no sign-in: a folder, a stdio server, or an HTTP server that asks for none | Nothing. If status adds `sign-in offered`, the server publishes sign-in metadata: sign in if its calls need it |
 | `not signed in` | No sign-in yet | `coatcheck sign-in --server NAME` |
+| `needs client ID` | The server's sign-in service registers no clients | Register your own OAuth client, then `coatcheck server edit --server NAME --client-id ID`; see [Sign-in methods](sign-in.md#a-server-that-needs-your-own-oauth-client-google-workspace) |
+| `needs sign-in metadata` | The server publishes no sign-in metadata | `coatcheck server edit --server NAME --authorization-server URL`; see [Sign-in methods](sign-in.md#a-server-with-no-sign-in-metadata) |
+| `needs an API key` | The server has `api_key` but no key is set | `coatcheck server edit --server NAME --api-key` |
+| `key set` | The server sends its API key | Nothing |
+| `credential store unavailable` | The Keychain key that unlocks the server's sign-in, client secret or API key can't be read, for example while the Keychain is locked. Or the file that holds the client secret or API key is damaged: the log says `stored session is damaged` | If the Keychain is locked, unlock it. Status reads it again, so no restart is needed. Don't type the key again: it's still stored. If the file is damaged, set the key or secret again: `coatcheck server edit --server NAME --api-key`, or `--client-secret` |
 | `sign-in failed: …` | The server's sign-in service refused a refresh, for example `sign-in expired` | Sign in again |
 | `exit status N: …` | A stdio command failed its check; the last stderr line follows | Fix the command, see [Stdio servers](stdio-servers.md#when-a-command-fails) |
 | `keeps exiting` | A stdio command exited within 10 seconds three times in a row | As above; new sessions wait up to 5 minutes between tries |
@@ -36,6 +43,28 @@ Stdio servers write their stderr there too, prefixed with the server's name.
 
 ## FAQ
 
+**Sign-in stops with `server needs a client ID`, and status shows `needs client ID`.**
+The server's sign-in service registers no clients, so you register one
+yourself and give CoatCheck its ID and secret. See
+[Sign-in methods](sign-in.md#a-server-that-needs-your-own-oauth-client-google-workspace).
+
+**Sign-in fails with `authorization server changed`.**
+The client secret was first used with another sign-in service, and goes
+only to that one. Set it again: `coatcheck server edit --server NAME
+--client-secret`.
+
+**Sign-in fails with `token request refused (invalid_client: …)`.**
+The sign-in service didn't accept your client. Its secret may be missing,
+as on a machine your config was synced to, or wrong. Set it:
+`coatcheck server edit --server NAME --client-secret`.
+
+**Status says the sign-in lasts until its access token expires.**
+The sign-in service issued no refresh token, so you'll sign in again when
+the token ends. See [Refresh tokens](sign-in.md#refresh-tokens).
+
+**Where do I put an API key or client secret?**
+Never in `config.toml` or a flag value: CoatCheck asks for it, or reads it
+from a pipe, and stores it encrypted. See [Secrets](sign-in.md#secrets).
 **The CLI says the daemon is another version.**
 You upgraded, but the daemon still runs the old binary. The CLI refuses it
 and names both versions. Run `brew services restart coatcheck`, or stop and

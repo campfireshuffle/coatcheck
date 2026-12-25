@@ -39,6 +39,33 @@ func TestLogoutDuringLogin(t *testing.T) {
 	}
 }
 
+// A logout ends a login in flight at once: it does not wait for the token
+// exchange to answer.
+func TestLogoutCancelsLogin(t *testing.T) {
+	r := newRig(t, 1, false)
+	gate := &refreshGate{entered: make(chan struct{}), release: make(chan struct{})}
+	r.a.mu.Lock()
+	r.a.loginGate = gate
+	r.a.mu.Unlock()
+	defer close(gate.release)
+	done := make(chan int, 1)
+	go func() { status, _ := r.tool("sign_in", `{"server":"`+serverName("work")+`"}`); done <- status }()
+	select {
+	case <-gate.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("setup: login did not reach token exchange gate")
+	}
+	r.logout("work")
+	select {
+	case status := <-done:
+		if status != 400 {
+			t.Fatalf("cancelled login = %d, want a failure", status)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("login still waits on its token exchange after logout")
+	}
+}
+
 // The request acquired its token source before logout. The endpoint gate makes
 // the refresh response arrive only after logout has deleted the saved session.
 func TestLogoutDuringRefresh(t *testing.T) {

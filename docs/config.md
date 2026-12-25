@@ -3,26 +3,44 @@
 | | Path | Holds | Sync it? |
 |---|---|---|---|
 | Config | `~/.config/coatcheck/config.toml` | Servers, profiles, `listen` | Yes, in your dotfiles, without secrets in `env` |
-| State | `~/.local/state/coatcheck/` | Sign-ins, one encrypted file per server; site icons in `icons/` | Never |
+| State | `~/.local/state/coatcheck/` | Sign-ins, client secrets and API keys, encrypted, per server; site icons in `icons/` | Never |
 
 ## The config file
 
 - It holds only what you declare. CoatCheck rewrites it only when you change
   something, without comments or default values.
 - Edit it by hand or `git pull` it, and the running daemon applies it at once.
+- CoatCheck keeps a server's `url` with its scheme and host in lowercase,
+  the form its sign-in metadata names; the path stays as you typed it.
 - Each server and profile has an `id` that CoatCheck assigns, so add new ones
   with the CLI or the UI, not by hand.
 - If the file goes missing or doesn't load, the daemon keeps the last good
   config, shows why, and refuses changes until you fix it.
-- Removing a server from the file by hand doesn't delete its sign-in, so
-  undoing the edit brings it back. Only signing out, removing the server or
-  moving it to another origin deletes one.
+- Removing a server from the file by hand doesn't delete its sign-in or
+  its secrets, so undoing the edit brings them back. They stay until the
+  server is removed with CoatCheck (`coatcheck server remove`, or the
+  admin MCP).
+- Moving a server to another origin by hand keeps its sign-in, unread and
+  unsent, until an edit moves it back, but deletes its secrets at once.
+- Only signing out, removing the server, or moving it to another origin or
+  changing it to a folder or command with CoatCheck, or adding `api_key` by
+  hand or with CoatCheck, deletes a sign-in.
+- A hand edit that a secret no longer fits deletes it at once, and undoing
+  the edit doesn't bring it back. Moving the server to another origin,
+  or making it a folder or command, deletes its client secret or API key;
+  changing or removing `client_id`, or adding `api_key`, deletes the client
+  secret; removing `api_key` deletes the API key. See
+  [when a secret is deleted](sign-in.md#secrets).
 
 ## Sign-ins
 
 Tokens are encrypted, with the key in the Keychain, and refreshed for you. A
 sign-in ends only when the server's sign-in service refuses a refresh;
 `status` then shows why, such as `sign-in failed: sign-in expired`.
+
+Client secrets and API keys are kept the same way, never in the config. See
+[Sign-in methods](sign-in.md#secrets) for how to set them and when they're
+deleted.
 
 ## The listen address
 

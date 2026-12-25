@@ -69,6 +69,17 @@ func newRotating(t *testing.T) *rotating {
 	return r
 }
 
+// freeAddress is a loopback address nothing listens on.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
 // start runs serve until the returned stop, which waits for it to return.
 func start(t *testing.T) (address string, stop func() error) {
 	t.Helper()
@@ -91,15 +102,8 @@ func TestStopDuringRefreshKeepsTheSignIn(t *testing.T) {
 	up := newRotating(t)
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(up.hold) }) })
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	free.Close()
-	cfg := &config.Config{Listen: free.Addr().String()}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: up.URL + "/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	free := freeAddress(t)
+	cfg := configOf(t, free, remote("work", up.URL+"/mcp"))
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
@@ -152,12 +156,8 @@ func TestStopDuringRefreshKeepsTheSignIn(t *testing.T) {
 // A daemon on every address records 127.0.0.1, so the CLI and export reach it there.
 func TestServeOnEveryAddress(t *testing.T) {
 	keyring.MockInit()
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	free.Close()
-	_, port, _ := net.SplitHostPort(free.Addr().String())
+	free := freeAddress(t)
+	_, port, _ := net.SplitHostPort(free)
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := (&config.Config{Listen: "0.0.0.0:" + port}).Save(path); err != nil {
 		t.Fatal(err)
@@ -187,15 +187,8 @@ func TestStopAnswersCallsInFlight(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	t.Cleanup(func() { close(release) })
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	free.Close()
-	cfg := &config.Config{Listen: free.Addr().String()}
-	if _, err := cfg.ReplaceServer("work", &config.Server{URL: up.URL + "/mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	free := freeAddress(t)
+	cfg := configOf(t, free, remote("work", up.URL+"/mcp"))
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)

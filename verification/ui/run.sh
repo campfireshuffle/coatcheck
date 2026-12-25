@@ -91,7 +91,7 @@ ids = dict(zip("pid wid rid sid did oid lid".split(), sys.argv[2:]))
 def server(key, name, **rest):
     return {"id": ids[key], "name": name, "icon": "auto", "endpoint": "%s/v1/mcp/%s-%s" % (url, name, ids[key][-12:]), **rest}
 servers = [server("sid", "demo", url="https://example.com/mcp", profiles=[ids["pid"]], signedIn=False, favicon="/v1/icons/missing.example.com?v=1"),
-           server("did", "docs", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
+           server("did", "docs", transport="skills", dir="~/docs", profiles=[ids["wid"]], unavailable="folder ~/docs not found"),
            server("lid", "relay", url="https://example.com/relay", profiles=[ids["wid"]], signedIn=True, favicon=png),
            {**server("oid", "solo", url="https://solo.example.com/mcp", profiles=[], signedIn=True), "icon": "🐙"}]
 profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [ids["sid"]]},
@@ -99,10 +99,6 @@ profiles = [{"id": ids["pid"], "name": "example", "icon": "🧭", "servers": [id
             {"id": ids["wid"], "name": "work", "icon": "💼", "servers": [ids["did"], ids["lid"]]}]
 print(json.dumps({"listen": url[7:], "admin": url + "/v1/admin/mcp", "config": "/home/me/.config/coatcheck/config.toml", "state": "/home/me/.local/state/coatcheck",
                   "profiles": profiles, "servers": servers}))' "$url" $pid $wid $rid $sid $did $oid $lid)
-locked=$(python3 -c 'import json, sys
-status = json.loads(sys.argv[1])
-status["configError"] = "config.toml is missing; restore it first"
-print(json.dumps(status))' "$fixture")
 # Three stdio servers in no profile: memory runs, broken keeps exiting, slow is being checked;
 # and team, a skills folder that skips two skills.
 stdio=$(python3 -c 'import json, sys
@@ -118,6 +114,28 @@ status["servers"] += [server(1, "memory", command="npx -y @modelcontextprotocol/
                       server(4, "team", dir="~/team", transport="skills", available=True,
                              skipped=["old: unexpected frontmatter field version", "draft: no description"])]
 print(json.dumps(status))' "$fixture" "$url")
+# URL servers in no profile at each sign-in state: gmail needs a client ID, legacy needs sign-in metadata and keyed an
+# API key; vault's key is set; acme signs in as its own client, its secret set; drive is ready and offers a sign-in.
+signin=$(python3 -c 'import json, sys
+status = json.loads(sys.argv[1])
+def server(n, name, **rest):
+    sid = "01900000-0000-7000-8000-00000000d%03d" % n
+    return {"id": sid, "name": name, "icon": "auto", "url": "https://%s.example.com/mcp" % name, "profiles": [], "signedIn": False,
+            "endpoint": "%s/v1/mcp/%s-%s" % (sys.argv[2], name, sid[-12:]), **rest}
+def failed(cause, name, flag):
+    return {"cause": cause, "detail": "next: coatcheck server edit --server %s %s" % (name, flag)}
+status["servers"] += [server(1, "gmail", signInState="needs client ID", signInNeeds="client_id", signInError=failed("server needs a client ID", "gmail", "--client-id ID")),
+                      server(2, "legacy", signInState="needs sign-in metadata", signInNeeds="authorization_server", signInError=failed("publishes no sign-in metadata", "legacy", "--authorization-server URL")),
+                      server(3, "keyed", apiKeyHeader="Authorization", signInMethod="API key", signInState="needs an API key", signInNeeds="api_key_value", next="coatcheck server edit --server keyed --api-key"),
+                      server(4, "vault", apiKeyHeader="X-API-Key", apiKeySet=True, signInMethod="API key", signInState="key set"),
+                      server(5, "acme", clientId="acme-client", clientSecretSet=True, scopes=["files.read"], signedIn=True, signInMethod="pre-registered", signInState="signed in"),
+                      server(6, "drive", available=True, signInOffered=True)]
+print(json.dumps(status))' "$fixture" "$url")
+# The sign-in fixture with a config file that does not load.
+locked=$(python3 -c 'import json, sys
+status = json.loads(sys.argv[1])
+status["configError"] = "config.toml is missing; restore it first"
+print(json.dumps(status))' "$signin")
 # Status JSON the UI must survive: random icon labels (joiners, flags, RTL, zero-width,
 # combining marks, long runs, Object.prototype names) on the fixture's profiles and nine more.
 seed=${UI_FUZZ_SEED:-$RANDOM}
@@ -171,6 +189,103 @@ for mode in normal reduced; do
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab eval --stdin < "$checks/check-ui.js" > "$scratch/$mode.json"
+  # Sign-in: the rows at each state and the server dialog's sign-in fields, on a laptop and on a phone, then at 320 px;
+  # each run ends with Edit acme unfolded, for the accessibility rules. Then real keys through the fields.
+  ab network unroute "$url/fixture/status" >/dev/null
+  ab network route "$url/fixture/status" --body "$signin" >/dev/null
+  if [[ $mode == reduced ]]; then widths='390 320'; else widths=1100; fi
+  for width in $widths; do
+    [[ $width != 320 ]] || ab set viewport 320 700 >/dev/null
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-auth.js" > "$scratch/auth-$width.json"
+    ab a11y --json --selector '[role=dialog]' > "$scratch/auth-$width-axe.json"
+    if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/auth-$width.png" >/dev/null; fi
+    # Real keys: Sign in on gmail, legacy and keyed opens the dialog at the field it needs; Enter saves the field and
+    # the need ends. Focus comes back to Sign in, or, where the row has none left (keyed's key is set), to the row's
+    # next control. Then gmail's plain Sign in: focus stays on its Waiting… and comes back to Sign in when the try
+    # fails, whose toast and reason never show the CLI's next step; once one succeeds, it goes to the row's next control.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-return.js" >/dev/null
+    : > "$scratch/return-$width.txt"
+    for need in "gmail client_id {clientId: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null}" \
+        "legacy authorization_server {authorizationServer: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null}" \
+        "keyed api_key_value {apiKeySet: true, signInNeeds: '', signInState: 'key set'}"; do
+      read -r name field fields <<< "$need"
+      ab eval "__return.focus('$name')" >/dev/null
+      ab press Enter >/dev/null
+      ab eval "__return.fill('$name', '$field', $fields)" >/dev/null
+      ab press Enter >/dev/null
+      ab eval "__return.read('$name', row => row && !row.querySelector('[aria-label=\"Sign in to $name\"][aria-description^=\"Needs\"]'))" >> "$scratch/return-$width.txt"
+    done
+    next='; next: coatcheck server edit --server gmail --client-secret'
+    ab eval "window.__mcp.fail = {text: 'sign-in failed: token request refused$next', cause: 'token request refused', detail: 'invalid_client: bad secret$next'}
+      __return.hold('gmail', {signInError: {cause: 'token request refused', detail: 'invalid_client: bad secret$next'}})" >/dev/null
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval '__return.done()' >> "$scratch/return-$width.txt"
+    ab eval "__return.read('gmail', row => row?.querySelector('[aria-label=\"Sign in to gmail\"][aria-description^=\"Last try\"]'))" >> "$scratch/return-$width.txt"
+    ab eval "window.__mcp.fail = null; __return.hold('gmail', {signedIn: true, signInError: null, signInState: 'signed in'})" >/dev/null
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval '__return.done()' >> "$scratch/return-$width.txt"
+    ab eval "__return.read('gmail', row => row?.querySelector('[data-status=\"signedIn\"]'))" >> "$scratch/return-$width.txt"
+    # drive offers a sign-in it does not need: its Sign in starts one as on any server, Waiting… holds focus, and the
+    # row's next control takes it once drive is signed in.
+    ab eval "__return.hold('drive', {available: false, signInOffered: false, signedIn: true, signInState: 'signed in'})" >/dev/null
+    ab eval "__return.focus('drive')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval '__return.done()' >> "$scratch/return-$width.txt"
+    ab eval "__return.read('drive', row => row?.querySelector('[data-status=\"signedIn\"]'))" >> "$scratch/return-$width.txt"
+    # In No profile, the save in the dialog gmail's Sign in opened gives gmail a profile: the row leaves the list, and
+    # focus goes to the next row's status control (keyed's Sign in), never to the page.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-return.js" >/dev/null
+    ab eval "__return.view('No profile')" >> "$scratch/return-$width.txt"
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.fill('gmail', 'client_id', {clientId: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null, profiles: ['$pid']})" >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"
+    # The same with the status answering only once the dialog has gone: focus is back on gmail's Sign in when the row
+    # leaves, and goes on to keyed's.
+    ab open "$url" >/dev/null
+    ab wait --text 'Sign in' >/dev/null
+    ab mouse move 2 2 >/dev/null
+    ab eval --stdin < "$checks/check-return.js" >/dev/null
+    ab eval "__return.view('No profile')" >> "$scratch/return-$width.txt"
+    ab eval "__return.focus('gmail')" >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.fill('gmail', 'client_id', {clientId: 'typed-value', signInState: 'not signed in', signInNeeds: '', signInError: null, profiles: ['$pid']})" >/dev/null
+    ab eval '__return.late()' >/dev/null
+    ab press Enter >/dev/null
+    ab eval "__return.read('gmail', row => !row)" >> "$scratch/return-$width.txt"
+  done
+  ab open "$url" >/dev/null
+  ab wait --text 'Sign in' >/dev/null
+  ab eval '(async () => { document.querySelector("header [aria-label=\"Add server\"]").click()
+    for (let i = 0; i < 120 && !document.querySelector("[data-signin]"); i++) await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame); await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))
+    document.querySelector("[data-signin] > [data-slot=collapsible-trigger]")?.focus() })()' >/dev/null
+  # Where focus is and what the section shows, after each key. An arrow key moves focus in a zero-delay timer, and
+  # timers of one delay run in order: one set after the key runs once focus has moved.
+  keyed='(async () => { await new Promise(requestAnimationFrame); await new Promise(resolve => setTimeout(resolve))
+    return JSON.stringify({focus: (el => el.id || `${el.getAttribute("role") ?? el.tagName} ${el.textContent.trim()}`)(document.activeElement),
+    open: document.querySelector("[data-signin] > [data-slot=collapsible-trigger]")?.getAttribute("aria-expanded") ?? null,
+    method: document.querySelector("[data-signin] [role=radio][aria-checked=true]")?.textContent.trim() ?? null}) })()'
+  : > "$scratch/auth-keys-$mode.txt"
+  for key in Enter Tab ArrowRight Tab Tab Shift+Tab Shift+Tab ArrowLeft Tab Enter Tab; do
+    ab press "$key" >/dev/null
+    ab eval "$keyed" >> "$scratch/auth-keys-$mode.txt"
+  done
+  ab network unroute "$url/fixture/status" >/dev/null
+  ab network route "$url/fixture/status" --body "$fixture" >/dev/null
+  if [[ $mode == reduced ]]; then ab set device 'iPhone 14' >/dev/null; fi
   ab open "$url" >/dev/null
   ab wait --text 'Sign in' >/dev/null
   ab eval "$sheet" >/dev/null
@@ -529,6 +644,12 @@ for mode in normal reduced; do
     ab open "$url" >/dev/null
     ab wait --text 'Sign in' >/dev/null
     ab eval --stdin < "$checks/check-locked.js" > "$scratch/locked.json"
+    # Off, gmail's Sign in still says why: under the pointer, and it takes focus.
+    # A variant whose Sign in opened a dialog over it fails on the reading below, not here.
+    ab hover '[aria-label="Sign in to gmail"]' >/dev/null || true
+    ab eval '(async () => { for (let i = 0; i < 120 && !document.querySelector("[data-reason]"); i++) await new Promise(requestAnimationFrame)
+      const el = document.querySelector("[aria-label=\"Sign in to gmail\"]"); el?.focus()
+      return JSON.stringify({reason: document.querySelector("[data-reason]")?.textContent ?? null, focus: document.activeElement === el}) })()' > "$scratch/locked-reason.json"
     if [[ -n ${UI_SHOTS:-} ]]; then ab screenshot "$UI_SHOTS/locked.png" >/dev/null; fi
   fi
   # The page must survive odd icon labels in the status JSON.
