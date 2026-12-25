@@ -374,7 +374,8 @@ probe (initialize, no token) ─► 401/403 challenge, or 200 + RFC 9728 metadat
   challenged URL, or root well-known URL, answers 404 publishes none, and
   uses the config's `authorization_server` (the spec's "Abort or use
   pre-configured values"); any other failure to read that URL (a 5xx, the
-  network, a document that is not this server's metadata) ends the sign-in
+  network, a challenged URL that does not parse, a document that is not this
+  server's metadata) ends the sign-in
   with that cause, and nothing is sent or bound. Without an
   `authorization_server`, a server that publishes none fails before a browser opens with "publishes no sign-in
   metadata" and the next step, `coatcheck server edit --server <name>

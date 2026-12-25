@@ -59,6 +59,31 @@ func TestChallengedMetadataIsTheOnlySource(t *testing.T) {
 	}
 }
 
+// A challenged URL that does not parse is still the one the header names:
+// the sign-in ends there, and no well-known URL stands in for it. The
+// refusal does not repeat it, as its query may hold a key.
+func TestUnparsableChallengedMetadataEndsTheSignIn(t *testing.T) {
+	for _, challenged := range []string{"https://example.com/%zz?key=sekrit", "http://127.0.0.1:x/meta?key=sekrit"} {
+		t.Run(challenged, func(t *testing.T) {
+			p := hooked(t, &provider{dcr: true}, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/mcp" {
+					return false
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+challenged+`"`)
+				w.WriteHeader(401)
+				return true
+			})
+			_, err := p.signIn(t, Client{AuthorizationServer: p.URL}, "")
+			if got := (*Error)(nil); !errors.As(err, &got) || got.Cause != "sign-in metadata unavailable" || strings.Contains(got.Detail, "sekrit") {
+				t.Fatalf("Login = %#v, want the metadata unavailable, without its query", err)
+			}
+			if p.reads != 0 || p.authorize != nil {
+				t.Fatalf("%d well-known reads, authorized %v: want none", p.reads, p.authorize)
+			}
+		})
+	}
+}
+
 // Without a challenged URL, the path-aware well-known URL is read first
 // and the root next (MCP 2025-11-25, "Protected Resource Metadata
 // Discovery Requirements"): a path-aware URL that fails for any reason, a

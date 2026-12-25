@@ -290,7 +290,8 @@ type candidate struct{ metadata, resource string }
 // and otherwise the path-aware, then the root, well-known URL (RFC 9728
 // §3.1), the order the SDK reads them in too.
 func resourceMetadataURLs(serverURL, challenged string) []candidate {
-	if u, err := url.Parse(challenged); err == nil && challenged != "" {
+	if challenged != "" {
+		u, _ := url.Parse(challenged)               // protectedResource checked it
 		return []candidate{{u.String(), serverURL}} // as a request writes it
 	}
 	const wellKnown = "/.well-known/oauth-protected-resource"
@@ -306,8 +307,11 @@ func resourceMetadataURLs(serverURL, challenged string) []candidate {
 // the root however it fails. The last URL, the challenged one alone if the
 // challenge names one, decides: a 404 Not Found there means the server
 // publishes none, which is nil with no error; any other failure ends
-// discovery with its cause.
+// discovery with its cause, as does a challenged URL that does not parse.
 func (f *flow) protectedResource(ctx context.Context, serverURL, challenged string) (*oauthex.ProtectedResourceMetadata, error) {
+	if _, err := url.Parse(challenged); err != nil {
+		return nil, &Error{Cause: "sign-in metadata unavailable", Detail: "the challenge's resource_metadata is not a URL"}
+	}
 	defer func() { f.resource = "" }()
 	var at string
 	for _, c := range resourceMetadataURLs(serverURL, challenged) {
