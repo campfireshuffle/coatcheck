@@ -10,9 +10,10 @@ import (
 
 	"github.com/campfireshuffle/coatcheck/internal/config"
 	"github.com/campfireshuffle/coatcheck/internal/skills"
+	"golang.org/x/sys/unix"
 )
 
-// pollEvery is how often the config file is read.
+// pollEvery is how often the config file is checked.
 var pollEvery = 250 * time.Millisecond
 
 // quietFor is how long a change must hold before it is applied, so a save in
@@ -20,21 +21,25 @@ var pollEvery = 250 * time.Millisecond
 var quietFor = 100 * time.Millisecond
 
 // Watch applies edits to the config file made outside CoatCheck, by hand, by
-// an editor or by a pull, until ctx ends. It compares what the path reads
-// as, so a save that renames a new file over the old one and a link pointed
-// somewhere else are both seen. On first run, with nothing at the path, it
-// writes the running config there, so every change has a file to read.
+// an editor or by a pull, until ctx ends. It compares which file the path
+// leads to and when that last changed, so a save that renames a new file over
+// the old one and a link pointed somewhere else are both seen. What the file
+// holds says less: one put back after a CoatCheck change holds what was
+// applied before it. On first run, with nothing at the path, it writes the
+// running config there, so every change has a file to read.
 func (s *Server) Watch(ctx context.Context) error {
 	if _, err := os.Lstat(s.configPath); errors.Is(err, os.ErrNotExist) {
 		if err := s.config().Save(s.configPath); err != nil {
 			return err
 		}
 	}
-	read := func() string {
-		data, err := os.ReadFile(s.configPath)
-		return fmt.Sprint(string(data), err)
+	file := func() string {
+		var st unix.Stat_t
+		err := unix.Stat(s.configPath, &st) // through any links
+		// Any write, rename or chmod moves Ctim, which nothing can set back.
+		return fmt.Sprint(st.Dev, st.Ino, st.Ctim, err)
 	}
-	applied := read()
+	applied := file()
 	go func() {
 		wait := pollEvery
 		for seen := applied; ; {
@@ -43,7 +48,7 @@ func (s *Server) Watch(ctx context.Context) error {
 				return
 			case <-time.After(wait):
 			}
-			now := read()
+			now := file()
 			switch {
 			case now == applied:
 				wait = pollEvery

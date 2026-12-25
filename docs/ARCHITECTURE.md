@@ -152,20 +152,21 @@ so sign-in needs a loopback or unspecified `listen`.
 
 The daemon polls the config file every 250 ms and applies an edit made outside
 CoatCheck (by hand, an editor or a `git pull`) once it has held for 100 ms.
-Each poll reads the file through any symlinks and compares what it holds with
-what was last applied. So an editor or git that
-renames a new file over the old one is seen, and so is a link (or any link in
-a chain) pointed at another file; edits of the old file are not. A file that
-is missing (or a symlink to one), unreadable or invalid keeps the running
-config: the reason is logged once and shown as `configError` in `status` until
-a good edit applies. Only startup treats a missing file as an empty config.
+Each poll follows any symlinks and compares the file's identity (device, inode
+and change time) with the one last applied. So an editor or git that renames a
+new file over the old one is seen, and so is a link (or any link in a chain)
+pointed at another file; edits of the old file are not. A file put back right
+after a CoatCheck change applies too, though it holds what it did before. A
+file that is missing (or a symlink to one), unreadable or invalid keeps the
+running config: the reason is logged once and shown as `configError` in
+`status` until a good edit applies. Only startup treats a missing file as an empty config.
 Every change reads the file first, so it keeps hand edits, and is refused
 while the file is missing (`config.toml is missing; restore it first`) or does
 not load (the parse error).
 
 ```mermaid
 flowchart LR
-  F[config.toml reads differently] --> Q{quiet 100 ms}
+  F[config.toml changed] --> Q{quiet 100 ms}
   Q --> R{still differs?}
   R -->|no| N[nothing to do]
   R -->|yes| L{loads?}

@@ -50,8 +50,10 @@ mutants=[
 ('server-icon-unchecked','internal/config/config.go','if err := IconError(s.Name, s.Icon); err != nil {','if err := IconError(s.Name, s.Icon); false && err != nil {','./internal/config','TestServerIconRule'),
 ('cli-server-icon-unchecked','internal/server/tools.go','return refuse("icon", config.IconError(cmp.Or(name, in.Server), in.Icon))','return nil','./internal/server','TestRefusalNamesTheField'),
 ('listen-edit-silent','internal/server/watch.go','\t\tslog.Warn("restart to apply", "listen", listen)\n','','./internal/server','TestWatchListenNeedsARestart'),
-# The watcher compares what the path reads as, so the kernel follows the links: watch-misses-relink covers missing-target-unwatched and watch-link-lexical too.
-('watch-misses-relink','internal/server/watch.go','\tread := func() string {\n\t\tdata, err := os.ReadFile(s.configPath)\n','\tpath := s.configPath\n\tif to, err := os.Readlink(path); err == nil {\n\t\tpath = to\n\t}\n\tread := func() string {\n\t\tdata, err := os.ReadFile(path)\n','./internal/server','TestWatchFollowsARetargetedLink'),
+# The watcher checks the file the path leads to, so the kernel follows the links: watch-misses-relink covers missing-target-unwatched and watch-link-lexical too.
+('watch-misses-relink','internal/server/watch.go','\tfile := func() string {\n\t\tvar st unix.Stat_t\n\t\terr := unix.Stat(s.configPath, &st)','\tpath := s.configPath\n\tif to, err := os.Readlink(path); err == nil {\n\t\tpath = to\n\t}\n\tfile := func() string {\n\t\tvar st unix.Stat_t\n\t\terr := unix.Stat(path, &st)','./internal/server','TestWatchFollowsARetargetedLink'),
+('watch-compares-contents','internal/server/watch.go','return fmt.Sprint(st.Dev, st.Ino, st.Ctim, err)','data, err := os.ReadFile(s.configPath)\n\t\treturn fmt.Sprint(string(data), err)','./internal/server','TestWatchSeesAFilePutBack'),
+('watch-same-file-put-back','internal/server/watch.go','st.Ino, st.Ctim, err)','st.Ino, st.Mtim, err)','./internal/server','TestWatchSeesAFilePutBack/same_file'),
 ('watch-no-poll','internal/server/watch.go','case now == applied:','case true:','./internal/server','TestWatchAppliesEdits'),
 ('watch-bad-edit','internal/server/watch.go','\t\tif s.configError != err.Error() {','\t\tif true {','./internal/server','TestWatchKeepsConfigOnBadEdit'),
 ('watch-sign-out','internal/auth/manager.go','if rawURL, ok := targets[id]; !ok || vault.Origin(rawURL) != a.origin {','if _, ok := targets[id]; !ok || a == nil {','./internal/server','TestWatchKeepsWhatAnEditDrops'),
