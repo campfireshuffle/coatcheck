@@ -68,20 +68,20 @@ Each message the table produces is checked against all of these
 
 | Part of the check | Code it stands for |
 |---|---|
-| `errorLine(err)` of each refused command | `cmd/coatcheck/main.go:80` `errorLine`, what `main` prints |
-| Kong cases (unexpected argument, unknown flag, missing flags, missing value, bad bool, xor) | Kong's parse through `run` and `unprefixed` (`main.go:109`) |
-| `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go:874`), `Validate` (`main.go:591,797`) |
-| `server add/duplicate`, `profile add/edit` refusals | `ServerSpec.Validate`, `SetServerInput.Validate`, `SetProfileInput.Validate` (`internal/server/tools.go:42,103,148`) |
+| `errorLine(err)` of each refused command | `cmd/coatcheck/main.go` `errorLine`, what `main` prints |
+| Kong cases (unexpected argument, unknown flag, missing flags, missing value, bad bool, xor) | Kong's parse through `run` (`main.go`) |
+| `--env novalue`, `server edit`/`profile edit` without the ref | `envMapper` (`main.go`), Kong's required flags |
+| `server add/duplicate`, `profile add/edit` refusals | the inputs' `validate` (`internal/server/tools.go`) |
 | `--command` cases (quote, `|`, `>`, `&`, blank, `A=1 x`, trailing `\`) | `stdio.Words` (`internal/stdio/stdio.go:55`) |
 | `--url` cases, `--listen` cases | `config.ValidateURL`, `config.ValidateListen` (`internal/config/config.go`) |
 | Daemon refusals (no server/profile, name used, CoatCheck itself, unknown profile on add/export) | `internal/server/operations.go`, `config.ErrSelf` |
-| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `main.go:38,246,296,326`, `otherVersion` (`main.go:407`) |
+| Not running, stopped daemon file, already running, another state, another version (an older daemon and an older CLI), no answer | `lock`, `listen`, `connect`, `within` and `otherVersion` (`main.go`) |
 | A config that doesn't load (missing, bad TOML, `[admin]`, unknown key, wrong shape) | `config.Reread` (`internal/config/config.go`) via the daemon |
 | A hand-edited config that breaks a rule (19 cases) | `Config.validate`, `validateEntity`, `Server.validate`, `IconError` (`internal/config/config.go`) |
-| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go:517-522`) |
+| `status` with a config that doesn't load: each line plain `coatcheck status` prints to stderr (`stderrLines`; `status --json` only waits for the daemon to see the change) | `statusCmd.Run` (`main.go`) |
 | Export guards (invalid JSON, not an object, key twice, mcpServers not an object, foreign entry, dangling link, missing folder, a folder, an answer with no order) | `cmd/coatcheck/export.go:32,68,101,107,229,311,339,354,364` |
 | Admin MCP tools called directly with bad input (13 messages) | the tool handlers (`internal/server/admin.go:132` `tool`) and `refuse` (`tools.go:199`) |
-| Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it (and the field that excludes it, which its next step clears), a sign-in that needs a client ID or sign-in metadata or stops at a client secret bound to another authorization server, an API key server with no key | `secretFlags.check`, `secretFlag.Decode`, `readSecret` and `signInCmd.Run` (`cmd/coatcheck/main.go`); the secrets loop and `signIn` in `internal/server/operations.go` |
+| Secret flags (combinations, a value after the flag, an empty or over-64 KB pipe), a secret with no field to use it (and the field that excludes it, which its next step clears), a sign-in that needs a client ID or sign-in metadata or stops at a client secret bound to another authorization server, an API key server with no key | `secretMapper.Decode`, `complete` and `readSecret` (`cmd/coatcheck/main.go`); `needsField`, `signIn` and `signInError` in `internal/server/operations.go` |
 | A hand-edited sign-in field that breaks a rule (8 cases) | `SignIn.validate` (`internal/config/config.go`) |
 | The admin tool's secret fields (on a server without a URL, an add without its field, an edit without it, not a string, arguments not an object) | `internal/server/operations.go`, `secretsAreStrings` (`internal/server/admin.go`) |
 | An API key server with no key stored (503) | `errNoKey` in `internal/proxy/proxy.go` |
@@ -98,27 +98,27 @@ config builder `formConfig`.
 
 ## Reach (at the sync commit)
 
-172 samples, 138 distinct messages:
+176 samples, 142 distinct messages:
 
 | Source | Distinct messages |
 |---|---|
 | cmd/coatcheck/export.go | 11 |
 | cmd/coatcheck/main.go | 9 |
-| cmd/coatcheck/main.go (secret flags) | 7 |
-| cmd/coatcheck/main.go (sign-in) | 2 |
+| cmd/coatcheck/main.go (secret flags) | 2 |
+| cmd/coatcheck/main.go (sign-in) | 3 |
 | cmd/coatcheck/main.go (status stderr) | 2 |
 | internal/config/config.go (ValidateURL) | 6 |
 | internal/config/config.go (listen) | 1 |
 | internal/config/config.go (load) | 5 |
-| internal/config/config.go (sign-in fields) | 7 |
+| internal/config/config.go (sign-in fields) | 8 |
 | internal/config/config.go (validate) | 19 |
 | internal/icons/icons.go | 1 |
 | internal/proxy/proxy.go | 6 |
 | internal/server (admin tool error) | 13 |
-| internal/server (admin tool error, secrets) | 5 |
+| internal/server (admin tool error, secrets) | 6 |
 | internal/server/admin.go | 1 |
 | internal/server/operations.go | 6 |
-| internal/server/operations.go (secrets) | 3 |
+| internal/server/operations.go (secrets) | 9 |
 | internal/server/server.go | 5 |
 | internal/server/tools.go | 9 |
 | internal/stdio/stdio.go | 4 |
@@ -145,7 +145,7 @@ build. Left out:
   failures in export (`write <path>: …`): they need a failing Keychain or disk.
 - A JSON-RPC error from the admin MCP (as opposed to a tool error): no input
   in the table reached one; the SDK did not refuse a `pattern` violation
-  (`cwd: "relative"`), the tool's `Validate` did.
+  (`cwd: "relative"`), the tool's `validate` did.
 - The SDK's own plain-text answers (the documented exception), and
   `/` (the web UI), whose `web UI not built; next: make web` is outside `/v1/`.
 - Notes printed to stderr that are not errors: `listen <addr>: restart to apply`.
@@ -166,7 +166,6 @@ check to fail on the named rule.
 
 | Mutant | Code change it stands for | Rule it breaks |
 |---|---|---|
-| command-prefix | `run` returns Kong's error without `unprefixed` (G8 r1: `coatcheck: server add: …`) | 4 |
 | server-wording | proxy's not-signed-in line says `server <name>:` (G8 r1: config's `server <name>:`) | 5 |
 | bare-library-error | `stdio.Words` returns go-shellwords' error (R2-8: `invalid command line string`) | 7 |
 | capital-start | `errDaemonNotRunning` starts with `Not` | 6 |

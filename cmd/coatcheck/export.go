@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -29,16 +31,10 @@ type exportCmd struct {
 	DryRun             bool   `help:"Show the change to the file without writing it."`
 }
 
-func (c exportCmd) Validate() error {
-	switch {
-	case c.Path != "":
-	case c.DryRun:
+func (c exportCmd) Run(d *admin) error {
+	if c.DryRun && c.Path == "" {
 		return errors.New("--dry-run needs --path")
 	}
-	return c.ExportInput.Validate()
-}
-
-func (c exportCmd) Run(d *admin) error {
 	var out server.ExportResult
 	if err := d.call("export", c.ExportInput, &out); err != nil {
 		return err
@@ -58,30 +54,30 @@ func (c exportCmd) Run(d *admin) error {
 // the file's CoatCheck entries left out of it would be removed. A daemon of
 // another version may send another order, or none.
 func ordered(out server.ExportResult, d *admin) ([]member, error) {
-	listed := map[string]bool{}
-	for _, name := range out.Order {
-		if _, found := out.MCPServers[name]; found {
-			listed[name] = true
-		}
-	}
-	if len(listed) != len(out.Order) || len(listed) != len(out.MCPServers) {
-		return nil, d.otherVersion("left everything unchanged; ")
-	}
 	var servers []member
 	for _, name := range out.Order {
-		value, err := json.Marshal(out.MCPServers[name])
+		entry, listed := out.MCPServers[name]
+		if !listed {
+			break
+		}
+		delete(out.MCPServers, name)
+		value, err := json.Marshal(entry)
 		if err != nil {
 			return nil, err
 		}
-		servers = append(servers, member{name, value})
+		servers = append(servers, member{name: name, value: value})
+	}
+	if len(out.MCPServers) > 0 || len(servers) != len(out.Order) {
+		return nil, d.otherVersion("left everything unchanged; ")
 	}
 	return servers, nil
 }
 
-// member is one key of a JSON object, in file order, with its value as written.
+// member is one key of a JSON object, in file order, with its value and,
+// from a file, its key as written.
 type member struct {
-	name  string
-	value json.RawMessage
+	name, key string
+	value     json.RawMessage
 }
 
 type change struct{ verb, name, note string }
@@ -153,59 +149,51 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 		segment, _, _ := endpoint(s.value, "")
 		bySuffix[config.Suffix(segment)] = s.name
 	}
-	present := map[string]bool{}
+	served := map[string]bool{} // the exported names that have an entry
 	for _, m := range existing {
-		present[m.name] = true
+		served[m.name] = want[m.name] != nil
 	}
 	var out []member
 	var changes []change
-	served := map[string]bool{}
 	for _, m := range existing {
 		segment, onHost, onPort := endpoint(m.value, address)
-		name, routed := bySuffix[config.Suffix(segment)]
+		name := bySuffix[config.Suffix(segment)]
 		// An entry for an exported server on another port was written before
 		// the listen address changed.
-		owned := onPort || onHost && routed
+		owned := onPort || onHost && name != ""
 		// The key CoatCheck wrote is the name in the endpoint it wrote.
 		ours := owned && segment == m.name+"-"+config.Suffix(segment)
-		value, exported := want[m.name]
+		if want[m.name] != nil {
+			name = m.name
+		}
 		switch {
-		case exported && sameJSON(m.value, value):
-		case exported && owned:
-			// Only type and url are CoatCheck's; other keys are the user's settings.
-			updated, err := patch(m.value, value)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !sameJSON(m.value, updated) {
-				changes = append(changes, change{"update", m.name, ""})
-				m.value = updated
-			}
-		case exported:
+		case !owned && want[m.name] != nil:
 			// Never take over an entry someone else wrote.
 			return nil, nil, foreign(m, address)
-		case routed && ours && (present[name] || served[name]):
-			changes = append(changes, change{"remove", m.name, ""})
+		case !owned:
+			out = append(out, m)
 			continue
-		case owned && routed:
-			updated, err := patch(m.value, want[name])
-			if err != nil {
-				return nil, nil, err
-			}
-			if ours {
-				changes = append(changes, change{"rename", m.name, " → " + name})
-				m.name = name
-			} else if !sameJSON(m.value, updated) {
-				changes = append(changes, change{"update", m.name, ""})
-			}
-			m.value = updated
-			served[name] = true
-		case owned:
+		case name == "" || ours && name != m.name && served[name]:
 			changes = append(changes, change{"remove", m.name, ""})
 			continue
 		}
+		// Only type and url are CoatCheck's; other keys are the user's settings.
+		updated, err := patch(m.value, want[name])
+		if err != nil {
+			return nil, nil, err
+		}
+		changed := !sameJSON(m.value, updated)
+		if changed {
+			m.value = updated
+		}
+		if ours && name != m.name {
+			changes = append(changes, change{"rename", m.name, " → " + name})
+			m.name, m.key = name, ""
+		} else if changed {
+			changes = append(changes, change{"update", m.name, ""})
+		}
+		served[name] = true
 		out = append(out, m)
-		served[m.name] = true
 	}
 	for _, s := range servers {
 		if !served[s.name] {
@@ -220,32 +208,19 @@ func merge(existing, servers []member, address string) ([]member, []change, erro
 // server's name.
 func foreign(m member, address string) error {
 	why := "it has no url"
-	var entry struct {
-		URL string `json:"url"`
-	}
-	if json.Unmarshal(m.value, &entry) == nil && entry.URL != "" {
-		why = fmt.Sprintf("its url %s isn't on CoatCheck at %s", entry.URL, address)
+	if url := gjson.GetBytes(m.value, "url").String(); url != "" {
+		why = fmt.Sprintf("its url %s isn't on CoatCheck at %s", url, address)
 	}
 	return fmt.Errorf("mcpServers has a %q that isn't CoatCheck's (%s); rename or remove it to export %[1]s", m.name, why)
 }
 
 // object writes members as one JSON object.
 func object(ms []member) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	b.WriteByte('{')
-	for i, m := range ms {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		enc.Encode(m.name) // a string always encodes, with a newline
-		b.Truncate(b.Len() - 1)
-		b.WriteByte(':')
-		b.Write(m.value)
+	var fields []string
+	for _, m := range ms {
+		fields = append(fields, cmp.Or(m.key, strconv.Quote(m.name))+":"+string(m.value))
 	}
-	b.WriteByte('}')
-	return b.Bytes()
+	return []byte("{" + strings.Join(fields, ",") + "}")
 }
 
 // patch sets each key of fields in entry, leaving entry's other keys in place.
@@ -272,13 +247,7 @@ func setRaw(doc []byte, path string, value []byte) ([]byte, error) {
 // The daemon binds the address its config names, so localhost there is the
 // loopback IP here: any loopback host is the daemon's host.
 func endpoint(value json.RawMessage, address string) (segment string, onHost, onPort bool) {
-	var entry struct {
-		URL string `json:"url"`
-	}
-	if json.Unmarshal(value, &entry) != nil {
-		return "", false, false
-	}
-	u, err := url.Parse(entry.URL)
+	u, err := url.Parse(gjson.GetBytes(value, "url").String())
 	if err != nil {
 		return "", false, false
 	}
@@ -364,7 +333,7 @@ func members(raw []byte) ([]member, error) {
 			err = fmt.Errorf("key %q appears twice", key.String())
 			return false
 		}
-		out = append(out, member{key.String(), json.RawMessage(value.Raw)})
+		out = append(out, member{key.String(), key.Raw, json.RawMessage(value.Raw)})
 		return true
 	})
 	return out, err

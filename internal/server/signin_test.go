@@ -117,7 +117,7 @@ func TestSignInOfferedUntilACallIsRefused(t *testing.T) {
 	settle(s)
 	h := s.Handler()
 	for _, when := range []string{"checked", "after a call it answers"} {
-		if got := workServer(t, s); got.State != "available" || !got.SignInOffered || got.SignInState != "" || got.SignInMethod != "" || got.Next != "" {
+		if got := workServer(t, s); got.State != "available" || !got.SignInOffered || !got.SignInStarts || got.SignInNeeds != "" || got.SignInState != "" || got.SignInMethod != "" || got.Next != "" {
 			t.Fatalf("%s: %+v", when, got)
 		}
 		if code := mcpCall(h, xWorkPath); code != http.StatusOK {
@@ -147,7 +147,7 @@ func TestSignInOfferedUntilACallIsRefused(t *testing.T) {
 	if code := mcpCall(s.Handler(), xWorkPath); code != http.StatusServiceUnavailable {
 		t.Fatalf("a refused call to a server with no metadata: %d", code)
 	}
-	if got := workServer(t, s); got.State != "available" || got.SignInOffered || got.SignInMethod != MethodNone {
+	if got := workServer(t, s); got.State != "available" || got.SignInOffered || got.SignInStarts || got.SignInMethod != MethodNone {
 		t.Fatalf("a server with no metadata after a refused call: %+v", got)
 	}
 }
@@ -194,7 +194,7 @@ func TestOfferedServerShowsAFailedSignIn(t *testing.T) {
 		t.Fatal("a sign-in that needs a client ID succeeded")
 	}
 	got := workServer(t, s)
-	if got.State != "signedOut" || got.Available || got.SignInOffered || got.SignInState != StateNeedsClientID ||
+	if got.State != "signedOut" || got.Available || got.SignInOffered || got.SignInState != StateNeedsClientID || got.SignInNeeds != "client_id" || !got.SignInStarts ||
 		got.Next != "coatcheck server edit --server work --client-id ID" {
 		t.Fatalf("after a failed sign-in: state=%s available=%v offered=%v signInState=%q next=%q", got.State, got.Available, got.SignInOffered, got.SignInState, got.Next)
 	}
@@ -450,7 +450,7 @@ func TestCheckOfRemovedUpstreamIsDropped(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	<-started
-	if _, err := s.setServer(SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: upstream.URL + "/other"}}); err != nil {
+	if _, err := s.setServer(t.Context(), SetServerInput{Server: new("work"), ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -471,7 +471,7 @@ func TestRetargetForgetsCheck(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	settle(s)
-	if _, err := s.setServer(SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: upstream.URL + "/other"}}); err != nil {
+	if _, err := s.setServer(t.Context(), SetServerInput{Server: new("work"), ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.RLock()

@@ -188,10 +188,11 @@ func TestSecretsAreWriteOnly(t *testing.T) {
 	}
 
 	r.must("set_server", `{"name":"keyed","url":"`+upstream+`"}`)
-	if _, err := r.call("set_server", `{"server":"keyed","api_key_value":"`+apiKey+`"}`); err == nil || !strings.HasPrefix(err.Error(), "keyed: an API key needs the header that carries it; next: ") {
-		t.Fatalf("a key without api_key: %v", err)
+	// A key alone goes in the Authorization header.
+	if change := changeOf(t, r.must("set_server", `{"server":"keyed","api_key_value":"`+apiKey+`"}`)); change.APIKeyHeader != "Authorization" || !change.APIKeySet {
+		t.Fatalf("a key without api_key: %+v", change.SignInView)
 	}
-	r.must("set_server", `{"server":"keyed","api_key":"Authorization"}`)
+	r.must("set_server", `{"server":"keyed","api_key_value":""}`)
 	if _, err := r.call("sign_in", `{"server":"keyed"}`); err == nil || err.Error() != "keyed: needs an API key; next: coatcheck server edit --server keyed --api-key" {
 		t.Fatalf("sign_in without a key: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestSecretsAreWriteOnly(t *testing.T) {
 	}
 	change = changeOf(t, r.must("set_server", `{"server":"keyed","api_key_value":"`+apiKey+`"}`))
 	change = changeOf(t, r.must("set_server", `{"server":"keyed","api_key_value":""}`))
-	if change.APIKeySet || change.SignInState != StateNeedsAPIKey {
+	if change.APIKeySet || change.SignInState != StateNeedsAPIKey || change.SignInNeeds != "api_key_value" {
 		t.Fatalf("cleared key: %+v", change.SignInView)
 	}
 }
@@ -470,34 +471,14 @@ func TestSecretRefusalsNameNoDeadEnd(t *testing.T) {
 		{`{"server":"tool","client_secret":"cs-1"}`, "tool: client_id, scopes, authorization_server and api_key need a url"},
 		{`{"server":"tool","api_key_value":"ak-1"}`, "tool: client_id, scopes, authorization_server and api_key need a url"},
 		{`{"name":"nope","url":"https://example.com/nope","client_secret":"cs-2"}`, "nope: client_secret needs client_id"},
-		{`{"name":"nope","url":"https://example.com/nope","api_key_value":"ak-2"}`, "nope: api_key_value needs api_key"},
+		{`{"name":"nope","url":"https://example.com/nope","client_id":"app","api_key_value":"ak-2"}`, "nope: api_key cannot be combined with client_id"},
+		{`{"name":"nope","url":"https://example.com/nope","api_key":"","api_key_value":"ak-2"}`, "nope: api_key_value needs api_key"},
 	} {
 		if _, err := r.call("set_server", tc.args); err == nil || err.Error() != tc.want {
 			t.Errorf("%s: %v, want %q", tc.args, err, tc.want)
 		}
 	}
 	r.leaks(path, "cs-1", "ak-1", "cs-2", "ak-2")
-}
-
-// A next step names the server as it is now: a sign-in that started
-// before a rename and fails after it leaves no failure, whose detail would
-// name the old name, as a restart would not show it (docs/sign-in.md).
-func TestNextStepNamesTheServerAsItIsNow(t *testing.T) {
-	keyring.MockInit()
-	cfg, path := credentialConfig(t, challenging(t))
-	s := New(path, cfg, nil)
-	r := &recorder{t: t, h: s.Handler()}
-	before := *s.config().Server("work")
-	r.must("set_server", `{"server":"work","name":"renamed"}`)
-	for _, failed := range []*auth.Error{
-		{Cause: auth.NeedsClientID, Detail: "next: coatcheck server edit --server work --client-id ID"},
-		{Cause: auth.NoSignInMetadata, Detail: "next: coatcheck server edit --server work --authorization-server URL"},
-	} {
-		s.fail(&before, failed) // the sign-in that started before the rename ends after it
-		if got := r.server("renamed"); got.Next != "" || got.SignInError != nil {
-			t.Errorf("%s: %+v %+v", failed.Cause, got.SignInView, got.SignInError)
-		}
-	}
 }
 
 // go-sdk quotes a value of the wrong type in its schema error (#44), so a

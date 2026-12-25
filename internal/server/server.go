@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,7 +16,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -27,8 +27,6 @@ import (
 	"github.com/campfireshuffle/coatcheck/internal/proxy"
 	"github.com/campfireshuffle/coatcheck/internal/stdio"
 	"github.com/campfireshuffle/coatcheck/internal/vault"
-	"golang.org/x/text/collate"
-	"golang.org/x/text/language"
 )
 
 type Server struct {
@@ -40,8 +38,8 @@ type Server struct {
 	cfg    *config.Config
 	// Why the config file could not be applied, until it can.
 	configError string
-	// Why the listen address the file sets is not in use yet.
-	restart  string
+	// The listen address the file sets, in use after a restart.
+	listen   string
 	reloaded func() // runs after each reload by Watch; tests wait on it
 	// By URL of a server in cfg: what an unauthenticated initialize got, as
 	// auth.Manager.Check returns it, and the checks still running.
@@ -51,6 +49,9 @@ type Server struct {
 	// or the server's name, URL or sign-in fields change: only failures
 	// signsIn keeps, for the server as cfg has it, are here.
 	failed map[string]failedSignIn
+	// The last name of each server and profile removed since the daemon
+	// started, by ID, so a refusal can name it.
+	gone map[string]string
 
 	signInsMu sync.Mutex
 	signIns   map[string]*context.CancelFunc // by server ID
@@ -69,9 +70,11 @@ func New(configPath string, cfg *config.Config, ui fs.FS) *Server {
 		configPath: configPath,
 		ui:         ui,
 		cfg:        cfg,
+		listen:     cfg.Listen,
 		upstreams:  map[string]error{},
 		checking:   map[string]chan struct{}{},
 		failed:     map[string]failedSignIn{},
+		gone:       map[string]string{},
 		auth:       auth.NewManager(cfg.Base()+"/oauth/callback", vault.NewStore(config.Sessions(configPath))),
 		signIns:    map[string]*context.CancelFunc{},
 		stdio:      stdio.New(stdio.ShellEnv, commands(cfg)),
@@ -159,21 +162,18 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) mcp(upstream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.config().Route(r.PathValue("server"))
-		if srv != nil && srv.Command != "" {
+		switch {
+		case srv != nil && srv.Command != "":
 			s.stdio.ServeHTTP(w, r, srv.ID)
-			return
-		}
-		if srv == nil || srv.Dir == "" {
+		case srv == nil || srv.Dir == "":
 			ctx, done := s.untilStop(r.Context())
 			defer done()
 			upstream.ServeHTTP(w, r.WithContext(ctx))
-			return
-		}
-		if srv.Skills == nil {
+		case srv.Skills == nil:
 			http.Error(w, "coatcheck: "+srv.Name+": "+srv.SkillsError, http.StatusServiceUnavailable)
-			return
+		default:
+			srv.Skills.ServeHTTP(w, r)
 		}
-		srv.Skills.ServeHTTP(w, r)
 	})
 }
 
@@ -220,346 +220,6 @@ func localHost(hostport string) bool {
 	return strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
 }
 
-type ServerStatus struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	Transport string            `json:"transport"` // http, stdio or skills
-	URL       string            `json:"url,omitempty"`
-	Dir       string            `json:"dir,omitempty"`
-	Command   string            `json:"command,omitempty"`
-	Env       map[string]string `json:"env,omitempty"`
-	Cwd       string            `json:"cwd,omitempty"`
-	Icon      string            `json:"icon"`
-	// The site icon an auto icon shows, as a URL on this daemon, when one was found.
-	Favicon     string   `json:"favicon,omitempty"`
-	Profiles    []string `json:"profiles"` // profile IDs
-	Endpoint    string   `json:"endpoint"`
-	SignedIn    bool     `json:"signedIn"`
-	Available   bool     `json:"available,omitempty"` // usable without sign-in
-	Unavailable string   `json:"unavailable,omitempty"`
-	Checking    bool     `json:"checking,omitempty"` // asking the upstream whether it needs a sign-in, or starting the command once; not available yet
-	// The last lines a stdio server's processes wrote to stderr.
-	Stderr []string `json:"stderr,omitempty"`
-	// Skills the folder holds but does not serve, each as "folder: reason".
-	Skipped []string `json:"skipped,omitempty"`
-	// Why the last sign-in failed, or why the authorization server ended it.
-	SignInError *auth.Error `json:"signInError,omitempty"`
-	// Signed in with no refresh token: a sign-in is needed once the token expires.
-	NoRefreshToken bool `json:"noRefreshToken,omitempty"`
-	// What the server's row shows: available, unavailable, signedIn,
-	// checking or signedOut, the first that holds. An API key server with
-	// its key set is available: it needs no sign-in. A credential store
-	// that can't be read makes a URL server unavailable, whatever it holds.
-	State string `json:"state"`
-	SignInView
-}
-
-func (v ServerStatus) state() string {
-	switch {
-	case v.Available:
-		return "available"
-	case v.Unavailable != "":
-		return "unavailable"
-	case v.SignInState == StateKeySet:
-		return "available"
-	case v.SignedIn:
-		return "signedIn"
-	case v.Checking:
-		return "checking"
-	}
-	return "signedOut"
-}
-
-// SignInView is how a URL server signs in: its sign-in fields, whether
-// each secret is set, never the secret, and the method and state.
-type SignInView struct {
-	ClientID            string   `json:"clientId,omitempty"`
-	Scopes              []string `json:"scopes,omitempty"`
-	AuthorizationServer string   `json:"authorizationServer,omitempty"`
-	APIKeyHeader        string   `json:"apiKeyHeader,omitempty"` // the config's api_key
-	ClientSecretSet     bool     `json:"clientSecretSet,omitempty"`
-	APIKeySet           bool     `json:"apiKeySet,omitempty"`
-	// The method in use or needed, once known: one of the Method constants.
-	SignInMethod string `json:"signInMethod,omitempty"`
-	// One of the state constants; none for a server that needs no sign-in.
-	SignInState string `json:"signInState,omitempty"`
-	// The server is ready without a sign-in, and publishes protected
-	// resource metadata: a sign-in is offered, not needed.
-	SignInOffered bool `json:"signInOffered,omitempty"`
-	// The command that gives the server what its state says it needs.
-	Next string `json:"next,omitempty"`
-	// A sign-in field that is set but not used.
-	Note string `json:"note,omitempty"`
-}
-
-// How a server signs in (MCP 2025-11-25, "Client Registration Approaches"),
-// or none for a server that needs no sign-in.
-const (
-	MethodPreregistered = "pre-registered"
-	MethodDocument      = "client ID document"
-	MethodRegistered    = "registered"
-	MethodAPIKey        = "API key"
-	MethodNone          = "none"
-)
-
-// The sign-in states of decision 004.
-const (
-	StateSignedIn      = "signed in"
-	StateSignedOut     = "not signed in"
-	StateNeedsClientID = "needs client ID"
-	StateNeedsMetadata = "needs sign-in metadata"
-	StateNeedsAPIKey   = "needs an API key"
-	StateKeySet        = "key set"
-	unusedIssuerNote   = "authorization_server is not used: the server publishes its own sign-in metadata"
-)
-
-// held is what the credential store holds for a URL server's row: its
-// OAuth sign-in, or its API key when it has an api_key, and its client
-// secret when it has a client_id. err is a read that failed, which reads
-// as nothing held; the row then shows the store as unavailable.
-type held struct {
-	signedIn  bool
-	refused   *auth.Error
-	keySet    bool
-	secretSet bool
-	err       error
-}
-
-// held reads what srv, a URL server, has in the credential store.
-func (s *Server) held(srv *config.Server) held {
-	var out held
-	var errs [2]error
-	if srv.APIKey != "" {
-		// Its key, not an OAuth sign-in, says what it needs: an undeleted
-		// sign-in and its error are not its own.
-		out.keySet, errs[0] = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.APIKey)
-	} else {
-		out.signedIn, out.refused, errs[0] = s.auth.State(srv.ID)
-	}
-	if srv.ClientID != "" {
-		out.secretSet, errs[1] = s.auth.HasSecret(srv.ID, srv.URL, srv.ClientID, vault.ClientSecret)
-	}
-	out.err = errors.Join(errs[:]...)
-	return out
-}
-
-// signInView is how srv, a URL server with status view so far and what
-// the store holds for it, signs in.
-func (s *Server) signInView(srv *config.Server, view ServerStatus, held held) SignInView {
-	out := SignInView{ClientID: srv.ClientID, Scopes: srv.Scopes, AuthorizationServer: srv.AuthorizationServer, APIKeyHeader: srv.APIKey,
-		ClientSecretSet: held.secretSet, APIKeySet: held.keySet}
-	switch {
-	case srv.APIKey != "":
-		out.SignInMethod = MethodAPIKey
-	case srv.ClientID != "":
-		out.SignInMethod = MethodPreregistered
-	}
-	if srv.AuthorizationServer != "" && s.auth.Published(srv.ID) {
-		out.Note = unusedIssuerNote
-	}
-	switch why := view.SignInError; {
-	case view.Unavailable != "":
-		// The store or the upstream says more than any sign-in state.
-	case srv.APIKey != "" && held.keySet:
-		out.SignInState = StateKeySet
-	case srv.APIKey != "":
-		out.SignInState, out.Next = StateNeedsAPIKey, "coatcheck server edit --server "+srv.Name+" --api-key"
-	case view.SignedIn:
-		out.SignInState = StateSignedIn
-		// The method its file records. A pre-registered sign-in whose
-		// client_id changed or went since shows the next sign-in's, as a
-		// signed-out server does: none until discovery says which.
-		switch client, preregistered := s.auth.SignedInAs(srv.ID); {
-		case preregistered:
-		case client == auth.ClientMetadataURL:
-			out.SignInMethod = MethodDocument
-		case client != "":
-			out.SignInMethod = MethodRegistered
-		}
-	case view.SignInOffered:
-		out.SignInOffered = true
-	case view.Available:
-		out.SignInMethod = MethodNone
-	case view.Checking:
-	default:
-		out.SignInState, out.Next = signInNext(srv, why)
-	}
-	return out
-}
-
-// The causes, as auth words them, of failed sign-ins that a client secret
-// set again may fix.
-const (
-	causeIssuerChanged = "authorization server changed"
-	causeTokenRefused  = "token request refused"
-)
-
-// signInNext is the state a failed sign-in, or none, leaves srv in, and
-// the change to its config that the next sign-in needs, if any.
-func signInNext(srv *config.Server, why *auth.Error) (state, next string) {
-	edit := "coatcheck server edit --server " + srv.Name
-	switch {
-	case why == nil:
-	case why.Cause == auth.NeedsClientID:
-		return StateNeedsClientID, edit + " --client-id ID"
-	case why.Cause == auth.NoSignInMetadata:
-		return StateNeedsMetadata, edit + " --authorization-server URL"
-	case secretFixes(srv.ClientID, why):
-		return StateSignedOut, edit + " --client-secret"
-	}
-	return StateSignedOut, ""
-}
-
-// secretFixes reports whether setting the client secret of a server with
-// this client ID again may fix why its sign-in failed.
-func secretFixes(clientID string, why *auth.Error) bool {
-	return clientID != "" && (why.Cause == causeIssuerChanged || refusedClient(why))
-}
-
-// refusedClient reports a token request refused with invalid_client (RFC
-// 6749 §5.2), explained or not: the client failed to authenticate.
-func refusedClient(why *auth.Error) bool {
-	code, _, _ := strings.Cut(why.Detail, ":")
-	return why.Cause == causeTokenRefused && code == "invalid_client"
-}
-
-// explained is why srv's sign-in failed, with the change that may fix it
-// when that is a client secret set again: one bound to another
-// authorization server, or a pre-registered client the token endpoint
-// refuses, whose secret may be missing, as on a machine its config was
-// synced to, or wrong.
-func explained(srv *config.Server, why *auth.Error) *auth.Error {
-	_, next := signInNext(srv, why)
-	if next == "" || strings.Contains(why.Detail, "next: ") {
-		return why
-	}
-	detail := why.Detail
-	if refusedClient(why) {
-		detail += ": the client secret may be missing or wrong"
-	}
-	return &auth.Error{Cause: why.Cause, Detail: detail + "; next: " + next}
-}
-
-// ServerChange is a server after set_server or duplicate_server, and what
-// the change did.
-type ServerChange struct {
-	ServerStatus
-	Changed   bool   `json:"changed"`             // anything differs, or a folder was read again
-	SignedOut bool   `json:"signedOut,omitempty"` // it had a sign-in and has none now
-	Warning   string `json:"warning,omitempty"`   // what a change that was saved left undone
-}
-
-// ProfileChange is a profile after set_profile, and whether anything differs.
-type ProfileChange struct {
-	config.Profile
-	Changed bool `json:"changed"`
-}
-
-// Removed names what remove_server or remove_profile removed.
-type Removed struct {
-	Result  string `json:"result"` // removed
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Warning string `json:"warning,omitempty"` // what a change that was saved left undone
-}
-
-type Status struct {
-	Listen string `json:"listen"`
-	// The admin MCP's URL as this machine reaches it.
-	Admin  string `json:"admin"`
-	Config string `json:"config"`
-	// Why edits to the config file are not applied; the last good config runs.
-	ConfigError string `json:"configError,omitempty"`
-	// A listen address in the file that applies only after a restart.
-	Restart  string           `json:"restart,omitempty"`
-	State    string           `json:"state"`
-	Profiles []config.Profile `json:"profiles"`
-	Servers  []ServerStatus   `json:"servers"`
-}
-
-func (s *Server) statusData() Status {
-	cfg := s.config()
-	var recheck []string // upstreams that were unavailable
-	s.mu.RLock()
-	configError, restart := s.configError, s.restart
-	s.mu.RUnlock()
-	out := Status{Listen: cfg.Listen, Admin: cfg.Base() + "/v1/admin/mcp", Config: s.configPath, ConfigError: configError, Restart: restart, State: config.StateDir(s.configPath), Profiles: []config.Profile{}, Servers: []ServerStatus{}}
-	for _, profile := range cfg.Profiles {
-		out.Profiles = append(out.Profiles, *profile)
-	}
-	// Names sort as the UI sorts them, numbers by value: svc-2 before svc-10.
-	order := collate.New(language.Und, collate.Numeric)
-	sort.Slice(out.Profiles, func(i, j int) bool { return order.CompareString(out.Profiles[i].Name, out.Profiles[j].Name) < 0 })
-	for _, srv := range cfg.Servers {
-		view := ServerStatus{ID: srv.ID, Name: srv.Name, Transport: srv.Transport(), URL: srv.URL, Dir: srv.Dir, Command: srv.Command, Env: srv.Env, Cwd: srv.Cwd,
-			Icon: srv.Icon, Profiles: cfg.ProfilesOf(srv), Endpoint: cfg.Endpoint(srv)}
-		if host := icons.Host(srv.URL); host != "" && s.icons != nil && (srv.Icon == "" || srv.Icon == "auto") {
-			if version := s.icons.Version(host); version != "" {
-				view.Favicon = "/v1/icons/" + host + "?v=" + version
-			}
-		}
-		s.mu.RLock()
-		upstream, checked := s.upstreams[srv.URL]
-		view.Checking = oauthChecked(srv) && !checked && s.checking[srv.URL] != nil
-		if failed, ok := s.failed[srv.ID]; ok {
-			view.SignInError = failed.Err
-		}
-		s.mu.RUnlock()
-		var held held
-		if srv.URL != "" {
-			held = s.held(srv)
-		}
-		if view.SignInError == nil {
-			view.SignInError = held.refused
-		}
-		switch {
-		case srv.Command != "":
-			run := s.stdio.State(srv.ID)
-			view.Checking, view.Stderr = run.Checking, run.Stderr
-			if !run.Checking {
-				view.Unavailable, view.Available = run.Trouble, run.Trouble == ""
-			}
-		case srv.Dir != "":
-			view.Available = srv.Skills != nil
-			view.Unavailable = srv.SkillsError
-			if srv.Skills != nil {
-				view.Skipped = srv.Skills.Skipped()
-			}
-		case cfg.Self(srv.URL):
-			view.Unavailable = config.ErrSelf.Error()
-		case held.err != nil:
-			view.Unavailable = "credential store unavailable"
-		case srv.APIKey != "":
-			// Its key, not an OAuth check, says what it needs: signInView.
-		case held.signedIn:
-			view.SignedIn = true
-			view.NoRefreshToken = s.auth.NoRefreshToken(srv.ID)
-		case checked && upstream == nil:
-			view.Available = true
-		case checked && upstream == auth.ErrSignInOffered:
-			// A sign-in that failed or was ended is a fact, not an
-			// inference: it shows as on any server.
-			view.Available = view.SignInError == nil
-			view.SignInOffered = view.Available
-		case checked && !errors.Is(upstream, auth.ErrSignedOut):
-			view.Unavailable = upstream.Error()
-			recheck = append(recheck, srv.URL)
-		}
-		if srv.URL != "" && !cfg.Self(srv.URL) {
-			view.SignInView = s.signInView(srv, view, held)
-		}
-		view.State = view.state()
-		out.Servers = append(out.Servers, view)
-	}
-	sort.Slice(out.Servers, func(i, j int) bool { return order.CompareString(out.Servers[i].Name, out.Servers[j].Name) < 0 })
-	s.mu.Lock()
-	for _, rawURL := range recheck {
-		s.check(rawURL)
-	}
-	s.mu.Unlock()
-	return out
-}
-
 // CheckUpstreams asks every upstream whether it needs a sign-in.
 func (s *Server) CheckUpstreams() {
 	s.mu.Lock()
@@ -575,27 +235,6 @@ func (s *Server) CheckUpstreams() {
 // whether it needs an OAuth sign-in: not one that sends an API key.
 func oauthChecked(srv *config.Server) bool {
 	return srv.URL != "" && srv.APIKey == ""
-}
-
-// swap switches to cfg and checks the URL of each server it adds, moves or
-// stops sending an API key, whether or not another server is on that URL:
-// a URL has one check result, which all its servers show.
-func (s *Server) swap(cfg *config.Config) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	previous := s.cfg
-	s.cfg = cfg
-	for rawURL := range s.upstreams {
-		if !proxied(cfg, rawURL) {
-			delete(s.upstreams, rawURL)
-		}
-	}
-	for _, srv := range cfg.Servers {
-		if was := previous.Server(srv.ID); oauthChecked(srv) && (was == nil || was.URL != srv.URL || !oauthChecked(was)) {
-			s.check(srv.URL)
-		}
-	}
-	s.keepFailures(cfg)
 }
 
 // keepFailures drops the failures of servers that cfg no longer has as
@@ -701,23 +340,12 @@ func proxied(cfg *config.Config, rawURL string) bool {
 // server the change removes, or moves to an origin its sign-in is not for,
 // is signed out once the save succeeds, and loses its secrets; stranded says
 // a sign-in could not be deleted, and is then never read again.
-func (s *Server) mutate(change func(*config.Config) error) (stranded bool, err error) {
-	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) }, noSecrets)
-}
-
-// noSecrets is the step of a change that writes no secrets.
-func noSecrets() {}
-
-// mutateThen is mutate with saved, the change's secrets, run once the file
-// is saved and in the same commit: no other change lands between the
-// config and the secrets that belong to it.
-func (s *Server) mutateThen(change func(*config.Config) error, saved func()) (stranded bool, err error) {
-	return s.mutateFile(func(c *config.Config, _ *string) error { return change(c) }, saved)
-}
-
-// mutateFile is mutateThen with the file's listen address to change, since
-// the running config keeps the address the daemon listens on.
-func (s *Server) mutateFile(change func(c *config.Config, listen *string) error, saved func()) (stranded bool, err error) {
+//
+// change gets the file's listen address apart, since the running config
+// keeps the address the daemon listens on. saved, unless nil, writes the
+// change's secrets once the file is saved and in the same commit: no other
+// change lands between the config and the secrets that belong to it.
+func (s *Server) mutate(change func(c *config.Config, listen *string) error, saved func()) (stranded bool, err error) {
 	defer afterCommit()
 	s.commit.Lock()
 	defer s.commit.Unlock()
@@ -740,7 +368,7 @@ func (s *Server) mutateFile(change func(c *config.Config, listen *string) error,
 	if err != nil {
 		return false, err
 	}
-	s.wantListen(listen, current.Listen)
+	s.wantListen(listen)
 	after := proxiedURLs(cfg)
 	for id, was := range before {
 		// A folder server may have a sign-in file left by a hand edit.
@@ -752,7 +380,9 @@ func (s *Server) mutateFile(change func(c *config.Config, listen *string) error,
 			stranded = s.auth.Moved(id, now) != nil || stranded
 		}
 	}
-	saved()
+	if saved != nil {
+		saved()
+	}
 	s.apply(cfg)
 	return stranded, nil
 }
@@ -778,15 +408,35 @@ var afterCommit = func() {}
 // call a server there.
 var afterSwap = func() {}
 
-// apply switches to cfg, which the config file holds. The caller holds s.commit.
+// apply switches to cfg, which the config file holds, and checks the URL of
+// each server it adds, moves or stops sending an API key, whether or not
+// another server is on that URL: a URL has one check result, which all its
+// servers show. The caller holds s.commit.
 func (s *Server) apply(cfg *config.Config) {
 	s.configureAuth(cfg)
 	s.stdio.Configure(commands(cfg))
-	s.swap(cfg)
-	afterSwap()
 	s.mu.Lock()
-	s.configError = ""
+	previous := s.cfg
+	s.cfg, s.configError = cfg, ""
+	maps.DeleteFunc(s.upstreams, func(rawURL string, _ error) bool { return !proxied(cfg, rawURL) })
+	for _, srv := range cfg.Servers {
+		if was := previous.Server(srv.ID); oauthChecked(srv) && (was == nil || was.URL != srv.URL || !oauthChecked(was)) {
+			s.check(srv.URL)
+		}
+	}
+	for _, srv := range previous.Servers {
+		if cfg.Server(srv.ID) == nil {
+			s.gone[srv.ID] = srv.Name
+		}
+	}
+	for _, p := range previous.Profiles {
+		if cfg.Profile(p.ID) == nil {
+			s.gone[p.ID] = p.Name
+		}
+	}
+	s.keepFailures(cfg)
 	s.mu.Unlock()
+	afterSwap()
 }
 
 // keepSkills carries loaded skills over to folders that did not move and
@@ -809,23 +459,17 @@ func keepSkills(cfg, current *config.Config) []*config.Server {
 
 // spa serves the embedded UI, falling back to index.html for client routes.
 func spa(ui fs.FS) http.Handler {
-	files := http.FileServerFS(ui)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		if path != "" {
-			if _, err := fs.Stat(ui, path); err == nil {
-				files.ServeHTTP(w, r)
-				return
-			}
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if _, err := fs.Stat(ui, name); err != nil {
+			name = "index.html"
 		}
-		index, err := fs.ReadFile(ui, "index.html")
-		if err != nil {
+		if _, err := fs.Stat(ui, "index.html"); err != nil {
 			http.Error(w, "coatcheck: web UI not built; next: make web", http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(index)
+		http.ServeFileFS(w, r, ui, name)
 	})
 }
 

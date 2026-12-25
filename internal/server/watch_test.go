@@ -76,6 +76,32 @@ func TestWatchAppliesEdits(t *testing.T) {
 	}
 }
 
+// A file put back right after a CoatCheck change applies, though it holds
+// what the watcher last applied, and even when it is the very same file.
+func TestWatchSeesAFilePutBack(t *testing.T) {
+	for how, putBack := range map[string]func(path, kept string) error{
+		"in place":  func(path, kept string) error { return os.WriteFile(path, must(os.ReadFile(kept)), 0o600) },
+		"same file": func(path, kept string) error { return os.Rename(kept, path) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			keyring.MockInit()
+			_, path := credentialConfig(t, "https://example.com/mcp")
+			kept := path + ".kept"
+			if err := os.Link(path, kept); err != nil {
+				t.Fatal(err)
+			}
+			s, reloads := watched(t, path)
+			mustTool(t, s.Handler(), "remove_server", `{"server":"work"}`)
+			if err := putBack(path, kept); err != nil {
+				t.Fatal(err)
+			}
+			for s.config().Server("work") == nil { // a poll may also have seen the removal
+				reload(t, reloads)
+			}
+		})
+	}
+}
+
 // An edit that does not load keeps the running config; why shows in the
 // status and is logged once, until a good edit applies.
 func TestWatchKeepsConfigOnBadEdit(t *testing.T) {

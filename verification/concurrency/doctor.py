@@ -51,23 +51,23 @@ mutants = [
     # A change's secrets are written in its commit, after its save. The
     # window is forced with the afterCommit hook, which only an in-package
     # test can set, so these name their test.
-    ("secrets-after-commit", [(server, "\tdefer afterCommit()\n", "\tdefer func() {\n\t\tif err == nil {\n\t\t\tsaved()\n\t\t}\n\t}()\n\tdefer afterCommit()\n"),
-        (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
-    ("secrets-before-save", [(server, "\tcfg.Listen = listen // the file", "\tsaved()\n\tcfg.Listen = listen // the file"),
-        (server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    ("secrets-after-commit", [(server, "\tdefer afterCommit()\n", "\tdefer func() {\n\t\tif err == nil && saved != nil {\n\t\t\tsaved()\n\t\t}\n\t}()\n\tdefer afterCommit()\n"),
+        (server, "\tif saved != nil {\n\t\tsaved()\n\t}\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
+    ("secrets-before-save", [(server, "\tcfg.Listen = listen // the file", "\tif saved != nil {\n\t\tsaved()\n\t}\n\tcfg.Listen = listen // the file"),
+        (server, "\tif saved != nil {\n\t\tsaved()\n\t}\n\ts.apply(cfg)", "\ts.apply(cfg)")], committed),
     # ...and before the change goes live: the afterSwap hook calls the server.
-    ("secrets-after-apply", [(server, "\tsaved()\n\ts.apply(cfg)", "\ts.apply(cfg)\n\tsaved()")], live),
+    ("secrets-after-apply", [(server, "\tif saved != nil {\n\t\tsaved()\n\t}\n\ts.apply(cfg)", "\ts.apply(cfg)\n\tif saved != nil {\n\t\tsaved()\n\t}")], live),
     ("copy-warning-dropped", [(operations, "\t\t\tout.Warning = \"the client secret could not be copied\"", "\t\t\t_ = out")], committed),
     # Arguments that are not an object never reach go-sdk's quoting (#44).
     ("non-object-arguments-quoted", [(admin, "len(raw) > 0 && raw[0] != '{' && string(raw) != \"null\"", "false")], quoted),
     # Nor does a message around them that the SDK would refuse quoting it.
-    ("malformed-message-passed", [(admin, "\tif quoted(body) {", "\tif false && quoted(body) {")], messages),
-    ("undecodable-message-passed", [(admin, "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true", "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn false")], messages),
+    ("malformed-message-passed", [(admin, "\tif quoted {", "\tif false && quoted {")], messages),
+    ("undecodable-message-passed", [(admin, "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true, true", "msg, err := jsonrpc.DecodeMessage(raw)\n\t\tif err != nil {\n\t\t\treturn true, false")], messages),
     ("non-object-params-passed", [(admin, "\t\tif params[0] != '{' {", "\t\tif false {")], messages),
-    ("tool-call-params-unchecked", [(admin, "\t\tif req.Method == \"tools/call\" {", "\t\tif false {")], messages),
+    ("tool-call-params-unchecked", [(admin, "\t\tif req.Method == \"tools/call\" {\n\t\t\tif _, err", "\t\tif false {\n\t\t\tif _, err")], messages),
     # The check refuses nothing else: well-formed messages reach the SDK.
-    ("batch-refused", [(admin, "if json.Unmarshal(body, &batch) != nil {\n\t\tbatch = []json.RawMessage{body}\n\t}", "batch = []json.RawMessage{body}")], wellformed),
-    ("response-refused", [(admin, "if !ok {\n\t\t\tcontinue", "if !ok {\n\t\t\treturn true")], wellformed),
+    ("batch-refused", [(admin, "if json.Unmarshal(body, &batch) != nil {", "if true {")], wellformed),
+    ("response-refused", [(admin, "if !ok {\n\t\t\tcontinue", "if !ok {\n\t\t\treturn true, true")], wellformed),
     ("null-params-refused", [(admin, "if len(params) == 0 || string(params) == \"null\" {", "if len(params) == 0 {")], wellformed),
     ("unread-body-passed", [(admin, "if err != nil {\n\t\t\thttp.Error(w, \"coatcheck: the request could not be read\"", "if false {\n\t\t\thttp.Error(w, \"coatcheck: the request could not be read\"")], wellformed),
 ]

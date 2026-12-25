@@ -18,23 +18,23 @@ import (
 
 // Each admin tool takes one of these. Their tags make the tool's input
 // schema (json; help as each property's description, or description where the
-// tool says more than the command; format, pattern and maxLength as written),
-// the CLI's options (Kong), and Validate runs on both sides of the call.
-// Validate also checks what a schema cannot say.
+// tool says more than the command; format, pattern and maxLength as written)
+// and the CLI's options (Kong). validate checks what a schema cannot say.
 //
 // An icon's pattern rules out control characters and line separators; its
 // maxLength counts characters, IconError the 64 bytes.
 
 type StatusInput struct{}
 
-// ServerSpec is what a server is. Fields left out keep what the server has.
+// ServerSpec is what a server is. Fields left out keep what the server has;
+// an empty cwd or env clears it.
 type ServerSpec struct {
-	Name       string            `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
-	URL        string            `json:"url,omitempty" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
-	Dir        string            `json:"dir,omitempty" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
-	Command    string            `json:"command,omitempty" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
-	Env        map[string]string `json:"env,omitempty" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env. An empty --env=\"\" clears it." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
-	Cwd        string            `json:"cwd,omitempty" pattern:"^(/|~$|~/)" help:"Folder the command runs in. Default: ~, which an empty --cwd=\"\" restores." description:"Folder the command runs in. Default: ~."`
+	Name       *string           `json:"name,omitempty" placeholder:"STRING" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name: lowercase letters, digits and dashes."`
+	URL        *string           `json:"url,omitempty" placeholder:"STRING" xor:"source" format:"uri" pattern:"^https?://" help:"Upstream MCP server URL (https, or http on loopback)."`
+	Dir        *string           `json:"dir,omitempty" placeholder:"STRING" xor:"source" pattern:"^(/|~$|~/)" help:"Folder of skills to serve instead of a URL: absolute or under ~/. Setting it reads the folder again."`
+	Command    *string           `json:"command,omitempty" placeholder:"STRING" xor:"source" help:"Command of a stdio MCP server, such as \"npx -y pkg\". Runs without a shell."`
+	Env        map[string]string `json:"env,omitzero" mapsep:"none" placeholder:"NAME=VALUE" help:"A variable for the command. Repeat for more; replaces the server's env. An empty --env=\"\" clears it." description:"Variables for the command, by name. Replaces the server's env; {} clears it."`
+	Cwd        *string           `json:"cwd,omitempty" placeholder:"STRING" pattern:"^(/|~$|~/|$)" help:"Folder the command runs in. Default: ~, which an empty --cwd=\"\" restores." description:"Folder the command runs in. Default: ~, which an empty value restores."`
 	Icon       string            `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"Icon: auto, or a short label such as one emoji."`
 	Profiles   []string          `json:"profiles,omitempty" name:"profile" sep:"none" help:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has. Repeat for more." description:"Profiles (names or ids) to put the server in; on a change, in place of the ones it has."`
 	SignInSpec `embed:""`
@@ -46,107 +46,102 @@ type ServerSpec struct {
 // whether one is set.
 type SignInSpec struct {
 	ClientID            *string  `json:"client_id,omitempty" placeholder:"ID" help:"A pre-registered OAuth client to sign in as, for a server whose authorization server registers no clients. An empty --client-id=\"\" clears it." description:"A pre-registered OAuth client to sign in as, for a server whose authorization server registers no clients. Empty clears it."`
-	Scopes              []string `json:"scopes,omitempty" name:"scope" sep:"none" help:"A scope to ask for instead of the ones the server names. Repeat for more; replaces the server's scopes. An empty --scope=\"\" clears them." description:"Scopes to ask for instead of the ones the server names; replaces the server's scopes. [] clears them."`
+	Scopes              []string `json:"scopes,omitzero" name:"scope" sep:"none" help:"A scope to ask for instead of the ones the server names. Repeat for more; replaces the server's scopes. An empty --scope=\"\" clears them." description:"Scopes to ask for instead of the ones the server names; replaces the server's scopes. [] clears them."`
 	AuthorizationServer *string  `json:"authorization_server,omitempty" placeholder:"URL" help:"The authorization server to sign in at, for a server that publishes no sign-in metadata; not used when it does. An empty --authorization-server=\"\" clears it." description:"The authorization server to sign in at, for a server that publishes no sign-in metadata; not used when it does. Empty clears it."`
-	APIKey              *string  `json:"api_key,omitempty" kong:"-" description:"Sign in with an API key instead of OAuth: the header that carries it. Authorization sends Bearer and the key; any other header, the key as it is. Empty clears it, and the stored key."`
-	ClientSecret        *string  `json:"client_secret,omitempty" kong:"-" description:"Write-only: the pre-registered client's secret, stored encrypted and never returned. Empty clears it, for a public client."`
-	APIKeyValue         *string  `json:"api_key_value,omitempty" kong:"-" description:"Write-only: the API key that api_key's header carries, stored encrypted and never returned. Empty clears it."`
+	ClientSecret        *string  `json:"client_secret,omitempty" type:"secret" xor:"secret" help:"Type the client secret of the server's client ID at a prompt, or pipe it in. Nothing: a public client. --client-id asks for it on a terminal too." description:"Write-only: the pre-registered client's secret, stored encrypted and never returned. Empty clears it, for a public client."`
+	APIKeyValue         *string  `json:"api_key_value,omitempty" name:"api-key" type:"secret" xor:"secret" help:"Sign in with an API key instead of OAuth, typed at a prompt or piped in. It goes in --api-key-header, or the header the server has, or Authorization." description:"Write-only: the API key that api_key's header carries (Authorization when the server has none), stored encrypted and never returned. Empty clears it."`
+	APIKey              *string  `json:"api_key,omitempty" name:"api-key-header" placeholder:"HEADER" help:"The header that carries the API key: Authorization sends Bearer and the key; any other header, the key as it is. An empty --api-key-header=\"\" clears it, and the key." description:"Sign in with an API key instead of OAuth: the header that carries it. Authorization sends Bearer and the key; any other header, the key as it is. Empty clears it, and the stored key."`
 }
 
-// signIn is current with the fields in set to their values.
-func (in SignInSpec) signIn(current config.SignIn) config.SignIn {
-	for _, field := range []struct{ value, to *string }{{in.ClientID, &current.ClientID}, {in.AuthorizationServer, &current.AuthorizationServer}, {in.APIKey, &current.APIKey}} {
+// apply sets srv's fields to those in; the others stay. An API key alone
+// goes in the Authorization header, unless the server signs in with OAuth. A
+// new server, with no ID yet, has no sign-in to keep: its config then names
+// the OAuth field the key cannot go with.
+func (in SignInSpec) apply(srv *config.Server) {
+	for _, field := range []struct{ value, to *string }{{in.ClientID, &srv.ClientID}, {in.AuthorizationServer, &srv.AuthorizationServer}, {in.APIKey, &srv.APIKey}} {
 		if field.value != nil {
 			*field.to = *field.value
 		}
 	}
 	if in.Scopes != nil {
-		current.Scopes = in.Scopes
+		srv.Scopes = slices.DeleteFunc(in.Scopes, func(scope string) bool { return scope == "" && len(in.Scopes) == 1 })
 	}
-	if clearsScopes(in.Scopes) {
-		current.Scopes = nil
+	if len(srv.Scopes) == 0 {
+		srv.Scopes = nil // cleared by [], or the command line's one empty --scope
 	}
-	return current
+	if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" && (srv.ID == "" || reflect.DeepEqual(srv.SignIn, config.SignIn{})) {
+		srv.APIKey = "Authorization"
+	}
 }
 
-// clearsScopes reports scopes that clear the server's: [], or the command
-// line's one empty --scope.
-func clearsScopes(scopes []string) bool {
-	return scopes != nil && (len(scopes) == 0 || len(scopes) == 1 && scopes[0] == "")
+// val is what p points at, or "".
+func val(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
-func (in ServerSpec) Validate() error {
-	if in.Name != "" && !config.ValidName(in.Name) {
-		return refuse("name", errors.New("server names: use lowercase letters, digits and dashes, not an ID"))
+// SetServerInput adds a server, or changes the one Server names. Only a
+// Server left out adds: an empty one names none.
+type SetServerInput struct {
+	Server     *string `json:"server,omitempty" required:"" placeholder:"STRING" help:"The server to change, by name or id." description:"The server to change, by name or id. Leave it out to add one."`
+	ServerSpec `embed:""`
+}
+
+func (in SetServerInput) validate() error {
+	missing := errors.New("a server needs a name and a url, dir or command")
+	if in.Server == nil {
+		missing = errors.New("a new server needs a name and a url, dir or command")
 	}
-	if len(slices.DeleteFunc([]string{in.URL, in.Dir, in.Command}, func(v string) bool { return v == "" })) > 1 {
-		return errors.New("set only one of url, dir or command")
-	}
-	if in.URL != "" || in.Dir != "" {
+	var source, empty string // the source with a value, and the first without
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"url", in.URL}, {"dir", in.Dir}, {"command", in.Command}} {
 		switch {
-		case in.Env != nil:
-			return refuse("env", errors.New("env and cwd need a command"))
-		case in.Cwd != "":
-			return refuse("cwd", errors.New("env and cwd need a command"))
+		case field.value == nil:
+		case *field.value == "":
+			empty = cmp.Or(empty, field.name)
+		case source != "":
+			return errors.New("set only one of url, dir or command")
+		default:
+			source = field.name
 		}
 	}
-	if in.Command != "" {
-		if _, err := stdio.Words(in.Command); err != nil {
+	name := val(in.Name)
+	switch {
+	case name == "" && (in.Name != nil || in.Server == nil):
+		return refuse("name", missing)
+	case source == "" && (empty != "" || in.Server == nil):
+		return refuse(cmp.Or(empty, "url"), missing)
+	case name != "" && !config.ValidName(name):
+		return refuse("name", errors.New("server names: use lowercase letters, digits and dashes, not an ID"))
+	case source != "" && source != "command" && in.Env != nil:
+		return refuse("env", errors.New("env and cwd need a command"))
+	case source != "" && source != "command" && in.Cwd != nil:
+		return refuse("cwd", errors.New("env and cwd need a command"))
+	case source == "url":
+		if err := config.ValidateURL(*in.URL); err != nil {
+			return refuse("url", err)
+		}
+	case source == "command":
+		if _, err := stdio.Words(*in.Command); err != nil {
 			return refuse("command", err)
 		}
 	}
-	for name := range in.Env {
-		if !stdio.ValidEnvName(name) {
-			return refuse("env", fmt.Errorf("%q is not a variable name", name))
+	for variable := range in.Env {
+		if !stdio.ValidEnvName(variable) {
+			return refuse("env", fmt.Errorf("%q is not a variable name", variable))
 		}
 	}
-	if in.URL != "" {
-		return refuse("url", config.ValidateURL(in.URL))
-	}
-	return nil
-}
-
-// Canonical writes Dir and Cwd as the config keeps them, from the working
-// directory for a relative one. Only the CLI sends one, and it resolves it
-// here first.
-func (in *ServerSpec) Canonical() error {
-	var err error
-	for _, dir := range []*string{&in.Dir, &in.Cwd} {
-		if *dir != "" && err == nil {
-			*dir, err = config.CanonicalDir(*dir)
-		}
-	}
-	return err
-}
-
-// absolute refuses a relative Dir or Cwd, which the daemon cannot resolve.
-func (in ServerSpec) absolute() error {
-	for _, path := range [][2]string{{"dir", in.Dir}, {"cwd", in.Cwd}} {
-		field, dir := path[0], path[1]
+	// The daemon cannot resolve a relative path.
+	for field, dir := range map[string]string{"dir": val(in.Dir), "cwd": val(in.Cwd)} {
 		if expanded, err := files.ExpandHome(dir); dir != "" && (err != nil || !filepath.IsAbs(expanded)) {
 			return refuse(field, fmt.Errorf("%s must be absolute or under ~/", field))
 		}
 	}
-	return nil
-}
-
-// SetServerInput adds a server, or changes the one Server names.
-type SetServerInput struct {
-	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id." description:"The server to change, by name or id. Leave it out to add one."`
-	ServerSpec `embed:""`
-}
-
-func (in SetServerInput) Validate() error {
-	if in.Server == "" && in.Name == "" {
-		return refuse("name", errors.New("a new server needs a name and a url, dir or command"))
-	}
-	if in.Server == "" && in.URL == "" && in.Dir == "" && in.Command == "" {
-		return errors.New("a new server needs a name and a url, dir or command")
-	}
-	if err := config.IconError(cmp.Or(in.Name, in.Server), in.Icon); err != nil {
-		return refuse("icon", err)
-	}
-	return in.ServerSpec.Validate()
+	return refuse("icon", config.IconError(cmp.Or(name, val(in.Server)), in.Icon))
 }
 
 type ServerInput struct {
@@ -158,8 +153,11 @@ type DuplicateServerInput struct {
 	Name   string `json:"name,omitempty" pattern:"^[a-z0-9][a-z0-9-]*$" help:"Name of the copy. Default: the next free name, such as linear-2."`
 }
 
-func (in DuplicateServerInput) Validate() error {
-	return ServerSpec{Name: in.Name}.Validate()
+func (in DuplicateServerInput) validate() error {
+	if in.Name != "" && !config.ValidName(in.Name) {
+		return refuse("name", errors.New("server names: use lowercase letters, digits and dashes, not an ID"))
+	}
+	return nil
 }
 
 // LinkInput puts a server in a profile, or with Unlink takes it out.
@@ -175,36 +173,38 @@ type ProfileSpec struct {
 	Icon string `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"A short label, usually one emoji."`
 }
 
-// SetProfileInput adds a profile, or changes the one Profile names.
+// SetProfileInput adds a profile, or changes the one Profile names. Only a
+// Profile left out adds: an empty one names none.
 type SetProfileInput struct {
-	Profile     string `json:"profile,omitempty" required:"" help:"The profile to change, by name or id." description:"The profile to change, by name or id. Leave it out to add one."`
+	Profile     *string `json:"profile,omitempty" required:"" placeholder:"STRING" help:"The profile to change, by name or id." description:"The profile to change, by name or id. Leave it out to add one."`
 	ProfileSpec `embed:""`
 }
 
-func (in SetProfileInput) Validate() error {
-	if in.Profile == "" && in.Name == "" {
+func (in SetProfileInput) validate() error {
+	if in.Profile == nil && in.Name == "" {
 		return refuse("name", errors.New("a new profile needs a name"))
 	}
 	if in.Name != "" && !config.ValidName(in.Name) {
 		return refuse("name", errors.New("profile names: use lowercase letters, digits and dashes, not an ID"))
 	}
-	return refuse("icon", config.IconError("profile "+cmp.Or(in.Name, in.Profile), in.Icon))
+	return refuse("icon", config.IconError("profile "+cmp.Or(in.Name, val(in.Profile)), in.Icon))
 }
 
 type ProfileInput struct {
 	Profile string `json:"profile" required:"" help:"The profile, by name or id."`
 }
 
-// SettingsInput changes the daemon's settings. Fields left out stay as they are.
+// SettingsInput changes the daemon's settings. Fields left out stay as they
+// are; an empty one goes back to its default.
 type SettingsInput struct {
-	Listen string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network; an empty --listen=\"\" restores the default. Applies after a restart." description:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Applies after a restart."`
+	Listen *string `json:"listen,omitempty" placeholder:"ADDR" help:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network; an empty --listen=\"\" restores the default. Applies after a restart." description:"Address and port to listen on, such as 127.0.0.1:7777, or 0.0.0.0:7777 for every network. Empty restores the default. Applies after a restart."`
 }
 
-func (in SettingsInput) Validate() error {
-	if in.Listen == "" {
+func (in SettingsInput) validate() error {
+	if val(in.Listen) == "" {
 		return nil
 	}
-	return refuse("listen", config.ValidateListen(in.Listen))
+	return refuse("listen", config.ValidateListen(*in.Listen))
 }
 
 type ExportInput struct {
@@ -224,11 +224,40 @@ type ExportResult struct {
 	Order []string `json:"order"`
 }
 
-// Result is what a change did. Every changing tool's result has Warning
-// beside its other fields.
-type Result struct {
-	Result  string `json:"result"`
+// Outcome says what a change did, in words. Every changing tool's result has it.
+type Outcome struct {
+	Message string `json:"message"`
 	Warning string `json:"warning,omitempty"` // what a change that was saved left undone
+}
+
+// Result is what a change that has no more to show did.
+type Result struct {
+	Result string `json:"result"`
+	Outcome
+}
+
+// ServerChange is a server after set_server or duplicate_server, and what
+// the change did.
+type ServerChange struct {
+	ServerStatus
+	Changed   bool `json:"changed"`             // anything differs, or a folder was read again
+	SignedOut bool `json:"signedOut,omitempty"` // it had a sign-in and has none now
+	Outcome
+}
+
+// ProfileChange is a profile after set_profile, and whether anything differs.
+type ProfileChange struct {
+	config.Profile
+	Changed bool `json:"changed"`
+	Outcome
+}
+
+// Removed names what remove_server or remove_profile removed.
+type Removed struct {
+	Result string `json:"result"` // removed
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Outcome
 }
 
 // refuse is err about field, or nil when err is.
@@ -264,14 +293,11 @@ func annotate(schema *jsonschema.Schema, t reflect.Type) {
 		property.Description = cmp.Or(field.Tag.Get("description"), field.Tag.Get("help"))
 		property.Format = field.Tag.Get("format")
 		property.Pattern = field.Tag.Get("pattern")
+		if _, target := field.Tag.Lookup("required"); target {
+			property.Type, property.Types = "string", nil // null is no way to leave it out
+		}
 		if n, err := strconv.Atoi(field.Tag.Get("maxLength")); err == nil {
 			property.MaxLength = &n
 		}
 	}
 }
-
-func (StatusInput) Validate() error  { return nil }
-func (ServerInput) Validate() error  { return nil }
-func (LinkInput) Validate() error    { return nil }
-func (ProfileInput) Validate() error { return nil }
-func (ExportInput) Validate() error  { return nil }
