@@ -471,7 +471,8 @@ func TestSecretRefusalsNameNoDeadEnd(t *testing.T) {
 		{`{"server":"tool","client_secret":"cs-1"}`, "tool: client_id, scopes, authorization_server and api_key need a url"},
 		{`{"server":"tool","api_key_value":"ak-1"}`, "tool: client_id, scopes, authorization_server and api_key need a url"},
 		{`{"name":"nope","url":"https://example.com/nope","client_secret":"cs-2"}`, "nope: client_secret needs client_id"},
-		{`{"name":"nope","url":"https://example.com/nope","client_id":"app","api_key_value":"ak-2"}`, "nope: api_key_value needs api_key"},
+		{`{"name":"nope","url":"https://example.com/nope","client_id":"app","api_key_value":"ak-2"}`, "nope: api_key cannot be combined with client_id"},
+		{`{"name":"nope","url":"https://example.com/nope","api_key":"","api_key_value":"ak-2"}`, "nope: api_key_value needs api_key"},
 	} {
 		if _, err := r.call("set_server", tc.args); err == nil || err.Error() != tc.want {
 			t.Errorf("%s: %v, want %q", tc.args, err, tc.want)

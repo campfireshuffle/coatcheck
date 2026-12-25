@@ -57,6 +57,7 @@ mutants=[
 ('empty-target-adds','internal/server/operations.go','add := in.Server == nil','add := val(in.Server) == \"\"','./internal/server','TestRefusalNamesTheField'),
 ('empty-profile-adds','internal/server/operations.go','if in.Profile != nil {','if val(in.Profile) != \"\" {','./internal/server','TestRefusalNamesTheField'),
 ('null-target-adds','internal/server/tools.go','\t\t\tproperty.Type, property.Types = \"string\", nil','\t\t\t_ = target','./internal/server','TestNullTargetIsRefused'),
+('add-conflict-unnamed','internal/server/tools.go','(srv.ID == \"\" || reflect.DeepEqual(srv.SignIn, config.SignIn{}))','reflect.DeepEqual(srv.SignIn, config.SignIn{})','./cmd/coatcheck','TestSecretFlags'),
 ('watch-no-poll','internal/server/watch.go','case now == applied:','case true:','./internal/server','TestWatchAppliesEdits'),
 ('watch-bad-edit','internal/server/watch.go','\t\tif s.configError != err.Error() {','\t\tif true {','./internal/server','TestWatchKeepsConfigOnBadEdit'),
 ('watch-sign-out','internal/auth/manager.go','if rawURL, ok := targets[id]; !ok || vault.Origin(rawURL) != a.origin {','if _, ok := targets[id]; !ok || a == nil {','./internal/server','TestWatchKeepsWhatAnEditDrops'),
@@ -431,7 +432,7 @@ mutants=[
 # The daemon refuses a key with a client ID, or with a cleared header, as next-key-keeps-oauth-fields, and a header with one as key-with-client.
 ('cli-secret-as-flag-value','cmd/coatcheck/main.go','if ctx.Scan.Peek().IsValue() {','if false {','./cmd/coatcheck','TestSecretFlagsTakeNoValue'),
 ('cli-secret-as-next-word','cmd/coatcheck/main.go','if ctx.Scan.Peek().IsValue() {','if ctx.Scan.Peek().Type == kong.FlagValueToken {','./cmd/coatcheck','TestSecretFlagsTakeNoValue'),
-('cli-key-keeps-no-header','internal/server/tools.go','if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" && reflect.DeepEqual(srv.SignIn, config.SignIn{}) {','if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" {','./cmd/coatcheck','TestSecretFlags'),
+('cli-key-keeps-no-header','internal/server/tools.go','if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" && (srv.ID == "" || reflect.DeepEqual(srv.SignIn, config.SignIn{})) {','if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" {','./cmd/coatcheck','TestSecretFlags'),
 ('cli-next-without-problem','internal/server/status.go','v.Notes = append(v.Notes, v.SignInState+"; next: "+v.Next)','v.Notes = append(v.Notes, "next: "+v.Next)','./cmd/coatcheck','TestStatusNotes'),
 ('cli-next-unparsed','internal/server/operations.go','next += "--client-id ID --client-secret"','next += "--client-id ID --client-secret=SECRET"','./cmd/coatcheck','TestNextStepsAreCommands'),
 ('cli-next-names-old-name','internal/server/server.go','srv.Name == failed.Name && ','','./cmd/coatcheck','TestNextStepsAreCommands'),

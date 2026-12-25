@@ -54,7 +54,9 @@ type SignInSpec struct {
 }
 
 // apply sets srv's fields to those in; the others stay. An API key alone
-// goes in the Authorization header, unless the server signs in with OAuth.
+// goes in the Authorization header, unless the server signs in with OAuth. A
+// new server, with no ID yet, has no sign-in to keep: its config then names
+// the OAuth field the key cannot go with.
 func (in SignInSpec) apply(srv *config.Server) {
 	for _, field := range []struct{ value, to *string }{{in.ClientID, &srv.ClientID}, {in.AuthorizationServer, &srv.AuthorizationServer}, {in.APIKey, &srv.APIKey}} {
 		if field.value != nil {
@@ -67,7 +69,7 @@ func (in SignInSpec) apply(srv *config.Server) {
 	if len(srv.Scopes) == 0 {
 		srv.Scopes = nil // cleared by [], or the command line's one empty --scope
 	}
-	if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" && reflect.DeepEqual(srv.SignIn, config.SignIn{}) {
+	if in.APIKey == nil && val(in.APIKeyValue) != "" && srv.URL != "" && (srv.ID == "" || reflect.DeepEqual(srv.SignIn, config.SignIn{})) {
 		srv.APIKey = "Authorization"
 	}
 }

@@ -167,6 +167,11 @@ func TestSecretFlags(t *testing.T) {
 	if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--client-secret"); err == nil || err.Error() != "new: client_secret needs client_id" {
 		t.Fatalf("add with a secret and no client: %v", err)
 	}
+	for field, flag := range map[string]string{"client_id": "--client-id", "scopes": "--scope"} {
+		if _, err := s.run(t, "x", "server", "add", "--name", "new", "--url", "https://example.com/new", "--api-key", flag, "app"); err == nil || err.Error() != "new: api_key cannot be combined with "+field {
+			t.Errorf("add with --api-key and %s: %v", flag, err)
+		}
+	}
 	if _, err := s.run(t, "", "server", "edit", "--server", "work", "--client-id", "", "--api-key"); err == nil || !strings.Contains(err.Error(), "no API key") {
 		t.Fatalf("an empty key: %v", err)
 	}
