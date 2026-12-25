@@ -141,7 +141,7 @@ func (in ServerSpec) apply(srv *config.Server) error {
 }
 
 func (s *Server) setServer(_ context.Context, in SetServerInput) (ServerChange, error) {
-	add := in.Server == ""
+	add := in.Server == nil
 	var srv config.Server
 	var changed, wasSignedIn bool
 	var unsaved []string
@@ -150,7 +150,7 @@ func (s *Server) setServer(_ context.Context, in SetServerInput) (ServerChange, 
 		var before config.Server
 		var tags []string
 		if !add {
-			previous, err := s.server(c, in.Server)
+			previous, err := s.server(c, *in.Server)
 			if err != nil {
 				return err
 			}
@@ -402,8 +402,8 @@ func (s *Server) setProfile(_ context.Context, in SetProfileInput) (out ProfileC
 	_, err = s.mutate(func(c *config.Config, _ *string) error {
 		ref, verb := in.Name, "added "
 		var before config.Profile
-		if in.Profile != "" {
-			previous, err := s.profile(c, in.Profile)
+		if in.Profile != nil {
+			previous, err := s.profile(c, *in.Profile)
 			if err != nil {
 				return err
 			}

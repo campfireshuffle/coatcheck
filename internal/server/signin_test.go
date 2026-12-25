@@ -450,7 +450,7 @@ func TestCheckOfRemovedUpstreamIsDropped(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	<-started
-	if _, err := s.setServer(t.Context(), SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
+	if _, err := s.setServer(t.Context(), SetServerInput{Server: new("work"), ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -471,7 +471,7 @@ func TestRetargetForgetsCheck(t *testing.T) {
 	s := New(path, cfg, nil)
 	s.CheckUpstreams()
 	settle(s)
-	if _, err := s.setServer(t.Context(), SetServerInput{Server: "work", ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
+	if _, err := s.setServer(t.Context(), SetServerInput{Server: new("work"), ServerSpec: ServerSpec{URL: new(upstream.URL + "/other")}}); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.RLock()

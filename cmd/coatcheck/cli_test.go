@@ -240,6 +240,15 @@ func TestRefusals(t *testing.T) {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
 	}
+	// An unset shell variable leaves the target empty: that is no add.
+	for want, args := range map[string][]string{
+		`no server ""`:  {"server", "edit", "--server", "", "--name", "ghost", "--url", "https://example.com/mcp"},
+		`no profile ""`: {"profile", "edit", "--profile", "", "--name", "ghost"},
+	} {
+		if _, err := runCLI(t, args...); err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %q", args, err, want)
+		}
+	}
 	if after := must(os.ReadFile(path)); string(after) != string(before) {
 		t.Errorf("config changed:\n%s", after)
 	}

@@ -80,15 +80,16 @@ func val(p *string) string {
 	return *p
 }
 
-// SetServerInput adds a server, or changes the one Server names.
+// SetServerInput adds a server, or changes the one Server names. Only a
+// Server left out adds: an empty one names none.
 type SetServerInput struct {
-	Server     string `json:"server,omitempty" required:"" help:"The server to change, by name or id." description:"The server to change, by name or id. Leave it out to add one."`
+	Server     *string `json:"server,omitempty" required:"" placeholder:"STRING" help:"The server to change, by name or id." description:"The server to change, by name or id. Leave it out to add one."`
 	ServerSpec `embed:""`
 }
 
 func (in SetServerInput) validate() error {
 	missing := errors.New("a server needs a name and a url, dir or command")
-	if in.Server == "" {
+	if in.Server == nil {
 		missing = errors.New("a new server needs a name and a url, dir or command")
 	}
 	var source, empty string // the source with a value, and the first without
@@ -108,9 +109,9 @@ func (in SetServerInput) validate() error {
 	}
 	name := val(in.Name)
 	switch {
-	case name == "" && (in.Name != nil || in.Server == ""):
+	case name == "" && (in.Name != nil || in.Server == nil):
 		return refuse("name", missing)
-	case source == "" && (empty != "" || in.Server == ""):
+	case source == "" && (empty != "" || in.Server == nil):
 		return refuse(cmp.Or(empty, "url"), missing)
 	case name != "" && !config.ValidName(name):
 		return refuse("name", errors.New("server names: use lowercase letters, digits and dashes, not an ID"))
@@ -138,7 +139,7 @@ func (in SetServerInput) validate() error {
 			return refuse(field, fmt.Errorf("%s must be absolute or under ~/", field))
 		}
 	}
-	return refuse("icon", config.IconError(cmp.Or(name, in.Server), in.Icon))
+	return refuse("icon", config.IconError(cmp.Or(name, val(in.Server)), in.Icon))
 }
 
 type ServerInput struct {
@@ -170,20 +171,21 @@ type ProfileSpec struct {
 	Icon string `json:"icon,omitempty" maxLength:"64" pattern:"^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]*$" help:"A short label, usually one emoji."`
 }
 
-// SetProfileInput adds a profile, or changes the one Profile names.
+// SetProfileInput adds a profile, or changes the one Profile names. Only a
+// Profile left out adds: an empty one names none.
 type SetProfileInput struct {
-	Profile     string `json:"profile,omitempty" required:"" help:"The profile to change, by name or id." description:"The profile to change, by name or id. Leave it out to add one."`
+	Profile     *string `json:"profile,omitempty" required:"" placeholder:"STRING" help:"The profile to change, by name or id." description:"The profile to change, by name or id. Leave it out to add one."`
 	ProfileSpec `embed:""`
 }
 
 func (in SetProfileInput) validate() error {
-	if in.Profile == "" && in.Name == "" {
+	if in.Profile == nil && in.Name == "" {
 		return refuse("name", errors.New("a new profile needs a name"))
 	}
 	if in.Name != "" && !config.ValidName(in.Name) {
 		return refuse("name", errors.New("profile names: use lowercase letters, digits and dashes, not an ID"))
 	}
-	return refuse("icon", config.IconError("profile "+cmp.Or(in.Name, in.Profile), in.Icon))
+	return refuse("icon", config.IconError("profile "+cmp.Or(in.Name, val(in.Profile)), in.Icon))
 }
 
 type ProfileInput struct {
@@ -289,6 +291,9 @@ func annotate(schema *jsonschema.Schema, t reflect.Type) {
 		property.Description = cmp.Or(field.Tag.Get("description"), field.Tag.Get("help"))
 		property.Format = field.Tag.Get("format")
 		property.Pattern = field.Tag.Get("pattern")
+		if _, target := field.Tag.Lookup("required"); target {
+			property.Type, property.Types = "string", nil // null is no way to leave it out
+		}
 		if n, err := strconv.Atoi(field.Tag.Get("maxLength")); err == nil {
 			property.MaxLength = &n
 		}

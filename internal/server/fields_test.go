@@ -48,6 +48,7 @@ func TestRefusalNamesTheField(t *testing.T) {
 		`{"server":"work","scopes":["a b"]}`:                                    "scopes",
 		`{"server":"work","authorization_server":"http://as.example.com"}`:      "authorization_server",
 		`{"server":"missing","icon":"x"}`:                                       "server",
+		`{"server":"","name":"ghost","url":"https://example.com/a"}`:            "server",
 		`{"server":"work","name":""}`:                                           "name",
 		`{"server":"work","url":""}`:                                            "url",
 		`{"server":"work","dir":""}`:                                            "dir",
@@ -71,6 +72,7 @@ func TestRefusalNamesTheField(t *testing.T) {
 		{"set_profile", `{"profile":"y","name":"x"}`}:            "name",
 		{"set_profile", `{"name":"Bad"}`}:                        "name",
 		{"set_profile", `{"profile":"none","icon":"x"}`}:         "profile",
+		{"set_profile", `{"profile":"","name":"ghost"}`}:         "profile",
 		{"set_profile", `{"profile":"y","icon":"a\u0007"}`}:      "icon",
 		{"link", `{"server":"none","profile":"x"}`}:              "server",
 		{"link", `{"server":"work","profile":"none"}`}:           "profile",
@@ -88,6 +90,21 @@ func TestRefusalNamesTheField(t *testing.T) {
 		json.Unmarshal(out, &refusal)
 		if err == nil || refusal.Field != want {
 			t.Errorf("%s %s: field %q (%v), want %q", call[0], call[1], refusal.Field, err, want)
+		}
+	}
+}
+
+// Only a target left out adds: null is no way to leave one out.
+func TestNullTargetIsRefused(t *testing.T) {
+	keyring.MockInit()
+	cfg, path := credentialConfig(t, "https://example.com/mcp")
+	s := New(path, cfg, nil)
+	for tool, args := range map[string]string{
+		"set_server":  `{"server":null,"name":"ghost","url":"https://example.com/a"}`,
+		"set_profile": `{"profile":null,"name":"ghost"}`,
+	} {
+		if _, err := callTool(s.Handler(), tool, args); err == nil || s.config().Server("ghost") != nil || s.config().Profile("ghost") != nil {
+			t.Errorf("%s %s: %v", tool, args, err)
 		}
 	}
 }
