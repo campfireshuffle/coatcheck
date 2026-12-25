@@ -48,7 +48,7 @@ mutants=[
 ('cli-dir-relative','cmd/coatcheck/main.go','\t\t\t*dir = full\n','\t\t\t_ = full\n','./cmd/coatcheck','TestDirAsWritten'),
 ('dir-form-rewritten','internal/server/operations.go','was.Dir != "" && current == dir {','false && current == dir {','./cmd/coatcheck','TestDirAsWritten'),
 ('server-icon-unchecked','internal/config/config.go','if err := IconError(s.Name, s.Icon); err != nil {','if err := IconError(s.Name, s.Icon); false && err != nil {','./internal/config','TestServerIconRule'),
-('cli-server-icon-unchecked','internal/server/tools.go','return refuse("icon", config.IconError(cmp.Or(name, in.Server), in.Icon))','return nil','./internal/server','TestRefusalNamesTheField'),
+('cli-server-icon-unchecked','internal/server/tools.go','return refuse("icon", config.IconError(cmp.Or(name, val(in.Server)), in.Icon))','return nil','./internal/server','TestRefusalNamesTheField'),
 ('listen-edit-silent','internal/server/watch.go','\t\tslog.Warn("restart to apply", "listen", listen)\n','','./internal/server','TestWatchListenNeedsARestart'),
 # The watcher checks the file the path leads to, so the kernel follows the links: watch-misses-relink covers missing-target-unwatched and watch-link-lexical too.
 ('watch-misses-relink','internal/server/watch.go','\tfile := func() string {\n\t\tvar st unix.Stat_t\n\t\terr := unix.Stat(s.configPath, &st)','\tpath := s.configPath\n\tif to, err := os.Readlink(path); err == nil {\n\t\tpath = to\n\t}\n\tfile := func() string {\n\t\tvar st unix.Stat_t\n\t\terr := unix.Stat(path, &st)','./internal/server','TestWatchFollowsARetargetedLink'),
