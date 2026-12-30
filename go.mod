@@ -7,21 +7,21 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/felixge/httpsnoop v1.1.0
 	github.com/gofrs/flock v0.13.2
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/google/renameio/v2 v2.0.2
 	github.com/mat/besticon/v3 v3.23.0
-	github.com/mattn/go-shellwords v1.0.17
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/mattn/go-shellwords v1.0.18
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/segmentio/encoding v0.5.4
-	github.com/tidwall/gjson v1.21.3
+	github.com/tidwall/gjson v1.22.2
 	github.com/tidwall/sjson v1.2.12
-	github.com/zalando/go-keyring v0.2.8
+	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/mod v0.44.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.49.0
-	golang.org/x/term v0.43.0
-	golang.org/x/text v0.42.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -33,8 +33,8 @@ require (
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
-	github.com/tidwall/match v1.2.0 // indirect
-	github.com/tidwall/pretty v1.3.1 // indirect
+	github.com/tidwall/match v1.2.3 // indirect
+	github.com/tidwall/pretty v1.3.2 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/image v0.41.0 // indirect
 	golang.org/x/net v0.55.0 // indirect
